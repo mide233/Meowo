@@ -44,7 +44,10 @@ struct BookExportPage {
 
 struct BookExportRequest {
   std::string targetPath;   // caller supplies a temporary path
-  std::string sourcePdf;    // original book_source bytes, empty when absent
+  // Original book_source extracted to a temporary file, empty when absent.
+  // A path keeps large sources out of the worker isolate heap; the caller owns
+  // the file and may remove it as soon as build_book_pdf returns.
+  std::string sourcePath;
   bool sourceEncrypted = false;
   std::vector<BookExportPage> pages;
   std::string progressPath;

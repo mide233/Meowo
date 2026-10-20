@@ -596,10 +596,9 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
   fz_register_document_handlers(ctx);
 
   fz_document* source_doc = nullptr;
-  fz_stream* source_stream = nullptr;
   pdf_document* source_pdf = nullptr;
   pdf_document* output = nullptr;
-  bool source_usable = !request.sourcePdf.empty();
+  bool source_usable = !request.sourcePath.empty();
   std::string source_error;
   if (request.sourceEncrypted) {
     source_usable = false;
@@ -607,20 +606,13 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
   }
 
   fz_var(source_doc);
-  fz_var(source_stream);
   fz_var(source_pdf);
   fz_var(output);
   fz_var(source_usable);
 
   fz_try(ctx) {
     if (source_usable) {
-      source_stream = fz_open_memory(
-          ctx, reinterpret_cast<const unsigned char*>(request.sourcePdf.data()),
-          request.sourcePdf.size());
-      source_doc = fz_open_document_with_stream(ctx, "application/pdf",
-                                                source_stream);
-      fz_drop_stream(ctx, source_stream);
-      source_stream = nullptr;
+      source_doc = fz_open_document(ctx, request.sourcePath.c_str());
       if (!source_doc) {
         source_usable = false;
         source_error = "source_open_failed";
@@ -640,7 +632,6 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
   }
   fz_catch(ctx) {
     result.error = catch_message(ctx);
-    if (source_stream) fz_drop_stream(ctx, source_stream);
     if (source_doc) fz_drop_document(ctx, source_doc);
     if (output) pdf_drop_document(ctx, output);
     fz_drop_context(ctx);

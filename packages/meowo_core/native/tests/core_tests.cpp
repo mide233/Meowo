@@ -2,14 +2,17 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <sqlite3.h>
 
 #ifdef MEOWO_HAS_MUPDF
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -48,7 +51,9 @@ const unsigned char kTopMagentaBottomGreenPng[] = {
     0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 };
 
-void write_vector_pdf(const fs::path& path) {
+// padding adds a PDF comment before the objects. A few MiB crosses the asset
+// streaming chunk boundary without committing a large fixture to the repo.
+void write_vector_pdf(const fs::path& path, size_t padding = 0) {
   const std::string content1 =
       "BT /F1 24 Tf 40 340 Td (Hello Vector) Tj ET\n"
       "0 0 1 rg 20 20 260 100 re f\n"
@@ -70,6 +75,11 @@ void write_vector_pdf(const fs::path& path) {
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   };
   std::string pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+  if (padding > 0) {
+    pdf.push_back('%');
+    pdf.append(padding, 'x');
+    pdf.push_back('\n');
+  }
   std::vector<size_t> offsets;
   for (size_t i = 0; i < objects.size(); ++i) {
     offsets.push_back(pdf.size());
@@ -240,6 +250,79 @@ class Core {
  private:
   uint64_t handle_ = 0;
 };
+
+// Reads the stored BLOB with SQLite incremental I/O and compares it to the
+// original file chunk-by-chunk, so the test itself does not hide a full-file
+// copy behind a convenience helper.
+void expect_asset_matches_file(const fs::path& db_path,
+                               const std::string& asset_id,
+                               const fs::path& source_path) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2(db_path.string().c_str(), &db,
+                            SQLITE_OPEN_READONLY, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT rowid, size FROM assets WHERE id=?;",
+                               -1, &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, asset_id.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  const sqlite3_int64 rowid = sqlite3_column_int64(stmt, 0);
+  const sqlite3_int64 stored_size = sqlite3_column_int64(stmt, 1);
+  sqlite3_finalize(stmt);
+
+  std::error_code size_ec;
+  const auto file_size = fs::file_size(source_path, size_ec);
+  ASSERT_FALSE(size_ec);
+  EXPECT_EQ(static_cast<int64_t>(file_size), stored_size);
+
+  sqlite3_blob* blob = nullptr;
+  ASSERT_EQ(sqlite3_blob_open(db, "main", "assets", "bytes", rowid, 0, &blob),
+            SQLITE_OK);
+  EXPECT_EQ(sqlite3_blob_bytes(blob), stored_size);
+
+  std::ifstream in(source_path, std::ios::binary);
+  ASSERT_TRUE(in);
+  std::vector<char> stored(256 * 1024);
+  std::vector<char> expected(256 * 1024);
+  int64_t offset = 0;
+  while (offset < stored_size) {
+    const int chunk = static_cast<int>(
+        std::min<int64_t>(static_cast<int64_t>(stored.size()),
+                          stored_size - offset));
+    ASSERT_EQ(sqlite3_blob_read(blob, stored.data(), chunk,
+                                static_cast<int>(offset)),
+              SQLITE_OK);
+    in.read(expected.data(), chunk);
+    ASSERT_EQ(in.gcount(), static_cast<std::streamsize>(chunk));
+    ASSERT_EQ(std::memcmp(stored.data(), expected.data(), chunk), 0)
+        << "asset BLOB differs at offset " << offset;
+    offset += chunk;
+  }
+  EXPECT_EQ(in.peek(), std::char_traits<char>::eof());
+
+  sqlite3_blob_close(blob);
+  sqlite3_close(db);
+}
+
+// Updates only the metadata size column. Used to exercise the oversized-source
+// fallback without generating a 129+ MiB fixture in the test suite.
+void set_asset_size_metadata(const fs::path& db_path,
+                             const std::string& asset_id, int64_t size) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2(db_path.string().c_str(), &db,
+                            SQLITE_OPEN_READWRITE, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "UPDATE assets SET size=? WHERE id=?;", -1,
+                               &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_int64(stmt, 1, size);
+  sqlite3_bind_text(stmt, 2, asset_id.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+}
 
 }  // namespace
 
@@ -914,6 +997,104 @@ TEST(Core, ImportBookWritesProgressAndHasNoPageLimit) {
   EXPECT_EQ(value["phase"], "saving");
   EXPECT_EQ(value["completed"], value["total"]);
   EXPECT_GE(value["total"].get<int>(), 3);
+}
+
+TEST(Core, LargePdfSourceStreamsAndStillRendersVectorPages) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "large-ish.pdf";
+  const size_t padding = 5 * 1024 * 1024;
+  write_vector_pdf(pdf, padding);
+  ASSERT_GT(fs::file_size(pdf), padding);
+
+  const json imported =
+      core.call({{"op", "import_pdf"}, {"sourcePath", pdf.string()}});
+  ASSERT_EQ(imported["pages"], 2);
+  const std::string document_id = imported["id"];
+  const fs::path document_db =
+      temp.path / "documents" / (document_id + ".meowo");
+  ASSERT_TRUE(fs::exists(document_db));
+
+  const json doc =
+      core.call({{"op", "open_document"}, {"id", document_id}});
+  ASSERT_TRUE(doc["bookSource"].is_object());
+  EXPECT_EQ(doc["bookSource"]["vector"], "svg");
+  const std::string source_asset_id = doc["bookSource"]["assetId"];
+
+  bool source_meta_found = false;
+  for (const auto& asset : doc["assets"]) {
+    if (asset.value("kind", "") == "book_source") {
+      source_meta_found = true;
+      EXPECT_EQ(asset.value("id", ""), source_asset_id);
+      EXPECT_EQ(asset.value("size", 0),
+                static_cast<int64_t>(fs::file_size(pdf)));
+    }
+  }
+  EXPECT_TRUE(source_meta_found);
+
+  // Storage is byte-for-byte identical even though it was written in chunks.
+  expect_asset_matches_file(document_db, source_asset_id, pdf);
+
+  // Rendering streams the asset back out to a temp file and uses MuPDF's path
+  // API; the probe above already used the original path.
+  const json rendered = core.call({{"op", "render_book_pages_svg"},
+                                   {"documentId", document_id},
+                                   {"pageIndexes", {0, 1}}});
+  ASSERT_TRUE(rendered["failures"].empty());
+  ASSERT_EQ(rendered["pages"].size(), 2u);
+  for (const auto& page : rendered["pages"]) {
+    const std::string svg = page["svg"];
+    EXPECT_EQ(svg.rfind("<svg", 0), 0u);
+    EXPECT_NE(svg.find("<path"), std::string::npos);
+  }
+
+  const fs::path output = temp.path / "large-ish-annotated.pdf";
+  const json exported = core.call({{"op", "export_book_pdf"},
+                                   {"documentId", document_id},
+                                   {"targetPath", output.string()},
+                                   {"overwrite", true}});
+  EXPECT_TRUE(fs::exists(output));
+  ASSERT_EQ(exported["exportedPages"].size(), 2u);
+  ASSERT_EQ(exported["vectorPages"].size(), 2u);
+  EXPECT_TRUE(exported["fallbackPages"].empty());
+}
+
+TEST(Core, OversizedPdfSourceFallsBackToPagePngWithoutReadingBlob) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "oversized.pdf";
+  write_vector_pdf(pdf);
+  const json imported =
+      core.call({{"op", "import_pdf"}, {"sourcePath", pdf.string()}});
+  const std::string document_id = imported["id"];
+  const fs::path document_db =
+      temp.path / "documents" / (document_id + ".meowo");
+  const json doc =
+      core.call({{"op", "open_document"}, {"id", document_id}});
+  const std::string source_asset_id = doc["bookSource"]["assetId"];
+
+  // Only the metadata is enlarged; the actual BLOB stays small. This makes the
+  // 329 MB scenario testable without committing or generating a huge fixture.
+  constexpr int64_t kPretendSourceBytes = 200ll * 1024ll * 1024ll;
+  set_asset_size_metadata(document_db, source_asset_id, kPretendSourceBytes);
+
+  EXPECT_THROW(core.call({{"op", "render_book_pages_svg"},
+                          {"documentId", document_id},
+                          {"pageIndexes", {0}}}),
+               std::runtime_error);
+
+  const fs::path output = temp.path / "oversized-annotated.pdf";
+  const json exported = core.call({{"op", "export_book_pdf"},
+                                   {"documentId", document_id},
+                                   {"targetPath", output.string()},
+                                   {"overwrite", true}});
+  EXPECT_TRUE(fs::exists(output));
+  ASSERT_EQ(exported["exportedPages"].size(), 2u);
+  EXPECT_TRUE(exported["vectorPages"].empty());
+  ASSERT_EQ(exported["fallbackPages"].size(), 2u);
+  for (const auto& fallback : exported["fallbackPages"]) {
+    EXPECT_EQ(fallback["reason"], "large_source_raster");
+  }
 }
 
 TEST(Core, ExportBookPdfUsesPaperSizeForNotePagesAndHonorsRanges) {

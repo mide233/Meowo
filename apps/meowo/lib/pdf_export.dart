@@ -103,6 +103,8 @@ String fallbackReasonLabel(String reason) {
     'source_not_pdf' => '书籍源不是 PDF',
     'source_page_out_of_range' => '源页面索引超出 PDF 页数',
     'missing_source_index' => '页面缺少源 PDF 索引',
+    'large_source_raster' => '源 PDF 超过 128 MiB，使用 PNG 页面导出',
+    'source_stream_failed' => '原始 PDF 读取失败，使用 PNG 页面导出',
     'vector_render_failed' => '矢量渲染失败',
     'missing_page_bitmap' => '缺少 PNG 回退位图',
     _ => reason,

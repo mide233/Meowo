@@ -388,13 +388,13 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
   return result;
 }
 
-std::vector<MuPdfVectorPage> render_pdf_pages_svg(
-    const std::string& pdfBytes, const std::vector<int>& pageIndexes) {
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
+    const std::string& pdfPath, const std::vector<int>& pageIndexes) {
   std::vector<MuPdfVectorPage> results(pageIndexes.size());
   for (size_t i = 0; i < pageIndexes.size(); ++i) {
     results[i].pageIndex = pageIndexes[i];
   }
-  if (pdfBytes.empty()) {
+  if (pdfPath.empty()) {
     for (auto& page : results) page.error = "书籍源文件为空";
     return results;
   }
@@ -406,17 +406,11 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg(
   }
 
   fz_document* doc = nullptr;
-  fz_stream* stream = nullptr;
   fz_var(doc);
-  fz_var(stream);
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    stream = fz_open_memory(ctx, reinterpret_cast<const unsigned char*>(pdfBytes.data()),
-                            pdfBytes.size());
-    doc = fz_open_document_with_stream(ctx, "application/pdf", stream);
-    fz_drop_stream(ctx, stream);
-    stream = nullptr;
+    doc = fz_open_document(ctx, pdfPath.c_str());
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开 PDF");
     if (fz_needs_password(ctx, doc)) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档已加密，保留位图页面");
@@ -452,7 +446,6 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg(
     }
   }
 
-  if (stream) fz_drop_stream(ctx, stream);
   if (doc) fz_drop_document(ctx, doc);
   fz_drop_context(ctx);
   return results;

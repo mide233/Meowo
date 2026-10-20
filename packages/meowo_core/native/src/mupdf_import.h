@@ -48,11 +48,13 @@ struct MuPdfProbe {
 MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
                             const std::string& password);
 
-// Renders selected pages of an in-memory PDF to standalone SVG documents.
-// Glyph <use> references are inlined because Flutter's SVG compiler rejects
-// more than 1000 reference expansions per document.
-std::vector<MuPdfVectorPage> render_pdf_pages_svg(
-    const std::string& pdfBytes, const std::vector<int>& pageIndexes);
+// Renders selected pages of a PDF path to standalone SVG documents. The path
+// form lets large book sources stay on disk/MuPDF's own stream instead of being
+// copied into the worker isolate's heap. Glyph <use> references are inlined
+// because Flutter's SVG compiler rejects more than 1000 reference expansions
+// per document.
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
+    const std::string& pdfPath, const std::vector<int>& pageIndexes);
 
 // Renders a PDF or EPUB to page-0001.png ... in outputDir using MuPDF.
 // The caller owns outputDir and must clean it up. Text is written alongside

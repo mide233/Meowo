@@ -48,6 +48,12 @@ constexpr int kSchemaVersion = 1;
 constexpr int64_t kApplicationId = 1296383831;  // 0x4D454F57 "MEOW"
 constexpr const char* kCoreVersion = "1.0.0-alpha.8";
 constexpr size_t kMaxAssetBytes = 512ull * 1024ull * 1024ull;
+// PDF vector display/export opens a temporary extracted copy of the source
+// through MuPDF's path APIs. Above this size the imported PNG page snapshots
+// are used instead: a 300+ MB PDF must still open quickly, and re-extracting
+// the source for every page navigation would otherwise stall cheap devices.
+constexpr int64_t kMaxVectorSourceBytes = 128ll * 1024ll * 1024ll;
+constexpr size_t kAssetCopyChunkBytes = 1024ull * 1024ull;
 
 class CoreError : public std::runtime_error {
  public:
@@ -419,6 +425,143 @@ std::string read_asset_bytes(const fs::path& path, const std::string& id) {
   const int n = sqlite3_column_bytes(stmt.get(), 0);
   if (!blob || n <= 0) return {};
   return std::string(static_cast<const char*>(blob), static_cast<size_t>(n));
+}
+
+int64_t asset_size(const fs::path& path, const std::string& id) {
+  Database db(path, SQLITE_OPEN_READONLY);
+  Statement stmt(db.get(), "SELECT size FROM assets WHERE id=?;");
+  stmt.bind_text(1, id);
+  if (!stmt.step_row()) throw CoreError("资源不存在: " + id);
+  return stmt.int64(0);
+}
+
+// Writes an asset BLOB directly from a file with SQLite incremental blob I/O.
+// A normal prepared statement would first materialise the whole file into a
+// std::string and then copy it again into SQLite (SQLITE_TRANSIENT); a 329 MB
+// PDF is enough to kill an Android process. The row is allocated as a
+// zeroblob and filled in bounded chunks instead.
+void save_asset_from_file(Database& db, const std::string& id,
+                          const std::string& name, const std::string& mime,
+                          const fs::path& source, int64_t size) {
+  if (size < 0 || static_cast<uint64_t>(size) > kMaxAssetBytes) {
+    throw CoreError("单个附件不能超过 512 MiB");
+  }
+  sqlite3_int64 rowid = 0;
+  {
+    Statement stmt(
+        db.get(),
+        "INSERT INTO assets(id, name, mime, size, bytes) VALUES(?, ?, ?, ?, zeroblob(?))"
+        " ON CONFLICT(id) DO UPDATE SET name=excluded.name, mime=excluded.mime,"
+        " size=excluded.size, bytes=excluded.bytes;");
+    stmt.bind_text(1, id);
+    stmt.bind_text(2, name);
+    stmt.bind_text(3, mime);
+    stmt.bind_int64(4, size);
+    stmt.bind_int64(5, size);
+    stmt.step_done();
+
+    Statement row(db.get(), "SELECT rowid FROM assets WHERE id=?;");
+    row.bind_text(1, id);
+    if (!row.step_row()) throw CoreError("资源写入失败: " + id);
+    rowid = row.int64(0);
+  }
+  if (size == 0) return;
+
+  std::ifstream in(source, std::ios::binary);
+  if (!in) throw CoreError("无法读取文件: " + source.string());
+  sqlite3_blob* blob = nullptr;
+  if (sqlite3_blob_open(db.get(), "main", "assets", "bytes", rowid, 1, &blob) !=
+      SQLITE_OK) {
+    throw CoreError(std::string("资源写入失败: ") + sqlite3_errmsg(db.get()));
+  }
+  std::vector<char> buffer(kAssetCopyChunkBytes);
+  int64_t offset = 0;
+  try {
+    while (offset < size) {
+      const size_t want = static_cast<size_t>(std::min<int64_t>(
+          static_cast<int64_t>(kAssetCopyChunkBytes), size - offset));
+      in.read(buffer.data(), static_cast<std::streamsize>(want));
+      if (in.gcount() != static_cast<std::streamsize>(want)) {
+        throw CoreError("读取文件失败: " + source.string());
+      }
+      if (sqlite3_blob_write(blob, buffer.data(), static_cast<int>(want),
+                             static_cast<int>(offset)) != SQLITE_OK) {
+        throw CoreError(std::string("资源写入失败: ") + sqlite3_errmsg(db.get()));
+      }
+      offset += static_cast<int64_t>(want);
+    }
+  } catch (...) {
+    sqlite3_blob_close(blob);
+    throw;
+  }
+  if (sqlite3_blob_close(blob) != SQLITE_OK) {
+    throw CoreError(std::string("资源写入失败: ") + sqlite3_errmsg(db.get()));
+  }
+}
+
+// Streams an asset BLOB to a temporary file without materialising it. Used for
+// vector PDF rendering/export so a large book_source never becomes a
+// std::string in the worker isolate.
+void stream_asset_to_file(const fs::path& path, const std::string& id,
+                          const fs::path& target) {
+  ensure_dir(target.parent_path());
+  Database db(path, SQLITE_OPEN_READONLY);
+  sqlite3_int64 rowid = 0;
+  int64_t size = 0;
+  {
+    Statement stmt(db.get(), "SELECT rowid, size FROM assets WHERE id=?;");
+    stmt.bind_text(1, id);
+    if (!stmt.step_row()) throw CoreError("资源不存在: " + id);
+    rowid = stmt.int64(0);
+    size = stmt.int64(1);
+  }
+  if (size < 0 || static_cast<uint64_t>(size) > kMaxAssetBytes) {
+    throw CoreError("资源大小无效: " + id);
+  }
+
+  sqlite3_blob* blob = nullptr;
+  if (sqlite3_blob_open(db.get(), "main", "assets", "bytes", rowid, 0, &blob) !=
+      SQLITE_OK) {
+    throw CoreError(std::string("资源读取失败: ") + sqlite3_errmsg(db.get()));
+  }
+  std::ofstream out(target, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    sqlite3_blob_close(blob);
+    throw CoreError("无法创建临时文件: " + target.string());
+  }
+  std::vector<char> buffer(kAssetCopyChunkBytes);
+  int64_t offset = 0;
+  try {
+    while (offset < size) {
+      const int want = static_cast<int>(std::min<int64_t>(
+          static_cast<int64_t>(kAssetCopyChunkBytes), size - offset));
+      if (sqlite3_blob_read(blob, buffer.data(), want,
+                            static_cast<int>(offset)) != SQLITE_OK) {
+        throw CoreError(std::string("资源读取失败: ") + sqlite3_errmsg(db.get()));
+      }
+      out.write(buffer.data(), static_cast<std::streamsize>(want));
+      if (!out) throw CoreError("写入临时文件失败: " + target.string());
+      offset += want;
+    }
+  } catch (...) {
+    sqlite3_blob_close(blob);
+    out.close();
+    std::error_code ec;
+    fs::remove(target, ec);
+    throw;
+  }
+  if (sqlite3_blob_close(blob) != SQLITE_OK) {
+    out.close();
+    std::error_code ec;
+    fs::remove(target, ec);
+    throw CoreError(std::string("资源读取失败: ") + sqlite3_errmsg(db.get()));
+  }
+  out.close();
+  if (!out) {
+    std::error_code ec;
+    fs::remove(target, ec);
+    throw CoreError("写入临时文件失败: " + target.string());
+  }
 }
 
 json load_asset(const fs::path& path, const std::string& id) {
@@ -1325,6 +1468,21 @@ class Workspace {
     }
   }
 
+  fs::path extract_asset_to_temp(const fs::path& document_file,
+                                 const std::string& asset_id) {
+    const fs::path dir = root_ / ".import";
+    ensure_dir(dir);
+    const fs::path temp = dir / ("source-" + random_hex(8) + ".pdf");
+    try {
+      stream_asset_to_file(document_file, asset_id, temp);
+    } catch (...) {
+      std::error_code ec;
+      fs::remove(temp, ec);
+      throw;
+    }
+    return temp;
+  }
+
   json import_book(const json& request, const std::string& format) {
     const std::string source = request.value("sourcePath", "");
     if (source.empty()) throw CoreError("缺少 " + format + " 路径");
@@ -1430,21 +1588,33 @@ class Workspace {
     const std::string source_asset_id = new_id("asset");
     const std::string source_mime =
         format == "epub" ? "application/epub+zip" : "application/pdf";
-    const std::string source_bytes = read_file(source_path);
 
-    // Probe the first page before advertising vector pages. Encrypted PDFs are
-    // excluded because their password is never persisted, and EPUB stays on
-    // the fixed-layout PNG snapshot path.
+    // Probe the first page before advertising vector pages. The probe opens the
+    // original path through MuPDF instead of copying the whole PDF into memory.
+    // Encrypted PDFs are excluded because their password is never persisted,
+    // EPUB stays on the fixed-layout PNG snapshot path, and oversized PDFs use
+    // the PNG snapshots so later page navigation never extracts hundreds of MB.
     bool vector_enabled = false;
-    if (format == "pdf" && !result.encrypted && !source_bytes.empty()) {
-      const auto probe = render_pdf_pages_svg(source_bytes, {0});
-      vector_enabled = !probe.empty() && probe[0].ok;
+    std::string vector_fallback_reason;
+    if (format == "pdf" && !result.encrypted) {
+      if (static_cast<int64_t>(source_size) > kMaxVectorSourceBytes) {
+        vector_fallback_reason = "large_source_raster";
+      } else {
+        const auto probe =
+            render_pdf_pages_svg_from_path(source_path.string(), {0});
+        vector_enabled = !probe.empty() && probe[0].ok;
+        if (!vector_enabled) vector_fallback_reason = "vector_probe_failed";
+      }
+    } else if (result.encrypted) {
+      vector_fallback_reason = "encrypted_pdf_no_password";
+    } else {
+      vector_fallback_reason = "epub_fixed_page";
     }
 
     doc["assets"].push_back(json{{"id", source_asset_id},
                                  {"name", source_path.filename().string()},
                                  {"mime", source_mime},
-                                 {"size", source_bytes.size()},
+                                 {"size", static_cast<int64_t>(source_size)},
                                  {"kind", "book_source"}});
     doc["bookSource"] = json{{"assetId", source_asset_id},
                              {"mime", source_mime},
@@ -1456,6 +1626,9 @@ class Workspace {
                              {"format", result.format},
                              {"vector", vector_enabled ? "svg" : "raster"},
                              {"encrypted", result.encrypted}};
+    if (!vector_enabled) {
+      doc["bookSource"]["vectorFallbackReason"] = vector_fallback_reason;
+    }
     doc["paper"]["width"] = paper_width;
     doc["paper"]["height"] = paper_height;
 
@@ -1464,36 +1637,24 @@ class Workspace {
     Database asset_db(target);
     init_document_db(asset_db);
     Transaction asset_tx(asset_db);
-    const auto save_blob = [&](const std::string& asset_id,
-                               const std::string& name, const std::string& mime,
-                               const std::string& bytes) {
-      Statement stmt(
-          asset_db.get(),
-          "INSERT INTO assets(id, name, mime, size, bytes) VALUES(?, ?, ?, ?, ?)"
-          " ON CONFLICT(id) DO UPDATE SET name=excluded.name, mime=excluded.mime,"
-          " size=excluded.size, bytes=excluded.bytes;");
-      stmt.bind_text(1, asset_id);
-      stmt.bind_text(2, name);
-      stmt.bind_text(3, mime);
-      stmt.bind_int64(4, static_cast<int64_t>(bytes.size()));
-      stmt.bind_blob(5, bytes);
-      stmt.step_done();
-    };
     const int save_total = static_cast<int>(page_assets.size()) + 1;
     write_import_progress(progress_path, "saving", 0, save_total, 0);
     for (size_t i = 0; i < page_assets.size(); ++i) {
       const auto& asset = page_assets[i];
-      const std::string bytes = read_file(asset.path);
-      if (bytes.size() > kMaxAssetBytes) {
+      if (asset.size > kMaxAssetBytes) {
         throw CoreError("书籍页面图片超过 512 MiB");
       }
-      save_blob(asset.id, asset.name, "image/png", bytes);
+      save_asset_from_file(asset_db, asset.id, asset.name, "image/png",
+                           asset.path, static_cast<int64_t>(asset.size));
       write_import_progress(progress_path, "saving",
                             static_cast<int>(i) + 1, save_total,
                             static_cast<int>(i) + 1);
     }
-    save_blob(source_asset_id, source_path.filename().string(), source_mime,
-              source_bytes);
+    // The original PDF/EPUB is copied straight from its source path into the
+    // document database; no full-file std::string is created.
+    save_asset_from_file(asset_db, source_asset_id,
+                         source_path.filename().string(), source_mime,
+                         source_path, static_cast<int64_t>(source_size));
     write_import_progress(progress_path, "saving", save_total, save_total,
                           result.pageCount);
     asset_tx.commit();
@@ -1611,8 +1772,23 @@ class Workspace {
       indexes.push_back(index);
     }
 
-    const std::string bytes = read_asset_bytes(path, asset_id);
-    const auto rendered = render_pdf_pages_svg(bytes, indexes);
+    const int64_t source_size = asset_size(path, asset_id);
+    if (source_size > kMaxVectorSourceBytes) {
+      throw CoreError("源 PDF 超过 128 MiB，已使用位图页面");
+    }
+    if (source_size <= 0) throw CoreError("书籍源文件为空");
+
+    struct TempCleanup {
+      fs::path path;
+      ~TempCleanup() {
+        if (path.empty()) return;
+        std::error_code ec;
+        fs::remove(path, ec);
+      }
+    } cleanup;
+    cleanup.path = extract_asset_to_temp(path, asset_id);
+    const auto rendered =
+        render_pdf_pages_svg_from_path(cleanup.path.string(), indexes);
     json pages = json::array();
     json failures = json::array();
     for (const auto& page : rendered) {
@@ -1705,7 +1881,15 @@ class Workspace {
         source.is_object() &&
         json_value_or<bool>(source, "encrypted", false);
 
-    std::string source_pdf;
+    std::optional<fs::path> source_temp;
+    struct SourceCleanup {
+      std::optional<fs::path>& path;
+      ~SourceCleanup() {
+        if (!path) return;
+        std::error_code ec;
+        fs::remove(*path, ec);
+      }
+    } source_cleanup{source_temp};
     std::string force_reason;
     std::string force_detail;
     if (!source.is_object() || source_asset_id.empty()) {
@@ -1722,14 +1906,20 @@ class Workspace {
       force_detail = "加密 PDF 的密码不会保存；请重新导入并在导出前解除密码保护";
     } else if (needs_source) {
       try {
-        source_pdf = read_asset_bytes(document_file, source_asset_id);
+        const int64_t source_size = asset_size(document_file, source_asset_id);
+        if (source_size <= 0) {
+          force_reason = "missing_book_source";
+          force_detail = "原始 PDF 资产为空";
+        } else if (source_size > kMaxVectorSourceBytes) {
+          force_reason = "large_source_raster";
+          force_detail =
+              "源 PDF 超过 128 MiB，整本使用导入的 PNG 页面导出以限制内存占用";
+        } else {
+          source_temp = extract_asset_to_temp(document_file, source_asset_id);
+        }
       } catch (const std::exception& e) {
-        force_reason = "missing_book_source";
+        force_reason = "source_stream_failed";
         force_detail = e.what();
-      }
-      if (source_pdf.empty() && force_reason.empty()) {
-        force_reason = "missing_book_source";
-        force_detail = "原始 PDF 资产为空";
       }
     }
 
@@ -1739,7 +1929,7 @@ class Workspace {
     if (!progress_path.empty()) ensure_dir(fs::path(progress_path).parent_path());
 
     BookExportRequest export_request;
-    export_request.sourcePdf = std::move(source_pdf);
+    export_request.sourcePath = source_temp ? source_temp->string() : "";
     export_request.sourceEncrypted = source_encrypted;
     export_request.progressPath = progress_path;
     export_request.cancelPath = cancel_path;
