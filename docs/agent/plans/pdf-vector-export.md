@@ -116,7 +116,7 @@ C ABI 同步，采用文件协议：
 - `scripts/test_all.sh`、Linux release、Android arm64 构建。
 - 更新 `04`、`09`、`12` 与交付报告。
 
-## 6. 已知限制
+## 6. 已知限制（首版）
 
 - 同一图层内“笔迹 → 文本/图片”的原始交错 z 序不保证；栅格叠加层统一位于该页矢量笔迹之上。
 - 源页文字转轮廓后文件可能变大；>200 MB 只提示不阻止。
@@ -134,3 +134,30 @@ C ABI 同步，采用文件协议：
 - 背景：导入 PDF/EPUB 的源页改用白色底，不再透出笔记纸纹理；插入笔记页仍使用书籍纸张背景。
 - 稳定性：`EditorPage` 按文档 ID 加 key；切页时旧 `ui.Image` 延迟 600 ms 释放，避免 native peer 已被回收后仍被 painter 访问。
 - 工具栏：框选改为 `select_all`，荧光笔改为 `border_color_outlined`，橡皮改为 `cleaning_services_outlined`。
+
+## 8. 2026-10-20 大 PDF 导入/打开 OOM 修复
+
+### 8.1 根因
+
+1. `import_book` 先用 `read_file` 把整个源 PDF 读成 `std::string`，再以 `SQLITE_TRANSIENT` 绑定为 BLOB；SQLite 会再复制一份。随后同一份源字节又被 `render_pdf_pages_svg` 通过 `fz_open_memory` 用于矢量探测。329 MB PDF 在 Android 进程堆上产生多份接近/超过 300 MB 的副本，直接 OOM。
+2. 页面 PNG 虽然逐页写入，但仍用 `read_file` + `SQLITE_TRANSIENT`，每页多一次完整副本。
+3. `render_book_pages_svg` 与 `export_book_pdf` 通过 `read_asset_bytes` 读取整个 `book_source`；即使导入成功，打开/导出大书仍会 OOM。
+4. 矢量标记来自内存探测，没有大文件阈值与路径式探测。
+
+### 8.2 设计
+
+- 新增 `save_asset_from_file`：`INSERT ... zeroblob(?)` 分配 BLOB，随后 `sqlite3_blob_open` + 1 MiB 分块 `sqlite3_blob_write` 从原文件写入；不构造完整 `std::string`。页面 PNG 与 `book_source` 都使用该路径。
+- 新增 `stream_asset_to_file`：`sqlite3_blob_open` + 分块 `sqlite3_blob_read`，把源 BLOB 提取到 `.import/source-<random>.pdf`；调用结束即删除。
+- `render_pdf_pages_svg` 改为 `render_pdf_pages_svg_from_path`，直接 `fz_open_document(path)`；导入矢量探测使用原文件路径，不再读入内存。
+- 矢量显示/导出阈值 `kMaxVectorSourceBytes = 128 MiB`：
+  - ≤128 MiB：提取临时文件后用 MuPDF 路径 API 渲染 SVG / 矢量导出，保持现有功能。
+  - >128 MiB：导入时 `bookSource.vector = "raster"` 并记录 `vectorFallbackReason = "large_source_raster"`；显示直接使用 PNG 快照。导出不读取源 BLOB，逐页 PNG 回退并在报告中标明 `large_source_raster`。
+- `export_book_pdf` 的 `BookExportRequest` 从内嵌 `sourcePdf` 字节改为临时 `sourcePath`；`build_book_pdf` 用 `fz_open_document` 打开路径。
+- 512 MiB 单资产上限保留；流式 I/O 只降低峰值内存，不改变资产 schema 或兼容性。
+
+### 8.3 验收
+
+- 新增 C++ 回归：约 5 MiB PDF（跨多个 1 MiB 分块）导入后源资产逐字节等于原文件；矢量 SVG 渲染与矢量导出仍成功。
+- 新增超大源回归：仅把资产 `size` 元数据放大到 200 MiB（不生成大 fixture），验证矢量请求被拒绝、导出逐页 PNG 回退且报告 `large_source_raster`。
+- 保持现有导入进度、无 500 页硬限制、多选/回收站、旋转/裁切叠加层方向与导出测试。
+

@@ -228,3 +228,73 @@ scripts/build_android_apk.sh
   - 导入旋转/裁切 PDF，添加笔迹、荧光笔、文字和图片，导出后用系统 PDF 查看器检查叠加层方向与对齐；
   - 验证 SAF 保存、覆盖确认、大 PDF 内存与 300 DPI 叠加耗时。
 - `.tools/mupdf` 仍被 Git 忽略；本轮已在本机恢复完整 1.26.3 源码、arm64 静态库和 Linux PIC 静态库，但干净 checkout 仍需按 §8.5 重新下载/构建 MuPDF 1.26.3 才能构建核心。
+
+## 9. 2026-10-20 大 PDF 导入/打开 OOM 修复
+
+### 9.1 根因
+
+Owner 反馈导入 329 MB 与 120 MB PDF 时 OOM、应用闪退。代码路径确认了三处整文件驻留：
+
+1. `import_book` 用 `read_file` 把源 PDF 读成 `std::string`，再以 `SQLITE_TRANSIENT` 绑定 BLOB；SQLite 写入时再复制一份。随后同一份源字节又传给 `render_pdf_pages_svg`（`fz_open_memory`）做第一页矢量探测。329 MB 文件因此需要多份数百 MB 的堆副本。
+2. 页面 PNG 虽逐页保存，但仍然是 `read_file` + `SQLITE_TRANSIENT`，每页多一份完整副本。
+3. `render_book_pages_svg` / `export_book_pdf` 通过 `read_asset_bytes` 一次读取完整 `book_source`；即使导入成功，打开或导出大书仍会 OOM。
+4. 矢量标记只来自内存探测，没有路径式探测或大文件阈值。
+
+### 9.2 实现
+
+- `save_asset_from_file`：`INSERT ... zeroblob(?)` 后使用 `sqlite3_blob_open` + 1 MiB `sqlite3_blob_write` 从原文件流式写入；页面 PNG 与 `book_source` 都走该路径。资产 schema 不变。
+- `stream_asset_to_file`：`sqlite3_blob_open` + 1 MiB `sqlite3_blob_read`，把源 BLOB 提取到 `.import/source-<random>.pdf`，调用结束删除。
+- `render_pdf_pages_svg_from_path`：MuPDF 直接 `fz_open_document(path)`；导入探针使用原文件路径，不再创建字节副本。
+- `kMaxVectorSourceBytes = 128 MiB`：
+  - ≤128 MiB：流式提取临时文件后继续矢量 SVG 显示与矢量 PDF 导出。
+  - >128 MiB：导入标记 `bookSource.vector = "raster"` 与 `vectorFallbackReason = "large_source_raster"`；显示直接使用导入的 PNG 快照。导出不读取源 BLOB，逐页 PNG 回退并报告 `large_source_raster`。
+- `BookExportRequest` 的 `sourcePdf` 字节改为 `sourcePath` 临时路径，`build_book_pdf` 通过 `fz_open_document` 打开。
+- 保留 512 MiB 单资产上限；流式 I/O 降低峰值内存，但超大 PDF 仍需要数据库空间与（≤128 MiB 时）临时文件空间。
+
+### 9.3 回归测试
+
+新增 C++ 用例：
+
+- `Core.LargePdfSourceStreamsAndStillRendersVectorPages`：生成约 5 MiB、跨多个 1 MiB 分块的 PDF；导入后用 SQLite 增量 BLOB 读取逐字节比对源资产；验证 2 页矢量 SVG 与整本矢量导出。
+- `Core.OversizedPdfSourceFallsBackToPagePngWithoutReadingBlob`：仅把资产 `size` 元数据放大到 200 MiB（不生成大 fixture），验证矢量请求被拒绝、导出 2 页 PNG 回退且原因均为 `large_source_raster`。
+- 既有导入进度、无 500 页硬限制、多选/回收站、旋转/裁切叠加层方向、加密/EPUB 回退与覆盖保护测试全部保留。
+
+结果：
+
+```text
+CTest: 26/26 passed (339 ms)
+flutter analyze: No issues found
+flutter test: 95/95 passed
+```
+
+### 9.4 大文件本机压力验证（Linux x64，非 Android 运行时）
+
+用同一份核心代码生成本机临时 PDF（测试后删除，不提交 fixture）：
+
+| 场景 | 源文件 | 结果 | 峰值 RSS |
+|---|---:|---|---:|
+| 120 MiB（< 阈值） | 125,830,042 B | 导入成功；矢量 SVG 2/2；矢量导出 2/2，无回退 | 25.2 MiB |
+| 329 MiB（> 阈值） | 344,982,426 B | 导入成功；`vector=raster`；PNG 导出 2/2，回退原因 `large_source_raster` | 25.6 MiB |
+
+峰值 RSS 由 `/usr/bin/time -v` 测得，包含 Python ctypes 宿主进程；核心调用在同一进程内完成。该结果证明源文件大小与峰值内存已解耦，但不替代 Android 真机验证。
+
+### 9.5 构建
+
+- Linux release：`scripts/build_linux_app.sh` 成功；8 秒冒烟 `exit 124`（超时正常），无崩溃。
+- Android arm64 release：`scripts/build_android_apk.sh` 成功。
+  - `libmeowo_core.so`：ARM aarch64、Android 31、NDK r28c、已 strip，11,318,624 bytes。
+  - APK：`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`
+    - 大小：32,507,169 bytes
+    - SHA256：`c1258aa7dd062cc2c92a9809d0e81e79e0dbecc01aea243c25c9a97d380485ea`
+    - 版本：1.0.0-alpha.8+8，debug 签名。
+  - **未复制到 `dist/`，未改 `dist/SHA256SUMS`**，Alpha.8 已发布产物保持原样。
+
+### 9.6 提交与剩余验证
+
+- 实现提交：`4dd1c89`（`fix(pdf): stream large book sources to prevent import OOM`）。
+- 未 push。
+- 仍需 Android 真机/平板验证：
+  - 实际导入 329 MB 与 120 MB PDF，观察系统内存与是否闪退；
+  - 120 MB 级 PDF 的矢量翻页耗时与 `.import` 临时文件磁盘占用；
+  - 329 MB PDF 的 PNG 翻页、批注与 PNG 回退导出；
+  - SAF 保存路径与系统 PDF 查看器兼容性。

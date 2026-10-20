@@ -291,6 +291,14 @@
 - 理由：500 页上限阻碍长文档；整本 PNG 常驻内存导致导入慢和峰值内存高；非书籍文档此前整页截图导出，笔迹丢失矢量。
 - 影响：`04` 导入体验、`03` 导出范围、`12` 性能；加密 PDF 与缺少 `book_source` 的旧文档仍按页 PNG 回退。
 
+### D-035 · 大 PDF 源文件流式入库，超大源使用位图页面
+
+- 状态：`Accepted`（2026-10-20；实现见 `plans/pdf-vector-export.md` §8 与 `reports/2026-10-20-pdf-vector-export.md` §9）
+- 决策：`book_source` 不再通过 `read_file`/`SQLITE_TRANSIENT` 整文件绑定；导入时用 `sqlite3_blob_open` + `sqlite3_blob_write` 从原文件分块（1 MiB）写入 `assets.bytes`，页面 PNG 也走同一流式写入。矢量探测改用 MuPDF 路径 API 打开原文件，不再构造 329 MB `std::string`。矢量显示/导出在源文件 ≤128 MiB 时把 SQLite BLOB 分块流式提取到 `.import/source-*.pdf` 临时文件，再用 MuPDF 路径 API 渲染/导出；源文件 >128 MiB 时导入即标记 `bookSource.vector = "raster"`，导出逐页使用 PNG 快照并报告 `large_source_raster`，不读取完整 BLOB。
+- 理由：Android 进程堆无法承受 329 MB 源文件的多次完整副本；流式写入/读取使峰值内存与文件大小解耦。128 MiB 阈值覆盖普通矢量 PDF，同时避免超大书籍每次翻页重复提取数百 MB 临时文件。
+- 限制：512 MiB 单资产上限保留；超过 128 MiB 的 PDF 不提供矢量显示/导出，但页数、翻页、批注与 PNG 导出完整可用。临时文件需要与源文件相近的可用磁盘空间。
+- 影响：`03` 资产存储、`04` 大 PDF 导入/导出、`05` 回归测试、`12` 性能；旧文档兼容，不需要 schema 迁移。
+
 ---
 
 ## 2. 待确认问题（Open Questions）

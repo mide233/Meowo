@@ -736,6 +736,7 @@ CREATE VIRTUAL TABLE catalog_search USING fts5(
 ```
 
 - `vector`: `"svg"` 表示非加密 PDF 的第 1 页已成功探测 SVG 输出，运行时可按页请求矢量；`"raster"` 或字段缺失表示只使用 PNG。旧文档按 `"raster"` 处理。
+- `vectorFallbackReason`（可选）：`"raster"` 时的原因，如 `large_source_raster`（源 PDF >128 MiB）、`vector_probe_failed`、`encrypted_pdf_no_password`、`epub_fixed_page`。读取方可忽略。
 - `encrypted`: 导入时文档需要密码则为 `true`。密码不持久化，因此加密书籍即使导入成功也固定为 `"raster"`。
 - 每页 `sourceAssetId` 仍指向 `image/png` 的 `book_page` 资产；该 PNG 始终保留，用于回退、缩略图与导出。
 - 不新增 `book_page_svg` 资产。矢量页由运行期核心操作 `render_book_pages_svg` 从 `book_source` 原文按需生成，避免 500 页书籍写入数 GB SVG。
@@ -784,7 +785,7 @@ CREATE VIRTUAL TABLE catalog_search USING fts5(
 - [ ] 文本 Markdown 原样保存（除 LF 规范化）；链接资产引用正确。
 - [ ] Markdown 图片/附件引用计数、删除保护正确。
 - [ ] 图书页索引连续且在页数范围内；PDF/EPUB 源资产存在。
-- [ ] `bookSource.vector` 仅为 `svg`/`raster`；缺失按 `raster`；加密 PDF 不得为 `svg`；对应 PNG 页资产始终存在。
+- [ ] `bookSource.vector` 仅为 `svg`/`raster`；缺失按 `raster`；加密 PDF 与 >128 MiB 源 PDF 不得为 `svg`；对应 PNG 页资产始终存在。
 - [ ] 资产 sha256 校验通过；重复资产去重不破坏引用。
 - [ ] 保存中途模拟失败：旧 DB 仍可打开，无半文档。
 - [ ] WAL 未 checkpoint 时强行终止：重开恢复已提交内容。
