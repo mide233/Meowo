@@ -46,7 +46,7 @@ namespace {
 
 constexpr int kSchemaVersion = 1;
 constexpr int64_t kApplicationId = 1296383831;  // 0x4D454F57 "MEOW"
-constexpr const char* kCoreVersion = "1.0.0-alpha.7";
+constexpr const char* kCoreVersion = "1.0.0-alpha.8";
 constexpr size_t kMaxAssetBytes = 512ull * 1024ull * 1024ull;
 
 class CoreError : public std::runtime_error {
