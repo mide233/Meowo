@@ -73,7 +73,7 @@
 ### 3.3 构建
 
 - Linux release：`scripts/build_linux_app.sh` 成功；10 秒冒烟 `exit 124`（超时正常），无崩溃/异常堆栈。
-- Android arm64 release：`scripts/build_android_apk.sh` 成功；APK 32,342,981 bytes；SHA256 `c9bddf6c2775ee59c2d3900866498122403f8c5d492dc852d0c0c93e377d85b6`。
+- Android arm64 release：`scripts/build_android_apk.sh` 成功；APK 32,342,981 bytes；SHA256 `c9bddf6c2775ee59c2d3900866498122403f8c5d492dc852d0c0c93e377d85b6`。（后续修复版见 §8。）
 
 ## 4. 限制与未完成
 
@@ -120,4 +120,111 @@ scripts/build_android_apk.sh
 - Flutter/Dart：95/95 通过；`flutter analyze` 无问题。
 - Linux release 已重新构建；6 秒冒烟启动正常（超时退出，无崩溃）。
 - 修复 Linux bundle 动态库加载：`scripts/package_linux_bundle.sh` 会把 MuPDF/gumbo/mujs 运行库放入 `bundle/lib`，并把启动器改为设置 `LD_LIBRARY_PATH` 的包装脚本；`build_linux_app.sh` 已自动调用。
-- Android arm64 APK 未重新生成：当前 `.tools/mupdf` 的 1.26.3 源文件/arm64 静态库不完整；本次只能用临时 MuPDF 1.27 Linux 运行库验证。需恢复完整 MuPDF 1.26.3 arm64 构建后再产出 APK。
+- Android arm64 APK 未重新生成：当前 `.tools/mupdf` 的 1.26.3 源文件/arm64 静态库不完整；本次只能用临时 MuPDF 1.27 Linux 运行库验证。需恢复完整 MuPDF 1.26.3 arm64 构建后再产出 APK。（已于 §8 恢复并重新产出。）
+
+## 8. 2026-10-20 旋转/裁切源页叠加层颠倒修复与 MuPDF arm64 恢复
+
+### 8.1 问题与根因
+
+Owner 反馈：导入 PDF 编辑后导出，源页背景方向正确，但绘制/放置在源页上的笔迹、荧光笔、文字/图片叠加层整体上下颠倒。
+
+根因在 C++ 矢量导出路径的 CTM 假设：
+
+- `pdf_new_pdf_device(..., inverse, ...)` 会把逆页 CTM 作为 `topctm` 写进内容流开头。
+- 源内容重放时，MuPDF 会写一次 `page_ctm`；它与 `topctm` 相乘后，源页内容回到 PDF 用户空间，所以**背景**始终正确。
+- 叠加层由 `append_page_overlays` 直接追加，使用 `outer = inverse × scale`，其前提是“当前 CTM 仍为 identity”。但真实 PDF 内容几乎都带 `q ... Q`；当 `CropBox` 小于 `MediaBox` 时 MuPDF 还会自动写一个裁切 `q ... Q`。`Q` 会把 CTM 恢复成内容流开头的 `topctm`（即 `inverse`）。
+- 于是叠加层实际被应用了两次 `inverse`。未旋转页面的 `inverse` 是垂直翻转，故表现为“整体上下颠倒”；旋转页面则表现为旋转/翻转错位。空白旋转页（只有裁切 `q/Q`）也能复现。
+
+### 8.2 修复
+
+`packages/meowo_core/native/src/mupdf_export.cpp`：
+
+- 源页重放先写入独立 `source_content` 缓冲区（其中仍含 `pdf_new_pdf_device` 写入的 `inverse`）。
+- 最终页面内容改为 `q` + `source_content` + `Q`，再追加叠加层。
+- 这样无论源内容内部有多少 `q/Q`，叠加层开始时 CTM 都确定是 identity；`outer = inverse × scale` 只把显示坐标转成 PDF 用户空间一次，笔迹和叠加 PNG 都保持显示方向。
+- 源页背景的坐标链未改变，原有旋转/裁切视觉对比仍通过。
+
+### 8.3 回归测试
+
+新增 `Core.ExportBookPdfKeepsOverlayUprightOnRotatedCroppedPage`（`packages/meowo_core/native/tests/core_tests.cpp`）：
+
+- fixture：400×300 MediaBox、CropBox `[20 30 380 270]`、`/Rotate 90`、`q/Q` 包裹的白色内容；显示尺寸 240×360。
+- 叠加层：20×20 PNG，顶部 5 行品红、中间透明、底部 5 行绿色。
+- 笔迹：显示坐标 `(40,180)→(200,180)` 蓝色 8pt。
+- 导出后要求：无回退、顶部品红、底部绿色、`(60,180)` 蓝色、透明中带处源背景仍为白色。
+- 修复前该测试失败（顶部采样为白、`(60,180)` 采到品红，说明叠加层被旋转/翻转）；修复后通过。
+- 原有未旋转 `ExportBookPdfKeepsOverlayAndInkOrientation` 继续通过；`ExportBookPdfPreservesVectorGeometryAndDropsTextLayer` 的源页/导出页视觉平均通道差仍 < 3.0。
+
+### 8.4 验证结果
+
+```bash
+cmake -S packages/meowo_core/native -B packages/meowo_core/native/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DMEOWO_MUPDF_ROOT="$PWD/.tools/mupdf/mupdf-1.26.3-source"
+cmake --build packages/meowo_core/native/build -j 2
+ctest --test-dir packages/meowo_core/native/build --output-on-failure
+```
+
+- CTest：24/24 gtest 通过（最终使用恢复后的 MuPDF 1.26.3 Linux 静态库）。
+- Flutter：`flutter analyze` 无问题；`flutter test` 95/95 通过（`MEOWO_CORE_LIB` 指向本次构建；核心已静态链接 1.26.3，无需 `LD_LIBRARY_PATH`）。
+- Linux release：`scripts/build_linux_app.sh` 成功；`libmeowo_core.so` 无 MuPDF 动态依赖、无 RUNPATH，bundle 不再需要 `libmupdf.so.27.0`/`libgumbo.so.3`/`libmujs.so.3`；8 秒冒烟 `exit 124`（超时正常），无崩溃。
+
+### 8.5 MuPDF arm64 静态库为何不完整，以及如何恢复
+
+检查 `.tools/mupdf/mupdf-1.26.3-source` 时它只有 **4.0 MB、0 个文件**：顶层 `include/`、`source/`、`thirdparty/`、`scripts/` 等目录存在，但 `Makefile`、头文件、源码、`generated/` 全缺失；`build/android/obj/local/arm64-v8a` 与 `build/release` 也是空目录。`.tools/` 被 `.gitignore` 忽略，因此无法从 Git 恢复。这是“只复制/保留了目录骨架，文件被清理”的不完整拷贝，不是可构建的 MuPDF 源码树；没有源码和静态库时 Android 核心无法链接。
+
+本轮恢复了完整 1.26.3 并成功产出 arm64 APK：
+
+```bash
+# 1) 官方源码（64,525,703 bytes）
+curl -L -o /tmp/opencode/mupdf-src/mupdf-1.26.3-source.tar.gz \
+  https://mupdf.com/downloads/archive/mupdf-1.26.3-source.tar.gz
+tar -xzf /tmp/opencode/mupdf-src/mupdf-1.26.3-source.tar.gz -C /tmp/opencode/mupdf-src
+cd /tmp/opencode/mupdf-src/mupdf-1.26.3-source
+
+# 2) 生成字体/CMap 等资源
+make generate
+
+# 3) NDK 28.2.13676358 构建 arm64 静态库（仅应用需要的模块）
+NDK=/home/mide/Android/Sdk/ndk/28.2.13676358
+$NDK/ndk-build -j6 \
+  APP_BUILD_SCRIPT=platform/java/Android.mk \
+  APP_PROJECT_PATH=$PWD/build/android \
+  APP_PLATFORM=android-31 APP_OPTIM=release APP_ABI=arm64-v8a \
+  APP_MODULES="mupdf_core \
+    mupdf_thirdparty_freetype mupdf_thirdparty_gumbo \
+    mupdf_thirdparty_harfbuzz mupdf_thirdparty_jbig2dec \
+    mupdf_thirdparty_lcms2 mupdf_thirdparty_libjpeg \
+    mupdf_thirdparty_mujs mupdf_thirdparty_openjpeg \
+    mupdf_thirdparty_extract mupdf_thirdparty_brotli"
+
+# 4) 安装回项目本地工具目录（.tools 不入库）
+cp -a /tmp/opencode/mupdf-src/mupdf-1.26.3-source/. \
+  /path/to/Meowo/.tools/mupdf/mupdf-1.26.3-source/
+
+# 5) Linux 静态库（必须 -fPIC 才能链进 libmeowo_core.so）
+make -j6 build=release XCFLAGS=-fPIC libs
+```
+
+产物：`build/android/obj/local/arm64-v8a/libmupdf_core.a`（29 MB）及 10 个 `libmupdf_thirdparty_*.a`（含 82 MB harfbuzz）；Linux `build/release/libmupdf.a`（53 MB）与 `libmupdf-third.a`（9.5 MB）。
+
+### 8.6 Android arm64 构建
+
+```bash
+scripts/build_android_apk.sh
+```
+
+- `libmeowo_core.so`：ARM aarch64、Android 31、NDK r28c、已 strip，11,309,816 bytes。
+- APK：`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`
+  - 大小：32,507,169 bytes
+  - SHA256：`a3ecc50ce744a21907a81e0a9ed0c8989006b925d0a0c4d867b5eedc9f3b1c1e`
+  - ABI：仅 `arm64-v8a`（`libapp.so`、`libdartjni.so`、`libflutter.so`、`libmeowo_core.so`）
+  - 版本：1.0.0-alpha.7+7，debug 签名（Flutter 默认 release 签名配置）。
+- 未复制到 `dist/`，未改 `dist/SHA256SUMS`。
+
+### 8.7 仍未完成/需手工验收
+
+- 当前无 Android 设备连接（`adb devices` 为空），APK 未安装运行；需在真实 arm64 平板上验证：
+  - 导入旋转/裁切 PDF，添加笔迹、荧光笔、文字和图片，导出后用系统 PDF 查看器检查叠加层方向与对齐；
+  - 验证 SAF 保存、覆盖确认、大 PDF 内存与 300 DPI 叠加耗时。
+- `.tools/mupdf` 仍被 Git 忽略；本轮已在本机恢复完整 1.26.3 源码、arm64 静态库和 Linux PIC 静态库，但干净 checkout 仍需按 §8.5 重新下载/构建 MuPDF 1.26.3 才能构建核心。

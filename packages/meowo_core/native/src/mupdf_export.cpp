@@ -679,6 +679,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       // step succeeds so a failure can be replaced by the PNG fallback.
       fz_page* source_page = nullptr;
       pdf_obj* resources = nullptr;
+      fz_buffer* source_content = nullptr;
       fz_buffer* content = nullptr;
       fz_device* pdf_device = nullptr;
       fz_device* flatten = nullptr;
@@ -691,6 +692,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       std::string vector_error;
       fz_var(source_page);
       fz_var(resources);
+      fz_var(source_content);
       fz_var(content);
       fz_var(pdf_device);
       fz_var(flatten);
@@ -714,9 +716,9 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         }
         const fz_matrix inverse = fz_invert_matrix(page_ctm);
         resources = pdf_new_dict(ctx, output, 4);
-        content = fz_new_buffer(ctx, 4096);
+        source_content = fz_new_buffer(ctx, 4096);
         pdf_device =
-            pdf_new_pdf_device(ctx, output, inverse, resources, content);
+            pdf_new_pdf_device(ctx, output, inverse, resources, source_content);
         flatten = new_flatten_device(ctx, pdf_device);
         fz_run_page_contents(ctx, source_page, flatten, fz_identity, nullptr);
         fz_close_device(ctx, flatten);
@@ -728,6 +730,17 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
           fz_throw(ctx, FZ_ERROR_ARGUMENT,
                    "页面包含无法转为轮廓的文字，已回退位图");
         }
+
+        // pdf_new_pdf_device baked the inverse page CTM into source_content.
+        // Source content can contain its own q/Q pairs (and the crop-box clip
+        // always does), so the graphics state after replay is not guaranteed
+        // to still carry the page CTM. Isolate the replay in q/Q so overlays
+        // start from a known identity CTM; otherwise the overlay transform
+        // applies the page inverse twice and rotated pages render inverted.
+        content = fz_new_buffer(ctx, 4096);
+        fz_append_string(ctx, content, "q\n");
+        fz_append_buffer(ctx, content, source_content);
+        fz_append_string(ctx, content, "Q\n");
 
         const double page_width =
             page.width > 0 ? page.width : display_bounds.x1 - display_bounds.x0;
@@ -745,6 +758,9 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         const fz_matrix outer =
             fz_concat(inverse, fz_scale(static_cast<float>(sx),
                                         static_cast<float>(sy)));
+        // content now starts from an identity CTM (the source replay above is
+        // wrapped in q/Q), so outer maps display coordinates to PDF user
+        // space exactly once for both strokes and the overlay image.
         append_page_overlays(ctx, output, resources, content, page, outer,
                              display_bounds.x1 - display_bounds.x0,
                              display_bounds.y1 - display_bounds.y0,
@@ -774,6 +790,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         }
         if (pdf_device) fz_drop_device(ctx, pdf_device);
         if (content) fz_drop_buffer(ctx, content);
+        if (source_content) fz_drop_buffer(ctx, source_content);
         if (resources) pdf_drop_obj(ctx, resources);
         if (output_ref) pdf_drop_obj(ctx, output_ref);
         if (output_page) pdf_drop_obj(ctx, output_page);

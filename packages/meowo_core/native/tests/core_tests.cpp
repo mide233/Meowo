@@ -34,6 +34,20 @@ const unsigned char kTopRedBottomBluePng[] = {
     0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 };
 
+// 20x20 translucent-middle overlay: top five rows magenta, bottom five green.
+// Used on a rotated/cropped source page where source colors cannot mask a
+// vertical flip.
+const unsigned char kTopMagentaBottomGreenPng[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x14,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x8d, 0x89, 0x1d, 0x0d, 0x00, 0x00, 0x00,
+    0x27, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xfc, 0xcf, 0xf0, 0xff,
+    0x3f, 0x03, 0x15, 0x01, 0x13, 0x35, 0x0d, 0x1b, 0xa1, 0x06, 0x8e, 0x82,
+    0x51, 0x30, 0x0a, 0x88, 0x01, 0x8c, 0x0c, 0xff, 0x19, 0x46, 0x8b, 0xaf,
+    0x41, 0x66, 0x20, 0x00, 0x44, 0x0f, 0x05, 0x0e, 0x65, 0x94, 0xbf, 0x8b,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+};
+
 void write_vector_pdf(const fs::path& path) {
   const std::string content1 =
       "BT /F1 24 Tf 40 340 Td (Hello Vector) Tj ET\n"
@@ -112,6 +126,43 @@ void write_geometry_pdf(const fs::path& path) {
   }
   pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) +
          " /Root 1 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+  std::ofstream out(path, std::ios::binary);
+  out.write(pdf.data(), static_cast<std::streamsize>(pdf.size()));
+}
+
+// Blank single-page PDF with a non-origin CropBox and a quarter-turn
+// rotation. It isolates overlay/stroke orientation from source page colors.
+void write_blank_rotated_pdf(const fs::path& path) {
+  // The white fill is wrapped in q/Q, like most real-world page content.
+  // Without an explicit CTM reset for overlays, the Q restores the baked
+  // inverse page transform and overlays are inverted.
+  const std::string content =
+      "q\n1 1 1 rg 0 0 400 300 re f\nQ\n";
+  const std::vector<std::string> objects = {
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300]"
+      " /CropBox [20 30 380 270] /Rotate 90 /Contents 4 0 R >>",
+      "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" +
+          content + "endstream",
+  };
+  std::string pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+  std::vector<size_t> offsets;
+  for (size_t i = 0; i < objects.size(); ++i) {
+    offsets.push_back(pdf.size());
+    pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+  }
+  const size_t xref = pdf.size();
+  pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n";
+  pdf += "0000000000 65535 f \n";
+  for (const size_t offset : offsets) {
+    char line[32];
+    std::snprintf(line, sizeof(line), "%010zu 00000 n \n", offset);
+    pdf += line;
+  }
+  pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) +
+         " /Root 1 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+
   std::ofstream out(path, std::ios::binary);
   out.write(pdf.data(), static_cast<std::streamsize>(pdf.size()));
 }
@@ -622,6 +673,94 @@ TEST(Core, ExportBookPdfKeepsOverlayAndInkOrientation) {
   EXPECT_LT(r, 100);
   EXPECT_GT(g, 150);
   EXPECT_LT(b, 100);
+
+  fz_drop_pixmap(ctx, pix);
+  fz_drop_page(ctx, page);
+  fz_drop_document(ctx, out_doc);
+  fz_drop_context(ctx);
+}
+
+TEST(Core, ExportBookPdfKeepsOverlayUprightOnRotatedCroppedPage) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "rotated-blank.pdf";
+  write_blank_rotated_pdf(pdf);
+  const json imported = core.call({{"op", "import_pdf"}, {"sourcePath", pdf.string()}});
+  json doc = core.call({{"op", "open_document"}, {"id", imported["id"]}});
+  ASSERT_EQ(doc["pages"].size(), 1u);
+  EXPECT_NEAR(doc["pages"][0]["width"].get<double>(), 240.0, 0.5);
+  EXPECT_NEAR(doc["pages"][0]["height"].get<double>(), 360.0, 0.5);
+  // Blue ink in display coordinates, through the transparent middle band of
+  // the overlay image.
+  doc["pages"][0]["layers"][0]["elements"].push_back(
+      {{"id", "rotated_ink"},
+       {"type", "stroke"},
+       {"points", json::array({json::array({40, 180, 1.0}),
+                              json::array({200, 180, 1.0})})},
+       {"color", "#0000FF"},
+       {"width", 8.0},
+       {"highlighter", false},
+       {"opacity", 1.0}});
+  core.call({{"op", "save_document"}, {"document", doc}});
+
+  const fs::path overlay_dir = temp.path / "rotated-overlays";
+  fs::create_directories(overlay_dir);
+  {
+    std::ofstream overlay(overlay_dir / "overlay-0.png", std::ios::binary);
+    overlay.write(reinterpret_cast<const char*>(kTopMagentaBottomGreenPng),
+                  sizeof(kTopMagentaBottomGreenPng));
+  }
+  const fs::path out = temp.path / "rotated-out.pdf";
+  const json result = core.call({{"op", "export_book_pdf"},
+                                 {"documentId", imported["id"]},
+                                 {"targetPath", out.string()},
+                                 {"pageIndexes", {0}},
+                                 {"overlayDir", overlay_dir.string()}});
+  EXPECT_EQ(result["vectorPages"], json::array({1}));
+  EXPECT_TRUE(result["fallbackPages"].empty());
+
+  fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+  ASSERT_NE(ctx, nullptr);
+  fz_register_document_handlers(ctx);
+  fz_document* out_doc = fz_open_document(ctx, out.string().c_str());
+  ASSERT_NE(out_doc, nullptr);
+  fz_page* page = fz_load_page(ctx, out_doc, 0);
+  ASSERT_NE(page, nullptr);
+  const fz_rect bounds = fz_bound_page(ctx, page);
+  EXPECT_NEAR(bounds.x1 - bounds.x0, 240.0, 0.5);
+  EXPECT_NEAR(bounds.y1 - bounds.y0, 360.0, 0.5);
+  fz_pixmap* pix =
+      fz_new_pixmap_from_page(ctx, page, fz_identity, fz_device_rgb(ctx), 0);
+  ASSERT_NE(pix, nullptr);
+  ASSERT_EQ(pix->w, 240);
+  ASSERT_EQ(pix->h, 360);
+  const auto pixel = [&](int x, int y, int* r, int* g, int* b) {
+    const unsigned char* p = pix->samples + y * pix->stride + x * 3;
+    *r = p[0];
+    *g = p[1];
+    *b = p[2];
+  };
+  int r = 0, g = 0, b = 0;
+  // Overlay image must stay upright on the rotated/cropped page.
+  pixel(pix->w / 2, 5, &r, &g, &b);
+  EXPECT_GT(r, 180);
+  EXPECT_LT(g, 80);
+  EXPECT_GT(b, 180);
+  pixel(pix->w / 2, pix->h - 5, &r, &g, &b);
+  EXPECT_LT(r, 80);
+  EXPECT_GT(g, 150);
+  EXPECT_LT(b, 80);
+  // Ink shares the display coordinate space and must not be inverted either.
+  pixel(60, 180, &r, &g, &b);
+  EXPECT_LT(r, 80);
+  EXPECT_LT(g, 80);
+  EXPECT_GT(b, 150);
+  // The transparent middle of the overlay leaves the blank source background
+  // white; this also proves the source page was not shifted by the fix.
+  pixel(220, 180, &r, &g, &b);
+  EXPECT_GT(r, 240);
+  EXPECT_GT(g, 240);
+  EXPECT_GT(b, 240);
 
   fz_drop_pixmap(ctx, pix);
   fz_drop_page(ctx, page);
