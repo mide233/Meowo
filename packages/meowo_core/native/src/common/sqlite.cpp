@@ -1,0 +1,228 @@
+#include "common/sqlite.h"
+
+#include "common/error.h"
+
+#include <utility>
+
+namespace meowo {
+
+namespace {
+
+std::string sqlite_message(sqlite3* db) {
+  if (!db) return "unknown sqlite error";
+  const char* message = sqlite3_errmsg(db);
+  return message ? message : "unknown sqlite error";
+}
+
+}  // namespace
+
+Database::Database(const std::filesystem::path& path, int flags) {
+  const int rc = sqlite3_open_v2(path.string().c_str(), &db_,
+                                 flags | SQLITE_OPEN_FULLMUTEX, nullptr);
+  if (rc != SQLITE_OK) {
+    const std::string message = sqlite_message(db_);
+    if (db_) {
+      sqlite3_close(db_);
+      db_ = nullptr;
+    }
+    throw CoreError("storage_open_failed",
+                    "Unable to open database " + path.string() + ": " + message);
+  }
+  sqlite3_busy_timeout(db_, 5000);
+}
+
+Database::~Database() {
+  if (db_) sqlite3_close(db_);
+}
+
+Database::Database(Database&& other) noexcept : db_(other.db_) {
+  other.db_ = nullptr;
+}
+
+Database& Database::operator=(Database&& other) noexcept {
+  if (this == &other) return *this;
+  if (db_) sqlite3_close(db_);
+  db_ = other.db_;
+  other.db_ = nullptr;
+  return *this;
+}
+
+void Database::exec(const char* sql) {
+  char* error = nullptr;
+  const int rc = sqlite3_exec(db_, sql, nullptr, nullptr, &error);
+  if (rc != SQLITE_OK) {
+    const std::string message = error ? error : sqlite_message(db_);
+    sqlite3_free(error);
+    throw CoreError("storage_failed", "SQL failed: " + message);
+  }
+}
+
+void Database::pragma(const std::string& statement) {
+  exec(statement);
+}
+
+void Database::backup_to(const std::filesystem::path& target) {
+  std::filesystem::create_directories(target.parent_path());
+  sqlite3* dest = nullptr;
+  const int open_rc = sqlite3_open_v2(
+      target.string().c_str(), &dest,
+      SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
+  if (open_rc != SQLITE_OK) {
+    const std::string message = sqlite_message(dest);
+    if (dest) sqlite3_close(dest);
+    throw CoreError("storage_export_failed",
+                    "Unable to create export file: " + message);
+  }
+  sqlite3_backup* backup = sqlite3_backup_init(dest, "main", db_, "main");
+  if (!backup) {
+    const std::string message = sqlite_message(dest);
+    sqlite3_close(dest);
+    throw CoreError("storage_export_failed", "Unable to start backup: " + message);
+  }
+  const int step_rc = sqlite3_backup_step(backup, -1);
+  const int finish_rc = sqlite3_backup_finish(backup);
+  if (step_rc != SQLITE_DONE || finish_rc != SQLITE_OK) {
+    const std::string message = sqlite_message(dest);
+    sqlite3_close(dest);
+    throw CoreError("storage_export_failed", "Unable to copy database: " + message);
+  }
+  sqlite3_close(dest);
+}
+
+Statement::Statement(Database& db, const char* sql) : stmt_(nullptr) {
+  check_prepare(sqlite3_prepare_v2(db.get(), sql, -1, &stmt_, nullptr), sql);
+}
+
+Statement::Statement(sqlite3* db, const char* sql) : stmt_(nullptr) {
+  check_prepare(sqlite3_prepare_v2(db, sql, -1, &stmt_, nullptr), sql);
+}
+
+Statement::~Statement() {
+  if (stmt_) sqlite3_finalize(stmt_);
+}
+
+void Statement::check_prepare(int rc, const char* sql) {
+  if (rc != SQLITE_OK) {
+    const std::string message =
+        stmt_ ? sqlite3_errmsg(sqlite3_db_handle(stmt_)) : "sqlite prepare failed";
+    if (stmt_) {
+      sqlite3_finalize(stmt_);
+      stmt_ = nullptr;
+    }
+    throw CoreError("storage_failed",
+                    std::string("Unable to prepare SQL: ") + message + " [" + sql + "]");
+  }
+}
+
+void Statement::check_step(int rc) {
+  if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
+    throw CoreError("storage_failed",
+                    std::string("SQL statement failed: ") + sqlite3_errmsg(sqlite3_db_handle(stmt_)));
+  }
+}
+
+void Statement::reset() {
+  sqlite3_reset(stmt_);
+  sqlite3_clear_bindings(stmt_);
+}
+
+void Statement::bind_text(int index, const std::string& value) {
+  if (sqlite3_bind_text(stmt_, index, value.data(),
+                        static_cast<int>(value.size()), SQLITE_TRANSIENT) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind text parameter");
+  }
+}
+
+void Statement::bind_text_optional(int index,
+                                   const std::optional<std::string>& value) {
+  if (!value) {
+    bind_null(index);
+    return;
+  }
+  bind_text(index, *value);
+}
+
+void Statement::bind_int64(int index, int64_t value) {
+  if (sqlite3_bind_int64(stmt_, index, value) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind integer parameter");
+  }
+}
+
+void Statement::bind_double(int index, double value) {
+  if (sqlite3_bind_double(stmt_, index, value) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind number parameter");
+  }
+}
+
+void Statement::bind_null(int index) {
+  if (sqlite3_bind_null(stmt_, index) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind null parameter");
+  }
+}
+
+bool Statement::step_row() {
+  const int rc = sqlite3_step(stmt_);
+  if (rc == SQLITE_ROW) return true;
+  if (rc == SQLITE_DONE) return false;
+  check_step(rc);
+  return false;
+}
+
+void Statement::step_done() {
+  const int rc = sqlite3_step(stmt_);
+  if (rc != SQLITE_DONE) check_step(rc);
+}
+
+bool Statement::is_null(int column) const {
+  return sqlite3_column_type(stmt_, column) == SQLITE_NULL;
+}
+
+std::string Statement::column_text(int column) const {
+  const unsigned char* text = sqlite3_column_text(stmt_, column);
+  const int bytes = sqlite3_column_bytes(stmt_, column);
+  if (!text || bytes <= 0) return {};
+  return std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(bytes));
+}
+
+std::optional<std::string> Statement::column_text_optional(int column) const {
+  if (is_null(column)) return std::nullopt;
+  return column_text(column);
+}
+
+int64_t Statement::column_int64(int column) const {
+  return sqlite3_column_int64(stmt_, column);
+}
+
+double Statement::column_double(int column) const {
+  return sqlite3_column_double(stmt_, column);
+}
+
+Transaction::Transaction(Database& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }
+
+Transaction::~Transaction() {
+  if (done_) return;
+  try {
+    db_.exec("ROLLBACK;");
+  } catch (...) {
+  }
+}
+
+void Transaction::commit() {
+  db_.exec("COMMIT;");
+  done_ = true;
+}
+
+int64_t pragma_int(Database& db, const char* pragma) {
+  Statement stmt(db, (std::string("PRAGMA ") + pragma + ";").c_str());
+  return stmt.step_row() ? stmt.column_int64(0) : 0;
+}
+
+bool table_exists(Database& db, const std::string& table) {
+  Statement stmt(
+      db,
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1;");
+  stmt.bind_text(1, table);
+  return stmt.step_row();
+}
+
+}  // namespace meowo

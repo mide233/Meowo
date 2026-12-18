@@ -1,0 +1,104 @@
+#pragma once
+
+#include "common/sqlite.h"
+#include "common/util.h"
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace meowo {
+
+// Owns one open library. All catalog writes go through this class; document
+// contents live in documents/<id>.meowo and are accessed by document_store.
+class Workspace {
+ public:
+  Workspace(std::filesystem::path root, bool take_lock);
+  ~Workspace();
+  Workspace(const Workspace&) = delete;
+  Workspace& operator=(const Workspace&) = delete;
+
+  json invoke(const json& request);
+  json info();
+
+ private:
+  struct FileLock {
+    int fd = -1;
+    ~FileLock();
+  };
+
+  std::filesystem::path root_;
+  std::filesystem::path workspace_path_;
+  bool read_only_ = false;
+  FileLock lock_;
+  std::unique_ptr<Database> db_;
+  std::optional<std::string> legacy_backup_;
+
+  // Lifecycle / storage helpers.
+  void acquire_lock();
+  bool workspace_is_v2(const std::filesystem::path& path);
+  void archive_legacy_workspace();
+  void open_or_create_workspace_db(bool fresh);
+  void reconcile_catalog();
+  void cleanup_import_artifacts();
+  void require_writable() const;
+  std::filesystem::path documents_dir() const { return root_ / "documents"; }
+  std::filesystem::path document_path(const std::string& id) const;
+  std::filesystem::path import_dir() const { return root_ / ".import"; }
+  json require_object(const json& request, const char* what) const;
+
+  // Catalog helpers.
+  json summary_from_statement(Statement& stmt) const;
+  void write_catalog_from_header(const std::string& id, const json& header,
+                                 const std::string& search_text, bool allow_insert);
+  void sync_document_catalog(const std::string& id);
+  std::optional<json> load_document_for_catalog(const std::string& id,
+                                                bool read_only) const;
+  std::string document_file_name(const std::string& id) const { return id + ".meowo"; }
+  bool find_folder(const std::string& id) const;
+  int folder_depth(const std::string& id) const;
+
+  // Library ops.
+  json list_documents(const json& request);
+  json search(const json& request);
+  json create_document(const json& request);
+  json open_document(const json& request);
+  json get_page(const json& request);
+  json save_document(const json& request);
+  json rename_document(const json& request);
+  json toggle_favorite(const json& request);
+  json move_document(const json& request);
+  json delete_document(const json& request);
+  json restore_document(const json& request);
+  json purge_document(const json& request);
+  json bulk_document_action(const json& request);
+  json bulk_purge_documents(const json& request);
+  json empty_trash();
+  json list_folders();
+  json create_folder(const json& request);
+  json rename_folder(const json& request);
+  json delete_folder(const json& request);
+  json get_setting(const json& request);
+  json set_setting(const json& request);
+  json statistics();
+
+  // Asset ops.
+  json add_asset_file(const json& request);
+  json extract_asset(const json& request);
+  json asset_info(const json& request);
+  json list_assets(const json& request);
+  json delete_asset(const json& request);
+  json export_document(const json& request);
+
+  // Book / PDF ops (implemented in book_ops.cpp).
+  json probe_book(const json& request);
+  json import_book(const json& request);
+  json import_markdown(const json& request);
+  json render_book_pages_svg(const json& request);
+  json export_pdf(const json& request);
+
+  friend struct BookOpsAccess;
+};
+
+}  // namespace meowo

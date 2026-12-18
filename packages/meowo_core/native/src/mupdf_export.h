@@ -39,6 +39,10 @@ struct BookExportPage {
   // Loaded lazily so vector exports never copy the per-page PNG fallback.
   std::function<std::string()> loadFallbackPng;
   std::string overlayPath;  // transparent PNG with text/images/attachments
+  // True when the overlay carries the page background (normal pages and note
+  // pages); it must be painted before vector ink. Book source pages keep the
+  // overlay above ink as before.
+  bool overlayBelowInk = false;
   std::vector<ExportStroke> strokes;
 };
 

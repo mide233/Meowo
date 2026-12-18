@@ -511,6 +511,33 @@ bool append_image(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
   return ok;
 }
 
+void append_overlay_image(fz_context* ctx, pdf_document* doc,
+                          pdf_obj* resources, fz_buffer* content,
+                          const BookExportPage& page, double display_width,
+                          double display_height,
+                          std::vector<std::string>& warnings) {
+  if (page.overlayPath.empty()) return;
+  std::error_code ec;
+  std::string bytes;
+  if (fs::exists(page.overlayPath, ec)) {
+    std::ifstream in(page.overlayPath, std::ios::binary);
+    if (in) {
+      bytes.assign(std::istreambuf_iterator<char>(in),
+                   std::istreambuf_iterator<char>());
+    }
+  }
+  if (bytes.empty()) return;
+  const fz_matrix placement{static_cast<float>(display_width), 0, 0,
+                            static_cast<float>(-display_height), 0,
+                            static_cast<float>(display_height)};
+  std::string image_error;
+  if (!append_image(ctx, doc, resources, content, bytes, placement,
+                    &image_error)) {
+    warnings.push_back("第 " + std::to_string(page.pageNumber) +
+                       " 页文字/图片叠加层无法嵌入: " + image_error);
+  }
+}
+
 void append_page_overlays(fz_context* ctx, pdf_document* doc,
                           pdf_obj* resources, fz_buffer* content,
                           const BookExportPage& page, fz_matrix outer,
@@ -518,28 +545,14 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
                           std::vector<std::string>& warnings) {
   fz_append_string(ctx, content, "q\n");
   append_matrix(ctx, content, outer);
-  append_strokes(ctx, doc, resources, content, page.strokes);
-  if (!page.overlayPath.empty()) {
-    std::error_code ec;
-    std::string bytes;
-    if (fs::exists(page.overlayPath, ec)) {
-      std::ifstream in(page.overlayPath, std::ios::binary);
-      if (in) {
-        bytes.assign(std::istreambuf_iterator<char>(in),
-                     std::istreambuf_iterator<char>());
-      }
-    }
-    if (!bytes.empty()) {
-      const fz_matrix placement{static_cast<float>(display_width), 0, 0,
-                                static_cast<float>(-display_height), 0,
-                                static_cast<float>(display_height)};
-      std::string image_error;
-      if (!append_image(ctx, doc, resources, content, bytes, placement,
-                        &image_error)) {
-        warnings.push_back("第 " + std::to_string(page.pageNumber) +
-                           " 页文字/图片叠加层无法嵌入: " + image_error);
-      }
-    }
+  if (page.overlayBelowInk) {
+    append_overlay_image(ctx, doc, resources, content, page, display_width,
+                         display_height, warnings);
+    append_strokes(ctx, doc, resources, content, page.strokes);
+  } else {
+    append_strokes(ctx, doc, resources, content, page.strokes);
+    append_overlay_image(ctx, doc, resources, content, page, display_width,
+                         display_height, warnings);
   }
   fz_append_string(ctx, content, "Q\n");
 }

@@ -35,9 +35,11 @@ struct MuPdfVectorPage {
 
 struct MuPdfProbe {
   bool ok = false;
+  bool encrypted = false;
+  bool needsPassword = false;
+  bool wrongPassword = false;
   std::string error;
   int pageCount = 0;
-  bool encrypted = false;
   std::string title;
   std::string author;
   std::string format;

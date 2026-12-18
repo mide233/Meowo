@@ -361,8 +361,14 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
     if (fz_needs_password(ctx, doc)) {
       result.encrypted = true;
-      if (!password.empty()) {
-        fz_authenticate_password(ctx, doc, password.c_str());
+      if (password.empty()) {
+        result.needsPassword = true;
+        fz_throw(ctx, FZ_ERROR_ARGUMENT, "book_password_required");
+      }
+      if (!fz_authenticate_password(ctx, doc, password.c_str())) {
+        result.needsPassword = true;
+        result.wrongPassword = true;
+        fz_throw(ctx, FZ_ERROR_ARGUMENT, "book_password_invalid");
       }
     }
     if (fz_is_document_reflowable(ctx, doc)) {
@@ -384,6 +390,9 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
     result.title = title;
     result.author = author;
     result.format = format;
+  } else if (result.needsPassword) {
+    result.error = result.wrongPassword ? "book_password_invalid"
+                                        : "book_password_required";
   }
   return result;
 }

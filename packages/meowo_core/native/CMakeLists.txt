@@ -19,21 +19,29 @@ endif()
 
 option(MEOWO_WITH_MUPDF "Render PDF/EPUB with MuPDF" ON)
 
-add_library(meowo_core SHARED
+set(MEOWO_CORE_SOURCES
   src/core.cpp
+  src/workspace.cpp
+  src/book_ops.cpp
+  src/document_store.cpp
+  src/asset_store.cpp
+  src/common/sqlite.cpp
+  src/common/util.cpp
 )
+
+add_library(meowo_core SHARED ${MEOWO_CORE_SOURCES})
 target_include_directories(meowo_core
   PUBLIC include
-  PRIVATE ../../../third_party
+  PRIVATE src ../../../third_party
 )
 target_link_libraries(meowo_core PRIVATE ${MEOWO_SQLITE_TARGET})
 target_compile_options(meowo_core PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(meowo_core PRIVATE MEOWO_CORE_BUILD)
 
 if(MEOWO_WITH_MUPDF)
+  set(MEOWO_MUPDF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.tools/mupdf/mupdf-1.26.3-source"
+      CACHE PATH "MuPDF source/build root")
   if(ANDROID)
-    set(MEOWO_MUPDF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.tools/mupdf/mupdf-1.26.3-source"
-        CACHE PATH "MuPDF source/build root")
     set(MEOWO_MUPDF_ANDROID_OBJ "${MEOWO_MUPDF_ROOT}/build/android/obj/local/arm64-v8a"
         CACHE PATH "MuPDF Android static library directory")
     set(MEOWO_MUPDF_LIBS
@@ -50,8 +58,6 @@ if(MEOWO_WITH_MUPDF)
       "${MEOWO_MUPDF_ANDROID_OBJ}/libmupdf_thirdparty_brotli.a"
     )
   else()
-    set(MEOWO_MUPDF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.tools/mupdf/mupdf-1.26.3-source"
-        CACHE PATH "MuPDF source/build root")
     set(MEOWO_MUPDF_LIBS
       "${MEOWO_MUPDF_ROOT}/build/release/libmupdf.a"
       "${MEOWO_MUPDF_ROOT}/build/release/libmupdf-third.a"
@@ -83,8 +89,18 @@ set_target_properties(meowo_core PROPERTIES
 if(NOT ANDROID)
   enable_testing()
   find_package(GTest REQUIRED)
-  add_executable(meowo_core_tests tests/core_tests.cpp)
-  target_include_directories(meowo_core_tests PRIVATE ../../../third_party)
+
+  add_executable(meowo_core_tests
+    tests/helpers.cpp
+    tests/workspace_test.cpp
+    tests/document_store_test.cpp
+    tests/asset_store_test.cpp
+    tests/book_import_test.cpp
+    tests/book_export_test.cpp
+  )
+  target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
+  target_compile_definitions(meowo_core_tests PRIVATE
+    MEOWO_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   target_link_libraries(meowo_core_tests PRIVATE meowo_core GTest::gtest_main SQLite::SQLite3)
   target_compile_options(meowo_core_tests PRIVATE -Wall -Wextra -Wpedantic)
   if(MEOWO_WITH_MUPDF)
@@ -93,4 +109,14 @@ if(NOT ANDROID)
     target_link_libraries(meowo_core_tests PRIVATE ${MEOWO_MUPDF_LIBS} m pthread dl)
   endif()
   add_test(NAME meowo_core_tests COMMAND meowo_core_tests)
+
+  add_executable(meowo_core_bench tests/bench.cpp)
+  target_include_directories(meowo_core_bench PRIVATE ../../../third_party include)
+  target_link_libraries(meowo_core_bench PRIVATE meowo_core ${MEOWO_SQLITE_TARGET})
+  target_compile_options(meowo_core_bench PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(meowo_stress_large_pdf tests/stress_pdf.cpp)
+  target_include_directories(meowo_stress_large_pdf PRIVATE ../../../third_party include)
+  target_link_libraries(meowo_stress_large_pdf PRIVATE meowo_core ${MEOWO_SQLITE_TARGET})
+  target_compile_options(meowo_stress_large_pdf PRIVATE -Wall -Wextra -Wpedantic)
 endif()
