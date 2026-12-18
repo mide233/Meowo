@@ -119,7 +119,7 @@ flutter test: 00:03 +47: All tests passed!
 ```text
 05f02c2 refactor(core): rewrite normalized storage, streaming assets and unified PDF export
 5ca4ebb refactor(app): rebuild typed Flutter UI, localization and editor pipeline
-<本次文档/脚本/打包提交见 git log>
+d78ab65 docs: document rewrite architecture, verification and alpha.9 packaging
 ```
 
 ---
