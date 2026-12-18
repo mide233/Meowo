@@ -1,0 +1,19 @@
+Meowo (喵记)
+Copyright (C) 2026 Meowo contributors
+
+This project is licensed under the GNU Affero General Public License
+version 3 or (at your option) any later version (AGPL-3.0-or-later).
+
+The full license text is available at:
+https://www.gnu.org/licenses/agpl-3.0.txt
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Affero General Public License for more details.
+
+Note: A complete copy of the AGPL-3.0 license text has not yet been
+bundled in this pre-release repository. Before any public binary
+release, include the full license text, third-party notices, and the
+corresponding source offer required by AGPL-3.0 (MuPDF is AGPL-3.0).
+See THIRD_PARTY_NOTICES.md.
