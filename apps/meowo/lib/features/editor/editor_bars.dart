@@ -1,0 +1,774 @@
+import 'package:flutter/material.dart';
+
+import '../../core/models.dart';
+import '../../l10n/l10n.dart';
+import 'editor_controller.dart';
+
+class EditorScreenActions {
+  const EditorScreenActions({
+    required this.onBack,
+    required this.onRename,
+    required this.onExportMeowo,
+    required this.onExportPng,
+    required this.onExportPdf,
+    required this.onOpenAttachments,
+    required this.onPickColor,
+    required this.onPickWidth,
+    required this.onPickPressureCurve,
+    required this.onInsertText,
+    required this.onInsertImage,
+    required this.onInsertAttachment,
+    required this.onInsertBody,
+    required this.onOpenPagePicker,
+    required this.onAddPage,
+    required this.onDuplicatePage,
+    required this.onDeletePage,
+    required this.onResetInfiniteOrigin,
+    required this.onFitInfiniteContent,
+    required this.onFitPage,
+    required this.onToggleLayers,
+    required this.onEditSelection,
+    required this.onOpenSelectionAttachment,
+    required this.onToggleLassoRectangle,
+  });
+
+  final VoidCallback onBack;
+  final VoidCallback onRename;
+  final VoidCallback onExportMeowo;
+  final VoidCallback onExportPng;
+  final VoidCallback onExportPdf;
+  final VoidCallback onOpenAttachments;
+  final VoidCallback onPickColor;
+  final VoidCallback onPickWidth;
+  final VoidCallback onPickPressureCurve;
+  final VoidCallback onInsertText;
+  final VoidCallback onInsertImage;
+  final VoidCallback onInsertAttachment;
+  final VoidCallback onInsertBody;
+  final VoidCallback onOpenPagePicker;
+  final VoidCallback onAddPage;
+  final VoidCallback onDuplicatePage;
+  final VoidCallback onDeletePage;
+  final VoidCallback onResetInfiniteOrigin;
+  final VoidCallback onFitInfiniteContent;
+  final VoidCallback onFitPage;
+  final VoidCallback onToggleLayers;
+  final VoidCallback onEditSelection;
+  final VoidCallback onOpenSelectionAttachment;
+  final VoidCallback onToggleLassoRectangle;
+}
+
+class EditorTopBar extends StatelessWidget {
+  const EditorTopBar({super.key, required this.controller, required this.actions});
+
+  final EditorController controller;
+  final EditorScreenActions actions;
+
+  Future<void> _exportSelected(BuildContext context, String value) async {
+    switch (value) {
+      case 'meowo':
+        actions.onExportMeowo();
+      case 'png':
+        actions.onExportPng();
+      case 'pdf':
+        actions.onExportPdf();
+      case 'attachments':
+        actions.onOpenAttachments();
+      case 'pressure':
+        actions.onPickPressureCurve();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final compact = MediaQuery.sizeOf(context).width < 620;
+    return Material(
+      color: scheme.surface,
+      child: SizedBox(
+        height: 54,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: l10n.backToLibrary,
+                onPressed: actions.onBack,
+                icon: const Icon(Icons.arrow_back),
+              ),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: controller.readOnly ? null : actions.onRename,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            controller.meta.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (controller.readOnly)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(Icons.lock_outline, size: 15, color: scheme.outline),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              _SaveIndicator(controller: controller, compact: compact),
+              IconButton(
+                tooltip: l10n.undo,
+                visualDensity: VisualDensity.compact,
+                onPressed: controller.canUndo ? controller.undo : null,
+                icon: const Icon(Icons.undo, size: 21),
+              ),
+              IconButton(
+                tooltip: l10n.redo,
+                visualDensity: VisualDensity.compact,
+                onPressed: controller.canRedo ? controller.redo : null,
+                icon: const Icon(Icons.redo, size: 21),
+              ),
+              IconButton(
+                tooltip: l10n.layers,
+                visualDensity: VisualDensity.compact,
+                onPressed: actions.onToggleLayers,
+                icon: const Icon(Icons.layers_outlined, size: 21),
+              ),
+              PopupMenuButton<String>(
+                tooltip: l10n.export,
+                icon: const Icon(Icons.ios_share, size: 21),
+                onSelected: (value) => _exportSelected(context, value),
+                itemBuilder: (context) => [
+                  PopupMenuItem(value: 'pdf', child: Text(l10n.exportPdf)),
+                  PopupMenuItem(value: 'png', child: Text(l10n.exportPng)),
+                  PopupMenuItem(value: 'meowo', child: Text(l10n.exportMeowo)),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(value: 'attachments', child: Text(l10n.attachments)),
+                  if (!controller.readOnly)
+                    PopupMenuItem(value: 'pressure', child: Text(l10n.pressureCurve)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SaveIndicator extends StatelessWidget {
+  const _SaveIndicator({required this.controller, required this.compact});
+
+  final EditorController controller;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    switch (controller.saveStatus) {
+      case SaveStatus.saved:
+        if (compact) {
+          return Tooltip(
+            message: l10n.saveSaved,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Icon(Icons.cloud_done_outlined, size: 16, color: scheme.outline),
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_done_outlined, size: 15, color: scheme.outline),
+              const SizedBox(width: 4),
+              Text(l10n.saveSaved, style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+            ],
+          ),
+        );
+      case SaveStatus.saving:
+        if (compact) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
+            child: SizedBox(
+              width: 13,
+              height: 13,
+              child: CircularProgressIndicator(strokeWidth: 1.8),
+            ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.6),
+              ),
+              const SizedBox(width: 5),
+              Text(l10n.saveSaving, style: const TextStyle(fontSize: 11)),
+            ],
+          ),
+        );
+      case SaveStatus.failed:
+        return IconButton(
+          tooltip: l10n.saveFailedBody,
+          visualDensity: VisualDensity.compact,
+          onPressed: controller.retrySave,
+          icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
+        );
+    }
+  }
+}
+
+class SelectionBar extends StatelessWidget {
+  const SelectionBar({super.key, required this.controller, required this.actions});
+
+  final EditorController controller;
+  final EditorScreenActions actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final single = controller.singleSelectedElement;
+    return Material(
+      key: const ValueKey('selection-bar'),
+      color: scheme.secondaryContainer,
+      child: SizedBox(
+        height: 46,
+        child: Row(
+          children: [
+            const SizedBox(width: 12),
+            Text(
+              l10n.selectedCount(controller.selectedIds.length),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (single is TextElement || single is ImageElement)
+                      IconButton(
+                        key: const ValueKey('selection-edit'),
+                        tooltip: l10n.edit,
+                        onPressed: controller.readOnly ? null : actions.onEditSelection,
+                        icon: const Icon(Icons.edit_outlined, size: 20),
+                      ),
+                    if (single is AttachmentElement)
+                      IconButton(
+                        key: const ValueKey('selection-open-attachment'),
+                        tooltip: l10n.attachmentOpen,
+                        onPressed: actions.onOpenSelectionAttachment,
+                        icon: const Icon(Icons.open_in_new, size: 20),
+                      ),
+                    IconButton(
+                      tooltip: l10n.copy,
+                      onPressed: controller.copySelection,
+                      icon: const Icon(Icons.copy_all_outlined, size: 19),
+                    ),
+                    IconButton(
+                      tooltip: l10n.paste,
+                      onPressed: controller.canPaste && !controller.readOnly
+                          ? controller.pasteClipboard
+                          : null,
+                      icon: const Icon(Icons.content_paste_outlined, size: 19),
+                    ),
+                    IconButton(
+                      tooltip: l10n.delete,
+                      onPressed: controller.readOnly ? null : controller.deleteSelection,
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                    ),
+                    if (controller.tool == EditorTool.select)
+                      IconButton(
+                        tooltip: controller.lassoRectangle ? l10n.selectLasso : l10n.selectRect,
+                        onPressed: actions.onToggleLassoRectangle,
+                        icon: Icon(
+                          controller.lassoRectangle ? Icons.gesture : Icons.crop_square,
+                          size: 19,
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: l10n.clearSelection,
+                      onPressed: controller.clearSelection,
+                      icon: const Icon(Icons.close, size: 19),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class EditorBottomBar extends StatelessWidget {
+  const EditorBottomBar({
+    super.key,
+    required this.controller,
+    required this.actions,
+    required this.zoomNotifier,
+  });
+
+  final EditorController controller;
+  final EditorScreenActions actions;
+  final ValueNotifier<double> zoomNotifier;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final infinite = controller.kind == DocumentKind.infinite;
+    return Material(
+      color: scheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Divider(height: 1),
+            SizedBox(
+              height: 40,
+              child: Builder(
+                builder: (context) {
+                  final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
+                  Widget compactIcon({
+                    required String tooltip,
+                    required IconData icon,
+                    required VoidCallback? onPressed,
+                  }) {
+                    return IconButton(
+                      tooltip: tooltip,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      onPressed: onPressed,
+                      icon: Icon(icon, size: 20),
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      const SizedBox(width: 4),
+                      if (infinite) ...[
+                        const Icon(Icons.open_with, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            l10n.infiniteCanvasLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        compactIcon(
+                          tooltip: l10n.resetOrigin,
+                          icon: Icons.my_location_outlined,
+                          onPressed: actions.onResetInfiniteOrigin,
+                        ),
+                        compactIcon(
+                          tooltip: l10n.fitContent,
+                          icon: Icons.fit_screen_outlined,
+                          onPressed: actions.onFitInfiniteContent,
+                        ),
+                      ] else ...[
+                        compactIcon(
+                          tooltip: l10n.previousPage,
+                          icon: Icons.chevron_left,
+                          onPressed: controller.previousSummary != null
+                              ? () => controller.turnPage(-1)
+                              : null,
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              key: const ValueKey('page-count-button'),
+                              onPressed: actions.onOpenPagePicker,
+                              style: TextButton.styleFrom(
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                l10n.pageIndicator(controller.pageIndex + 1, controller.pages.length),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ),
+                        compactIcon(
+                          tooltip: l10n.nextPage,
+                          icon: Icons.chevron_right,
+                          onPressed: controller.nextSummary != null
+                              ? () => controller.turnPage(1)
+                              : null,
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: l10n.pageOverview,
+                          icon: const Icon(Icons.more_horiz, size: 20),
+                          padding: EdgeInsets.zero,
+                          onSelected: (value) {
+                            switch (value) {
+                              case 'add':
+                                actions.onAddPage();
+                              case 'duplicate':
+                                actions.onDuplicatePage();
+                              case 'delete':
+                                actions.onDeletePage();
+                              case 'fit':
+                                actions.onFitPage();
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            PopupMenuItem(
+                              value: 'add',
+                              enabled: !controller.readOnly,
+                              child: Text(l10n.addPage),
+                            ),
+                            PopupMenuItem(
+                              value: 'duplicate',
+                              enabled: !controller.readOnly && !controller.isBookSourcePage,
+                              child: Text(l10n.duplicatePage),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              enabled:
+                                  !controller.readOnly &&
+                                  controller.pages.length > 1 &&
+                                  !controller.isBookSourcePage,
+                              child: Text(l10n.deletePage),
+                            ),
+                            const PopupMenuDivider(),
+                            PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
+                          ],
+                        ),
+                        if (!narrowPageBar)
+                          compactIcon(
+                            tooltip: l10n.fitPage,
+                            icon: Icons.fit_screen_outlined,
+                            onPressed: actions.onFitPage,
+                          ),
+                        if (!narrowPageBar && controller.meta.isBook)
+                          Flexible(
+                            child: Text(
+                              l10n.bookSourceHint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                      ],
+                      _ZoomLabel(notifier: zoomNotifier),
+                    ],
+                  );
+                },
+              ),
+            ),
+            SizedBox(
+              height: 58,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  children: [
+                    _ToolButton(
+                      icon: Icons.edit_outlined,
+                      label: l10n.toolPen,
+                      selected: controller.tool == EditorTool.pen,
+                      enabled: !controller.readOnly,
+                      onTap: () => controller.setTool(EditorTool.pen),
+                    ),
+                    _ToolButton(
+                      icon: Icons.brush_outlined,
+                      label: l10n.toolHighlighter,
+                      selected: controller.tool == EditorTool.highlighter,
+                      enabled: !controller.readOnly,
+                      onTap: () => controller.setTool(EditorTool.highlighter),
+                    ),
+                    _ToolButton(
+                      icon: Icons.cleaning_services_outlined,
+                      label: l10n.toolEraser,
+                      selected: controller.tool == EditorTool.eraser,
+                      enabled: !controller.readOnly,
+                      onTap: () => controller.setTool(EditorTool.eraser),
+                    ),
+                    _ToolButton(
+                      icon: Icons.highlight_alt,
+                      label: l10n.toolSelect,
+                      selected: controller.tool == EditorTool.select,
+                      onTap: () => controller.setTool(EditorTool.select),
+                    ),
+                    _ToolButton(
+                      icon: Icons.pan_tool_outlined,
+                      label: l10n.toolHand,
+                      selected: controller.tool == EditorTool.hand,
+                      onTap: () => controller.setTool(EditorTool.hand),
+                    ),
+                    const SizedBox(height: 22, child: VerticalDivider(width: 18)),
+                    if (controller.tool == EditorTool.pen ||
+                        controller.tool == EditorTool.highlighter) ...[
+                      Tooltip(
+                        message: l10n.penColor,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: controller.readOnly ? null : actions.onPickColor,
+                          child: Padding(
+                            padding: const EdgeInsets.all(7),
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: controller.activeColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: scheme.outline, width: 1.4),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Tooltip(
+                        message: l10n.strokeWidth,
+                        child: TextButton.icon(
+                          onPressed: controller.readOnly ? null : actions.onPickWidth,
+                          icon: const Icon(Icons.line_weight, size: 17),
+                          label: Text('${controller.activeWidth.toStringAsFixed(1)} pt'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l10n.pressureCurve,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: controller.readOnly ? null : actions.onPickPressureCurve,
+                        icon: const Icon(Icons.show_chart, size: 20),
+                      ),
+                    ],
+                    if (controller.tool == EditorTool.eraser)
+                      PopupMenuButton<String>(
+                        tooltip: l10n.toolEraser,
+                        icon: const Icon(Icons.tune, size: 20),
+                        padding: EdgeInsets.zero,
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'pixel':
+                              controller.setEraserMode(EraserMode.pixel);
+                            case 'stroke':
+                              controller.setEraserMode(EraserMode.stroke);
+                            case 'layer':
+                              controller.setEraseAllLayers(false);
+                            case 'all':
+                              controller.setEraseAllLayers(true);
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'pixel',
+                            child: Text(
+                              '${controller.eraserMode == EraserMode.pixel ? '✓ ' : ''}${l10n.eraserPixel}',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'stroke',
+                            child: Text(
+                              '${controller.eraserMode == EraserMode.stroke ? '✓ ' : ''}${l10n.eraserStroke}',
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'layer',
+                            child: Text(
+                              '${!controller.eraseAllLayers ? '✓ ' : ''}${l10n.eraserScopeLayer}',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'all',
+                            child: Text(
+                              '${controller.eraseAllLayers ? '✓ ' : ''}${l10n.eraserScopeAll}',
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (controller.tool == EditorTool.select)
+                      Tooltip(
+                        message: controller.lassoRectangle ? l10n.selectLasso : l10n.selectRect,
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: actions.onToggleLassoRectangle,
+                          icon: Icon(
+                            controller.lassoRectangle ? Icons.gesture : Icons.crop_square,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 22, child: VerticalDivider(width: 18)),
+                    PopupMenuButton<String>(
+                      tooltip: l10n.insertMenu,
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'text':
+                            actions.onInsertText();
+                          case 'image':
+                            actions.onInsertImage();
+                          case 'attachment':
+                            actions.onInsertAttachment();
+                          case 'body':
+                            actions.onInsertBody();
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: 'text',
+                          enabled: !controller.readOnly,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(Icons.title, size: 20),
+                            title: Text(l10n.insertText),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'image',
+                          enabled: !controller.readOnly,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(Icons.image_outlined, size: 20),
+                            title: Text(l10n.insertImage),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'attachment',
+                          enabled: !controller.readOnly,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(Icons.attach_file, size: 20),
+                            title: Text(l10n.insertAttachment),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'body',
+                          enabled:
+                              !controller.readOnly &&
+                              !infinite &&
+                              !controller.isBookSourcePage,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(Icons.notes, size: 20),
+                            title: Text(l10n.insertBody),
+                          ),
+                        ),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.add, size: 20),
+                            const SizedBox(width: 4),
+                            Text(l10n.insertMenu, style: const TextStyle(fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: label,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Material(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: enabled ? onTap : null,
+            child: SizedBox(
+              width: 44,
+              height: 42,
+              child: Icon(
+                icon,
+                size: 21,
+                color: enabled ? null : scheme.onSurface.withValues(alpha: 0.32),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ZoomLabel extends StatelessWidget {
+  const _ZoomLabel({required this.notifier});
+  final ValueNotifier<double> notifier;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: notifier,
+      builder: (context, zoom, _) => SizedBox(
+        width: 46,
+        child: Text(
+          '${(zoom * 100).round()}%',
+          key: const ValueKey('zoom-percentage'),
+          textAlign: TextAlign.right,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}

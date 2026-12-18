@@ -1,0 +1,1322 @@
+import 'dart:ui' show Color, Offset, Rect, Size;
+
+const Object _unset = Object();
+
+double readDouble(dynamic value, [double fallback = 0]) =>
+    value is num ? value.toDouble() : fallback;
+
+int readInt(dynamic value, [int fallback = 0]) =>
+    value is num ? value.toInt() : fallback;
+
+String readString(dynamic value, [String fallback = '']) =>
+    value is String ? value : fallback;
+
+bool readBool(dynamic value, [bool fallback = false]) =>
+    value is bool ? value : fallback;
+
+double? readNullableDouble(dynamic value) => value is num ? value.toDouble() : null;
+
+int? readNullableInt(dynamic value) => value is num ? value.toInt() : null;
+
+String? readNullableString(dynamic value) => value is String ? value : null;
+
+Map<String, dynamic> asMap(dynamic value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) return value.cast<String, dynamic>();
+  return const <String, dynamic>{};
+}
+
+List<dynamic> asList(dynamic value) => value is List ? value : const <dynamic>[];
+
+Color colorFromHex(String value, {Color fallback = const Color(0xFF222222)}) {
+  var cleaned = value.trim();
+  if (cleaned.startsWith('#')) cleaned = cleaned.substring(1);
+  if (cleaned.length == 8) cleaned = cleaned.substring(2);
+  if (cleaned.length != 6) return fallback;
+  final parsed = int.tryParse(cleaned, radix: 16);
+  if (parsed == null) return fallback;
+  return Color(0xFF000000 | parsed);
+}
+
+String colorToHex(Color color) {
+  final rgb = color.toARGB32() & 0xffffff;
+  return '#${rgb.toRadixString(16).padLeft(6, '0')}';
+}
+
+enum DocumentKind {
+  paged,
+  infinite,
+  book;
+
+  static DocumentKind parse(String? value) => switch (value) {
+    'infinite' => DocumentKind.infinite,
+    'book' => DocumentKind.book,
+    _ => DocumentKind.paged,
+  };
+
+  String get wire => name;
+}
+
+enum PageBackground {
+  blank,
+  ruled,
+  grid,
+  dotted;
+
+  static PageBackground parse(String? value) => switch (value) {
+    'ruled' => PageBackground.ruled,
+    'grid' => PageBackground.grid,
+    'dotted' => PageBackground.dotted,
+    _ => PageBackground.blank,
+  };
+
+  String get wire => name;
+}
+
+enum TextAlignment {
+  left,
+  center,
+  right;
+
+  static TextAlignment parse(String? value) => switch (value) {
+    'center' => TextAlignment.center,
+    'right' => TextAlignment.right,
+    _ => TextAlignment.left,
+  };
+}
+
+class PaperSpec {
+  const PaperSpec({
+    required this.preset,
+    required this.width,
+    required this.height,
+    required this.landscape,
+    required this.background,
+  });
+
+  final String preset;
+  final double width;
+  final double height;
+  final bool landscape;
+  final PageBackground background;
+
+  static const List<String> presetNames = ['A4', 'A5', 'B5', 'Letter', 'Legal'];
+
+  static Size presetSize(String preset) => switch (preset) {
+    'A5' => const Size(419.528, 595.276),
+    'B5' => const Size(498.898, 708.661),
+    'Letter' => const Size(612, 792),
+    'Legal' => const Size(612, 1008),
+    _ => const Size(595.276, 841.89),
+  };
+
+  static PaperSpec forRequest({
+    String preset = 'A4',
+    bool landscape = false,
+    PageBackground background = PageBackground.blank,
+  }) {
+    final size = presetSize(preset);
+    return PaperSpec(
+      preset: preset,
+      width: landscape ? size.height : size.width,
+      height: landscape ? size.width : size.height,
+      landscape: landscape,
+      background: background,
+    );
+  }
+
+  factory PaperSpec.fromJson(Map<String, dynamic> json) => PaperSpec(
+    preset: readString(json['preset'], 'A4'),
+    width: readDouble(json['width'], 595.276),
+    height: readDouble(json['height'], 841.89),
+    landscape: readBool(json['landscape']),
+    background: PageBackground.parse(readString(json['background'])),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'preset': preset,
+    'width': width,
+    'height': height,
+    'landscape': landscape,
+    'background': background.wire,
+  };
+
+  Size get size => Size(width, height);
+}
+
+class BrushSettings {
+  const BrushSettings({required this.penCurve, required this.highlighterCurve});
+
+  final List<Offset> penCurve;
+  final List<Offset> highlighterCurve;
+
+  static const List<Offset> defaultCurve = [
+    Offset(0, 0),
+    Offset(0.25, 0.25),
+    Offset(0.5, 0.5),
+    Offset(0.75, 0.75),
+    Offset(1, 1),
+  ];
+
+  factory BrushSettings.defaults() => const BrushSettings(
+    penCurve: defaultCurve,
+    highlighterCurve: defaultCurve,
+  );
+
+  List<Offset> curveFor(bool highlighter) =>
+      highlighter ? highlighterCurve : penCurve;
+
+  BrushSettings copyWith({List<Offset>? penCurve, List<Offset>? highlighterCurve}) =>
+      BrushSettings(
+        penCurve: penCurve ?? this.penCurve,
+        highlighterCurve: highlighterCurve ?? this.highlighterCurve,
+      );
+
+  factory BrushSettings.fromJson(Map<String, dynamic> json) {
+    List<Offset> readCurve(dynamic raw) {
+      final points = <Offset>[];
+      for (final item in asList(raw)) {
+        if (item is List && item.length >= 2 && item[0] is num && item[1] is num) {
+          points.add(
+            Offset(
+              (item[0] as num).toDouble().clamp(0, 1),
+              (item[1] as num).toDouble().clamp(0, 1),
+            ),
+          );
+        }
+      }
+      if (points.length < 2) return defaultCurve;
+      points.sort((a, b) => a.dx.compareTo(b.dx));
+      points[0] = Offset(0, points.first.dy);
+      points[points.length - 1] = Offset(1, points.last.dy);
+      return List.unmodifiable(points);
+    }
+
+    return BrushSettings(
+      penCurve: readCurve(asMap(json['pen'])['curve']),
+      highlighterCurve: readCurve(asMap(json['highlighter'])['curve']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'pen': {
+      'curve': [
+        for (final p in penCurve) [p.dx, p.dy],
+      ],
+    },
+    'highlighter': {
+      'curve': [
+        for (final p in highlighterCurve) [p.dx, p.dy],
+      ],
+    },
+  };
+}
+
+class BookInfo {
+  const BookInfo({
+    required this.format,
+    required this.mime,
+    required this.assetId,
+    required this.pageCount,
+    required this.title,
+    required this.author,
+    required this.vector,
+    required this.vectorFallbackReason,
+    required this.encrypted,
+  });
+
+  final String format;
+  final String mime;
+  final String assetId;
+  final int pageCount;
+  final String title;
+  final String author;
+  final String vector;
+  final String vectorFallbackReason;
+  final bool encrypted;
+
+  bool get isPdf => format == 'pdf';
+  bool get supportsVector => isPdf && vector == 'svg' && !encrypted;
+
+  factory BookInfo.fromJson(Map<String, dynamic> json) => BookInfo(
+    format: readString(json['format'], 'pdf'),
+    mime: readString(json['mime'], 'application/pdf'),
+    assetId: readString(json['assetId']),
+    pageCount: readInt(json['pageCount']),
+    title: readString(json['title']),
+    author: readString(json['author']),
+    vector: readString(json['vector'], 'raster'),
+    vectorFallbackReason: readString(json['vectorFallbackReason']),
+    encrypted: readBool(json['encrypted']),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'format': format,
+    'mime': mime,
+    'assetId': assetId,
+    'pageCount': pageCount,
+    'title': title,
+    'author': author,
+    'vector': vector,
+    if (vectorFallbackReason.isNotEmpty) 'vectorFallbackReason': vectorFallbackReason,
+    'encrypted': encrypted,
+  };
+}
+
+class DocumentMeta {
+  const DocumentMeta({
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.paper,
+    required this.brushes,
+    required this.book,
+  });
+
+  final String id;
+  final String title;
+  final DocumentKind kind;
+  final int createdAt;
+  final int updatedAt;
+  final PaperSpec paper;
+  final BrushSettings brushes;
+  final BookInfo? book;
+
+  bool get isBook => kind == DocumentKind.book;
+  bool get isInfinite => kind == DocumentKind.infinite;
+
+  factory DocumentMeta.fromJson(Map<String, dynamic> json) => DocumentMeta(
+    id: readString(json['id']),
+    title: readString(json['title'], 'Untitled'),
+    kind: DocumentKind.parse(readNullableString(json['kind'])),
+    createdAt: readInt(json['createdAt']),
+    updatedAt: readInt(json['updatedAt']),
+    paper: PaperSpec.fromJson(asMap(json['paper'])),
+    brushes: BrushSettings.fromJson(asMap(json['brushes'])),
+    book: json['book'] is Map ? BookInfo.fromJson(asMap(json['book'])) : null,
+  );
+
+  DocumentMeta copyWith({
+    String? title,
+    int? updatedAt,
+    PaperSpec? paper,
+    BrushSettings? brushes,
+  }) => DocumentMeta(
+    id: id,
+    title: title ?? this.title,
+    kind: kind,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    paper: paper ?? this.paper,
+    brushes: brushes ?? this.brushes,
+    book: book,
+  );
+}
+
+class PageSummary {
+  const PageSummary({
+    required this.id,
+    required this.index,
+    required this.width,
+    required this.height,
+    required this.background,
+    required this.isNotePage,
+    required this.sourceIndex,
+    required this.sourceAssetId,
+    required this.hasBody,
+  });
+
+  final String id;
+  final int index;
+  final double width;
+  final double height;
+  final PageBackground background;
+  final bool isNotePage;
+  final int? sourceIndex;
+  final String? sourceAssetId;
+  final bool hasBody;
+
+  Size get size => Size(width, height);
+
+  factory PageSummary.fromJson(Map<String, dynamic> json) => PageSummary(
+    id: readString(json['id']),
+    index: readInt(json['index']),
+    width: readDouble(json['width'], 595.276),
+    height: readDouble(json['height'], 841.89),
+    background: PageBackground.parse(readNullableString(json['background'])),
+    isNotePage: readBool(json['isNotePage']),
+    sourceIndex: readNullableInt(json['sourceIndex']),
+    sourceAssetId: readNullableString(json['sourceAssetId']),
+    hasBody: readBool(json['hasBody']),
+  );
+
+  PageSummary copyWith({int? index, bool? hasBody}) => PageSummary(
+    id: id,
+    index: index ?? this.index,
+    width: width,
+    height: height,
+    background: background,
+    isNotePage: isNotePage,
+    sourceIndex: sourceIndex,
+    sourceAssetId: sourceAssetId,
+    hasBody: hasBody ?? this.hasBody,
+  );
+}
+
+class BodyText {
+  const BodyText({
+    required this.markdown,
+    this.fontSize = 16,
+    this.lineHeight = 1.5,
+    this.color = const Color(0xFF222222),
+    this.align = TextAlignment.left,
+    this.opacity = 1,
+    this.x = 48,
+    this.y = 48,
+    this.w = 499.276,
+    this.h = 745.89,
+  });
+
+  final String markdown;
+  final double fontSize;
+  final double lineHeight;
+  final Color color;
+  final TextAlignment align;
+  final double opacity;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+
+  factory BodyText.fromJson(Map<String, dynamic> json) => BodyText(
+    markdown: readString(json['markdown']),
+    fontSize: readDouble(json['fontSize'], 16),
+    lineHeight: readDouble(json['lineHeight'], 1.5),
+    color: colorFromHex(readString(json['color'], '#222222')),
+    align: TextAlignment.parse(readNullableString(json['align'])),
+    opacity: readDouble(json['opacity'], 1),
+    x: readDouble(json['x'], 48),
+    y: readDouble(json['y'], 48),
+    w: readDouble(json['w'], 499.276),
+    h: readDouble(json['h'], 745.89),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'type': 'text',
+    'layoutMode': 'body',
+    'markdown': markdown,
+    'fontSize': fontSize,
+    'lineHeight': lineHeight,
+    'color': colorToHex(color),
+    'align': align.name,
+    'opacity': opacity,
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+  };
+
+  BodyText copyWith({
+    String? markdown,
+    double? fontSize,
+    double? lineHeight,
+    Color? color,
+    TextAlignment? align,
+    double? opacity,
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+  }) => BodyText(
+    markdown: markdown ?? this.markdown,
+    fontSize: fontSize ?? this.fontSize,
+    lineHeight: lineHeight ?? this.lineHeight,
+    color: color ?? this.color,
+    align: align ?? this.align,
+    opacity: opacity ?? this.opacity,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    w: w ?? this.w,
+    h: h ?? this.h,
+  );
+}
+
+class StrokePoint {
+  const StrokePoint(this.offset, [this.pressure = 1]);
+
+  final Offset offset;
+  final double pressure;
+
+  List<double> toJson() => [offset.dx, offset.dy, pressure];
+
+  factory StrokePoint.fromJson(dynamic raw) {
+    if (raw is List && raw.length >= 2 && raw[0] is num && raw[1] is num) {
+      return StrokePoint(
+        Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()),
+        raw.length > 2 && raw[2] is num ? (raw[2] as num).toDouble() : 1,
+      );
+    }
+    return const StrokePoint(Offset.zero);
+  }
+}
+
+sealed class CanvasElement {
+  const CanvasElement({required this.id});
+  final String id;
+
+  String get type;
+  double get opacity;
+  Map<String, dynamic> toJson();
+
+  Rect get bounds;
+  Offset get position;
+  CanvasElement translated(Offset delta);
+  CanvasElement scaled(Rect from, Rect to);
+
+  static CanvasElement fromJson(Map<String, dynamic> json) {
+    final id = readString(json['id']);
+    switch (readString(json['type'])) {
+      case 'stroke':
+        return StrokeElement.fromJson(json, id: id);
+      case 'text':
+        return TextElement.fromJson(json, id: id);
+      case 'image':
+        return ImageElement.fromJson(json, id: id);
+      case 'attachment':
+        return AttachmentElement.fromJson(json, id: id);
+      default:
+        throw FormatException('Unknown element type: ${json['type']}');
+    }
+  }
+}
+
+class StrokeElement extends CanvasElement {
+  StrokeElement({
+    required super.id,
+    required this.color,
+    required this.width,
+    required this.opacity,
+    required this.highlighter,
+    required List<StrokePoint> points,
+  }) : points = List.unmodifiable(points);
+
+  final Color color;
+  final double width;
+  @override
+  final double opacity;
+  final bool highlighter;
+  final List<StrokePoint> points;
+
+  @override
+  String get type => 'stroke';
+
+  @override
+  Rect get bounds {
+    if (points.isEmpty) return Rect.zero;
+    var minX = double.infinity, minY = double.infinity;
+    var maxX = -double.infinity, maxY = -double.infinity;
+    for (final point in points) {
+      final o = point.offset;
+      if (o.dx < minX) minX = o.dx;
+      if (o.dy < minY) minY = o.dy;
+      if (o.dx > maxX) maxX = o.dx;
+      if (o.dy > maxY) maxY = o.dy;
+    }
+    final pad = width * 0.5 + 3;
+    return Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad);
+  }
+
+  @override
+  Offset get position => points.isEmpty ? Offset.zero : points.first.offset;
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'type': type,
+    'color': colorToHex(color),
+    'width': width,
+    'opacity': opacity,
+    'highlighter': highlighter,
+    'points': [for (final p in points) p.toJson()],
+  };
+
+  factory StrokeElement.fromJson(Map<String, dynamic> json, {String? id}) => StrokeElement(
+    id: id ?? readString(json['id']),
+    color: colorFromHex(readString(json['color'], '#222222')),
+    width: readDouble(json['width'], 2),
+    opacity: readDouble(json['opacity'], 1),
+    highlighter: readBool(json['highlighter']),
+    points: [for (final raw in asList(json['points'])) StrokePoint.fromJson(raw)],
+  );
+
+  StrokeElement copyWith({
+    Color? color,
+    double? width,
+    double? opacity,
+    bool? highlighter,
+    List<StrokePoint>? points,
+  }) => StrokeElement(
+    id: id,
+    color: color ?? this.color,
+    width: width ?? this.width,
+    opacity: opacity ?? this.opacity,
+    highlighter: highlighter ?? this.highlighter,
+    points: points ?? this.points,
+  );
+
+  @override
+  StrokeElement translated(Offset delta) => copyWith(
+    points: [for (final p in points) StrokePoint(p.offset + delta, p.pressure)],
+  );
+
+  @override
+  StrokeElement scaled(Rect from, Rect to) {
+    if (from.width <= 0 || from.height <= 0) return this;
+    final sx = to.width / from.width;
+    final sy = to.height / from.height;
+    return StrokeElement(
+      id: id,
+      color: color,
+      width: width * ((sx + sy) / 2).clamp(0.05, 100),
+      opacity: opacity,
+      highlighter: highlighter,
+      points: [
+        for (final p in points)
+          StrokePoint(
+            Offset(
+              to.left + (p.offset.dx - from.left) * sx,
+              to.top + (p.offset.dy - from.top) * sy,
+            ),
+            p.pressure,
+          ),
+      ],
+    );
+  }
+}
+
+class TextElement extends CanvasElement {
+  const TextElement({
+    required super.id,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.markdown,
+    this.fontSize = 16,
+    this.lineHeight = 1.5,
+    this.color = const Color(0xFF222222),
+    this.align = TextAlignment.left,
+    this.opacity = 1,
+  });
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final String markdown;
+  final double fontSize;
+  final double lineHeight;
+  final Color color;
+  final TextAlignment align;
+  @override
+  final double opacity;
+
+  @override
+  String get type => 'text';
+
+  @override
+  Rect get bounds => Rect.fromLTWH(x, y, w, h);
+
+  @override
+  Offset get position => Offset(x, y);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'type': type,
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+    'markdown': markdown,
+    'fontSize': fontSize,
+    'lineHeight': lineHeight,
+    'color': colorToHex(color),
+    'align': align.name,
+    'opacity': opacity,
+  };
+
+  factory TextElement.fromJson(Map<String, dynamic> json, {String? id}) => TextElement(
+    id: id ?? readString(json['id']),
+    x: readDouble(json['x'], 40),
+    y: readDouble(json['y'], 40),
+    w: readDouble(json['w'], 240),
+    h: readDouble(json['h'], 120),
+    markdown: readString(json['markdown']),
+    fontSize: readDouble(json['fontSize'], 16),
+    lineHeight: readDouble(json['lineHeight'], 1.5),
+    color: colorFromHex(readString(json['color'], '#222222')),
+    align: TextAlignment.parse(readNullableString(json['align'])),
+    opacity: readDouble(json['opacity'], 1),
+  );
+
+  TextElement copyWith({
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+    String? markdown,
+    double? fontSize,
+    double? lineHeight,
+    Color? color,
+    TextAlignment? align,
+    double? opacity,
+  }) => TextElement(
+    id: id,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    w: w ?? this.w,
+    h: h ?? this.h,
+    markdown: markdown ?? this.markdown,
+    fontSize: fontSize ?? this.fontSize,
+    lineHeight: lineHeight ?? this.lineHeight,
+    color: color ?? this.color,
+    align: align ?? this.align,
+    opacity: opacity ?? this.opacity,
+  );
+
+  @override
+  TextElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
+
+  @override
+  TextElement scaled(Rect from, Rect to) {
+    if (from.width <= 0 || from.height <= 0) return this;
+    final sx = to.width / from.width;
+    final sy = to.height / from.height;
+    return copyWith(
+      x: to.left + (x - from.left) * sx,
+      y: to.top + (y - from.top) * sy,
+      w: w * sx,
+      h: h * sy,
+      fontSize: (fontSize * ((sx + sy) / 2)).clamp(4.0, 200.0),
+    );
+  }
+}
+
+class ImageElement extends CanvasElement {
+  const ImageElement({
+    required super.id,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.assetId,
+    this.cropLeft = 0,
+    this.cropTop = 0,
+    this.cropRight = 1,
+    this.cropBottom = 1,
+    this.rotation = 0,
+    this.flipH = false,
+    this.flipV = false,
+    this.opacity = 1,
+  });
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final String assetId;
+  final double cropLeft;
+  final double cropTop;
+  final double cropRight;
+  final double cropBottom;
+  final int rotation;
+  final bool flipH;
+  final bool flipV;
+  @override
+  final double opacity;
+
+  Rect get crop => Rect.fromLTRB(cropLeft, cropTop, cropRight, cropBottom);
+
+  @override
+  String get type => 'image';
+
+  @override
+  Rect get bounds => Rect.fromLTWH(x, y, w, h);
+
+  @override
+  Offset get position => Offset(x, y);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'type': type,
+    'assetId': assetId,
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+    'cropLeft': cropLeft,
+    'cropTop': cropTop,
+    'cropRight': cropRight,
+    'cropBottom': cropBottom,
+    'rotation': rotation,
+    'flipH': flipH,
+    'flipV': flipV,
+    'opacity': opacity,
+  };
+
+  factory ImageElement.fromJson(Map<String, dynamic> json, {String? id}) => ImageElement(
+    id: id ?? readString(json['id']),
+    x: readDouble(json['x']),
+    y: readDouble(json['y']),
+    w: readDouble(json['w'], 200),
+    h: readDouble(json['h'], 150),
+    assetId: readString(json['assetId']),
+    cropLeft: readDouble(json['cropLeft'], 0),
+    cropTop: readDouble(json['cropTop'], 0),
+    cropRight: readDouble(json['cropRight'], 1),
+    cropBottom: readDouble(json['cropBottom'], 1),
+    rotation: readInt(json['rotation']),
+    flipH: readBool(json['flipH']),
+    flipV: readBool(json['flipV']),
+    opacity: readDouble(json['opacity'], 1),
+  );
+
+  ImageElement copyWith({
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+    String? assetId,
+    double? cropLeft,
+    double? cropTop,
+    double? cropRight,
+    double? cropBottom,
+    int? rotation,
+    bool? flipH,
+    bool? flipV,
+    double? opacity,
+  }) => ImageElement(
+    id: id,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    w: w ?? this.w,
+    h: h ?? this.h,
+    assetId: assetId ?? this.assetId,
+    cropLeft: cropLeft ?? this.cropLeft,
+    cropTop: cropTop ?? this.cropTop,
+    cropRight: cropRight ?? this.cropRight,
+    cropBottom: cropBottom ?? this.cropBottom,
+    rotation: rotation ?? this.rotation,
+    flipH: flipH ?? this.flipH,
+    flipV: flipV ?? this.flipV,
+    opacity: opacity ?? this.opacity,
+  );
+
+  @override
+  ImageElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
+
+  @override
+  ImageElement scaled(Rect from, Rect to) {
+    if (from.width <= 0 || from.height <= 0) return this;
+    final sx = to.width / from.width;
+    final sy = to.height / from.height;
+    return copyWith(
+      x: to.left + (x - from.left) * sx,
+      y: to.top + (y - from.top) * sy,
+      w: w * sx,
+      h: h * sy,
+    );
+  }
+}
+
+class AttachmentElement extends CanvasElement {
+  const AttachmentElement({
+    required super.id,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.assetId,
+    required this.name,
+    required this.mime,
+    required this.size,
+    this.opacity = 1,
+  });
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final String assetId;
+  final String name;
+  final String mime;
+  final int size;
+  @override
+  final double opacity;
+
+  @override
+  String get type => 'attachment';
+
+  @override
+  Rect get bounds => Rect.fromLTWH(x, y, w, h);
+
+  @override
+  Offset get position => Offset(x, y);
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'type': type,
+    'assetId': assetId,
+    'name': name,
+    'mime': mime,
+    'size': size,
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+    'opacity': opacity,
+  };
+
+  factory AttachmentElement.fromJson(Map<String, dynamic> json, {String? id}) =>
+      AttachmentElement(
+        id: id ?? readString(json['id']),
+        x: readDouble(json['x']),
+        y: readDouble(json['y']),
+        w: readDouble(json['w'], 240),
+        h: readDouble(json['h'], 52),
+        assetId: readString(json['assetId']),
+        name: readString(json['name'], 'file'),
+        mime: readString(json['mime'], 'application/octet-stream'),
+        size: readInt(json['size']),
+        opacity: readDouble(json['opacity'], 1),
+      );
+
+  AttachmentElement copyWith({
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+    String? assetId,
+    String? name,
+    String? mime,
+    int? size,
+    double? opacity,
+  }) => AttachmentElement(
+    id: id,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    w: w ?? this.w,
+    h: h ?? this.h,
+    assetId: assetId ?? this.assetId,
+    name: name ?? this.name,
+    mime: mime ?? this.mime,
+    size: size ?? this.size,
+    opacity: opacity ?? this.opacity,
+  );
+
+  @override
+  AttachmentElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
+
+  @override
+  AttachmentElement scaled(Rect from, Rect to) {
+    if (from.width <= 0 || from.height <= 0) return this;
+    final sx = to.width / from.width;
+    final sy = to.height / from.height;
+    return copyWith(
+      x: to.left + (x - from.left) * sx,
+      y: to.top + (y - from.top) * sy,
+      w: w * sx,
+      h: h * sy,
+    );
+  }
+}
+
+class PageLayer {
+  PageLayer({
+    required this.id,
+    required this.index,
+    required this.name,
+    required this.visible,
+    required this.locked,
+    required this.opacity,
+    required List<CanvasElement> elements,
+  }) : elements = List.unmodifiable(elements);
+
+  final String id;
+  final int index;
+  final String name;
+  final bool visible;
+  final bool locked;
+  final double opacity;
+  final List<CanvasElement> elements;
+
+  factory PageLayer.fromJson(Map<String, dynamic> json) => PageLayer(
+    id: readString(json['id']),
+    index: readInt(json['index']),
+    name: readString(json['name']),
+    visible: readBool(json['visible'], true),
+    locked: readBool(json['locked']),
+    opacity: readDouble(json['opacity'], 1),
+    elements: [
+      for (final raw in asList(json['elements']))
+        if (raw is Map) CanvasElement.fromJson(asMap(raw)),
+    ],
+  );
+
+  Map<String, dynamic> toLayerJson() => {
+    'id': id,
+    'index': index,
+    'name': name,
+    'visible': visible,
+    'locked': locked,
+    'opacity': opacity,
+  };
+
+  PageLayer copyWith({
+    int? index,
+    String? name,
+    bool? visible,
+    bool? locked,
+    double? opacity,
+    List<CanvasElement>? elements,
+  }) => PageLayer(
+    id: id,
+    index: index ?? this.index,
+    name: name ?? this.name,
+    visible: visible ?? this.visible,
+    locked: locked ?? this.locked,
+    opacity: opacity ?? this.opacity,
+    elements: elements ?? this.elements,
+  );
+}
+
+class PageModel {
+  PageModel({
+    required this.id,
+    required this.index,
+    required this.width,
+    required this.height,
+    required this.background,
+    required this.isNotePage,
+    required this.sourceIndex,
+    required this.sourceAssetId,
+    required this.body,
+    required List<PageLayer> layers,
+  }) : layers = List.unmodifiable(layers);
+
+  final String id;
+  final int index;
+  final double width;
+  final double height;
+  final PageBackground background;
+  final bool isNotePage;
+  final int? sourceIndex;
+  final String? sourceAssetId;
+  final BodyText? body;
+  final List<PageLayer> layers;
+
+  Size get size => Size(width, height);
+  PageSummary get summary => PageSummary(
+    id: id,
+    index: index,
+    width: width,
+    height: height,
+    background: background,
+    isNotePage: isNotePage,
+    sourceIndex: sourceIndex,
+    sourceAssetId: sourceAssetId,
+    hasBody: body != null,
+  );
+
+  factory PageModel.fromJson(Map<String, dynamic> json) => PageModel(
+    id: readString(json['id']),
+    index: readInt(json['index']),
+    width: readDouble(json['width'], 595.276),
+    height: readDouble(json['height'], 841.89),
+    background: PageBackground.parse(readNullableString(json['background'])),
+    isNotePage: readBool(json['isNotePage']),
+    sourceIndex: readNullableInt(json['sourceIndex']),
+    sourceAssetId: readNullableString(json['sourceAssetId']),
+    body: json['body'] is Map ? BodyText.fromJson(asMap(json['body'])) : null,
+    layers: [
+      for (final raw in asList(json['layers']))
+        if (raw is Map) PageLayer.fromJson(asMap(raw)),
+    ],
+  );
+
+  Map<String, dynamic> toPageWriteJson() => {
+    'id': id,
+    'index': index,
+    'width': width,
+    'height': height,
+    'background': background.wire,
+    'isNotePage': isNotePage,
+    'sourceIndex': sourceIndex,
+    'sourceAssetId': sourceAssetId,
+    'body': body?.toJson(),
+  };
+
+  PageModel copyWith({
+    int? index,
+    double? width,
+    double? height,
+    PageBackground? background,
+    bool? isNotePage,
+    Object? sourceIndex = _unset,
+    Object? sourceAssetId = _unset,
+    Object? body = _unset,
+    List<PageLayer>? layers,
+  }) => PageModel(
+    id: id,
+    index: index ?? this.index,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    background: background ?? this.background,
+    isNotePage: isNotePage ?? this.isNotePage,
+    sourceIndex: identical(sourceIndex, _unset) ? this.sourceIndex : sourceIndex as int?,
+    sourceAssetId: identical(sourceAssetId, _unset)
+        ? this.sourceAssetId
+        : sourceAssetId as String?,
+    body: identical(body, _unset) ? this.body : body as BodyText?,
+    layers: layers ?? this.layers,
+  );
+
+  CanvasElement? elementById(String id) {
+    for (final layer in layers) {
+      for (final element in layer.elements) {
+        if (element.id == id) return element;
+      }
+    }
+    return null;
+  }
+
+  PageLayer? layerById(String id) {
+    for (final layer in layers) {
+      if (layer.id == id) return layer;
+    }
+    return null;
+  }
+
+  Iterable<(PageLayer, CanvasElement)> get allElements sync* {
+    for (final layer in layers) {
+      for (final element in layer.elements) {
+        yield (layer, element);
+      }
+    }
+  }
+}
+
+class DocumentSummary {
+  const DocumentSummary({
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.folderId,
+    required this.favorite,
+    required this.deletedAt,
+    required this.lastOpened,
+    required this.pageCount,
+    required this.bookFormat,
+    required this.author,
+  });
+
+  final String id;
+  final String title;
+  final DocumentKind kind;
+  final int createdAt;
+  final int updatedAt;
+  final String? folderId;
+  final bool favorite;
+  final int? deletedAt;
+  final int? lastOpened;
+  final int pageCount;
+  final String? bookFormat;
+  final String? author;
+
+  factory DocumentSummary.fromJson(Map<String, dynamic> json) => DocumentSummary(
+    id: readString(json['id']),
+    title: readString(json['title'], 'Untitled'),
+    kind: DocumentKind.parse(readNullableString(json['kind'])),
+    createdAt: readInt(json['createdAt']),
+    updatedAt: readInt(json['updatedAt']),
+    folderId: readNullableString(json['folderId']),
+    favorite: readBool(json['favorite']),
+    deletedAt: readNullableInt(json['deletedAt']),
+    lastOpened: readNullableInt(json['lastOpened']),
+    pageCount: readInt(json['pageCount']),
+    bookFormat: readNullableString(json['bookFormat']),
+    author: readNullableString(json['author']),
+  );
+
+  bool get isDeleted => deletedAt != null;
+}
+
+class DocumentOpenResult {
+  const DocumentOpenResult({required this.document, required this.pages});
+  final DocumentMeta document;
+  final List<PageSummary> pages;
+
+  factory DocumentOpenResult.fromJson(Map<String, dynamic> json) => DocumentOpenResult(
+    document: DocumentMeta.fromJson(asMap(json['document'])),
+    pages: [
+      for (final raw in asList(json['pages'])) PageSummary.fromJson(asMap(raw)),
+    ],
+  );
+}
+
+class FolderInfo {
+  const FolderInfo({
+    required this.id,
+    required this.name,
+    required this.parentId,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String name;
+  final String? parentId;
+  final int createdAt;
+
+  factory FolderInfo.fromJson(Map<String, dynamic> json) => FolderInfo(
+    id: readString(json['id']),
+    name: readString(json['name']),
+    parentId: readNullableString(json['parentId']),
+    createdAt: readInt(json['createdAt']),
+  );
+}
+
+class WorkspaceInfo {
+  const WorkspaceInfo({
+    required this.root,
+    required this.version,
+    required this.schema,
+    required this.documentSchema,
+    required this.readOnly,
+    required this.documentCount,
+    required this.legacyBackup,
+  });
+
+  final String root;
+  final String version;
+  final int schema;
+  final int documentSchema;
+  final bool readOnly;
+  final int documentCount;
+  final String? legacyBackup;
+
+  factory WorkspaceInfo.fromJson(Map<String, dynamic> json) => WorkspaceInfo(
+    root: readString(json['root']),
+    version: readString(json['version']),
+    schema: readInt(json['schema']),
+    documentSchema: readInt(json['documentSchema']),
+    readOnly: readBool(json['readOnly']),
+    documentCount: readInt(json['documentCount']),
+    legacyBackup: readNullableString(json['legacyBackup']),
+  );
+}
+
+class AssetReference {
+  const AssetReference({
+    required this.pageIndex,
+    required this.type,
+    required this.elementId,
+    required this.layerId,
+  });
+
+  final int? pageIndex;
+  final String type;
+  final String? elementId;
+  final String? layerId;
+
+  factory AssetReference.fromJson(Map<String, dynamic> json) => AssetReference(
+    pageIndex: readNullableInt(json['pageIndex']),
+    type: readString(json['type'], 'element'),
+    elementId: readNullableString(json['elementId']),
+    layerId: readNullableString(json['layerId']),
+  );
+}
+
+class AssetInfo {
+  const AssetInfo({
+    required this.id,
+    required this.name,
+    required this.mime,
+    required this.kind,
+    required this.size,
+    this.referenced = false,
+    this.referenceCount = 0,
+    this.references = const [],
+  });
+
+  final String id;
+  final String name;
+  final String mime;
+  final String kind;
+  final int size;
+  final bool referenced;
+  final int referenceCount;
+  final List<AssetReference> references;
+
+  factory AssetInfo.fromJson(Map<String, dynamic> json) => AssetInfo(
+    id: readString(json['id']),
+    name: readString(json['name']),
+    mime: readString(json['mime']),
+    kind: readString(json['kind']),
+    size: readInt(json['size']),
+    referenced: readBool(json['referenced']),
+    referenceCount: readInt(json['referenceCount']),
+    references: [
+      for (final raw in asList(json['references'])) AssetReference.fromJson(asMap(raw)),
+    ],
+  );
+}
+
+class ProbeInfo {
+  const ProbeInfo({
+    required this.pageCount,
+    required this.encrypted,
+    required this.title,
+    required this.author,
+    required this.format,
+  });
+
+  final int pageCount;
+  final bool encrypted;
+  final String title;
+  final String author;
+  final String format;
+
+  factory ProbeInfo.fromJson(Map<String, dynamic> json) => ProbeInfo(
+    pageCount: readInt(json['pageCount']),
+    encrypted: readBool(json['encrypted']),
+    title: readString(json['title']),
+    author: readString(json['author']),
+    format: readString(json['format']),
+  );
+}
+
+class ImportResult {
+  const ImportResult({required this.id, required this.title, required this.pages});
+  final String id;
+  final String title;
+  final int pages;
+
+  factory ImportResult.fromJson(Map<String, dynamic> json) => ImportResult(
+    id: readString(json['id']),
+    title: readString(json['title'], 'Untitled'),
+    pages: readInt(json['pages']),
+  );
+}
+
+class BookVectorSvgPage {
+  const BookVectorSvgPage({required this.index, required this.svg});
+  final int index;
+  final String svg;
+}

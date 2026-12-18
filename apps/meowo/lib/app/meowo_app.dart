@@ -1,0 +1,249 @@
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../features/editor/editor_controller.dart';
+import '../features/editor/editor_screen.dart';
+import '../features/library/library_screen.dart';
+import '../l10n/error_text.dart';
+import '../l10n/l10n.dart';
+import '../ui/theme.dart';
+import 'workspace_controller.dart';
+
+class MeowoApp extends StatelessWidget {
+  const MeowoApp({super.key, required this.workspace});
+
+  final WorkspaceController workspace;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: workspace,
+      builder: (context, _) => MaterialApp(
+        onGenerateTitle: (context) => context.l10n.appTitle,
+        debugShowCheckedModeBanner: false,
+        locale: workspace.locale,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        theme: MeowoTheme.light(),
+        darkTheme: MeowoTheme.dark(),
+        themeMode: workspace.themeMode,
+        home: MeowoShell(workspace: workspace),
+      ),
+    );
+  }
+}
+
+class MeowoShell extends StatefulWidget {
+  const MeowoShell({super.key, required this.workspace});
+
+  final WorkspaceController workspace;
+
+  @override
+  State<MeowoShell> createState() => _MeowoShellState();
+}
+
+class _MeowoShellState extends State<MeowoShell> {
+  late final AppLifecycleListener _lifecycle;
+  bool _legacyNoticeScheduled = false;
+
+  WorkspaceController get workspace => widget.workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+          final tab = workspace.activeTab;
+          if (tab != null) unawaited(tab.flush());
+        }
+      },
+      onExitRequested: () async {
+        final tab = workspace.activeTab;
+        if (tab == null) return AppExitResponse.exit;
+        final saved = await tab.flush();
+        return saved ? AppExitResponse.exit : AppExitResponse.cancel;
+      },
+    );
+    if (workspace.legacyBackupPath != null && !_legacyNoticeScheduled) {
+      _legacyNoticeScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final path = workspace.legacyBackupPath;
+        if (path == null) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.legacyBackupNotice(path)),
+            duration: const Duration(seconds: 8),
+          ),
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _guard(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (error) {
+      if (!mounted) return;
+      final l10n = context.l10n;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(l10n, error))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: workspace,
+      builder: (context, _) {
+        final activeTab = workspace.activeTab;
+        return Scaffold(
+          body: SafeArea(
+            child: Column(
+              children: [
+                if (workspace.tabs.isNotEmpty)
+                  _TabsBar(
+                    workspace: workspace,
+                    onShowLibrary: () => _guard(workspace.showLibrary),
+                    onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
+                    onClose: (tab) => _guard(() => workspace.closeTab(tab)),
+                  ),
+                Expanded(
+                  child: activeTab == null
+                      ? LibraryScreen(workspace: workspace)
+                      : EditorScreen(
+                          key: ValueKey(activeTab.documentId),
+                          controller: activeTab,
+                          workspace: workspace,
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TabsBar extends StatelessWidget {
+  const _TabsBar({
+    required this.workspace,
+    required this.onShowLibrary,
+    required this.onActivate,
+    required this.onClose,
+  });
+
+  final WorkspaceController workspace;
+  final VoidCallback onShowLibrary;
+  final ValueChanged<EditorController> onActivate;
+  final ValueChanged<EditorController> onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final narrow = MediaQuery.sizeOf(context).width < 640;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: SizedBox(
+        height: 42,
+        child: Row(
+          children: [
+            InkWell(
+              onTap: onShowLibrary,
+              child: Container(
+                height: 42,
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 12),
+                color: workspace.activeTab == null
+                    ? scheme.secondaryContainer
+                    : Colors.transparent,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.auto_stories_outlined, size: 18),
+                    if (!narrow) ...[
+                      const SizedBox(width: 6),
+                      Text(l10n.libraryTab, style: const TextStyle(fontSize: 12)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: workspace.tabs.length,
+                itemBuilder: (context, index) {
+                  final tab = workspace.tabs[index];
+                  final active = tab == workspace.activeTab;
+                  final kindIcon = switch (tab.kind) {
+                    DocumentKind.book => Icons.menu_book_outlined,
+                    DocumentKind.infinite => Icons.open_with,
+                    DocumentKind.paged => Icons.description_outlined,
+                  };
+                  return Material(
+                    color: active ? scheme.surface : Colors.transparent,
+                    child: InkWell(
+                      onTap: () => onActivate(tab),
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 210),
+                        padding: const EdgeInsets.only(left: 10, right: 2),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              color: active ? scheme.primary : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(kindIcon, size: 15, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                tab.meta.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: l10n.closeTab,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              iconSize: 15,
+                              onPressed: () => onClose(tab),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

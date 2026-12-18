@@ -1,0 +1,341 @@
+import 'dart:io';
+import 'dart:ui' show Color;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/core/errors.dart';
+import 'package:meowo/core/meowo_core.dart';
+import 'package:meowo/core/models.dart';
+import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/export_models.dart';
+import 'package:meowo/data/save_batch.dart';
+
+import 'test_helpers.dart';
+
+void main() {
+  test('repository manages document lifecycle, folders and search', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+
+    final created = repo.createDocument(
+      title: 'Physics',
+      kind: DocumentKind.paged,
+      paperPreset: 'A5',
+      landscape: true,
+      background: PageBackground.ruled,
+    );
+    final id = created.document.id;
+    expect(created.pages, hasLength(1));
+    expect(created.document.paper.background, PageBackground.ruled);
+    expect(created.document.paper.width, greaterThan(created.document.paper.height));
+
+    expect(repo.listDocuments(), hasLength(1));
+    final renamed = repo.renameDocument(id, 'Linear Algebra');
+    expect(renamed.title, 'Linear Algebra');
+    expect(repo.toggleFavorite(id), isTrue);
+    expect(repo.listDocuments(favorites: true), hasLength(1));
+
+    final folder = repo.createFolder('School');
+    final child = repo.createFolder('Term 1', parentId: folder.id);
+    final grandchild = repo.createFolder('Week 1', parentId: child.id);
+    expect(() => repo.createFolder('Too deep', parentId: grandchild.id), throwsA(isA<MeowoException>()));
+    expect(repo.listFolders(), hasLength(3));
+
+    repo.moveDocument(id, folder.id);
+    expect(repo.listDocuments(folderId: folder.id).single.id, id);
+
+    final page = repo.getPage(id, pageIndex: 0);
+    final layerId = page.layers.first.id;
+    final batch = SaveBatch()
+      ..upsertElement(layerId, 0, const TextElement(
+        id: 'search-text',
+        x: 40,
+        y: 40,
+        w: 280,
+        h: 80,
+        markdown: '量子力学 notes',
+      ));
+    repo.saveDocument(id, batch);
+    expect(repo.search('量子').single.id, id);
+    expect(repo.listDocuments(query: 'Linear').single.id, id);
+    expect(repo.listDocuments(query: '%'), isEmpty);
+
+    repo.deleteDocument(id);
+    expect(repo.listDocuments(), isEmpty);
+    expect(repo.listDocuments(trash: true).single.id, id);
+    repo.restoreDocument(id);
+    expect(repo.listDocuments(), hasLength(1));
+    repo.deleteDocument(id);
+    repo.purgeDocument(id);
+    expect(repo.listDocuments(trash: true), isEmpty);
+    expect(File('${harness.dir.path}/documents/$id.meowo').existsSync(), isFalse);
+  });
+
+  test('save batch persists entities incrementally and exports snapshot', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+    final created = repo.createDocument(title: 'Batch', kind: DocumentKind.paged);
+    final id = created.document.id;
+    final page = repo.getPage(id, pageId: created.pages.single.id);
+    final layer = page.layers.single.id;
+
+    final stroke = StrokeElement(
+      id: 's-1',
+      color: const Color(0xFF112233),
+      width: 3,
+      opacity: 0.9,
+      highlighter: false,
+      points: const [StrokePoint(Offset(10, 20), 0.5), StrokePoint(Offset(30, 40), 1)],
+    );
+    final updatedAt = repo.saveDocument(
+      id,
+      SaveBatch()..upsertElement(layer, 0, stroke),
+    );
+    expect(updatedAt, greaterThan(0));
+    final reloaded = repo.getPage(id, pageId: page.id);
+    expect(reloaded.layers.single.elements, hasLength(1));
+    expect((reloaded.layers.single.elements.single as StrokeElement).points.last.offset, const Offset(30, 40));
+
+    // Add a second page with an explicit full page order.
+    final newPage = PageModel(
+      id: 'page-2',
+      index: 1,
+      width: page.width,
+      height: page.height,
+      background: PageBackground.blank,
+      isNotePage: false,
+      sourceIndex: null,
+      sourceAssetId: null,
+      body: null,
+      layers: [
+        PageLayer(id: 'layer-2', index: 0, name: '', visible: true, locked: false, opacity: 1, elements: const []),
+      ],
+    );
+    final orderBatch = SaveBatch()
+      ..upsertPage(newPage)
+      ..upsertLayer(newPage.id, newPage.layers.single)
+      ..setPageOrder([page.id, newPage.id]);
+    repo.saveDocument(id, orderBatch);
+    final opened = repo.openDocument(id);
+    expect(opened.pages.map((p) => p.id), [page.id, 'page-2']);
+
+    // Delete the second page; order remains contiguous.
+    final deleteBatch = SaveBatch()
+      ..deletePage('page-2')
+      ..setPageOrder([page.id]);
+    repo.saveDocument(id, deleteBatch);
+    expect(repo.openDocument(id).pages.single.id, page.id);
+
+    // Delete an element without reordering is rejected; with order succeeds.
+    final addSecond = SaveBatch()
+      ..upsertElement(layer, 1, const TextElement(id: 't-2', x: 1, y: 2, w: 30, h: 40, markdown: 'x'));
+    repo.saveDocument(id, addSecond);
+    expect(
+      () => repo.saveDocument(id, SaveBatch()..deleteElement('s-1')),
+      throwsA(isA<MeowoException>()),
+    );
+    repo.saveDocument(
+      id,
+      SaveBatch()
+        ..deleteElement('s-1')
+        ..setElementOrder(layer, ['t-2']),
+    );
+    final afterDelete = repo.getPage(id, pageId: page.id);
+    expect(afterDelete.layers.single.elements.single.id, 't-2');
+
+    final target = File('${harness.dir.path}/snapshot.meowo');
+    final exported = await repo.exportDocument(id, target.path);
+    expect(exported.path, target.path);
+    expect(exported.size, greaterThan(0));
+    expect(target.existsSync(), isTrue);
+    expect(File('${target.path}-wal').existsSync(), isFalse);
+    expect(
+      () => repo.exportDocument(id, target.path),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'target_exists')),
+    );
+  });
+
+  test('assets stream through worker isolate and protect references', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+    final created = repo.createDocument(title: 'Assets', kind: DocumentKind.paged);
+    final id = created.document.id;
+    final source = File('${harness.dir.path}/notes.bin');
+    final bytes = List<int>.generate(2 * 1024 * 1024 + 17, (i) => (i * 31) & 0xff);
+    source.writeAsBytesSync(bytes);
+
+    final asset = await repo.addAssetFromFile(id, source.path, name: 'notes.bin', kind: 'attachment');
+    expect(asset.size, bytes.length);
+    expect(asset.kind, 'attachment');
+    expect(repo.search('notes.bin').single.id, id);
+
+    final extracted = File('${harness.dir.path}/cache/out.bin');
+    repo.extractAsset(id, asset.id, extracted.path);
+    expect(extracted.readAsBytesSync(), bytes);
+
+    final page = repo.getPage(id, pageId: created.pages.single.id);
+    final layer = page.layers.single.id;
+    repo.saveDocument(
+      id,
+      SaveBatch()
+        ..upsertElement(layer, 0, AttachmentElement(
+          id: 'att-1',
+          x: 10,
+          y: 20,
+          w: 220,
+          h: 50,
+          assetId: asset.id,
+          name: asset.name,
+          mime: asset.mime,
+          size: asset.size,
+        )),
+    );
+    final listed = repo.listAssets(id).single;
+    expect(listed.referenced, isTrue);
+    expect(listed.referenceCount, 1);
+    expect(listed.references.single.pageIndex, 0);
+    expect(
+      () => repo.deleteAsset(id, asset.id),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_in_use')),
+    );
+    repo.saveDocument(id, SaveBatch()..deleteElement('att-1'));
+    repo.deleteAsset(id, asset.id);
+    expect(repo.listAssets(id), isEmpty);
+  });
+
+  test('imports PDF and Markdown, renders vector pages and exports PDF', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+
+    final pdf = File('${harness.dir.path}/vector.pdf');
+    writeTestPdf(pdf);
+    final probe = await repo.probeBook(pdf.path);
+    expect(probe.pageCount, 2);
+    expect(probe.encrypted, isFalse);
+    expect(probe.format, contains('PDF'));
+
+    final progress = File('${harness.dir.path}/import.json');
+    final imported = await repo.importBook(pdf.path, progressPath: progress.path);
+    expect(imported.pages, 2);
+    final opened = repo.openDocument(imported.id);
+    expect(opened.document.kind, DocumentKind.book);
+    expect(opened.document.book?.format, 'pdf');
+    expect(opened.document.book?.supportsVector, isTrue);
+    expect(opened.pages, hasLength(2));
+    expect(opened.pages.first.sourceIndex, 0);
+    expect(repo.search('Hello Vector').single.id, imported.id);
+
+    final svgPages = await repo.renderBookPagesSvg(imported.id, [0, 1]);
+    expect(svgPages.keys.toSet(), {0, 1});
+    for (final svg in svgPages.values) {
+      expect(svg.startsWith('<svg'), isTrue);
+      expect(svg, contains('<path'));
+    }
+
+    final overlayDir = Directory('${harness.dir.path}/overlays')..createSync();
+    final target = File('${harness.dir.path}/out.pdf');
+    final export = await repo.exportPdf(
+      documentId: imported.id,
+      targetPath: target.path,
+      pageIndexes: const [0, 1],
+      overlayDir: overlayDir.path,
+      progressPath: '${harness.dir.path}/export-progress.json',
+      cancelPath: '${harness.dir.path}/cancel.flag',
+    );
+    expect(export.ok, isTrue);
+    expect(export.cancelled, isFalse);
+    expect(export.exportedPages, [1, 2]);
+    expect(export.vectorPages, [1, 2]);
+    expect(export.fallbackPages, isEmpty);
+    expect(target.existsSync(), isTrue);
+    expect(target.lengthSync(), greaterThan(200));
+
+    final markdown = File('${harness.dir.path}/notes.md')
+      ..writeAsStringSync('# Lecture\n\nQuantum mechanics notes.');
+    final md = await repo.importMarkdown(markdown.path);
+    expect(md.pages, 1);
+    final mdDoc = repo.openDocument(md.id);
+    expect(mdDoc.document.kind, DocumentKind.paged);
+    expect(mdDoc.pages.single.hasBody, isTrue);
+    final mdPage = repo.getPage(md.id, pageId: mdDoc.pages.single.id);
+    expect(mdPage.body?.markdown, contains('Quantum mechanics'));
+    expect(repo.search('Quantum mechanics').map((d) => d.id), contains(md.id));
+  });
+
+  test('encrypted PDF requires password and uses raster fallback', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+    final fixture = File('test/fixtures/encrypted.pdf');
+    expect(fixture.existsSync(), isTrue);
+    await expectLater(
+      repo.probeBook(fixture.path),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'book_password_required')),
+    );
+    await expectLater(
+      repo.probeBook(fixture.path, password: 'wrong'),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'book_password_invalid')),
+    );
+    final probe = await repo.probeBook(fixture.path, password: 'secret');
+    expect(probe.pageCount, 2);
+    expect(probe.encrypted, isTrue);
+    await expectLater(
+      repo.importBook(fixture.path, password: 'wrong'),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'book_password_invalid')),
+    );
+    final imported = await repo.importBook(fixture.path, password: 'secret');
+    final opened = repo.openDocument(imported.id);
+    expect(opened.document.book?.vector, 'raster');
+    expect(opened.document.book?.vectorFallbackReason, 'encrypted_pdf');
+    expect(opened.document.book?.encrypted, isTrue);
+    await expectLater(
+      repo.renderBookPagesSvg(imported.id, const [0]),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
+    );
+    final overlayDir = Directory('${harness.dir.path}/enc-overlays')..createSync();
+    final target = File('${harness.dir.path}/enc-out.pdf');
+    final result = await repo.exportPdf(
+      documentId: imported.id,
+      targetPath: target.path,
+      pageIndexes: const [0, 1],
+      overlayDir: overlayDir.path,
+      progressPath: '${harness.dir.path}/enc-progress.json',
+      cancelPath: '${harness.dir.path}/enc-cancel.flag',
+    );
+    expect(result.fallbackPages, hasLength(2));
+    expect(result.fallbackPages.first.reason, 'encrypted_pdf');
+    expect(result.vectorPages, isEmpty);
+    expect(target.existsSync(), isTrue);
+    // ImportResult type is referenced via exported models.
+    final PdfExportResult typed = result;
+    expect(typed.exportedPages, [1, 2]);
+  });
+
+  test('second instance is read-only while the first keeps writing', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final first = harness.repository;
+    final created = first.createDocument(title: 'Shared', kind: DocumentKind.paged);
+    final id = created.document.id;
+
+    final secondCore = await MeowoCore.open(harness.dir.path);
+    addTearDown(secondCore.close);
+    final second = MeowoRepository(core: secondCore, libraryRoot: harness.dir.path);
+    expect(second.workspaceInfo().readOnly, isTrue);
+    expect(second.listDocuments(), hasLength(1));
+    expect(second.openDocument(id).document.title, 'Shared');
+    expect(
+      () => second.createDocument(title: 'No', kind: DocumentKind.paged),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'workspace_read_only')),
+    );
+    expect(
+      () => second.setSetting('locale', 'zh'),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'workspace_read_only')),
+    );
+    expect(first.toggleFavorite(id), isTrue);
+    expect(second.listDocuments().single.favorite, isTrue);
+  });
+}

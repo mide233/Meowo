@@ -1,0 +1,1904 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations_en.dart';
+import 'app_localizations_zh.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of AppLocalizations
+/// returned by `AppLocalizations.of(context)`.
+///
+/// Applications need to include `AppLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'generated/app_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: AppLocalizations.localizationsDelegates,
+///   supportedLocales: AppLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the AppLocalizations.supportedLocales
+/// property.
+abstract class AppLocalizations {
+  AppLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static AppLocalizations of(BuildContext context) {
+    return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
+  }
+
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// No description provided for @appTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Meowo'**
+  String get appTitle;
+
+  /// No description provided for @appTagline.
+  ///
+  /// In en, this message translates to:
+  /// **'Local-first handwriting & reading'**
+  String get appTagline;
+
+  /// No description provided for @library.
+  ///
+  /// In en, this message translates to:
+  /// **'Library'**
+  String get library;
+
+  /// No description provided for @settings.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get settings;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @confirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm'**
+  String get confirm;
+
+  /// No description provided for @save.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get save;
+
+  /// No description provided for @done.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get done;
+
+  /// No description provided for @close.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get close;
+
+  /// No description provided for @delete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get delete;
+
+  /// No description provided for @more.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get more;
+
+  /// No description provided for @rename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get rename;
+
+  /// No description provided for @create.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get create;
+
+  /// No description provided for @move.
+  ///
+  /// In en, this message translates to:
+  /// **'Move'**
+  String get move;
+
+  /// No description provided for @open.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get open;
+
+  /// No description provided for @export.
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get export;
+
+  /// No description provided for @retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
+  /// No description provided for @reset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get reset;
+
+  /// No description provided for @apply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get apply;
+
+  /// No description provided for @back.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// No description provided for @untitled.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled'**
+  String get untitled;
+
+  /// No description provided for @allDocuments.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get allDocuments;
+
+  /// No description provided for @favorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get favorites;
+
+  /// No description provided for @trash.
+  ///
+  /// In en, this message translates to:
+  /// **'Trash'**
+  String get trash;
+
+  /// No description provided for @allFolders.
+  ///
+  /// In en, this message translates to:
+  /// **'All folders'**
+  String get allFolders;
+
+  /// No description provided for @folders.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders'**
+  String get folders;
+
+  /// No description provided for @newFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'New folder'**
+  String get newFolder;
+
+  /// No description provided for @folderName.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder name'**
+  String get folderName;
+
+  /// No description provided for @renameFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename folder'**
+  String get renameFolder;
+
+  /// No description provided for @deleteFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete folder'**
+  String get deleteFolder;
+
+  /// No description provided for @deleteFolderBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents in this folder move to Unclassified; child folders move to the top level.'**
+  String get deleteFolderBody;
+
+  /// No description provided for @folderDepthLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders can be nested up to three levels.'**
+  String get folderDepthLimit;
+
+  /// No description provided for @noDocuments.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing here yet'**
+  String get noDocuments;
+
+  /// No description provided for @noDocumentsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a note or import a PDF, EPUB, or Markdown file to get started.'**
+  String get noDocumentsBody;
+
+  /// No description provided for @noSearchResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching documents'**
+  String get noSearchResults;
+
+  /// No description provided for @noSearchResultsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Try a different title or keyword.'**
+  String get noSearchResultsBody;
+
+  /// No description provided for @noTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'Trash is empty'**
+  String get noTrash;
+
+  /// No description provided for @noTrashBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted documents appear here.'**
+  String get noTrashBody;
+
+  /// No description provided for @newDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get newDocument;
+
+  /// No description provided for @newPaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Paged note'**
+  String get newPaged;
+
+  /// No description provided for @newInfinite.
+  ///
+  /// In en, this message translates to:
+  /// **'Infinite canvas'**
+  String get newInfinite;
+
+  /// No description provided for @importPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'Import PDF'**
+  String get importPdf;
+
+  /// No description provided for @importEpub.
+  ///
+  /// In en, this message translates to:
+  /// **'Import EPUB'**
+  String get importEpub;
+
+  /// No description provided for @importMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Markdown'**
+  String get importMarkdown;
+
+  /// No description provided for @searchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search documents'**
+  String get searchHint;
+
+  /// No description provided for @sortBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Sort'**
+  String get sortBy;
+
+  /// No description provided for @sortUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently updated'**
+  String get sortUpdated;
+
+  /// No description provided for @sortCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently created'**
+  String get sortCreated;
+
+  /// No description provided for @sortTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Title A–Z'**
+  String get sortTitle;
+
+  /// No description provided for @select.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get select;
+
+  /// No description provided for @selectAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Select all'**
+  String get selectAll;
+
+  /// No description provided for @clearSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get clearSelection;
+
+  /// No description provided for @selectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} selected'**
+  String selectedCount(Object n);
+
+  /// No description provided for @docCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} documents'**
+  String docCount(Object n);
+
+  /// No description provided for @moveToFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to folder'**
+  String get moveToFolder;
+
+  /// No description provided for @unclassified.
+  ///
+  /// In en, this message translates to:
+  /// **'Unclassified'**
+  String get unclassified;
+
+  /// No description provided for @moveHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Move here'**
+  String get moveHere;
+
+  /// No description provided for @moveToTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to trash'**
+  String get moveToTrash;
+
+  /// No description provided for @moveToTrashBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} document(s) will be moved to Trash.'**
+  String moveToTrashBody(Object n);
+
+  /// No description provided for @restore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get restore;
+
+  /// No description provided for @deleteForever.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete permanently'**
+  String get deleteForever;
+
+  /// No description provided for @deleteForeverBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This cannot be undone.'**
+  String get deleteForeverBody;
+
+  /// No description provided for @emptyTrash.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty trash'**
+  String get emptyTrash;
+
+  /// No description provided for @emptyTrashBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently delete {n} document(s)?'**
+  String emptyTrashBody(Object n);
+
+  /// No description provided for @favorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite'**
+  String get favorite;
+
+  /// No description provided for @unfavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove favorite'**
+  String get unfavorite;
+
+  /// No description provided for @exportSnapshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Export .meowo copy'**
+  String get exportSnapshot;
+
+  /// No description provided for @kindPaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Paged'**
+  String get kindPaged;
+
+  /// No description provided for @kindInfinite.
+  ///
+  /// In en, this message translates to:
+  /// **'Infinite'**
+  String get kindInfinite;
+
+  /// No description provided for @kindBook.
+  ///
+  /// In en, this message translates to:
+  /// **'Book'**
+  String get kindBook;
+
+  /// No description provided for @pageCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} pages'**
+  String pageCount(Object n);
+
+  /// No description provided for @importingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Importing {label}…'**
+  String importingTitle(Object label);
+
+  /// No description provided for @importPhaseReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading file'**
+  String get importPhaseReading;
+
+  /// No description provided for @importPhaseRendering.
+  ///
+  /// In en, this message translates to:
+  /// **'Rendering pages'**
+  String get importPhaseRendering;
+
+  /// No description provided for @importPhaseSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving pages'**
+  String get importPhaseSaving;
+
+  /// No description provided for @importPhaseDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get importPhaseDone;
+
+  /// No description provided for @importKeepOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Import runs in the background. Keep the app open.'**
+  String get importKeepOpen;
+
+  /// No description provided for @importPagesProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{completed} / {total}'**
+  String importPagesProgress(Object completed, Object total);
+
+  /// No description provided for @importManyPagesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Large book'**
+  String get importManyPagesTitle;
+
+  /// No description provided for @importManyPagesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This book has {pageCount} pages. Importing may take a while and use disk space.'**
+  String importManyPagesBody(Object pageCount);
+
+  /// No description provided for @importContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get importContinue;
+
+  /// No description provided for @passwordTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Password required'**
+  String get passwordTitle;
+
+  /// No description provided for @passwordHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the PDF password'**
+  String get passwordHint;
+
+  /// No description provided for @passwordInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect password. Try again.'**
+  String get passwordInvalid;
+
+  /// No description provided for @paperPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Paper'**
+  String get paperPreset;
+
+  /// No description provided for @paperLandscape.
+  ///
+  /// In en, this message translates to:
+  /// **'Landscape'**
+  String get paperLandscape;
+
+  /// No description provided for @paperBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Background'**
+  String get paperBackground;
+
+  /// No description provided for @bgBlank.
+  ///
+  /// In en, this message translates to:
+  /// **'Blank'**
+  String get bgBlank;
+
+  /// No description provided for @bgRuled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ruled'**
+  String get bgRuled;
+
+  /// No description provided for @bgGrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Grid'**
+  String get bgGrid;
+
+  /// No description provided for @bgDotted.
+  ///
+  /// In en, this message translates to:
+  /// **'Dotted'**
+  String get bgDotted;
+
+  /// No description provided for @titleLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Title'**
+  String get titleLabel;
+
+  /// No description provided for @newPagedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New paged note'**
+  String get newPagedTitle;
+
+  /// No description provided for @newInfiniteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New infinite canvas'**
+  String get newInfiniteTitle;
+
+  /// No description provided for @documentTitleDefaultPaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled note'**
+  String get documentTitleDefaultPaged;
+
+  /// No description provided for @documentTitleDefaultInfinite.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled canvas'**
+  String get documentTitleDefaultInfinite;
+
+  /// No description provided for @renameDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename document'**
+  String get renameDocument;
+
+  /// No description provided for @settingsLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Language'**
+  String get settingsLanguage;
+
+  /// No description provided for @languageSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get languageSystem;
+
+  /// No description provided for @languageChinese.
+  ///
+  /// In en, this message translates to:
+  /// **'简体中文'**
+  String get languageChinese;
+
+  /// No description provided for @languageEnglish.
+  ///
+  /// In en, this message translates to:
+  /// **'English'**
+  String get languageEnglish;
+
+  /// No description provided for @settingsTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme'**
+  String get settingsTheme;
+
+  /// No description provided for @themeSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get themeSystem;
+
+  /// No description provided for @themeLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get themeLight;
+
+  /// No description provided for @themeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get themeDark;
+
+  /// No description provided for @settingsStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Library location'**
+  String get settingsStorage;
+
+  /// No description provided for @settingsVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Version'**
+  String get settingsVersion;
+
+  /// No description provided for @readOnlyBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Opened read-only in another window'**
+  String get readOnlyBanner;
+
+  /// No description provided for @legacyBackupNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'A legacy library was archived to {path} and a fresh library was created.'**
+  String legacyBackupNotice(Object path);
+
+  /// No description provided for @backToLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Library'**
+  String get backToLibrary;
+
+  /// No description provided for @saveSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get saveSaved;
+
+  /// No description provided for @saveSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get saveSaving;
+
+  /// No description provided for @saveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Save failed'**
+  String get saveFailed;
+
+  /// No description provided for @saveFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes are kept in memory. Retry saving before closing.'**
+  String get saveFailedBody;
+
+  /// No description provided for @undo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
+  /// No description provided for @redo.
+  ///
+  /// In en, this message translates to:
+  /// **'Redo'**
+  String get redo;
+
+  /// No description provided for @exportMeowo.
+  ///
+  /// In en, this message translates to:
+  /// **'Export .meowo copy'**
+  String get exportMeowo;
+
+  /// No description provided for @exportPng.
+  ///
+  /// In en, this message translates to:
+  /// **'Export current page as PNG'**
+  String get exportPng;
+
+  /// No description provided for @exportPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'Export PDF'**
+  String get exportPdf;
+
+  /// No description provided for @attachments.
+  ///
+  /// In en, this message translates to:
+  /// **'Attachments'**
+  String get attachments;
+
+  /// No description provided for @pressureCurve.
+  ///
+  /// In en, this message translates to:
+  /// **'Pressure curve'**
+  String get pressureCurve;
+
+  /// No description provided for @layers.
+  ///
+  /// In en, this message translates to:
+  /// **'Layers'**
+  String get layers;
+
+  /// No description provided for @toolPen.
+  ///
+  /// In en, this message translates to:
+  /// **'Pen'**
+  String get toolPen;
+
+  /// No description provided for @toolHighlighter.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlighter'**
+  String get toolHighlighter;
+
+  /// No description provided for @toolEraser.
+  ///
+  /// In en, this message translates to:
+  /// **'Eraser'**
+  String get toolEraser;
+
+  /// No description provided for @toolSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get toolSelect;
+
+  /// No description provided for @toolHand.
+  ///
+  /// In en, this message translates to:
+  /// **'Hand'**
+  String get toolHand;
+
+  /// No description provided for @penColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Ink color'**
+  String get penColor;
+
+  /// No description provided for @strokeWidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Stroke width'**
+  String get strokeWidth;
+
+  /// No description provided for @eraserPixel.
+  ///
+  /// In en, this message translates to:
+  /// **'Pixel eraser'**
+  String get eraserPixel;
+
+  /// No description provided for @eraserStroke.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole stroke'**
+  String get eraserStroke;
+
+  /// No description provided for @eraserScopeLayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Current layer'**
+  String get eraserScopeLayer;
+
+  /// No description provided for @eraserScopeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Visible layers'**
+  String get eraserScopeAll;
+
+  /// No description provided for @insertMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert'**
+  String get insertMenu;
+
+  /// No description provided for @insertText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text box'**
+  String get insertText;
+
+  /// No description provided for @insertImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Image'**
+  String get insertImage;
+
+  /// No description provided for @insertAttachment.
+  ///
+  /// In en, this message translates to:
+  /// **'Attachment'**
+  String get insertAttachment;
+
+  /// No description provided for @insertBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Page text'**
+  String get insertBody;
+
+  /// No description provided for @bodyOnlyPaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Page text is available on paged notes.'**
+  String get bodyOnlyPaged;
+
+  /// No description provided for @selectRect.
+  ///
+  /// In en, this message translates to:
+  /// **'Rectangle select'**
+  String get selectRect;
+
+  /// No description provided for @selectLasso.
+  ///
+  /// In en, this message translates to:
+  /// **'Freeform select'**
+  String get selectLasso;
+
+  /// No description provided for @edit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get edit;
+
+  /// No description provided for @copy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get copy;
+
+  /// No description provided for @paste.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste'**
+  String get paste;
+
+  /// No description provided for @attachmentOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open with system app'**
+  String get attachmentOpen;
+
+  /// No description provided for @attachmentOpenUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening attachments in another app is not supported on this platform yet.'**
+  String get attachmentOpenUnsupported;
+
+  /// No description provided for @attachmentsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No attachments'**
+  String get attachmentsEmpty;
+
+  /// No description provided for @attachmentsEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Add any file to keep it inside this document.'**
+  String get attachmentsEmptyBody;
+
+  /// No description provided for @attachmentAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add attachment'**
+  String get attachmentAdd;
+
+  /// No description provided for @attachmentReferenced.
+  ///
+  /// In en, this message translates to:
+  /// **'In use'**
+  String get attachmentReferenced;
+
+  /// No description provided for @attachmentUnreferenced.
+  ///
+  /// In en, this message translates to:
+  /// **'Unused'**
+  String get attachmentUnreferenced;
+
+  /// No description provided for @attachmentRefPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page}'**
+  String attachmentRefPage(Object page);
+
+  /// No description provided for @attachmentDeleteBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'This attachment is still used on the canvas or in text.'**
+  String get attachmentDeleteBlocked;
+
+  /// No description provided for @layerDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Layer {n}'**
+  String layerDefault(Object n);
+
+  /// No description provided for @layerAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add layer'**
+  String get layerAdd;
+
+  /// No description provided for @layerDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete layer'**
+  String get layerDelete;
+
+  /// No description provided for @layerRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename layer'**
+  String get layerRename;
+
+  /// No description provided for @layerNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Layer name'**
+  String get layerNameHint;
+
+  /// No description provided for @layerMoveUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move layer up'**
+  String get layerMoveUp;
+
+  /// No description provided for @layerMoveDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move layer down'**
+  String get layerMoveDown;
+
+  /// No description provided for @layerOpacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Opacity'**
+  String get layerOpacity;
+
+  /// No description provided for @layerLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Locked'**
+  String get layerLocked;
+
+  /// No description provided for @layerHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Hidden'**
+  String get layerHidden;
+
+  /// No description provided for @layerLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'A page can have at most 5 layers.'**
+  String get layerLimit;
+
+  /// No description provided for @layerMinimum.
+  ///
+  /// In en, this message translates to:
+  /// **'A page needs at least one layer.'**
+  String get layerMinimum;
+
+  /// No description provided for @activeLayerLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'The active layer is locked.'**
+  String get activeLayerLocked;
+
+  /// No description provided for @activeLayerHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'The active layer is hidden.'**
+  String get activeLayerHidden;
+
+  /// No description provided for @pageIndicator.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {current} of {total}'**
+  String pageIndicator(Object current, Object total);
+
+  /// No description provided for @previousPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous page'**
+  String get previousPage;
+
+  /// No description provided for @nextPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Next page'**
+  String get nextPage;
+
+  /// No description provided for @pageOverview.
+  ///
+  /// In en, this message translates to:
+  /// **'Pages'**
+  String get pageOverview;
+
+  /// No description provided for @addPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert page'**
+  String get addPage;
+
+  /// No description provided for @duplicatePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate page'**
+  String get duplicatePage;
+
+  /// No description provided for @deletePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete page'**
+  String get deletePage;
+
+  /// No description provided for @deletePageBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this page and its contents?'**
+  String get deletePageBody;
+
+  /// No description provided for @pageMinimum.
+  ///
+  /// In en, this message translates to:
+  /// **'A document needs at least one page.'**
+  String get pageMinimum;
+
+  /// No description provided for @pageLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'A paged document can have at most 500 pages.'**
+  String get pageLimit;
+
+  /// No description provided for @bookSourceImmutable.
+  ///
+  /// In en, this message translates to:
+  /// **'Source pages of a book cannot be changed or reordered.'**
+  String get bookSourceImmutable;
+
+  /// No description provided for @notePageLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Note'**
+  String get notePageLabel;
+
+  /// No description provided for @sourcePageLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Source'**
+  String get sourcePageLabel;
+
+  /// No description provided for @bookSourceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Source pages are read-only; insert note pages to write.'**
+  String get bookSourceHint;
+
+  /// No description provided for @infiniteCanvasLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Infinite canvas'**
+  String get infiniteCanvasLabel;
+
+  /// No description provided for @resetOrigin.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset to origin'**
+  String get resetOrigin;
+
+  /// No description provided for @fitContent.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit content'**
+  String get fitContent;
+
+  /// No description provided for @fitPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit page'**
+  String get fitPage;
+
+  /// No description provided for @zoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom'**
+  String get zoom;
+
+  /// No description provided for @emptyCanvasNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to fit yet'**
+  String get emptyCanvasNotice;
+
+  /// No description provided for @textEditorAddTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert text box'**
+  String get textEditorAddTitle;
+
+  /// No description provided for @textEditorEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit text'**
+  String get textEditorEditTitle;
+
+  /// No description provided for @bodyEditorAddTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add page text'**
+  String get bodyEditorAddTitle;
+
+  /// No description provided for @bodyEditorEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit page text'**
+  String get bodyEditorEditTitle;
+
+  /// No description provided for @markdownSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Markdown'**
+  String get markdownSource;
+
+  /// No description provided for @markdownPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview'**
+  String get markdownPreview;
+
+  /// No description provided for @markdownHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write Markdown…'**
+  String get markdownHint;
+
+  /// No description provided for @bodyNoBookSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Source pages cannot contain page text.'**
+  String get bodyNoBookSource;
+
+  /// No description provided for @imageEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit image'**
+  String get imageEditTitle;
+
+  /// No description provided for @cropLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Left'**
+  String get cropLeft;
+
+  /// No description provided for @cropRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Right'**
+  String get cropRight;
+
+  /// No description provided for @cropTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Top'**
+  String get cropTop;
+
+  /// No description provided for @cropBottom.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom'**
+  String get cropBottom;
+
+  /// No description provided for @rotateLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate left'**
+  String get rotateLeft;
+
+  /// No description provided for @rotateRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate right'**
+  String get rotateRight;
+
+  /// No description provided for @flipHorizontal.
+  ///
+  /// In en, this message translates to:
+  /// **'Flip horizontally'**
+  String get flipHorizontal;
+
+  /// No description provided for @flipVertical.
+  ///
+  /// In en, this message translates to:
+  /// **'Flip vertically'**
+  String get flipVertical;
+
+  /// No description provided for @imageUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Image unavailable'**
+  String get imageUnavailable;
+
+  /// No description provided for @imageLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to load image'**
+  String get imageLoadFailed;
+
+  /// No description provided for @pressureCurveTitlePen.
+  ///
+  /// In en, this message translates to:
+  /// **'Pen pressure curve'**
+  String get pressureCurveTitlePen;
+
+  /// No description provided for @pressureCurveTitleHighlighter.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlighter pressure curve'**
+  String get pressureCurveTitleHighlighter;
+
+  /// No description provided for @pressureCurveBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag control points to shape how pressure affects stroke width.'**
+  String get pressureCurveBody;
+
+  /// No description provided for @exportPdfTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export PDF'**
+  String get exportPdfTitle;
+
+  /// No description provided for @exportPdfRangeBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose which pages to export. Page numbers follow the current document order.'**
+  String get exportPdfRangeBody;
+
+  /// No description provided for @exportAllPages.
+  ///
+  /// In en, this message translates to:
+  /// **'All pages ({n})'**
+  String exportAllPages(Object n);
+
+  /// No description provided for @exportCurrentPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Current page ({n})'**
+  String exportCurrentPage(Object n);
+
+  /// No description provided for @exportCustomRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom range'**
+  String get exportCustomRange;
+
+  /// No description provided for @exportRangeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. 1-3, 5, 8-9'**
+  String get exportRangeHint;
+
+  /// No description provided for @exportRangeEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a page range.'**
+  String get exportRangeEmpty;
+
+  /// No description provided for @exportRangeToken.
+  ///
+  /// In en, this message translates to:
+  /// **'Unrecognized page range: {token}'**
+  String exportRangeToken(Object token);
+
+  /// No description provided for @exportRangeStartEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'Range start is greater than end: {token}'**
+  String exportRangeStartEnd(Object token);
+
+  /// No description provided for @exportRangeOutOfBounds.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} is out of range (1–{total}).'**
+  String exportRangeOutOfBounds(Object page, Object total);
+
+  /// No description provided for @exportRangeStartAtOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Pages start at 1.'**
+  String get exportRangeStartAtOne;
+
+  /// No description provided for @exportRangeEmptyItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Page range contains an empty item.'**
+  String get exportRangeEmptyItem;
+
+  /// No description provided for @exportRangeNoPages.
+  ///
+  /// In en, this message translates to:
+  /// **'No pages selected.'**
+  String get exportRangeNoPages;
+
+  /// No description provided for @exportRangeNoExportPages.
+  ///
+  /// In en, this message translates to:
+  /// **'This document has no pages to export.'**
+  String get exportRangeNoExportPages;
+
+  /// No description provided for @exportButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get exportButton;
+
+  /// No description provided for @exportOverwriteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'File already exists'**
+  String get exportOverwriteTitle;
+
+  /// No description provided for @exportOverwriteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'A file already exists at:\n{path}\n\nReplace it?'**
+  String exportOverwriteBody(Object path);
+
+  /// No description provided for @replace.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get replace;
+
+  /// No description provided for @exportPdfProgressTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Exporting PDF'**
+  String get exportPdfProgressTitle;
+
+  /// No description provided for @exportPdfPhasePreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Rendering text, images and attachment icons…'**
+  String get exportPdfPhasePreparing;
+
+  /// No description provided for @exportPdfPhaseExporting.
+  ///
+  /// In en, this message translates to:
+  /// **'Writing vector pages…'**
+  String get exportPdfPhaseExporting;
+
+  /// No description provided for @exportPdfPhaseSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving PDF…'**
+  String get exportPdfPhaseSaving;
+
+  /// No description provided for @exportPdfPhaseCancelling.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling…'**
+  String get exportPdfPhaseCancelling;
+
+  /// No description provided for @exportPdfPhaseDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Finishing…'**
+  String get exportPdfPhaseDone;
+
+  /// No description provided for @exportCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get exportCancel;
+
+  /// No description provided for @exportCancelling.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling…'**
+  String get exportCancelling;
+
+  /// No description provided for @exportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Export cancelled'**
+  String get exportCancelled;
+
+  /// No description provided for @exportPagesProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{completed} / {total} pages'**
+  String exportPagesProgress(Object completed, Object total);
+
+  /// No description provided for @exportPdfSuccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF exported'**
+  String get exportPdfSuccessTitle;
+
+  /// No description provided for @exportSavedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to'**
+  String get exportSavedAt;
+
+  /// No description provided for @exportedPagesRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported pages: {ranges}'**
+  String exportedPagesRange(Object ranges);
+
+  /// No description provided for @exportFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'PNG fallback pages ({count})'**
+  String exportFallbackTitle(Object count);
+
+  /// No description provided for @exportFallbackPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} · {reason}'**
+  String exportFallbackPage(Object page, Object reason);
+
+  /// No description provided for @exportWarningsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Warnings ({count})'**
+  String exportWarningsTitle(Object count);
+
+  /// No description provided for @pdfExportEstimateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export may take a while'**
+  String get pdfExportEstimateTitle;
+
+  /// No description provided for @pdfExportEstimateBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Estimated size {size}, estimated time {time}.\n\nThis is only an estimate; you can continue.'**
+  String pdfExportEstimateBody(Object size, Object time);
+
+  /// No description provided for @pdfExportContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get pdfExportContinue;
+
+  /// No description provided for @durationSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'{seconds} s'**
+  String durationSeconds(Object seconds);
+
+  /// No description provided for @durationMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min'**
+  String durationMinutes(Object minutes);
+
+  /// No description provided for @fallbackMissingSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Original PDF is unavailable'**
+  String get fallbackMissingSource;
+
+  /// No description provided for @fallbackEpub.
+  ///
+  /// In en, this message translates to:
+  /// **'EPUB fixed pages use PNG snapshots'**
+  String get fallbackEpub;
+
+  /// No description provided for @fallbackEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted PDF pages use PNG snapshots'**
+  String get fallbackEncrypted;
+
+  /// No description provided for @fallbackNotPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'Book source is not a PDF'**
+  String get fallbackNotPdf;
+
+  /// No description provided for @fallbackPageOutOfRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Source page index is out of range'**
+  String get fallbackPageOutOfRange;
+
+  /// No description provided for @fallbackMissingIndex.
+  ///
+  /// In en, this message translates to:
+  /// **'Source page index is missing'**
+  String get fallbackMissingIndex;
+
+  /// No description provided for @fallbackLargeSource.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF is larger than 128 MiB and uses PNG pages'**
+  String get fallbackLargeSource;
+
+  /// No description provided for @fallbackStreamFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Original PDF could not be read'**
+  String get fallbackStreamFailed;
+
+  /// No description provided for @fallbackVectorFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Vector rendering failed'**
+  String get fallbackVectorFailed;
+
+  /// No description provided for @fallbackMissingBitmap.
+  ///
+  /// In en, this message translates to:
+  /// **'PNG page snapshot is missing'**
+  String get fallbackMissingBitmap;
+
+  /// No description provided for @fallbackUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown reason'**
+  String get fallbackUnknown;
+
+  /// No description provided for @exportPngInfinite.
+  ///
+  /// In en, this message translates to:
+  /// **'PNG exported (cropped to content)'**
+  String get exportPngInfinite;
+
+  /// No description provided for @exportPngPage.
+  ///
+  /// In en, this message translates to:
+  /// **'PNG exported'**
+  String get exportPngPage;
+
+  /// No description provided for @exportMeowoSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported to {path}'**
+  String exportMeowoSuccess(Object path);
+
+  /// No description provided for @exportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Export failed: {error}'**
+  String exportFailed(Object error);
+
+  /// No description provided for @exportPngFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'PNG export failed: {error}'**
+  String exportPngFailed(Object error);
+
+  /// No description provided for @exportPdfFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF export failed: {error}'**
+  String exportPdfFailed(Object error);
+
+  /// No description provided for @saveFailedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Save failed: {error}'**
+  String saveFailedMessage(Object error);
+
+  /// No description provided for @openAttachmentFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open attachment: {error}'**
+  String openAttachmentFailed(Object error);
+
+  /// No description provided for @importFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Import failed: {error}'**
+  String importFailed(Object error);
+
+  /// No description provided for @operationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong: {error}'**
+  String operationFailed(Object error);
+
+  /// No description provided for @copyDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy details'**
+  String get copyDetails;
+
+  /// No description provided for @startupErrorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Meowo could not start'**
+  String get startupErrorTitle;
+
+  /// No description provided for @startupErrorBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The library could not be opened. Check the details below, then restart the app.'**
+  String get startupErrorBody;
+
+  /// No description provided for @errorWorkspaceReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'The library is open read-only in another window.'**
+  String get errorWorkspaceReadOnly;
+
+  /// No description provided for @errorBookPasswordRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'This book is password-protected. Enter its password to import.'**
+  String get errorBookPasswordRequired;
+
+  /// No description provided for @errorBookPasswordInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect password.'**
+  String get errorBookPasswordInvalid;
+
+  /// No description provided for @errorAssetTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is larger than the 512 MiB attachment limit.'**
+  String get errorAssetTooLarge;
+
+  /// No description provided for @errorAssetInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'This asset is still referenced.'**
+  String get errorAssetInUse;
+
+  /// No description provided for @errorAssetProtected.
+  ///
+  /// In en, this message translates to:
+  /// **'Book internals cannot be deleted.'**
+  String get errorAssetProtected;
+
+  /// No description provided for @errorTargetExists.
+  ///
+  /// In en, this message translates to:
+  /// **'A file with that name already exists.'**
+  String get errorTargetExists;
+
+  /// No description provided for @errorWorkspaceFormatUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This library uses an old or unsupported format.'**
+  String get errorWorkspaceFormatUnsupported;
+
+  /// No description provided for @errorBookOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open this book.'**
+  String get errorBookOpenFailed;
+
+  /// No description provided for @errorImportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to import this file.'**
+  String get errorImportFailed;
+
+  /// No description provided for @errorVectorUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Vector pages are not available.'**
+  String get errorVectorUnavailable;
+
+  /// No description provided for @errorDocumentNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Document not found.'**
+  String get errorDocumentNotFound;
+
+  /// No description provided for @errorLegacyDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'This document uses an old format.'**
+  String get errorLegacyDocument;
+
+  /// No description provided for @errorOutOfMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'The operation ran out of memory.'**
+  String get errorOutOfMemory;
+
+  /// No description provided for @errorGeneric.
+  ///
+  /// In en, this message translates to:
+  /// **'Unexpected error.'**
+  String get errorGeneric;
+
+  /// No description provided for @libraryTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Library'**
+  String get libraryTab;
+
+  /// No description provided for @closeTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Close tab'**
+  String get closeTab;
+
+  /// No description provided for @pagePickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pages'**
+  String get pagePickerTitle;
+
+  /// No description provided for @addNotePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert note page'**
+  String get addNotePage;
+
+  /// No description provided for @addNotePageSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Adds an editable page after the current page.'**
+  String get addNotePageSubtitle;
+
+  /// No description provided for @readOnlySessionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Read-only mode'**
+  String get readOnlySessionTitle;
+
+  /// No description provided for @readOnlySessionBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Another Meowo window is using this library. You can browse and export, but editing is disabled.'**
+  String get readOnlySessionBody;
+
+  /// No description provided for @pageTextOverflowHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Text overflows this box'**
+  String get pageTextOverflowHint;
+}
+
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
+  const _AppLocalizationsDelegate();
+
+  @override
+  Future<AppLocalizations> load(Locale locale) {
+    return SynchronousFuture<AppLocalizations>(lookupAppLocalizations(locale));
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_AppLocalizationsDelegate old) => false;
+}
+
+AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return AppLocalizationsEn();
+    case 'zh':
+      return AppLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

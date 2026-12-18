@@ -1,0 +1,985 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class AppLocalizationsEn extends AppLocalizations {
+  AppLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get appTitle => 'Meowo';
+
+  @override
+  String get appTagline => 'Local-first handwriting & reading';
+
+  @override
+  String get library => 'Library';
+
+  @override
+  String get settings => 'Settings';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get confirm => 'Confirm';
+
+  @override
+  String get save => 'Save';
+
+  @override
+  String get done => 'Done';
+
+  @override
+  String get close => 'Close';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String get more => 'More';
+
+  @override
+  String get rename => 'Rename';
+
+  @override
+  String get create => 'Create';
+
+  @override
+  String get move => 'Move';
+
+  @override
+  String get open => 'Open';
+
+  @override
+  String get export => 'Export';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get reset => 'Reset';
+
+  @override
+  String get apply => 'Apply';
+
+  @override
+  String get back => 'Back';
+
+  @override
+  String get untitled => 'Untitled';
+
+  @override
+  String get allDocuments => 'All';
+
+  @override
+  String get favorites => 'Favorites';
+
+  @override
+  String get trash => 'Trash';
+
+  @override
+  String get allFolders => 'All folders';
+
+  @override
+  String get folders => 'Folders';
+
+  @override
+  String get newFolder => 'New folder';
+
+  @override
+  String get folderName => 'Folder name';
+
+  @override
+  String get renameFolder => 'Rename folder';
+
+  @override
+  String get deleteFolder => 'Delete folder';
+
+  @override
+  String get deleteFolderBody =>
+      'Documents in this folder move to Unclassified; child folders move to the top level.';
+
+  @override
+  String get folderDepthLimit => 'Folders can be nested up to three levels.';
+
+  @override
+  String get noDocuments => 'Nothing here yet';
+
+  @override
+  String get noDocumentsBody =>
+      'Create a note or import a PDF, EPUB, or Markdown file to get started.';
+
+  @override
+  String get noSearchResults => 'No matching documents';
+
+  @override
+  String get noSearchResultsBody => 'Try a different title or keyword.';
+
+  @override
+  String get noTrash => 'Trash is empty';
+
+  @override
+  String get noTrashBody => 'Deleted documents appear here.';
+
+  @override
+  String get newDocument => 'New';
+
+  @override
+  String get newPaged => 'Paged note';
+
+  @override
+  String get newInfinite => 'Infinite canvas';
+
+  @override
+  String get importPdf => 'Import PDF';
+
+  @override
+  String get importEpub => 'Import EPUB';
+
+  @override
+  String get importMarkdown => 'Import Markdown';
+
+  @override
+  String get searchHint => 'Search documents';
+
+  @override
+  String get sortBy => 'Sort';
+
+  @override
+  String get sortUpdated => 'Recently updated';
+
+  @override
+  String get sortCreated => 'Recently created';
+
+  @override
+  String get sortTitle => 'Title A–Z';
+
+  @override
+  String get select => 'Select';
+
+  @override
+  String get selectAll => 'Select all';
+
+  @override
+  String get clearSelection => 'Clear';
+
+  @override
+  String selectedCount(Object n) {
+    return '$n selected';
+  }
+
+  @override
+  String docCount(Object n) {
+    return '$n documents';
+  }
+
+  @override
+  String get moveToFolder => 'Move to folder';
+
+  @override
+  String get unclassified => 'Unclassified';
+
+  @override
+  String get moveHere => 'Move here';
+
+  @override
+  String get moveToTrash => 'Move to trash';
+
+  @override
+  String moveToTrashBody(Object n) {
+    return '$n document(s) will be moved to Trash.';
+  }
+
+  @override
+  String get restore => 'Restore';
+
+  @override
+  String get deleteForever => 'Delete permanently';
+
+  @override
+  String get deleteForeverBody => 'This cannot be undone.';
+
+  @override
+  String get emptyTrash => 'Empty trash';
+
+  @override
+  String emptyTrashBody(Object n) {
+    return 'Permanently delete $n document(s)?';
+  }
+
+  @override
+  String get favorite => 'Favorite';
+
+  @override
+  String get unfavorite => 'Remove favorite';
+
+  @override
+  String get exportSnapshot => 'Export .meowo copy';
+
+  @override
+  String get kindPaged => 'Paged';
+
+  @override
+  String get kindInfinite => 'Infinite';
+
+  @override
+  String get kindBook => 'Book';
+
+  @override
+  String pageCount(Object n) {
+    return '$n pages';
+  }
+
+  @override
+  String importingTitle(Object label) {
+    return 'Importing $label…';
+  }
+
+  @override
+  String get importPhaseReading => 'Reading file';
+
+  @override
+  String get importPhaseRendering => 'Rendering pages';
+
+  @override
+  String get importPhaseSaving => 'Saving pages';
+
+  @override
+  String get importPhaseDone => 'Done';
+
+  @override
+  String get importKeepOpen =>
+      'Import runs in the background. Keep the app open.';
+
+  @override
+  String importPagesProgress(Object completed, Object total) {
+    return '$completed / $total';
+  }
+
+  @override
+  String get importManyPagesTitle => 'Large book';
+
+  @override
+  String importManyPagesBody(Object pageCount) {
+    return 'This book has $pageCount pages. Importing may take a while and use disk space.';
+  }
+
+  @override
+  String get importContinue => 'Continue';
+
+  @override
+  String get passwordTitle => 'Password required';
+
+  @override
+  String get passwordHint => 'Enter the PDF password';
+
+  @override
+  String get passwordInvalid => 'Incorrect password. Try again.';
+
+  @override
+  String get paperPreset => 'Paper';
+
+  @override
+  String get paperLandscape => 'Landscape';
+
+  @override
+  String get paperBackground => 'Background';
+
+  @override
+  String get bgBlank => 'Blank';
+
+  @override
+  String get bgRuled => 'Ruled';
+
+  @override
+  String get bgGrid => 'Grid';
+
+  @override
+  String get bgDotted => 'Dotted';
+
+  @override
+  String get titleLabel => 'Title';
+
+  @override
+  String get newPagedTitle => 'New paged note';
+
+  @override
+  String get newInfiniteTitle => 'New infinite canvas';
+
+  @override
+  String get documentTitleDefaultPaged => 'Untitled note';
+
+  @override
+  String get documentTitleDefaultInfinite => 'Untitled canvas';
+
+  @override
+  String get renameDocument => 'Rename document';
+
+  @override
+  String get settingsLanguage => 'Language';
+
+  @override
+  String get languageSystem => 'System';
+
+  @override
+  String get languageChinese => '简体中文';
+
+  @override
+  String get languageEnglish => 'English';
+
+  @override
+  String get settingsTheme => 'Theme';
+
+  @override
+  String get themeSystem => 'System';
+
+  @override
+  String get themeLight => 'Light';
+
+  @override
+  String get themeDark => 'Dark';
+
+  @override
+  String get settingsStorage => 'Library location';
+
+  @override
+  String get settingsVersion => 'Version';
+
+  @override
+  String get readOnlyBanner => 'Opened read-only in another window';
+
+  @override
+  String legacyBackupNotice(Object path) {
+    return 'A legacy library was archived to $path and a fresh library was created.';
+  }
+
+  @override
+  String get backToLibrary => 'Library';
+
+  @override
+  String get saveSaved => 'Saved';
+
+  @override
+  String get saveSaving => 'Saving…';
+
+  @override
+  String get saveFailed => 'Save failed';
+
+  @override
+  String get saveFailedBody =>
+      'Changes are kept in memory. Retry saving before closing.';
+
+  @override
+  String get undo => 'Undo';
+
+  @override
+  String get redo => 'Redo';
+
+  @override
+  String get exportMeowo => 'Export .meowo copy';
+
+  @override
+  String get exportPng => 'Export current page as PNG';
+
+  @override
+  String get exportPdf => 'Export PDF';
+
+  @override
+  String get attachments => 'Attachments';
+
+  @override
+  String get pressureCurve => 'Pressure curve';
+
+  @override
+  String get layers => 'Layers';
+
+  @override
+  String get toolPen => 'Pen';
+
+  @override
+  String get toolHighlighter => 'Highlighter';
+
+  @override
+  String get toolEraser => 'Eraser';
+
+  @override
+  String get toolSelect => 'Select';
+
+  @override
+  String get toolHand => 'Hand';
+
+  @override
+  String get penColor => 'Ink color';
+
+  @override
+  String get strokeWidth => 'Stroke width';
+
+  @override
+  String get eraserPixel => 'Pixel eraser';
+
+  @override
+  String get eraserStroke => 'Whole stroke';
+
+  @override
+  String get eraserScopeLayer => 'Current layer';
+
+  @override
+  String get eraserScopeAll => 'Visible layers';
+
+  @override
+  String get insertMenu => 'Insert';
+
+  @override
+  String get insertText => 'Text box';
+
+  @override
+  String get insertImage => 'Image';
+
+  @override
+  String get insertAttachment => 'Attachment';
+
+  @override
+  String get insertBody => 'Page text';
+
+  @override
+  String get bodyOnlyPaged => 'Page text is available on paged notes.';
+
+  @override
+  String get selectRect => 'Rectangle select';
+
+  @override
+  String get selectLasso => 'Freeform select';
+
+  @override
+  String get edit => 'Edit';
+
+  @override
+  String get copy => 'Copy';
+
+  @override
+  String get paste => 'Paste';
+
+  @override
+  String get attachmentOpen => 'Open with system app';
+
+  @override
+  String get attachmentOpenUnsupported =>
+      'Opening attachments in another app is not supported on this platform yet.';
+
+  @override
+  String get attachmentsEmpty => 'No attachments';
+
+  @override
+  String get attachmentsEmptyBody =>
+      'Add any file to keep it inside this document.';
+
+  @override
+  String get attachmentAdd => 'Add attachment';
+
+  @override
+  String get attachmentReferenced => 'In use';
+
+  @override
+  String get attachmentUnreferenced => 'Unused';
+
+  @override
+  String attachmentRefPage(Object page) {
+    return 'Page $page';
+  }
+
+  @override
+  String get attachmentDeleteBlocked =>
+      'This attachment is still used on the canvas or in text.';
+
+  @override
+  String layerDefault(Object n) {
+    return 'Layer $n';
+  }
+
+  @override
+  String get layerAdd => 'Add layer';
+
+  @override
+  String get layerDelete => 'Delete layer';
+
+  @override
+  String get layerRename => 'Rename layer';
+
+  @override
+  String get layerNameHint => 'Layer name';
+
+  @override
+  String get layerMoveUp => 'Move layer up';
+
+  @override
+  String get layerMoveDown => 'Move layer down';
+
+  @override
+  String get layerOpacity => 'Opacity';
+
+  @override
+  String get layerLocked => 'Locked';
+
+  @override
+  String get layerHidden => 'Hidden';
+
+  @override
+  String get layerLimit => 'A page can have at most 5 layers.';
+
+  @override
+  String get layerMinimum => 'A page needs at least one layer.';
+
+  @override
+  String get activeLayerLocked => 'The active layer is locked.';
+
+  @override
+  String get activeLayerHidden => 'The active layer is hidden.';
+
+  @override
+  String pageIndicator(Object current, Object total) {
+    return 'Page $current of $total';
+  }
+
+  @override
+  String get previousPage => 'Previous page';
+
+  @override
+  String get nextPage => 'Next page';
+
+  @override
+  String get pageOverview => 'Pages';
+
+  @override
+  String get addPage => 'Insert page';
+
+  @override
+  String get duplicatePage => 'Duplicate page';
+
+  @override
+  String get deletePage => 'Delete page';
+
+  @override
+  String get deletePageBody => 'Delete this page and its contents?';
+
+  @override
+  String get pageMinimum => 'A document needs at least one page.';
+
+  @override
+  String get pageLimit => 'A paged document can have at most 500 pages.';
+
+  @override
+  String get bookSourceImmutable =>
+      'Source pages of a book cannot be changed or reordered.';
+
+  @override
+  String get notePageLabel => 'Note';
+
+  @override
+  String get sourcePageLabel => 'Source';
+
+  @override
+  String get bookSourceHint =>
+      'Source pages are read-only; insert note pages to write.';
+
+  @override
+  String get infiniteCanvasLabel => 'Infinite canvas';
+
+  @override
+  String get resetOrigin => 'Reset to origin';
+
+  @override
+  String get fitContent => 'Fit content';
+
+  @override
+  String get fitPage => 'Fit page';
+
+  @override
+  String get zoom => 'Zoom';
+
+  @override
+  String get emptyCanvasNotice => 'Nothing to fit yet';
+
+  @override
+  String get textEditorAddTitle => 'Insert text box';
+
+  @override
+  String get textEditorEditTitle => 'Edit text';
+
+  @override
+  String get bodyEditorAddTitle => 'Add page text';
+
+  @override
+  String get bodyEditorEditTitle => 'Edit page text';
+
+  @override
+  String get markdownSource => 'Markdown';
+
+  @override
+  String get markdownPreview => 'Preview';
+
+  @override
+  String get markdownHint => 'Write Markdown…';
+
+  @override
+  String get bodyNoBookSource => 'Source pages cannot contain page text.';
+
+  @override
+  String get imageEditTitle => 'Edit image';
+
+  @override
+  String get cropLeft => 'Left';
+
+  @override
+  String get cropRight => 'Right';
+
+  @override
+  String get cropTop => 'Top';
+
+  @override
+  String get cropBottom => 'Bottom';
+
+  @override
+  String get rotateLeft => 'Rotate left';
+
+  @override
+  String get rotateRight => 'Rotate right';
+
+  @override
+  String get flipHorizontal => 'Flip horizontally';
+
+  @override
+  String get flipVertical => 'Flip vertically';
+
+  @override
+  String get imageUnavailable => 'Image unavailable';
+
+  @override
+  String get imageLoadFailed => 'Unable to load image';
+
+  @override
+  String get pressureCurveTitlePen => 'Pen pressure curve';
+
+  @override
+  String get pressureCurveTitleHighlighter => 'Highlighter pressure curve';
+
+  @override
+  String get pressureCurveBody =>
+      'Drag control points to shape how pressure affects stroke width.';
+
+  @override
+  String get exportPdfTitle => 'Export PDF';
+
+  @override
+  String get exportPdfRangeBody =>
+      'Choose which pages to export. Page numbers follow the current document order.';
+
+  @override
+  String exportAllPages(Object n) {
+    return 'All pages ($n)';
+  }
+
+  @override
+  String exportCurrentPage(Object n) {
+    return 'Current page ($n)';
+  }
+
+  @override
+  String get exportCustomRange => 'Custom range';
+
+  @override
+  String get exportRangeHint => 'e.g. 1-3, 5, 8-9';
+
+  @override
+  String get exportRangeEmpty => 'Enter a page range.';
+
+  @override
+  String exportRangeToken(Object token) {
+    return 'Unrecognized page range: $token';
+  }
+
+  @override
+  String exportRangeStartEnd(Object token) {
+    return 'Range start is greater than end: $token';
+  }
+
+  @override
+  String exportRangeOutOfBounds(Object page, Object total) {
+    return 'Page $page is out of range (1–$total).';
+  }
+
+  @override
+  String get exportRangeStartAtOne => 'Pages start at 1.';
+
+  @override
+  String get exportRangeEmptyItem => 'Page range contains an empty item.';
+
+  @override
+  String get exportRangeNoPages => 'No pages selected.';
+
+  @override
+  String get exportRangeNoExportPages =>
+      'This document has no pages to export.';
+
+  @override
+  String get exportButton => 'Export';
+
+  @override
+  String get exportOverwriteTitle => 'File already exists';
+
+  @override
+  String exportOverwriteBody(Object path) {
+    return 'A file already exists at:\n$path\n\nReplace it?';
+  }
+
+  @override
+  String get replace => 'Replace';
+
+  @override
+  String get exportPdfProgressTitle => 'Exporting PDF';
+
+  @override
+  String get exportPdfPhasePreparing =>
+      'Rendering text, images and attachment icons…';
+
+  @override
+  String get exportPdfPhaseExporting => 'Writing vector pages…';
+
+  @override
+  String get exportPdfPhaseSaving => 'Saving PDF…';
+
+  @override
+  String get exportPdfPhaseCancelling => 'Cancelling…';
+
+  @override
+  String get exportPdfPhaseDone => 'Finishing…';
+
+  @override
+  String get exportCancel => 'Cancel';
+
+  @override
+  String get exportCancelling => 'Cancelling…';
+
+  @override
+  String get exportCancelled => 'Export cancelled';
+
+  @override
+  String exportPagesProgress(Object completed, Object total) {
+    return '$completed / $total pages';
+  }
+
+  @override
+  String get exportPdfSuccessTitle => 'PDF exported';
+
+  @override
+  String get exportSavedAt => 'Saved to';
+
+  @override
+  String exportedPagesRange(Object ranges) {
+    return 'Exported pages: $ranges';
+  }
+
+  @override
+  String exportFallbackTitle(Object count) {
+    return 'PNG fallback pages ($count)';
+  }
+
+  @override
+  String exportFallbackPage(Object page, Object reason) {
+    return 'Page $page · $reason';
+  }
+
+  @override
+  String exportWarningsTitle(Object count) {
+    return 'Warnings ($count)';
+  }
+
+  @override
+  String get pdfExportEstimateTitle => 'Export may take a while';
+
+  @override
+  String pdfExportEstimateBody(Object size, Object time) {
+    return 'Estimated size $size, estimated time $time.\n\nThis is only an estimate; you can continue.';
+  }
+
+  @override
+  String get pdfExportContinue => 'Continue';
+
+  @override
+  String durationSeconds(Object seconds) {
+    return '$seconds s';
+  }
+
+  @override
+  String durationMinutes(Object minutes) {
+    return '$minutes min';
+  }
+
+  @override
+  String get fallbackMissingSource => 'Original PDF is unavailable';
+
+  @override
+  String get fallbackEpub => 'EPUB fixed pages use PNG snapshots';
+
+  @override
+  String get fallbackEncrypted => 'Encrypted PDF pages use PNG snapshots';
+
+  @override
+  String get fallbackNotPdf => 'Book source is not a PDF';
+
+  @override
+  String get fallbackPageOutOfRange => 'Source page index is out of range';
+
+  @override
+  String get fallbackMissingIndex => 'Source page index is missing';
+
+  @override
+  String get fallbackLargeSource =>
+      'PDF is larger than 128 MiB and uses PNG pages';
+
+  @override
+  String get fallbackStreamFailed => 'Original PDF could not be read';
+
+  @override
+  String get fallbackVectorFailed => 'Vector rendering failed';
+
+  @override
+  String get fallbackMissingBitmap => 'PNG page snapshot is missing';
+
+  @override
+  String get fallbackUnknown => 'Unknown reason';
+
+  @override
+  String get exportPngInfinite => 'PNG exported (cropped to content)';
+
+  @override
+  String get exportPngPage => 'PNG exported';
+
+  @override
+  String exportMeowoSuccess(Object path) {
+    return 'Exported to $path';
+  }
+
+  @override
+  String exportFailed(Object error) {
+    return 'Export failed: $error';
+  }
+
+  @override
+  String exportPngFailed(Object error) {
+    return 'PNG export failed: $error';
+  }
+
+  @override
+  String exportPdfFailed(Object error) {
+    return 'PDF export failed: $error';
+  }
+
+  @override
+  String saveFailedMessage(Object error) {
+    return 'Save failed: $error';
+  }
+
+  @override
+  String openAttachmentFailed(Object error) {
+    return 'Unable to open attachment: $error';
+  }
+
+  @override
+  String importFailed(Object error) {
+    return 'Import failed: $error';
+  }
+
+  @override
+  String operationFailed(Object error) {
+    return 'Something went wrong: $error';
+  }
+
+  @override
+  String get copyDetails => 'Copy details';
+
+  @override
+  String get startupErrorTitle => 'Meowo could not start';
+
+  @override
+  String get startupErrorBody =>
+      'The library could not be opened. Check the details below, then restart the app.';
+
+  @override
+  String get errorWorkspaceReadOnly =>
+      'The library is open read-only in another window.';
+
+  @override
+  String get errorBookPasswordRequired =>
+      'This book is password-protected. Enter its password to import.';
+
+  @override
+  String get errorBookPasswordInvalid => 'Incorrect password.';
+
+  @override
+  String get errorAssetTooLarge =>
+      'This file is larger than the 512 MiB attachment limit.';
+
+  @override
+  String get errorAssetInUse => 'This asset is still referenced.';
+
+  @override
+  String get errorAssetProtected => 'Book internals cannot be deleted.';
+
+  @override
+  String get errorTargetExists => 'A file with that name already exists.';
+
+  @override
+  String get errorWorkspaceFormatUnsupported =>
+      'This library uses an old or unsupported format.';
+
+  @override
+  String get errorBookOpenFailed => 'Unable to open this book.';
+
+  @override
+  String get errorImportFailed => 'Unable to import this file.';
+
+  @override
+  String get errorVectorUnavailable => 'Vector pages are not available.';
+
+  @override
+  String get errorDocumentNotFound => 'Document not found.';
+
+  @override
+  String get errorLegacyDocument => 'This document uses an old format.';
+
+  @override
+  String get errorOutOfMemory => 'The operation ran out of memory.';
+
+  @override
+  String get errorGeneric => 'Unexpected error.';
+
+  @override
+  String get libraryTab => 'Library';
+
+  @override
+  String get closeTab => 'Close tab';
+
+  @override
+  String get pagePickerTitle => 'Pages';
+
+  @override
+  String get addNotePage => 'Insert note page';
+
+  @override
+  String get addNotePageSubtitle =>
+      'Adds an editable page after the current page.';
+
+  @override
+  String get readOnlySessionTitle => 'Read-only mode';
+
+  @override
+  String get readOnlySessionBody =>
+      'Another Meowo window is using this library. You can browse and export, but editing is disabled.';
+
+  @override
+  String get pageTextOverflowHint => 'Text overflows this box';
+}
