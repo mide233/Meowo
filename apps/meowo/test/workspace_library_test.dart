@@ -78,6 +78,17 @@ class _RecordingRepository extends MeowoRepository {
   final List<String> settingPrefixes = [];
   final List<String> documentSorts = [];
   final List<String?> documentQueries = [];
+  final List<
+    ({
+      bool trash,
+      bool favorites,
+      String? folderId,
+      String? query,
+      String sort,
+    })
+  >
+  documentRequests = [];
+  int folderListCalls = 0;
 
   @override
   Future<Map<String, String>> listSettings({String prefix = ''}) {
@@ -95,6 +106,13 @@ class _RecordingRepository extends MeowoRepository {
   }) {
     documentSorts.add(sort);
     documentQueries.add(query);
+    documentRequests.add((
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    ));
     return super.listDocuments(
       trash: trash,
       favorites: favorites,
@@ -103,6 +121,115 @@ class _RecordingRepository extends MeowoRepository {
       sort: sort,
     );
   }
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) {
+    documentSorts.add(sort);
+    documentQueries.add(query);
+    documentRequests.add((
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    ));
+    return super.listDocumentsAsync(
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    );
+  }
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() {
+    folderListCalls++;
+    return super.listFoldersAsync();
+  }
+}
+
+class _ControlledCatalogRepository extends MeowoRepository {
+  _ControlledCatalogRepository({required super.core, required super.libraryRoot});
+
+  final List<
+    ({
+      bool trash,
+      bool favorites,
+      String? folderId,
+      String? query,
+      String sort,
+    })
+  >
+  documentRequests = [];
+  int folderRequests = 0;
+  final List<String> settingPrefixes = [];
+  Future<List<DocumentSummary>> Function()? onDocuments;
+  Future<List<FolderInfo>> Function()? onFolders;
+  Future<Map<String, String>> Function(String prefix)? onSettings;
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) {
+    documentRequests.add((
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    ));
+    final handler = onDocuments;
+    if (handler != null) return handler();
+    return Future.value(const <DocumentSummary>[]);
+  }
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() {
+    folderRequests++;
+    final handler = onFolders;
+    if (handler != null) return handler();
+    return Future.value(const <FolderInfo>[]);
+  }
+
+  @override
+  Future<Map<String, String>> listSettings({String prefix = ''}) {
+    settingPrefixes.add(prefix);
+    final handler = onSettings;
+    if (handler != null) return handler(prefix);
+    return Future.value(const <String, String>{});
+  }
+}
+
+DocumentSummary _summary(String id, String title, {bool favorite = false}) {
+  return DocumentSummary(
+    id: id,
+    title: title,
+    kind: DocumentKind.paged,
+    createdAt: 1,
+    updatedAt: 1,
+    folderId: null,
+    favorite: favorite,
+    deletedAt: null,
+    lastOpened: null,
+    pageCount: 1,
+    bookFormat: null,
+    author: null,
+  );
+}
+
+FolderInfo _folder(String id, String name) {
+  return FolderInfo(id: id, name: name, parentId: null, createdAt: 1);
 }
 
 class _ThrowingSettingsRepository extends MeowoRepository {
@@ -227,6 +354,7 @@ void main() {
       readingSettingKey(bookId),
       encodeReadingPosition(const ReadingPosition(pageId: 'source-1', pageIndex: 1))!,
     );
+    final folder = harness.repository.createFolder('Read only folder');
     await harness.workspace.showLibrary();
 
     final core = await MeowoCore.open(harness.dir.path);
@@ -239,8 +367,17 @@ void main() {
     await workspace.initialize();
     expect(workspace.readOnly, isTrue);
     expect(workspace.error, isNull);
+    expect(workspace.documents.map((d) => d.id), [bookId]);
+    expect(workspace.folders.map((f) => f.id), contains(folder.id));
     expect(workspace.readingPositions.keys, [bookId]);
     expect(workspace.readingPositionFor(bookId)?.pageIndex, 1);
+
+    // Read-only repositories allow the async catalog worker operations.
+    expect((await repository.listDocumentsAsync()).map((d) => d.id), [bookId]);
+    expect(
+      (await repository.listFoldersAsync()).map((f) => f.id),
+      contains(folder.id),
+    );
   });
 
   test('Recently opened sort maps to opened through search/filter/sort and orders by last opened', () async {
@@ -258,6 +395,14 @@ void main() {
     expect(recording.documentSorts.length, greaterThanOrEqualTo(4));
     expect(recording.documentSorts.skip(1).every((sort) => sort == 'opened'), isTrue);
     expect(recording.documentQueries.last, 'alpha');
+    expect(recording.documentRequests.first.sort, 'updated');
+    expect(recording.documentRequests[1].sort, 'opened');
+    expect(recording.documentRequests[2].query, 'alpha');
+    expect(recording.documentRequests.last.favorites, isTrue);
+    expect(recording.documentRequests.last.trash, isFalse);
+    expect(recording.documentRequests.last.query, 'alpha');
+    expect(recording.documentRequests.last.sort, 'opened');
+    expect(recording.documentRequests.every((request) => request.folderId == null), isTrue);
 
     final real = harness.workspace;
     await real.createDocument(title: 'Alpha', kind: DocumentKind.paged);
@@ -489,5 +634,282 @@ void main() {
     await inflight;
     expect(workspace.readingPositionFor(id), isNull);
     expect(workspace.readingPositions, isEmpty);
+  });
+
+  test('repository async catalog methods match sync results across filters and sorts', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = harness.repository;
+    final alpha = repository.createDocument(title: 'Alpha', kind: DocumentKind.paged);
+    final beta = repository.createDocument(title: 'Beta', kind: DocumentKind.paged);
+    final folder = repository.createFolder('Studies');
+    repository.moveDocument(alpha.document.id, folder.id);
+    repository.toggleFavorite(beta.document.id);
+    repository.deleteDocument(beta.document.id);
+
+    Future<void> expectParity({
+      bool trash = false,
+      bool favorites = false,
+      String? folderId,
+      String? query,
+      String sort = 'updated',
+    }) async {
+      final sync = repository.listDocuments(
+        trash: trash,
+        favorites: favorites,
+        folderId: folderId,
+        query: query,
+        sort: sort,
+      );
+      final async = await repository.listDocumentsAsync(
+        trash: trash,
+        favorites: favorites,
+        folderId: folderId,
+        query: query,
+        sort: sort,
+      );
+      expect(async.map((doc) => doc.id), sync.map((doc) => doc.id));
+    }
+
+    await expectParity();
+    await expectParity(sort: 'title');
+    await expectParity(sort: 'created');
+    await expectParity(sort: 'opened');
+    await expectParity(folderId: folder.id);
+    await expectParity(query: 'Alp');
+    await expectParity(trash: true);
+    repository.restoreDocument(beta.document.id);
+    await expectParity(favorites: true);
+
+    final folders = repository.listFolders();
+    final asyncFolders = await repository.listFoldersAsync();
+    expect(asyncFolders.map((f) => f.id), folders.map((f) => f.id));
+    expect(asyncFolders.single.name, 'Studies');
+  });
+
+  test('catalog refresh forwards filter, folder, query and sort arguments', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+    await workspace.initialize();
+    expect(repository.documentRequests, hasLength(1));
+    expect(
+      repository.documentRequests.single,
+      (
+        trash: false,
+        favorites: false,
+        folderId: null,
+        query: '',
+        sort: 'updated',
+      ),
+    );
+    expect(repository.folderRequests, 1);
+
+    await workspace.setFilter(LibraryFilter.trash);
+    expect(repository.documentRequests.last.trash, isTrue);
+    expect(repository.documentRequests.last.favorites, isFalse);
+    expect(repository.documentRequests.last.folderId, isNull);
+
+    await workspace.setFolder('folder-1');
+    expect(workspace.filter, LibraryFilter.all);
+    expect(repository.documentRequests.last.folderId, 'folder-1');
+    expect(repository.documentRequests.last.trash, isFalse);
+    expect(repository.documentRequests.last.favorites, isFalse);
+    final countBeforeNoop = repository.documentRequests.length;
+    await workspace.setFolder('folder-1');
+    expect(repository.documentRequests.length, countBeforeNoop);
+
+    await workspace.setQuery(' Algebra ');
+    expect(repository.documentRequests.last.query, ' Algebra ');
+    expect(repository.documentRequests.last.folderId, 'folder-1');
+
+    await workspace.setFilter(LibraryFilter.favorites);
+    expect(repository.documentRequests.last.favorites, isTrue);
+    expect(repository.documentRequests.last.folderId, isNull);
+
+    await workspace.setSort(LibrarySort.title);
+    expect(repository.documentRequests.last.sort, 'title');
+
+    await workspace.refresh();
+    expect(repository.folderRequests, 2);
+  });
+
+  test('catalog refresh is latest-wins and drops stale successes and errors', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final documentGates = <Completer<List<DocumentSummary>>>[];
+    final folderGates = <Completer<List<FolderInfo>>>[];
+    repository.onDocuments = () {
+      final gate = Completer<List<DocumentSummary>>();
+      documentGates.add(gate);
+      return gate.future;
+    };
+    repository.onFolders = () {
+      final gate = Completer<List<FolderInfo>>();
+      folderGates.add(gate);
+      return gate.future;
+    };
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+
+    final init = workspace.initialize();
+    expect(documentGates, hasLength(1));
+    expect(folderGates, hasLength(1));
+    expect(workspace.loading, isTrue);
+    documentGates[0].complete([_summary('init', 'Initial')]);
+    folderGates[0].complete([_folder('folders-init', 'Initial Folder')]);
+    await init;
+    expect(workspace.documents.single.id, 'init');
+    expect(workspace.folders.single.id, 'folders-init');
+    expect(workspace.loading, isFalse);
+
+    final slow = workspace.setQuery('slow');
+    final fast = workspace.setQuery('fast');
+    expect(documentGates, hasLength(3));
+    expect(repository.documentRequests[1].query, 'slow');
+    expect(repository.documentRequests[2].query, 'fast');
+    documentGates[2].complete([_summary('fast', 'Fast')]);
+    await fast;
+    expect(workspace.documents.single.id, 'fast');
+    expect(workspace.loading, isFalse);
+    documentGates[1].complete([_summary('slow', 'Slow')]);
+    await slow;
+    expect(workspace.documents.single.id, 'fast');
+    expect(workspace.error, isNull);
+    expect(workspace.loading, isFalse);
+
+    final slowFailure = workspace.setQuery('slow-fail');
+    final latest = workspace.setQuery('latest');
+    expect(documentGates, hasLength(5));
+    documentGates[4].complete([_summary('latest', 'Latest')]);
+    await latest;
+    expect(workspace.documents.single.id, 'latest');
+    documentGates[3].completeError(
+      MeowoException('storage_failed', 'stale failure'),
+    );
+    await slowFailure;
+    expect(workspace.documents.single.id, 'latest');
+    expect(workspace.error, isNull);
+    expect(workspace.loading, isFalse);
+
+    final slowFolders = workspace.refresh(
+      reloadFolders: true,
+      reloadReadingProgress: false,
+    );
+    final fastFolders = workspace.refresh(
+      reloadFolders: true,
+      reloadReadingProgress: false,
+    );
+    expect(documentGates, hasLength(7));
+    expect(folderGates, hasLength(3));
+    documentGates[6].complete([_summary('docs-fast-folders', 'Docs Fast')]);
+    folderGates[2].complete([_folder('folder-fast', 'Fast Folder')]);
+    await fastFolders;
+    expect(workspace.documents.single.id, 'docs-fast-folders');
+    expect(workspace.folders.single.id, 'folder-fast');
+    documentGates[5].complete([_summary('docs-slow-folders', 'Docs Slow')]);
+    folderGates[1].complete([_folder('folder-slow', 'Slow Folder')]);
+    await slowFolders;
+    expect(workspace.documents.single.id, 'docs-fast-folders');
+    expect(workspace.folders.single.id, 'folder-fast');
+    expect(workspace.loading, isFalse);
+  });
+
+  test('catalog errors retain previous items and recover on retry', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    var mode = 'initial';
+    repository.onDocuments = () async {
+      if (mode == 'failDocuments') {
+        throw MeowoException('storage_failed', 'catalog down');
+      }
+      if (mode == 'failFolders') return [_summary('partial', 'Partial')];
+      if (mode == 'recovered') return [_summary('new', 'New')];
+      return [_summary('old', 'Old')];
+    };
+    repository.onFolders = () async {
+      if (mode == 'failFolders') {
+        throw MeowoException('workspace_unavailable', 'folders down');
+      }
+      if (mode == 'recovered') return [_folder('new-folder', 'New Folder')];
+      return [_folder('old-folder', 'Old Folder')];
+    };
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+    await workspace.initialize();
+    expect(workspace.documents.single.id, 'old');
+    expect(workspace.folders.single.id, 'old-folder');
+
+    mode = 'failDocuments';
+    await workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.error, 'catalog down');
+    expect(workspace.documents.single.id, 'old');
+    expect(workspace.folders.single.id, 'old-folder');
+    expect(workspace.loading, isFalse);
+
+    mode = 'failFolders';
+    await workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.error, 'folders down');
+    expect(workspace.documents.single.id, 'old');
+    expect(workspace.folders.single.id, 'old-folder');
+    expect(workspace.loading, isFalse);
+
+    mode = 'recovered';
+    await workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.error, isNull);
+    expect(workspace.documents.single.id, 'new');
+    expect(workspace.folders.single.id, 'new-folder');
+    expect(workspace.loading, isFalse);
+  });
+
+  test('catalog loading retains previous documents until latest result arrives', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final documentGates = <Completer<List<DocumentSummary>>>[];
+    repository.onDocuments = () {
+      final gate = Completer<List<DocumentSummary>>();
+      documentGates.add(gate);
+      return gate.future;
+    };
+    repository.onFolders = () async => const <FolderInfo>[];
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+
+    final init = workspace.initialize();
+    expect(workspace.loading, isTrue);
+    expect(workspace.documents, isEmpty);
+    documentGates[0].complete([_summary('a', 'Alpha')]);
+    await init;
+    expect(workspace.loading, isFalse);
+    expect(workspace.documents.single.id, 'a');
+
+    final refresh = workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.loading, isTrue);
+    expect(workspace.documents.single.id, 'a');
+    expect(documentGates, hasLength(2));
+    var notifications = 0;
+    workspace.addListener(() => notifications++);
+    documentGates[1].complete([_summary('b', 'Beta')]);
+    await refresh;
+    expect(workspace.loading, isFalse);
+    expect(workspace.documents.single.id, 'b');
+    expect(notifications, greaterThanOrEqualTo(1));
   });
 }

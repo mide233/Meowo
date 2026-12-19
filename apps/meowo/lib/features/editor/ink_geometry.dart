@@ -7,6 +7,107 @@ import '../../core/models.dart';
 const Rect kInfiniteCanvasBounds = Rect.fromLTRB(-100000, -100000, 100000, 100000);
 const Rect kInfiniteEmptyExportBounds = Rect.fromLTWH(0, 0, 1000, 700);
 
+/// Geometric shape tools stored as ordinary polyline strokes (schema v2
+/// unchanged).
+enum ShapeKind { line, arrow, rectangle, ellipse }
+
+/// Builds the polyline points for a shape dragged from [start] to [end].
+///
+/// Returns null when any coordinate or extent is non-finite, when
+/// [minimumExtent] or [arrowHeadLength] is negative, or when both the width
+/// and height of the drag box are smaller than [minimumExtent]. Zero width or
+/// height line/rectangle/ellipse shapes stay finite and degenerate safely.
+/// Ellipses sample [ellipseSegments] segments and repeat the first point to
+/// close the loop.
+List<Offset>? shapePolyline(
+  ShapeKind kind,
+  Offset start,
+  Offset end, {
+  double minimumExtent = 2.0,
+  double arrowHeadLength = 12.0,
+  int ellipseSegments = 64,
+}) {
+  if (!start.dx.isFinite ||
+      !start.dy.isFinite ||
+      !end.dx.isFinite ||
+      !end.dy.isFinite ||
+      !minimumExtent.isFinite ||
+      minimumExtent < 0 ||
+      !arrowHeadLength.isFinite ||
+      arrowHeadLength < 0) {
+    return null;
+  }
+  final width = (end.dx - start.dx).abs();
+  final height = (end.dy - start.dy).abs();
+  if (!width.isFinite || !height.isFinite) return null;
+  if (width < minimumExtent && height < minimumExtent) return null;
+
+  switch (kind) {
+    case ShapeKind.line:
+      return [start, end];
+    case ShapeKind.arrow:
+      final delta = end - start;
+      final distance = delta.distance;
+      if (!distance.isFinite || distance <= 0) return null;
+      final headLength = math.min(
+        math.max(arrowHeadLength, distance * 0.22),
+        distance * 0.45,
+      );
+      if (!headLength.isFinite || headLength <= 0) return null;
+      final dirX = delta.dx / distance;
+      final dirY = delta.dy / distance;
+      final perpX = -dirY;
+      final perpY = dirX;
+      const wingAngle = 28 * math.pi / 180;
+      final alongBack = headLength * math.cos(wingAngle);
+      final side = headLength * math.sin(wingAngle);
+      final wingA = Offset(
+        end.dx - dirX * alongBack + perpX * side,
+        end.dy - dirY * alongBack + perpY * side,
+      );
+      final wingB = Offset(
+        end.dx - dirX * alongBack - perpX * side,
+        end.dy - dirY * alongBack - perpY * side,
+      );
+      return [start, end, wingA, end, wingB];
+    case ShapeKind.rectangle:
+      final left = math.min(start.dx, end.dx);
+      final top = math.min(start.dy, end.dy);
+      final right = math.max(start.dx, end.dx);
+      final bottom = math.max(start.dy, end.dy);
+      final topLeft = Offset(left, top);
+      return [
+        topLeft,
+        Offset(right, top),
+        Offset(right, bottom),
+        Offset(left, bottom),
+        topLeft,
+      ];
+    case ShapeKind.ellipse:
+      if (ellipseSegments < 3) return null;
+      final left = math.min(start.dx, end.dx);
+      final top = math.min(start.dy, end.dy);
+      final right = math.max(start.dx, end.dx);
+      final bottom = math.max(start.dy, end.dy);
+      final centerX = left + (right - left) * 0.5;
+      final centerY = top + (bottom - top) * 0.5;
+      final rx = math.max(0.0, (right - left) * 0.5);
+      final ry = math.max(0.0, (bottom - top) * 0.5);
+      final points = <Offset>[];
+      for (var i = 0; i < ellipseSegments; i++) {
+        final angle = 2 * math.pi * i / ellipseSegments;
+        points.add(
+          Offset(
+            centerX + rx * math.cos(angle),
+            centerY + ry * math.sin(angle),
+          ),
+        );
+      }
+      points.add(points.first);
+      return points;
+  }
+}
+
 List<Offset> normalizePressureCurve(List<Offset> input) {
   final points = [
     for (final p in input) Offset(p.dx.clamp(0.0, 1.0), p.dy.clamp(0.0, 1.0)),

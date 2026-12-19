@@ -175,6 +175,42 @@ void main() {
     repo.extractAsset(id, asset.id, extracted.path);
     expect(extracted.readAsBytesSync(), bytes);
 
+    final asyncTarget = File('${harness.dir.path}/cache/out-async.bin');
+    final asyncExtracted = await repo.extractAssetAsync(id, asset.id, asyncTarget.path);
+    expect(asyncExtracted.path, asyncTarget.path);
+    expect(asyncExtracted.size, bytes.length);
+    expect(asyncExtracted.mime, asset.mime);
+    expect(asyncTarget.readAsBytesSync(), bytes);
+    await expectLater(
+      repo.extractAssetAsync(id, 'missing-asset', '${harness.dir.path}/cache/missing.bin'),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_not_found')),
+    );
+    final directoryTarget = Directory('${harness.dir.path}/cache/extract-dir')
+      ..createSync(recursive: true);
+    await expectLater(
+      repo.extractAssetAsync(id, asset.id, directoryTarget.path),
+      throwsA(
+        isA<MeowoException>()
+            .having((e) => e.code, 'code', 'file_write_failed')
+            .having((e) => e.message, 'message', isNotEmpty),
+      ),
+    );
+    expect(directoryTarget.existsSync(), isTrue);
+    final existingTarget = File('${harness.dir.path}/cache/existing.bin')
+      ..writeAsBytesSync([9, 8, 7]);
+    final symlinkTarget = Link('${harness.dir.path}/cache/extract-link.bin')
+      ..createSync(existingTarget.path);
+    await expectLater(
+      repo.extractAssetAsync(id, asset.id, symlinkTarget.path),
+      throwsA(
+        isA<MeowoException>()
+            .having((e) => e.code, 'code', 'file_write_failed')
+            .having((e) => e.message, 'message', isNotEmpty),
+      ),
+    );
+    expect(FileSystemEntity.isLinkSync(symlinkTarget.path), isTrue);
+    expect(existingTarget.readAsBytesSync(), [9, 8, 7]);
+
     final page = repo.getPage(id, pageId: created.pages.single.id);
     final layer = page.layers.single.id;
     repo.saveDocument(
@@ -347,6 +383,20 @@ void main() {
     expect(second.workspaceInfo().readOnly, isTrue);
     expect(second.listDocuments(), hasLength(1));
     expect(second.openDocument(id).document.title, 'Shared');
+    final source = File('${harness.dir.path}/ro.bin')..writeAsBytesSync([1, 2, 3]);
+    final asset = await first.addAssetFromFile(id, source.path, name: 'ro.bin');
+    final roTarget = File('${harness.dir.path}/ro-extract.bin');
+    final roExtracted = await second.extractAssetAsync(id, asset.id, roTarget.path);
+    expect(roExtracted.size, 3);
+    expect(roTarget.readAsBytesSync(), [1, 2, 3]);
+    await expectLater(
+      second.extractAssetAsync(
+        id,
+        'missing-asset',
+        '${harness.dir.path}/ro-missing.bin',
+      ),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_not_found')),
+    );
     expect(
       () => second.createDocument(title: 'No', kind: DocumentKind.paged),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'workspace_read_only')),

@@ -19,7 +19,7 @@ import 'ink_geometry.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
 
-enum EditorTool { pen, highlighter, eraser, select, textSelect, hand }
+enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape }
 
 enum SaveStatus { saved, saving, failed }
 
@@ -78,6 +78,7 @@ class EditorController extends ChangeNotifier {
   String? _loadError;
 
   EditorTool _tool = EditorTool.pen;
+  ShapeKind _shapeKind = ShapeKind.line;
   ui.Color _penColor = AppColors.ink;
   double _penWidth = 2.5;
   ui.Color _highlighterColor = AppColors.highlighterPalette.first;
@@ -88,6 +89,7 @@ class EditorController extends ChangeNotifier {
   String? _activeLayerId;
 
   final Set<String> _selectedIds = {};
+  bool _additiveSelection = false;
   final List<CanvasElement> _clipboard = [];
   String? _clipboardPageId;
 
@@ -169,6 +171,8 @@ class EditorController extends ChangeNotifier {
   bool get loading => _loading;
   String? get loadError => _loadError;
   EditorTool get tool => _tool;
+  ShapeKind get shapeKind => _shapeKind;
+  bool get additiveSelection => _additiveSelection;
   ui.Color get penColor => _penColor;
   double get penWidth => _penWidth;
   ui.Color get highlighterColor => _highlighterColor;
@@ -188,6 +192,9 @@ class EditorController extends ChangeNotifier {
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
   BookVectorPage? get currentVector => _page == null ? null : _vectors[_page!.id];
+
+  @visibleForTesting
+  PageThumbnailCache get debugThumbnails => _thumbnails;
 
   // Reading mode/resource getters.
   bool get readerMode => _readerMode;
@@ -354,6 +361,8 @@ class EditorController extends ChangeNotifier {
       _pageIndex + 1 < _pages.length ? _pages[_pageIndex + 1] : null;
   bool get isBookSourcePage =>
       _meta.isBook && _page != null && !_page!.isNotePage;
+  bool get canChangePageBackground =>
+      !_disposed && !readOnly && _page != null && !isBookSourcePage;
 
   PageLayer? get activeLayer {
     final page = _page;
@@ -419,6 +428,7 @@ class EditorController extends ChangeNotifier {
     _bookSearchGeneration++;
     _clearBookSearchFields();
     _clearTextSelectionState();
+    _additiveSelection = false;
     if (_meta.isBook) {
       _readerMode = true;
       _tool = EditorTool.hand;
@@ -1521,6 +1531,7 @@ class EditorController extends ChangeNotifier {
     if (index < 0) return;
     final old = _pages[index];
     _pages[index] = old.copyWith(
+      background: page.background,
       hasBody: page.body != null,
       annotationCount: annotationCount ?? page.annotationCount,
     );
@@ -1561,7 +1572,7 @@ class EditorController extends ChangeNotifier {
     _updateSummaryForPage(normalizedAfter);
     _pruneSelection();
     _pending.absorb(batch);
-    _thumbnails.clear();
+    _thumbnails.invalidatePage(normalizedAfter.id);
     final beforeAssets = _assetIdsFor(before);
     final afterAssets = _assetIdsFor(normalizedAfter);
     if (!setEquals(beforeAssets, afterAssets)) {
@@ -1594,7 +1605,7 @@ class EditorController extends ChangeNotifier {
       annotationCount: _summaryAnnotationCountForPage(after.id),
     );
     _pruneSelection();
-    _thumbnails.clear();
+    _thumbnails.invalidatePage(after.id);
     _scheduleSave();
     _notify();
   }
@@ -1611,7 +1622,7 @@ class EditorController extends ChangeNotifier {
       _resetTransformState();
       _schedulePageResources(target);
     }
-    _thumbnails.clear();
+    _thumbnails.invalidatePage(target.id);
     _scheduleSave();
   }
 
@@ -1630,12 +1641,28 @@ class EditorController extends ChangeNotifier {
     }
     _commitLiveGestures();
     _tool = tool;
-    if (tool != EditorTool.select) _selectedIds.clear();
+    if (tool != EditorTool.select) {
+      _selectedIds.clear();
+      _additiveSelection = false;
+    }
     if (tool != EditorTool.textSelect) _clearTextSelectionState();
     if (tool == EditorTool.textSelect) {
       unawaited(loadCurrentPageReaderData());
     }
     _resetTransformState();
+    _notify();
+  }
+
+  void setShapeKind(ShapeKind kind) {
+    if (_disposed) return;
+    _commitLiveGestures();
+    _shapeKind = kind;
+    _notify();
+  }
+
+  void setAdditiveSelection(bool enabled) {
+    if (_disposed) return;
+    _additiveSelection = enabled;
     _notify();
   }
 
@@ -1734,6 +1761,43 @@ class EditorController extends ChangeNotifier {
       ),
       label: 'stroke',
     );
+  }
+
+  bool addShape({
+    required ShapeKind kind,
+    required ui.Offset start,
+    required ui.Offset end,
+    double minimumExtent = 2.0,
+  }) {
+    if (!_requireWritable()) return false;
+    final polyline = shapePolyline(
+      kind,
+      start,
+      end,
+      minimumExtent: minimumExtent,
+    );
+    if (polyline == null) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final layer = _editableLayer();
+    if (layer == null) return false;
+    final element = StrokeElement(
+      id: IdGenerator.next(),
+      color: penColor,
+      width: penWidth,
+      opacity: 1,
+      highlighter: false,
+      points: [for (final point in polyline) StrokePoint(point, 1.0)],
+    );
+    final newLayer = layer.copyWith(elements: [...layer.elements, element]);
+    _applyPageChange(
+      page.copyWith(
+        layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
+      ),
+      label: 'shape',
+    );
+    return true;
   }
 
   void eraseBegin() {
@@ -1837,7 +1901,7 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
-  bool selectAt(ui.Offset point) {
+  bool selectAt(ui.Offset point, {bool additive = false}) {
     if (_disposed) return false;
     final page = _page;
     if (page == null) return false;
@@ -1845,15 +1909,20 @@ class EditorController extends ChangeNotifier {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements.reversed) {
         if (element.visualBounds.inflate(4).contains(point)) {
-          _selectedIds
-            ..clear()
-            ..add(element.id);
+          if (!additive) {
+            _selectedIds
+              ..clear()
+              ..add(element.id);
+          } else if (!_selectedIds.remove(element.id)) {
+            _selectedIds.add(element.id);
+          }
           _resetTransformState();
           _notify();
           return true;
         }
       }
     }
+    if (additive) return false;
     if (_selectedIds.isNotEmpty) {
       _selectedIds.clear();
       _notify();
@@ -1861,12 +1930,12 @@ class EditorController extends ChangeNotifier {
     return false;
   }
 
-  void selectByPolygon(List<ui.Offset> polygon, bool rectangle) {
+  void selectByPolygon(List<ui.Offset> polygon, bool rectangle, {bool additive = false}) {
     if (_disposed) return;
     final page = _page;
     if (page == null || polygon.length < 3) return;
     final bounds = boundsOfPoints(polygon);
-    final selected = <String>{};
+    final hits = <String>{};
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
@@ -1874,14 +1943,185 @@ class EditorController extends ChangeNotifier {
         final hit = rectangle
             ? rect.overlaps(bounds)
             : rectIntersectsPolygon(rect, polygon);
-        if (hit) selected.add(element.id);
+        if (hit) hits.add(element.id);
       }
     }
-    _selectedIds
-      ..clear()
-      ..addAll(selected);
+    if (additive) {
+      if (hits.isEmpty) return;
+      _selectedIds.addAll(hits);
+      _pruneSelection();
+    } else {
+      _selectedIds
+        ..clear()
+        ..addAll(hits);
+    }
     _resetTransformState();
     _notify();
+  }
+
+  bool selectAll() {
+    if (_disposed) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final next = <String>{};
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final element in layer.elements) {
+        next.add(element.id);
+      }
+    }
+    final changed = !setEquals(_selectedIds, next);
+    if (!changed) return false;
+    _selectedIds
+      ..clear()
+      ..addAll(next);
+    _resetTransformState();
+    _notify();
+    return next.isNotEmpty;
+  }
+
+  List<({CanvasElement element, ui.Rect bounds})> _selectedVisibleEntries(
+    PageModel page,
+  ) {
+    final entries = <({CanvasElement element, ui.Rect bounds})>[];
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final element in layer.elements) {
+        if (!_selectedIds.contains(element.id)) continue;
+        entries.add((element: element, bounds: element.visualBounds));
+      }
+    }
+    return entries;
+  }
+
+  bool alignSelection(SelectionAlign align) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final entries = _selectedVisibleEntries(page);
+    if (entries.length < 2) return false;
+    var union = entries.first.bounds;
+    for (var i = 1; i < entries.length; i++) {
+      union = union.expandToInclude(entries[i].bounds);
+    }
+    final replacements = <String, CanvasElement>{};
+    for (final entry in entries) {
+      final bounds = entry.bounds;
+      final delta = switch (align) {
+        SelectionAlign.left => ui.Offset(union.left - bounds.left, 0),
+        SelectionAlign.centerHorizontal => ui.Offset(
+          union.center.dx - bounds.center.dx,
+          0,
+        ),
+        SelectionAlign.right => ui.Offset(union.right - bounds.right, 0),
+        SelectionAlign.top => ui.Offset(0, union.top - bounds.top),
+        SelectionAlign.centerVertical => ui.Offset(
+          0,
+          union.center.dy - bounds.center.dy,
+        ),
+        SelectionAlign.bottom => ui.Offset(0, union.bottom - bounds.bottom),
+      };
+      if (!delta.dx.isFinite || !delta.dy.isFinite) return false;
+      if (delta.dx.abs() < 1e-9 && delta.dy.abs() < 1e-9) continue;
+      replacements[entry.element.id] = entry.element.translated(delta);
+    }
+    if (replacements.isEmpty) return false;
+    _applyPageChange(_replaceElements(page, replacements), label: 'arrange');
+    return true;
+  }
+
+  bool distributeSelection({required bool horizontal}) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final entries = _selectedVisibleEntries(page);
+    if (entries.length < 3) return false;
+    double startOf(ui.Rect rect) => horizontal ? rect.left : rect.top;
+    double endOf(ui.Rect rect) => horizontal ? rect.right : rect.bottom;
+    double sizeOf(ui.Rect rect) => horizontal ? rect.width : rect.height;
+    entries.sort((a, b) {
+      final compare = startOf(a.bounds).compareTo(startOf(b.bounds));
+      if (compare != 0) return compare;
+      return a.element.id.compareTo(b.element.id);
+    });
+    var totalSize = 0.0;
+    for (final entry in entries) {
+      totalSize += sizeOf(entry.bounds);
+    }
+    final span = endOf(entries.last.bounds) - startOf(entries.first.bounds);
+    final gap = (span - totalSize) / (entries.length - 1);
+    if (!gap.isFinite) return false;
+    final replacements = <String, CanvasElement>{};
+    var cursor = endOf(entries.first.bounds);
+    for (var i = 1; i < entries.length - 1; i++) {
+      final entry = entries[i];
+      final targetStart = cursor + gap;
+      final deltaValue = targetStart - startOf(entry.bounds);
+      if (!deltaValue.isFinite) return false;
+      cursor = targetStart + sizeOf(entry.bounds);
+      if (deltaValue.abs() < 1e-9) continue;
+      final delta = horizontal
+          ? ui.Offset(deltaValue, 0)
+          : ui.Offset(0, deltaValue);
+      replacements[entry.element.id] = entry.element.translated(delta);
+    }
+    if (replacements.isEmpty) return false;
+    _applyPageChange(_replaceElements(page, replacements), label: 'arrange');
+    return true;
+  }
+
+  bool bringSelectionToFront() => _reorderSelectionZ(toFront: true);
+
+  bool sendSelectionToBack() => _reorderSelectionZ(toFront: false);
+
+  bool _reorderSelectionZ({required bool toFront}) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    var changed = false;
+    final newLayers = <PageLayer>[];
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) {
+        newLayers.add(layer);
+        continue;
+      }
+      final selected = <CanvasElement>[];
+      final unselected = <CanvasElement>[];
+      for (final element in layer.elements) {
+        if (_selectedIds.contains(element.id)) {
+          selected.add(element);
+        } else {
+          unselected.add(element);
+        }
+      }
+      if (selected.isEmpty || unselected.isEmpty) {
+        newLayers.add(layer);
+        continue;
+      }
+      final reordered = toFront
+          ? <CanvasElement>[...unselected, ...selected]
+          : <CanvasElement>[...selected, ...unselected];
+      var sameOrder = true;
+      for (var i = 0; i < reordered.length; i++) {
+        if (reordered[i].id != layer.elements[i].id) {
+          sameOrder = false;
+          break;
+        }
+      }
+      if (sameOrder) {
+        newLayers.add(layer);
+        continue;
+      }
+      changed = true;
+      newLayers.add(layer.copyWith(elements: reordered));
+    }
+    if (!changed) return false;
+    _applyPageChange(page.copyWith(layers: newLayers), label: 'arrange');
+    return true;
   }
 
   void beginSelectionTransform() {
@@ -2137,6 +2377,138 @@ class EditorController extends ChangeNotifier {
     _applyPageChange(page.copyWith(layers: newLayer), label: 'text');
   }
 
+  double? _finiteClamped(double? value, double min, double max) {
+    if (value == null || !value.isFinite) return null;
+    return value.clamp(min, max).toDouble();
+  }
+
+  ({double x, double y, double w, double h}) _repairedTextGeometry(
+    TextElement element,
+    PageModel page,
+  ) {
+    const minWidth = 40.0;
+    const minHeight = 24.0;
+    final double minX;
+    final double minY;
+    final double maxX;
+    final double maxY;
+    if (_meta.isInfinite) {
+      minX = kInfiniteCanvasBounds.left;
+      minY = kInfiniteCanvasBounds.top;
+      maxX = kInfiniteCanvasBounds.right;
+      maxY = kInfiniteCanvasBounds.bottom;
+    } else {
+      minX = 0;
+      minY = 0;
+      maxX = page.width.isFinite && page.width > 0 ? page.width : 600.0;
+      maxY = page.height.isFinite && page.height > 0 ? page.height : 800.0;
+    }
+    final x = element.x;
+    final y = element.y;
+    final w = element.w;
+    final h = element.h;
+    final right = x + w;
+    final bottom = y + h;
+    final valid = x.isFinite &&
+        y.isFinite &&
+        w.isFinite &&
+        h.isFinite &&
+        right.isFinite &&
+        bottom.isFinite &&
+        w >= minWidth &&
+        h >= minHeight &&
+        x >= minX &&
+        y >= minY &&
+        right <= maxX &&
+        bottom <= maxY;
+    if (valid) return (x: x, y: y, w: w, h: h);
+    final maxWidth = math.max(minWidth, maxX - minX);
+    final maxHeight = math.max(minHeight, maxY - minY);
+    final repairedW = w.isFinite
+        ? w.clamp(minWidth, maxWidth).toDouble()
+        : minWidth;
+    final repairedH = h.isFinite
+        ? h.clamp(minHeight, maxHeight).toDouble()
+        : minHeight;
+    final rawX = x.isFinite ? x : minX;
+    final rawY = y.isFinite ? y : minY;
+    final repairedX = rawX
+        .clamp(minX, math.max(minX, maxX - repairedW))
+        .toDouble();
+    final repairedY = rawY
+        .clamp(minY, math.max(minY, maxY - repairedH))
+        .toDouble();
+    return (x: repairedX, y: repairedY, w: repairedW, h: repairedH);
+  }
+
+  bool updateTextElementStyle(
+    String id, {
+    double? fontSize,
+    double? lineHeight,
+    ui.Color? color,
+    TextAlignment? align,
+    double? opacity,
+  }) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    CanvasElement? found;
+    PageLayer? owner;
+    for (final layer in page.layers) {
+      for (final element in layer.elements) {
+        if (element.id == id) {
+          found = element;
+          owner = layer;
+          break;
+        }
+      }
+      if (found != null) break;
+    }
+    final element = found;
+    if (element is! TextElement || owner == null) return false;
+    if (!owner.visible) {
+      _notice('layer_hidden');
+      return false;
+    }
+    if (owner.locked) {
+      _notice('layer_locked');
+      return false;
+    }
+    final nextFontSize =
+        _finiteClamped(fontSize, 4.0, 200.0) ?? element.fontSize;
+    final nextLineHeight =
+        _finiteClamped(lineHeight, 1.0, 3.0) ?? element.lineHeight;
+    final nextOpacity = _finiteClamped(opacity, 0.0, 1.0) ?? element.opacity;
+    final nextColor = color ?? element.color;
+    final nextAlign = align ?? element.align;
+    final geometry = _repairedTextGeometry(element, page);
+    final updated = element.copyWith(
+      fontSize: nextFontSize,
+      lineHeight: nextLineHeight,
+      color: nextColor,
+      align: nextAlign,
+      opacity: nextOpacity,
+      x: geometry.x,
+      y: geometry.y,
+      w: geometry.w,
+      h: geometry.h,
+    );
+    final unchanged = updated.fontSize == element.fontSize &&
+        updated.lineHeight == element.lineHeight &&
+        updated.color == element.color &&
+        updated.align == element.align &&
+        updated.opacity == element.opacity &&
+        updated.x == element.x &&
+        updated.y == element.y &&
+        updated.w == element.w &&
+        updated.h == element.h &&
+        updated.markdown == element.markdown;
+    if (unchanged) return false;
+    _applyPageChange(_replaceElements(page, {id: updated}), label: 'text');
+    return true;
+  }
+
   void addBodyText(String markdown) {
     if (!_requireWritable()) return;
     final page = _page;
@@ -2163,6 +2535,57 @@ class EditorController extends ChangeNotifier {
       page.copyWith(body: trimmed.isEmpty ? null : body),
       label: 'body',
     );
+  }
+
+  bool updateBodyStyle({
+    double? fontSize,
+    double? lineHeight,
+    ui.Color? color,
+    TextAlignment? align,
+    double? opacity,
+  }) {
+    if (!_requireWritable()) return false;
+    final initial = _page;
+    if (initial == null) return false;
+    if (_meta.isInfinite || (_meta.isBook && !initial.isNotePage)) {
+      _notice('body_no_book_source');
+      return false;
+    }
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    if (_meta.isInfinite || isBookSourcePage) {
+      _notice('body_no_book_source');
+      return false;
+    }
+    final body = page.body;
+    if (body == null) return false;
+    final nextFontSize = _finiteClamped(fontSize, 4.0, 200.0) ?? body.fontSize;
+    final nextLineHeight =
+        _finiteClamped(lineHeight, 1.0, 3.0) ?? body.lineHeight;
+    final nextOpacity = _finiteClamped(opacity, 0.0, 1.0) ?? body.opacity;
+    final nextColor = color ?? body.color;
+    final nextAlign = align ?? body.align;
+    final updated = body.copyWith(
+      fontSize: nextFontSize,
+      lineHeight: nextLineHeight,
+      color: nextColor,
+      align: nextAlign,
+      opacity: nextOpacity,
+    );
+    final unchanged = updated.fontSize == body.fontSize &&
+        updated.lineHeight == body.lineHeight &&
+        updated.color == body.color &&
+        updated.align == body.align &&
+        updated.opacity == body.opacity &&
+        updated.markdown == body.markdown &&
+        updated.x == body.x &&
+        updated.y == body.y &&
+        updated.w == body.w &&
+        updated.h == body.h;
+    if (unchanged) return false;
+    _applyPageChange(page.copyWith(body: updated), label: 'body');
+    return true;
   }
 
   void addImageElement({
@@ -2302,15 +2725,30 @@ class EditorController extends ChangeNotifier {
       openAsset(element.assetId, element.name, mime: element.mime);
 
   Future<void> openAsset(String assetId, String name, {String mime = 'application/octet-stream'}) async {
-    final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final dir = Directory(
+    if (_disposed) return;
+    final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final fileName =
+        safeName.isEmpty || safeName == '.' || safeName == '..'
+            ? 'asset'
+            : safeName;
+    final baseDir = Directory(
       '${Directory.systemTemp.path}${Platform.pathSeparator}meowo-open'
       '${Platform.pathSeparator}$documentId',
     );
+    await baseDir.create(recursive: true);
+    if (_disposed) return;
+    final dir = Directory(
+      '${baseDir.path}${Platform.pathSeparator}${IdGenerator.next()}',
+    );
     await dir.create(recursive: true);
-    final path = '${dir.path}${Platform.pathSeparator}$safeName';
-    repository.extractAsset(documentId, assetId, path);
-    await openFileWithSystem(path: path, mime: mime);
+    if (_disposed) return;
+    final path = '${dir.path}${Platform.pathSeparator}$fileName';
+    final extracted = await repository.extractAssetAsync(documentId, assetId, path);
+    if (_disposed) return;
+    await openFileWithSystem(
+      path: extracted.path.isNotEmpty ? extracted.path : path,
+      mime: mime,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2480,6 +2918,12 @@ class EditorController extends ChangeNotifier {
   }) {
     if (_disposed) return;
     _commitLiveGestures();
+    final beforeIds = {for (final page in beforePages) page.id};
+    final afterIds = {for (final page in afterPages) page.id};
+    final affectedThumbnailIds = <String>{
+      ...beforeIds.difference(afterIds),
+      ...afterIds.difference(beforeIds),
+    };
     _pages
       ..clear()
       ..addAll(afterPages);
@@ -2494,7 +2938,7 @@ class EditorController extends ChangeNotifier {
     _resetEraseState();
     _pending.absorb(forwardBatch);
     var removedByForward = _pruneOrphanBookmarksBestEffort();
-    _thumbnails.clear();
+    _thumbnails.invalidateKeys(affectedThumbnailIds);
     _schedulePageResources(afterPage);
     _scheduleReaderData();
     _persistReadingPositionBestEffort();
@@ -2531,7 +2975,7 @@ class EditorController extends ChangeNotifier {
             if (idx >= 0) _pageIndex = idx;
           }
           _persistReadingPositionBestEffort();
-          _thumbnails.clear();
+          _thumbnails.invalidateKeys(affectedThumbnailIds);
           _scheduleSave();
         },
         redo: () {
@@ -2561,7 +3005,7 @@ class EditorController extends ChangeNotifier {
             if (idx >= 0) _pageIndex = idx;
           }
           _persistReadingPositionBestEffort();
-          _thumbnails.clear();
+          _thumbnails.invalidateKeys(affectedThumbnailIds);
           _scheduleSave();
         },
       ),
@@ -2660,6 +3104,30 @@ class EditorController extends ChangeNotifier {
     _persistReadingPositionBestEffort();
     _scheduleSave();
     _notify();
+    return true;
+  }
+
+  bool setPageBackground(PageBackground background) {
+    if (!_requireWritable()) return false;
+    final initial = _page;
+    if (initial == null) return false;
+    if (_meta.isBook && !initial.isNotePage) {
+      _notice('book_source_immutable');
+      return false;
+    }
+    if (initial.background == background) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    if (_meta.isBook && !page.isNotePage) {
+      _notice('book_source_immutable');
+      return false;
+    }
+    if (page.background == background) return false;
+    _applyPageChange(
+      page.copyWith(background: background),
+      label: 'page_background',
+    );
     return true;
   }
 

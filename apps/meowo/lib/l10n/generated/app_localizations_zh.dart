@@ -1346,4 +1346,88 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorOutlineLoadFailed => '无法加载书籍目录。';
+
+  @override
+  String get toolShape => '形状';
+
+  @override
+  String get shapeKind => '形状类型';
+
+  @override
+  String get shapeLine => '直线';
+
+  @override
+  String get shapeArrow => '箭头';
+
+  @override
+  String get shapeRectangle => '矩形';
+
+  @override
+  String get shapeEllipse => '椭圆';
+
+  @override
+  String get textStyle => '文本样式';
+
+  @override
+  String get bodyTextStyle => '页面正文样式';
+
+  @override
+  String get fontSize => '字号';
+
+  @override
+  String get lineHeight => '行高';
+
+  @override
+  String get textColor => '文字颜色';
+
+  @override
+  String get textOpacity => '文字透明度';
+
+  @override
+  String get textAlignLeft => '左对齐';
+
+  @override
+  String get textAlignCenter => '居中对齐';
+
+  @override
+  String get textAlignRight => '右对齐';
+
+  @override
+  String get additiveSelection => '添加到选择';
+
+  @override
+  String get arrangeSelection => '排列';
+
+  @override
+  String get alignLeft => '左对齐';
+
+  @override
+  String get alignHorizontalCenter => '水平居中';
+
+  @override
+  String get alignRight => '右对齐';
+
+  @override
+  String get alignTop => '顶部对齐';
+
+  @override
+  String get alignVerticalCenter => '垂直居中';
+
+  @override
+  String get alignBottom => '底部对齐';
+
+  @override
+  String get distributeHorizontally => '水平均匀分布';
+
+  @override
+  String get distributeVertically => '垂直均匀分布';
+
+  @override
+  String get bringToFront => '置于顶层';
+
+  @override
+  String get sendToBack => '置于底层';
+
+  @override
+  String get pageBackground => '页面背景';
 }

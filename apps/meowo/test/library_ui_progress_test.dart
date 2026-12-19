@@ -13,7 +13,30 @@ import 'package:meowo/features/library/library_screen.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
 
-class _DelayedSettingsRepository extends MeowoRepository {
+class _SyncCatalogRepository extends MeowoRepository {
+  _SyncCatalogRepository({required super.core, required super.libraryRoot});
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) async =>
+      super.listDocuments(
+        trash: trash,
+        favorites: favorites,
+        folderId: folderId,
+        query: query,
+        sort: sort,
+      );
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() async => super.listFolders();
+}
+
+class _DelayedSettingsRepository extends _SyncCatalogRepository {
   _DelayedSettingsRepository({required super.core, required super.libraryRoot});
 
   Completer<Map<String, String>>? delayedGate;
@@ -29,6 +52,56 @@ class _DelayedSettingsRepository extends MeowoRepository {
     }
     return super.listSettings(prefix: prefix);
   }
+}
+
+class _UiCatalogRepository extends _SyncCatalogRepository {
+  _UiCatalogRepository({required super.core, required super.libraryRoot});
+
+  bool gateDocuments = false;
+  final List<Completer<List<DocumentSummary>>> documentGates = [];
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) {
+    if (gateDocuments) {
+      final gate = Completer<List<DocumentSummary>>();
+      documentGates.add(gate);
+      return gate.future;
+    }
+    return super.listDocumentsAsync(
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    );
+  }
+
+  @override
+  Future<Map<String, String>> listSettings({String prefix = ''}) async =>
+      const <String, String>{};
+}
+
+DocumentSummary _summary(String id, String title) {
+  return DocumentSummary(
+    id: id,
+    title: title,
+    kind: DocumentKind.paged,
+    createdAt: 1,
+    updatedAt: 1,
+    folderId: null,
+    favorite: false,
+    deletedAt: null,
+    lastOpened: null,
+    pageCount: 1,
+    bookFormat: null,
+    author: null,
+  );
 }
 
 class _Harness {
@@ -51,7 +124,7 @@ class _Harness {
 Future<_Harness> _createHarness() async {
   final dir = await Directory.systemTemp.createTemp('meowo-library-ui-test-');
   final core = await MeowoCore.open(dir.path);
-  final repository = MeowoRepository(core: core, libraryRoot: dir.path);
+  final repository = _SyncCatalogRepository(core: core, libraryRoot: dir.path);
   final workspace = WorkspaceController(repository: repository);
   await workspace.initialize();
   return _Harness(dir, core, repository, workspace);
@@ -354,5 +427,58 @@ void main() {
     expect(find.text(l10n.readingProgressFormat(2, 2)), findsOneWidget);
     expect(find.text(l10n.readingProgressFormat(1, 2)), findsNothing);
     expect(workspace.readingPositionFor(bookId)?.pageIndex, 1);
+  });
+
+  testWidgets('library shows spinner for empty load and retains previous cards during refresh', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    final harness = (await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('meowo-library-loading-test-');
+      final core = await MeowoCore.open(dir.path);
+      final repository = _UiCatalogRepository(core: core, libraryRoot: dir.path);
+      final workspace = WorkspaceController(repository: repository);
+      return _Harness(dir, core, repository, workspace);
+    }))!;
+    addTearDown(() async => harness.dispose());
+    final repository = harness.repository as _UiCatalogRepository;
+    final workspace = harness.workspace;
+
+    repository.gateDocuments = true;
+    late Future<void> initFuture;
+    await tester.runAsync(() async {
+      initFuture = workspace.initialize();
+    });
+    await tester.pumpWidget(_libraryApp(workspace));
+    await tester.pump();
+    expect(workspace.loading, isTrue);
+    expect(workspace.documents, isEmpty);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.runAsync(() async {
+      repository.documentGates.removeAt(0).complete([_summary('doc-1', 'Loaded Note')]);
+      await initFuture;
+    });
+    await tester.pumpAndSettle();
+    expect(workspace.loading, isFalse);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Loaded Note'), findsOneWidget);
+
+    late Future<void> refreshFuture;
+    await tester.runAsync(() async {
+      refreshFuture = workspace.refresh(reloadReadingProgress: false);
+    });
+    await tester.pump();
+    expect(workspace.loading, isTrue);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Loaded Note'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      repository.documentGates.removeAt(0).complete([_summary('doc-2', 'Updated Note')]);
+      await refreshFuture;
+    });
+    await tester.pumpAndSettle();
+    expect(workspace.loading, isFalse);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Loaded Note'), findsNothing);
+    expect(find.text('Updated Note'), findsOneWidget);
   });
 }

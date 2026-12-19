@@ -192,7 +192,7 @@ class AssetImageCache extends ChangeNotifier {
           _complete(load, null);
           return;
         }
-        repository.extractAsset(documentId, id, file.path);
+        await repository.extractAssetAsync(documentId, id, file.path);
       }
       if (_disposed || _isStale(load)) {
         _complete(load, null);

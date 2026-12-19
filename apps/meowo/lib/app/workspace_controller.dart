@@ -30,6 +30,7 @@ class WorkspaceController extends ChangeNotifier {
   final Map<String, ReadingPosition> _readingPositions = {};
   final Set<String> _purgedDocumentIds = {};
   int _readingProgressGeneration = 0;
+  int _catalogGeneration = 0;
 
   List<DocumentSummary> get documents => UnmodifiableListView(_documents);
   List<FolderInfo> get folders => UnmodifiableListView(_folders);
@@ -96,35 +97,60 @@ class WorkspaceController extends ChangeNotifier {
     bool awaitReadingProgress = true,
     Iterable<String> syncReadingDocumentIds = const [],
   }) async {
-    if (!reloadReadingProgress && _documents.isEmpty) {
-      loading = true;
-      _notify();
-    }
+    if (_disposed) return;
+    final catalogGeneration = ++_catalogGeneration;
+    final trash = filter == LibraryFilter.trash;
+    final favorites = filter == LibraryFilter.favorites;
+    final folderId = selectedFolderId;
+    final requestQuery = query;
+    final requestSort = switch (sort) {
+      LibrarySort.updated => 'updated',
+      LibrarySort.opened => 'opened',
+      LibrarySort.created => 'created',
+      LibrarySort.title => 'title',
+    };
+    final wasLoading = loading;
+    final previousError = error;
+    loading = true;
     error = null;
+    if (!wasLoading || previousError != null) _notify();
+
+    // Fetch documents and folders in short-lived read-only worker isolates and
+    // apply them together only if this is still the latest catalog request.
+    // Previous results stay visible while loading to avoid empty flashes.
+    List<DocumentSummary>? documents;
+    List<FolderInfo>? folders;
+    String? failure;
     try {
-      final documents = repository.listDocuments(
-        trash: filter == LibraryFilter.trash,
-        favorites: filter == LibraryFilter.favorites,
-        folderId: selectedFolderId,
-        query: query,
-        sort: switch (sort) {
-          LibrarySort.updated => 'updated',
-          LibrarySort.opened => 'opened',
-          LibrarySort.created => 'created',
-          LibrarySort.title => 'title',
-        },
-      );
-      final folders = reloadFolders ? repository.listFolders() : null;
+      final results = await Future.wait<Object?>([
+        repository.listDocumentsAsync(
+          trash: trash,
+          favorites: favorites,
+          folderId: folderId,
+          query: requestQuery,
+          sort: requestSort,
+        ),
+        if (reloadFolders) repository.listFoldersAsync(),
+      ]);
+      documents = results[0] as List<DocumentSummary>;
+      if (reloadFolders) folders = results[1] as List<FolderInfo>;
+    } catch (caught) {
+      failure = caught.toString();
+    }
+    if (_disposed || catalogGeneration != _catalogGeneration) return;
+    if (failure != null) {
+      error = failure;
+      // Keep previous documents/folders visible; the error banner reports the
+      // failure and a later refresh can recover without clearing the view.
+    } else {
       _documents
         ..clear()
-        ..addAll(documents);
+        ..addAll(_mergeOpenDocumentMeta(documents!));
       if (folders != null) {
         _folders
           ..clear()
           ..addAll(folders);
       }
-    } catch (caught) {
-      error = caught.toString();
     }
     if (!reloadReadingProgress) {
       loading = false;
@@ -151,7 +177,9 @@ class WorkspaceController extends ChangeNotifier {
       _readingPositions
         ..clear()
         ..addAll(decoded);
-      loading = false;
+      if (catalogGeneration == _catalogGeneration) {
+        loading = false;
+      }
       _notify();
       return;
     }
@@ -238,6 +266,9 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> setFolder(String? id) async {
+    if (selectedFolderId == id && (id == null || filter == LibraryFilter.all)) {
+      return;
+    }
     selectedFolderId = id;
     if (id != null && filter != LibraryFilter.all) filter = LibraryFilter.all;
     await refresh(reloadFolders: false, reloadReadingProgress: false);
@@ -302,23 +333,47 @@ class WorkspaceController extends ChangeNotifier {
   void _onDocumentMetaChanged(DocumentMeta meta) {
     final index = _documents.indexWhere((doc) => doc.id == meta.id);
     if (index >= 0) {
-      final old = _documents[index];
-      _documents[index] = DocumentSummary(
-        id: old.id,
-        title: meta.title,
-        kind: old.kind,
-        createdAt: old.createdAt,
-        updatedAt: meta.updatedAt,
-        folderId: old.folderId,
-        favorite: old.favorite,
-        deletedAt: old.deletedAt,
-        lastOpened: old.lastOpened,
-        pageCount: old.pageCount,
-        bookFormat: old.bookFormat,
-        author: old.author,
-      );
+      _documents[index] = _summaryWithMeta(_documents[index], meta);
     }
     _notify();
+  }
+
+  DocumentSummary _summaryWithMeta(DocumentSummary base, DocumentMeta meta) {
+    return DocumentSummary(
+      id: base.id,
+      title: meta.title,
+      kind: base.kind,
+      createdAt: base.createdAt,
+      updatedAt: meta.updatedAt,
+      folderId: base.folderId,
+      favorite: base.favorite,
+      deletedAt: base.deletedAt,
+      lastOpened: base.lastOpened,
+      pageCount: base.pageCount,
+      bookFormat: base.bookFormat,
+      author: base.author,
+    );
+  }
+
+  /// Keeps newer in-memory metadata from open editor tabs over a worker
+  /// snapshot that may have been read before the latest save completed.
+  List<DocumentSummary> _mergeOpenDocumentMeta(
+    List<DocumentSummary> documents,
+  ) {
+    if (_tabs.isEmpty) return documents;
+    final tabsById = <String, EditorController>{
+      for (final tab in _tabs) tab.documentId: tab,
+    };
+    final merged = <DocumentSummary>[];
+    for (final doc in documents) {
+      final tab = tabsById[doc.id];
+      merged.add(
+        tab != null && tab.meta.updatedAt >= doc.updatedAt
+            ? _summaryWithMeta(doc, tab.meta)
+            : doc,
+      );
+    }
+    return merged;
   }
 
   Future<void> _activateController(
@@ -666,6 +721,7 @@ class WorkspaceController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _readingProgressGeneration++;
+    _catalogGeneration++;
     _importGeneration++;
     _importPollTimer?.cancel();
     for (final tab in _tabs) {

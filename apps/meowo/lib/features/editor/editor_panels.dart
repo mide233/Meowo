@@ -12,6 +12,7 @@ import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import 'editor_controller.dart';
 import 'reader_sheets.dart';
+import 'study_dialogs.dart';
 
 class LayersPanel extends StatelessWidget {
   const LayersPanel({super.key, required this.controller, this.onClose});
@@ -536,6 +537,34 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         }
       case 'editBookmark':
         await _editBookmarkLabel(page);
+      case 'background':
+        if (index < 0 ||
+            index >= controller.pages.length ||
+            controller.pages[index].id != page.id) {
+          setState(() => _errorText = context.l10n.errorGeneric);
+          return;
+        }
+        if (!await _ensureCurrent(index)) return;
+        if (!mounted || controller.page?.id != page.id) {
+          if (mounted) setState(() => _errorText = context.l10n.errorGeneric);
+          return;
+        }
+        final initial =
+            controller.page?.background ?? page.background;
+        final result = await showPageBackgroundDialog(
+          context,
+          initial: initial,
+        );
+        if (result == null ||
+            !mounted ||
+            controller.isDisposed ||
+            controller.page?.id != page.id ||
+            !controller.canChangePageBackground) {
+          return;
+        }
+        if (controller.setPageBackground(result)) {
+          setState(() => _errorText = null);
+        }
       case 'insert':
         if (index < 0 ||
             index >= controller.pages.length ||
@@ -958,10 +987,19 @@ class _PageTileState extends State<_PageTile> {
   @override
   void didUpdateWidget(covariant _PageTile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.summary.id != widget.summary.id ||
-        oldWidget.summary.hasBody != widget.summary.hasBody ||
-        oldWidget.summary.annotationCount != widget.summary.annotationCount) {
-      _future = widget.controller.thumbnailFor(widget.summary);
+    final oldSummary = oldWidget.summary;
+    final summary = widget.summary;
+    if (oldWidget.controller != widget.controller ||
+        oldSummary.id != summary.id ||
+        oldSummary.background != summary.background ||
+        oldSummary.width != summary.width ||
+        oldSummary.height != summary.height ||
+        oldSummary.hasBody != summary.hasBody ||
+        oldSummary.annotationCount != summary.annotationCount ||
+        oldSummary.isNotePage != summary.isNotePage ||
+        oldSummary.sourceIndex != summary.sourceIndex ||
+        oldSummary.sourceAssetId != summary.sourceAssetId) {
+      _future = widget.controller.thumbnailFor(summary);
     }
   }
 
@@ -1126,6 +1164,11 @@ class _PageTileState extends State<_PageTile> {
                             PopupMenuItem(
                               value: 'insert',
                               child: Text(l10n.addNotePage),
+                            ),
+                            PopupMenuItem(
+                              value: 'background',
+                              enabled: !isBook || isNote,
+                              child: Text(l10n.pageBackground),
                             ),
                             PopupMenuItem(
                               value: 'duplicate',

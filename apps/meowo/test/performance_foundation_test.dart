@@ -45,12 +45,58 @@ typedef _AssetFixture = ({
   List<AssetInfo> assets,
 });
 
-Future<_AssetFixture> _assetFixture(int count) async {
+class _ExtractControlRepository extends MeowoRepository {
+  _ExtractControlRepository({required super.core, required super.libraryRoot});
+
+  final List<({String documentId, String assetId, String targetPath})>
+      extractRequests = [];
+  Future<({String path, int size, String mime})> Function(
+    String documentId,
+    String assetId,
+    String targetPath,
+  )? extractHandler;
+
+  @override
+  Future<({String path, int size, String mime})> extractAssetAsync(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) {
+    extractRequests.add(
+      (documentId: documentId, assetId: assetId, targetPath: targetPath),
+    );
+    final handler = extractHandler;
+    if (handler != null) return handler(documentId, assetId, targetPath);
+    return extractViaSuper(documentId, assetId, targetPath);
+  }
+
+  Future<({String path, int size, String mime})> extractViaSuper(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) => super.extractAssetAsync(documentId, assetId, targetPath);
+
+  @override
+  ({String path, int size, String mime}) extractAsset(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) {
+    throw StateError('sync extractAsset must not be called');
+  }
+}
+
+Future<_AssetFixture> _assetFixture(
+  int count, {
+  MeowoRepository Function(MeowoCore core, String root)? repositoryFactory,
+}) async {
   final dir = await Directory.systemTemp.createTemp('meowo-perf-');
   MeowoCore? core;
   try {
     core = await MeowoCore.open(dir.path);
-    final repository = MeowoRepository(core: core, libraryRoot: dir.path);
+    final repository =
+        repositoryFactory?.call(core, dir.path) ??
+        MeowoRepository(core: core, libraryRoot: dir.path);
     final created = repository.createDocument(
       title: 'Performance assets',
       kind: DocumentKind.paged,
@@ -1051,6 +1097,215 @@ void main() {
     expect(retry, isNotNull);
     expect(staleCalls, 2);
     expect(staleCache.hasImage(asset.id), isTrue);
+  });
+
+  test('AssetImageCache uses async extraction inside the limiter slot', () async {
+    late _ExtractControlRepository control;
+    final fixture = await _assetFixture(
+      1,
+      repositoryFactory: (core, root) {
+        control = _ExtractControlRepository(core: core, libraryRoot: root);
+        return control;
+      },
+    );
+    addTearDown(() => _disposeAssetFixture(fixture));
+    final asset = fixture.assets.single;
+    final cache = AssetImageCache(
+      repository: fixture.repository,
+      documentId: fixture.docId,
+      decodeFile: (file) => _makeTestImage(),
+    );
+    addTearDown(cache.dispose);
+
+    final image = await cache.load(asset.id);
+    expect(image, isNotNull);
+    expect(cache.hasImage(asset.id), isTrue);
+    expect(control.extractRequests, hasLength(1));
+    expect(control.extractRequests.single.documentId, fixture.docId);
+    expect(control.extractRequests.single.assetId, asset.id);
+    expect(control.extractRequests.single.targetPath, endsWith('${asset.id}.bin'));
+    expect(File(control.extractRequests.single.targetPath).existsSync(), isTrue);
+  });
+
+  test('AssetImageCache async extraction respects the concurrency limiter', () async {
+    late _ExtractControlRepository control;
+    final fixture = await _assetFixture(
+      2,
+      repositoryFactory: (core, root) {
+        control = _ExtractControlRepository(core: core, libraryRoot: root);
+        return control;
+      },
+    );
+    addTearDown(() => _disposeAssetFixture(fixture));
+    final assets = fixture.assets;
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    var active = 0;
+    var peak = 0;
+    control.extractHandler = (documentId, assetId, targetPath) async {
+      active++;
+      if (active > peak) peak = active;
+      if (!started.isCompleted) started.complete();
+      try {
+        if (assetId == assets[0].id) await gate.future;
+        return await control.extractViaSuper(documentId, assetId, targetPath);
+      } finally {
+        active--;
+      }
+    };
+    final cache = AssetImageCache(
+      repository: fixture.repository,
+      documentId: fixture.docId,
+      maxConcurrentLoads: 1,
+      decodeFile: (file) => _makeTestImage(),
+    );
+    addTearDown(cache.dispose);
+
+    final first = cache.loadMany([assets[0].id]);
+    await started.future;
+    final second = cache.loadMany([assets[1].id]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(control.extractRequests, hasLength(1));
+    expect(cache.isPending(assets[1].id), isTrue);
+    gate.complete();
+    final results = await Future.wait([first, second]);
+    expect(results[0].keys, contains(assets[0].id));
+    expect(results[1].keys, contains(assets[1].id));
+    expect(control.extractRequests, hasLength(2));
+    expect(peak, 1);
+  });
+
+  test('AssetImageCache stale async extraction does not cache or poison retries', () async {
+    late _ExtractControlRepository control;
+    final fixture = await _assetFixture(
+      1,
+      repositoryFactory: (core, root) {
+        control = _ExtractControlRepository(core: core, libraryRoot: root);
+        return control;
+      },
+    );
+    addTearDown(() => _disposeAssetFixture(fixture));
+    final asset = fixture.assets.single;
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    control.extractHandler = (documentId, assetId, targetPath) async {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      return control.extractViaSuper(documentId, assetId, targetPath);
+    };
+    final cache = AssetImageCache(
+      repository: fixture.repository,
+      documentId: fixture.docId,
+      maxConcurrentLoads: 1,
+      decodeFile: (file) => _makeTestImage(),
+    );
+    addTearDown(cache.dispose);
+
+    cache.retain({asset.id});
+    final stale = cache.loadMany([asset.id]);
+    await started.future;
+    expect(cache.isPending(asset.id), isTrue);
+    cache.retain(const {});
+    gate.complete();
+    expect(await stale, isEmpty);
+    expect(cache.hasImage(asset.id), isFalse);
+    expect(cache.isPending(asset.id), isFalse);
+
+    control.extractHandler = null;
+    final loaded = await cache.load(asset.id);
+    expect(loaded, isNotNull);
+    expect(cache.hasImage(asset.id), isTrue);
+    expect(control.extractRequests, hasLength(1));
+  });
+
+  test('AssetImageCache stale async extraction failure does not poison retry', () async {
+    late _ExtractControlRepository control;
+    final fixture = await _assetFixture(
+      1,
+      repositoryFactory: (core, root) {
+        control = _ExtractControlRepository(core: core, libraryRoot: root);
+        return control;
+      },
+    );
+    addTearDown(() => _disposeAssetFixture(fixture));
+    final asset = fixture.assets.single;
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    control.extractHandler = (documentId, assetId, targetPath) async {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      throw StateError('stale extract failed');
+    };
+    final cache = AssetImageCache(
+      repository: fixture.repository,
+      documentId: fixture.docId,
+      maxConcurrentLoads: 1,
+      decodeFile: (file) => _makeTestImage(),
+    );
+    addTearDown(cache.dispose);
+
+    cache.retain({asset.id});
+    final stale = cache.loadMany([asset.id]);
+    await started.future;
+    cache.retain(const {});
+    gate.complete();
+    expect(await stale, isEmpty);
+    expect(cache.isPending(asset.id), isFalse);
+    expect(cache.hasImage(asset.id), isFalse);
+
+    control.extractHandler = null;
+    final loaded = await cache.load(asset.id);
+    expect(loaded, isNotNull);
+    expect(control.extractRequests, hasLength(2));
+    expect(cache.hasImage(asset.id), isTrue);
+  });
+
+  test('AssetImageCache dispose waits for async extraction before deleting cache dir', () async {
+    late _ExtractControlRepository control;
+    final fixture = await _assetFixture(
+      1,
+      repositoryFactory: (core, root) {
+        control = _ExtractControlRepository(core: core, libraryRoot: root);
+        return control;
+      },
+    );
+    addTearDown(() => _disposeAssetFixture(fixture));
+    final asset = fixture.assets.single;
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    var decodeCalls = 0;
+    control.extractHandler = (documentId, assetId, targetPath) async {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      return control.extractViaSuper(documentId, assetId, targetPath);
+    };
+    final cache = AssetImageCache(
+      repository: fixture.repository,
+      documentId: fixture.docId,
+      maxConcurrentLoads: 1,
+      decodeFile: (file) async {
+        decodeCalls++;
+        return _makeTestImage();
+      },
+    );
+    cache.retain({asset.id});
+    final pending = cache.loadMany([asset.id]);
+    await started.future;
+    final cacheDir = Directory(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'meowo-assets-${fixture.docId}',
+    );
+    expect(cacheDir.existsSync(), isTrue);
+    cache.dispose();
+    expect(await pending.timeout(const Duration(seconds: 2)), isEmpty);
+    expect(cacheDir.existsSync(), isTrue);
+    gate.complete();
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (cacheDir.existsSync() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(cacheDir.existsSync(), isFalse);
+    expect(decodeCalls, 0);
   });
 
   test('plainTextFromMarkdown keeps its output after regex hoisting', () {

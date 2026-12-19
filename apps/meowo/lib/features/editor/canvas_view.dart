@@ -93,11 +93,19 @@ class CanvasViewState extends State<CanvasView> {
   int? _toolPointer;
   PointerDeviceKind? _toolKind;
 
+  bool _shaping = false;
+  Offset? _shapeStart;
+  ShapeKind? _shapeKind;
+  List<Offset> _shapePreview = const [];
+  PageModel? _shapePage;
+  double _shapeMinimumExtent = 2.0;
+
   bool _selecting = false;
   String _selectGesture = '';
   Offset? _selectStart;
   int _scaleHandle = -1;
   Rect? _scaleStartBounds;
+  bool _selectAdditive = false;
 
   bool _textSelecting = false;
   bool _textSelectMoved = false;
@@ -166,6 +174,12 @@ class CanvasViewState extends State<CanvasView> {
 
   @visibleForTesting
   List<String> get debugImageTokens => _staticKey?.imageTokens ?? const [];
+
+  @visibleForTesting
+  bool get debugShaping => _shaping;
+
+  @visibleForTesting
+  List<Offset> get debugShapePreview => List.unmodifiable(_shapePreview);
 
   static const Object _unsetSceneInput = Object();
 
@@ -301,11 +315,13 @@ class CanvasViewState extends State<CanvasView> {
     _drawing = false;
     _erasing = false;
     _selecting = false;
+    _selectAdditive = false;
     _toolPointer = null;
     _toolKind = null;
     _points.clear();
     _pressures.clear();
     _lasso.clear();
+    _clearShapeGesture();
     _resetTextSelectionGesture();
     _resetHandGesture();
     _wheelPageAccumulator = 0;
@@ -326,6 +342,26 @@ class CanvasViewState extends State<CanvasView> {
     _handDownLocal = null;
     _handMovedEnough = false;
     _panLast = null;
+  }
+
+  void _clearShapeGesture() {
+    _shaping = false;
+    _shapeStart = null;
+    _shapeKind = null;
+    _shapePreview = const [];
+    _shapePage = null;
+    _shapeMinimumExtent = 2.0;
+  }
+
+  double _shapeMinExtentForScale(double scale) =>
+      math.max(2.0, 4.0 / math.max(scale, 0.001));
+
+  bool _isAdditiveSelectionPressed() {
+    final keyboard = HardwareKeyboard.instance;
+    return controller.additiveSelection ||
+        keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed;
   }
 
   void _fitInfiniteContent(Size viewport, PageModel page) {
@@ -468,6 +504,16 @@ class CanvasViewState extends State<CanvasView> {
       _toolPointer = null;
       _toolKind = null;
     }
+    if (controller.tool != EditorTool.shape && _shaping) {
+      _clearShapeGesture();
+      _toolPointer = null;
+      _toolKind = null;
+    }
+    if (_shaping && !identical(_shapePage, controller.page)) {
+      _clearShapeGesture();
+      _toolPointer = null;
+      _toolKind = null;
+    }
     final document = controller.meta;
     final pageSize = Size(page.width, page.height);
     return LayoutBuilder(
@@ -554,8 +600,10 @@ class CanvasViewState extends State<CanvasView> {
           EditorTool.hand => SystemMouseCursors.grab,
           EditorTool.select => SystemMouseCursors.basic,
           EditorTool.textSelect => SystemMouseCursors.text,
-          EditorTool.pen || EditorTool.highlighter || EditorTool.eraser =>
-            SystemMouseCursors.precise,
+          EditorTool.pen ||
+          EditorTool.highlighter ||
+          EditorTool.eraser ||
+          EditorTool.shape => SystemMouseCursors.precise,
         };
         final searchHighlights = _searchHighlightsFor(page);
         final textSelectionQuads = controller.selectedTextQuads;
@@ -590,11 +638,13 @@ class CanvasViewState extends State<CanvasView> {
                       scale: _lastScale,
                       swipeDx: _swipeDx,
                       staticPicture: picture,
-                      inProgressPoints: List.of(_points),
-                      inProgressPressures: List.of(_pressures),
+                      inProgressPoints: _shaping ? _shapePreview : List.of(_points),
+                      inProgressPressures: _shaping
+                          ? List<double>.filled(_shapePreview.length, 1.0)
+                          : List.of(_pressures),
                       inProgressColor: _drawingColor,
                       inProgressWidth: _drawingWidth,
-                      inProgressHighlighter: _drawingHighlighter,
+                      inProgressHighlighter: _shaping ? false : _drawingHighlighter,
                       selectionBounds: controller.selectionBounds,
                       lassoPoints: List.of(_lasso),
                       lassoRectangle: controller.lassoRectangle,
@@ -898,6 +948,9 @@ class CanvasViewState extends State<CanvasView> {
         _pressures.clear();
       });
     }
+    if (_shaping) {
+      setState(_clearShapeGesture);
+    }
     if (_erasing) {
       _erasing = false;
       _eraseLast = null;
@@ -953,6 +1006,11 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (event.kind == PointerDeviceKind.mouse &&
         (event.buttons & kPrimaryButton) == 0) {
+      if (_shaping) {
+        setState(_clearShapeGesture);
+        _toolPointer = null;
+        _toolKind = null;
+      }
       return;
     }
     if (controller.tool == EditorTool.hand) {
@@ -1008,6 +1066,23 @@ class CanvasViewState extends State<CanvasView> {
           _pressures
             ..clear()
             ..add(_pressureOf(event));
+        });
+      case EditorTool.shape:
+        if (!controller.requestDrawingAllowed()) return;
+        final page = controller.page;
+        if (page == null) return;
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
+        setState(() {
+          _shaping = true;
+          _shapeStart = point;
+          _shapeKind = controller.shapeKind;
+          _shapePreview = const [];
+          _shapePage = page;
+          _shapeMinimumExtent = _shapeMinExtentForScale(_lastScale);
+          _drawingColor = controller.penColor;
+          _drawingWidth = controller.activeWidth;
+          _drawingHighlighter = false;
         });
       case EditorTool.hand:
         break;
@@ -1100,6 +1175,27 @@ class CanvasViewState extends State<CanvasView> {
           _points.add(point);
           _pressures.add(_pressureOf(event));
         });
+      case EditorTool.shape:
+        if (!_shaping || event.pointer != _toolPointer) return;
+        if (!identical(_shapePage, controller.page)) {
+          setState(_clearShapeGesture);
+          _toolPointer = null;
+          _toolKind = null;
+          return;
+        }
+        final start = _shapeStart;
+        if (start == null) return;
+        final kind = _shapeKind ?? controller.shapeKind;
+        final preview = shapePolyline(
+              kind,
+              start,
+              point,
+              minimumExtent: _shapeMinimumExtent,
+            ) ??
+            const <Offset>[];
+        setState(() {
+          _shapePreview = preview;
+        });
       case EditorTool.hand:
         break;
     }
@@ -1184,6 +1280,28 @@ class CanvasViewState extends State<CanvasView> {
           _pressures.clear();
         });
         if (points.isNotEmpty) controller.addStroke(points, pressures, highlighter);
+      case EditorTool.shape:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
+        if (!_shaping) return;
+        final start = _shapeStart;
+        final kind = _shapeKind ?? controller.shapeKind;
+        final page = _shapePage;
+        final minimumExtent = _shapeMinimumExtent;
+        final currentPage = controller.page;
+        setState(_clearShapeGesture);
+        if (start != null &&
+            !controller.isDisposed &&
+            currentPage != null &&
+            identical(page, currentPage)) {
+          controller.addShape(
+            kind: kind,
+            start: start,
+            end: point,
+            minimumExtent: minimumExtent,
+          );
+        }
       case EditorTool.hand:
         break;
     }
@@ -1318,6 +1436,9 @@ class CanvasViewState extends State<CanvasView> {
         _pressures.clear();
       });
     }
+    if (_shaping) {
+      setState(_clearShapeGesture);
+    }
     if (_selecting) {
       if (_selectGesture == 'move' || _selectGesture == 'scale') {
         controller.endSelectionTransform();
@@ -1429,12 +1550,27 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _pointerSelectDown(Offset point) {
-    if (_beginSelectionTransform(point)) return;
-    final hit = controller.selectAt(point);
-    if (hit && !controller.readOnly && _beginSelectionTransform(point)) return;
+    final additive = _isAdditiveSelectionPressed();
+    _selectAdditive = additive;
+    if (!additive) {
+      if (_beginSelectionTransform(point)) return;
+      final hit = controller.selectAt(point);
+      if (hit && !controller.readOnly && _beginSelectionTransform(point)) return;
+      setState(() {
+        _selecting = true;
+        _selectGesture = hit ? 'move-noop' : 'lasso';
+        _selectStart = point;
+        _lasso
+          ..clear()
+          ..add(point);
+      });
+      return;
+    }
+    // Additive gestures never start a move or handle scale; they toggle on a
+    // click and union with a lasso on a drag.
     setState(() {
       _selecting = true;
-      _selectGesture = hit ? 'move-noop' : 'lasso';
+      _selectGesture = 'lasso';
       _selectStart = point;
       _lasso
         ..clear()
@@ -1486,8 +1622,14 @@ class CanvasViewState extends State<CanvasView> {
               ]
             : List<Offset>.from(_lasso);
         if (polygon.length >= 3) {
-          controller.selectByPolygon(polygon, controller.lassoRectangle);
+          if (_selectAdditive) {
+            controller.selectByPolygon(polygon, controller.lassoRectangle, additive: true);
+          } else {
+            controller.selectByPolygon(polygon, controller.lassoRectangle);
+          }
         }
+      } else if (_selectAdditive) {
+        controller.selectAt(start ?? point, additive: true);
       } else {
         controller.selectAt(point);
       }
@@ -1503,6 +1645,7 @@ class CanvasViewState extends State<CanvasView> {
       _selectStart = null;
       _scaleHandle = -1;
       _scaleStartBounds = null;
+      _selectAdditive = false;
       _lasso.clear();
     });
   }

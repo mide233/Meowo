@@ -2593,6 +2593,174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unable to load the book outline.'**
   String get errorOutlineLoadFailed;
+
+  /// No description provided for @toolShape.
+  ///
+  /// In en, this message translates to:
+  /// **'Shape'**
+  String get toolShape;
+
+  /// No description provided for @shapeKind.
+  ///
+  /// In en, this message translates to:
+  /// **'Shape type'**
+  String get shapeKind;
+
+  /// No description provided for @shapeLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Line'**
+  String get shapeLine;
+
+  /// No description provided for @shapeArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'Arrow'**
+  String get shapeArrow;
+
+  /// No description provided for @shapeRectangle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rectangle'**
+  String get shapeRectangle;
+
+  /// No description provided for @shapeEllipse.
+  ///
+  /// In en, this message translates to:
+  /// **'Ellipse'**
+  String get shapeEllipse;
+
+  /// No description provided for @textStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Text style'**
+  String get textStyle;
+
+  /// No description provided for @bodyTextStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Page text style'**
+  String get bodyTextStyle;
+
+  /// No description provided for @fontSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Font size'**
+  String get fontSize;
+
+  /// No description provided for @lineHeight.
+  ///
+  /// In en, this message translates to:
+  /// **'Line height'**
+  String get lineHeight;
+
+  /// No description provided for @textColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Text color'**
+  String get textColor;
+
+  /// No description provided for @textOpacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Text opacity'**
+  String get textOpacity;
+
+  /// No description provided for @textAlignLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Align left'**
+  String get textAlignLeft;
+
+  /// No description provided for @textAlignCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Align center'**
+  String get textAlignCenter;
+
+  /// No description provided for @textAlignRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Align right'**
+  String get textAlignRight;
+
+  /// No description provided for @additiveSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to selection'**
+  String get additiveSelection;
+
+  /// No description provided for @arrangeSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Arrange'**
+  String get arrangeSelection;
+
+  /// No description provided for @alignLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Align left'**
+  String get alignLeft;
+
+  /// No description provided for @alignHorizontalCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Center horizontally'**
+  String get alignHorizontalCenter;
+
+  /// No description provided for @alignRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Align right'**
+  String get alignRight;
+
+  /// No description provided for @alignTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Align top'**
+  String get alignTop;
+
+  /// No description provided for @alignVerticalCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Center vertically'**
+  String get alignVerticalCenter;
+
+  /// No description provided for @alignBottom.
+  ///
+  /// In en, this message translates to:
+  /// **'Align bottom'**
+  String get alignBottom;
+
+  /// No description provided for @distributeHorizontally.
+  ///
+  /// In en, this message translates to:
+  /// **'Distribute horizontally'**
+  String get distributeHorizontally;
+
+  /// No description provided for @distributeVertically.
+  ///
+  /// In en, this message translates to:
+  /// **'Distribute vertically'**
+  String get distributeVertically;
+
+  /// No description provided for @bringToFront.
+  ///
+  /// In en, this message translates to:
+  /// **'Bring to front'**
+  String get bringToFront;
+
+  /// No description provided for @sendToBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to back'**
+  String get sendToBack;
+
+  /// No description provided for @pageBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Page background'**
+  String get pageBackground;
 }
 
 class _AppLocalizationsDelegate

@@ -7,8 +7,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/meowo_core.dart';
+import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/l10n/l10n.dart';
+
+/// Test-only repository that executes catalog reads synchronously on the test
+/// isolate instead of spawning short-lived worker isolates. This avoids
+/// FakeAsync/`Isolate.run` completion stalls in widget tests while production
+/// keeps its asynchronous worker path (covered by dedicated repository tests).
+class SyncCatalogRepository extends MeowoRepository {
+  SyncCatalogRepository({required super.core, required super.libraryRoot});
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) async => super.listDocuments(
+    trash: trash,
+    favorites: favorites,
+    folderId: folderId,
+    query: query,
+    sort: sort,
+  );
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() async => super.listFolders();
+}
 
 class TestHarness {
   TestHarness({
@@ -35,7 +62,7 @@ class TestHarness {
 Future<TestHarness> createHarness() async {
   final dir = await Directory.systemTemp.createTemp('meowo-test-');
   final core = await MeowoCore.open(dir.path);
-  final repository = MeowoRepository(core: core, libraryRoot: dir.path);
+  final repository = SyncCatalogRepository(core: core, libraryRoot: dir.path);
   final workspace = WorkspaceController(repository: repository);
   await workspace.initialize();
   return TestHarness(

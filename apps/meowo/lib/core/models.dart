@@ -99,6 +99,16 @@ enum TextAlignment {
   };
 }
 
+/// Alignment operation applied to a multi-element selection.
+enum SelectionAlign {
+  left,
+  centerHorizontal,
+  right,
+  top,
+  centerVertical,
+  bottom,
+}
+
 class PaperSpec {
   const PaperSpec({
     required this.preset,
@@ -369,12 +379,17 @@ class PageSummary {
     annotationCount: _readAnnotationCount(json['annotationCount']),
   );
 
-  PageSummary copyWith({int? index, bool? hasBody, int? annotationCount}) => PageSummary(
+  PageSummary copyWith({
+    int? index,
+    PageBackground? background,
+    bool? hasBody,
+    int? annotationCount,
+  }) => PageSummary(
     id: id,
     index: index ?? this.index,
     width: width,
     height: height,
-    background: background,
+    background: background ?? this.background,
     isNotePage: isNotePage,
     sourceIndex: sourceIndex,
     sourceAssetId: sourceAssetId,

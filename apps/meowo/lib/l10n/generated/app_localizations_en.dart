@@ -1381,4 +1381,88 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorOutlineLoadFailed => 'Unable to load the book outline.';
+
+  @override
+  String get toolShape => 'Shape';
+
+  @override
+  String get shapeKind => 'Shape type';
+
+  @override
+  String get shapeLine => 'Line';
+
+  @override
+  String get shapeArrow => 'Arrow';
+
+  @override
+  String get shapeRectangle => 'Rectangle';
+
+  @override
+  String get shapeEllipse => 'Ellipse';
+
+  @override
+  String get textStyle => 'Text style';
+
+  @override
+  String get bodyTextStyle => 'Page text style';
+
+  @override
+  String get fontSize => 'Font size';
+
+  @override
+  String get lineHeight => 'Line height';
+
+  @override
+  String get textColor => 'Text color';
+
+  @override
+  String get textOpacity => 'Text opacity';
+
+  @override
+  String get textAlignLeft => 'Align left';
+
+  @override
+  String get textAlignCenter => 'Align center';
+
+  @override
+  String get textAlignRight => 'Align right';
+
+  @override
+  String get additiveSelection => 'Add to selection';
+
+  @override
+  String get arrangeSelection => 'Arrange';
+
+  @override
+  String get alignLeft => 'Align left';
+
+  @override
+  String get alignHorizontalCenter => 'Center horizontally';
+
+  @override
+  String get alignRight => 'Align right';
+
+  @override
+  String get alignTop => 'Align top';
+
+  @override
+  String get alignVerticalCenter => 'Center vertically';
+
+  @override
+  String get alignBottom => 'Align bottom';
+
+  @override
+  String get distributeHorizontally => 'Distribute horizontally';
+
+  @override
+  String get distributeVertically => 'Distribute vertically';
+
+  @override
+  String get bringToFront => 'Bring to front';
+
+  @override
+  String get sendToBack => 'Send to back';
+
+  @override
+  String get pageBackground => 'Page background';
 }

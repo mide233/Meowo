@@ -184,16 +184,70 @@ class MeowoRepository {
     String? query,
     String sort = 'updated',
   }) {
-    final result = _call('list_documents', {
-      'trash': trash,
-      'favorites': favorites,
-      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
-      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-      'sort': sort,
-    });
-    return [
-      for (final raw in asList(result['items'])) DocumentSummary.fromJson(asMap(raw)),
-    ];
+    final result = _call('list_documents', _listDocumentsRequest(
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    ));
+    return _parseDocumentSummaryItems(result, strict: false);
+  }
+
+  /// Runs `list_documents` in a short-lived worker isolate so catalog refresh
+  /// and search/filter/sort changes never block the UI thread. Read-only
+  /// workspaces are allowed because this operation only reads the catalog.
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) async {
+    final result = await _worker('list_documents', _listDocumentsRequest(
+      trash: trash,
+      favorites: favorites,
+      folderId: folderId,
+      query: query,
+      sort: sort,
+    ));
+    return _parseResponse(
+      'list_documents',
+      () => _parseDocumentSummaryItems(result, strict: true),
+    );
+  }
+
+  Map<String, dynamic> _listDocumentsRequest({
+    required bool trash,
+    required bool favorites,
+    required String? folderId,
+    required String? query,
+    required String sort,
+  }) => {
+    'trash': trash,
+    'favorites': favorites,
+    if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+    if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+    'sort': sort,
+  };
+
+  List<DocumentSummary> _parseDocumentSummaryItems(
+    Map<String, dynamic> result, {
+    required bool strict,
+  }) {
+    final rawItems = result['items'];
+    if (strict && rawItems is! List) {
+      throw const FormatException('items must be a list');
+    }
+    final items = rawItems is List ? rawItems : const <dynamic>[];
+    final summaries = <DocumentSummary>[];
+    for (final raw in items) {
+      if (strict && raw is! Map) {
+        throw const FormatException('item must be an object');
+      }
+      summaries.add(DocumentSummary.fromJson(asMap(raw)));
+    }
+    return summaries;
   }
 
   List<DocumentSummary> search(String query) {
@@ -270,7 +324,36 @@ class MeowoRepository {
 
   List<FolderInfo> listFolders() {
     final result = _call('list_folders');
-    return [for (final raw in asList(result['items'])) FolderInfo.fromJson(asMap(raw))];
+    return _parseFolderItems(result, strict: false);
+  }
+
+  /// Runs `list_folders` in a short-lived worker isolate so folder sidebar
+  /// refresh never blocks the UI thread. Allowed on read-only workspaces.
+  Future<List<FolderInfo>> listFoldersAsync() async {
+    final result = await _worker('list_folders', {});
+    return _parseResponse(
+      'list_folders',
+      () => _parseFolderItems(result, strict: true),
+    );
+  }
+
+  List<FolderInfo> _parseFolderItems(
+    Map<String, dynamic> result, {
+    required bool strict,
+  }) {
+    final rawItems = result['items'];
+    if (strict && rawItems is! List) {
+      throw const FormatException('items must be a list');
+    }
+    final items = rawItems is List ? rawItems : const <dynamic>[];
+    final folders = <FolderInfo>[];
+    for (final raw in items) {
+      if (strict && raw is! Map) {
+        throw const FormatException('item must be an object');
+      }
+      folders.add(FolderInfo.fromJson(asMap(raw)));
+    }
+    return folders;
   }
 
   FolderInfo createFolder(String name, {String? parentId}) =>
@@ -334,6 +417,29 @@ class MeowoRepository {
       path: readString(result['path'], targetPath),
       size: readInt(result['size']),
       mime: readString(result['mime']),
+    );
+  }
+
+  /// Extracts an asset to [targetPath] in a short-lived worker isolate so
+  /// large attachment/image writes never block the UI thread. Read-only
+  /// workspaces allow extraction because it only writes outside the library.
+  Future<({String path, int size, String mime})> extractAssetAsync(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) async {
+    final result = await _worker('extract_asset', {
+      'documentId': documentId,
+      'assetId': assetId,
+      'targetPath': targetPath,
+    });
+    return _parseResponse(
+      'extract_asset',
+      () => (
+        path: readString(result['path'], targetPath),
+        size: readInt(result['size']),
+        mime: readString(result['mime']),
+      ),
     );
   }
 

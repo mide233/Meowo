@@ -194,6 +194,16 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) async =>
+      throw UnimplementedError();
+
+  @override
   List<DocumentSummary> search(String query) => throw UnimplementedError();
 
   @override
@@ -255,6 +265,9 @@ class _FakeRepository implements MeowoRepository {
 
   @override
   List<FolderInfo> listFolders() => throw UnimplementedError();
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() async => throw UnimplementedError();
 
   @override
   FolderInfo createFolder(String name, {String? parentId}) =>
@@ -326,6 +339,14 @@ class _FakeRepository implements MeowoRepository {
     String assetId,
     String targetPath,
   ) =>
+      throw UnimplementedError();
+
+  @override
+  Future<({String path, int size, String mime})> extractAssetAsync(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) async =>
       throw UnimplementedError();
 
   @override

@@ -186,7 +186,13 @@ void main() {
       expect(restored.copyWith(index: 5).textContent, '# Extracted text');
       expect(restored.toPageWriteJson().containsKey('textContent'), isFalse);
       expect(restored.summary.annotationCount, 4);
+      expect(restored.summary.background, PageBackground.dotted);
       expect(restored.summary.copyWith(index: 1).annotationCount, 4);
+      expect(
+        restored.summary.copyWith(background: PageBackground.grid).background,
+        PageBackground.grid,
+      );
+      expect(restored.summary.copyWith(index: 3).background, PageBackground.dotted);
     });
 
     test('page summary parses annotationCount with a zero default', () {
@@ -433,6 +439,41 @@ void main() {
       final batch3 = diffPage(after2, after3);
       expect(batch3.deleteElements, contains('s1'));
       expect(batch3.upsertElements, isEmpty);
+    });
+
+    test('diffPage and estimateDiffWeight tolerate non-finite values conservatively', () {
+      const bad = TextElement(
+        id: 'bad',
+        x: double.nan,
+        y: double.infinity,
+        w: double.negativeInfinity,
+        h: 50,
+        markdown: 'x',
+      );
+      final before = emptyPage().copyWith(
+        layers: [emptyPage().layers.first.copyWith(elements: const [bad])],
+      );
+      final afterNewInstance = before.copyWith(
+        layers: [
+          before.layers.first.copyWith(elements: [bad.copyWith()]),
+        ],
+      );
+      final batch = diffPage(before, afterNewInstance);
+      expect(batch.upsertElements.keys, ['bad']);
+      expect(estimateDiffWeight(before, afterNewInstance), greaterThan(0));
+
+      final afterChanged = before.copyWith(
+        layers: [
+          before.layers.first.copyWith(
+            elements: [bad.copyWith(markdown: 'changed')],
+          ),
+        ],
+      );
+      final changedBatch = diffPage(before, afterChanged);
+      expect(changedBatch.upsertElements.keys, ['bad']);
+      expect(estimateDiffWeight(before, afterChanged), greaterThan(0));
+      expect(diffPage(before, before).isEmpty, isTrue);
+      expect(estimateDiffWeight(before, before), 0);
     });
 
     test('diffPage reports layer order and element order changes', () {

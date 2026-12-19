@@ -22,6 +22,7 @@ import 'pdf_export_job.dart';
 import 'pressure_curve_dialog.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';
+import 'study_dialogs.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/text_limits.dart';
@@ -159,6 +160,7 @@ class EditorScreenState extends State<EditorScreen> {
         unawaited(_insertAttachment());
       },
       onInsertBody: _insertBody,
+      onPickPageBackground: _pickPageBackground,
       onOpenPagePicker: _openPagePicker,
       onAddPage: _addPage,
       onDuplicatePage: _duplicatePage,
@@ -1026,6 +1028,25 @@ class EditorScreenState extends State<EditorScreen> {
   }
 
   void _toggleLasso() => controller.setLassoRectangle(!controller.lassoRectangle);
+
+  Future<void> _pickPageBackground() async {
+    if (!controller.canChangePageBackground) return;
+    final page = controller.page;
+    if (page == null) return;
+    final pageId = page.id;
+    final result = await showPageBackgroundDialog(
+      context,
+      initial: page.background,
+    );
+    if (result == null ||
+        !mounted ||
+        controller.isDisposed ||
+        controller.page?.id != pageId ||
+        !controller.canChangePageBackground) {
+      return;
+    }
+    controller.setPageBackground(result);
+  }
 
   // ---------------------------------------------------------------------------
   // Pages and layers

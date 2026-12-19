@@ -240,7 +240,11 @@ class SaveBatch {
 
 bool _sameJson(Object? a, Object? b) {
   if (identical(a, b)) return true;
-  return jsonEncode(a) == jsonEncode(b);
+  try {
+    return jsonEncode(a) == jsonEncode(b);
+  } catch (_) {
+    return false;
+  }
 }
 
 bool _sameBody(BodyText? a, BodyText? b) {
