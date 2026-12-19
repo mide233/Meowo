@@ -3,9 +3,9 @@
 本地优先的手写笔记、文档与 PDF/EPUB 阅读批注应用。  
 Flutter（Material 3 UI）+ C++23 核心 + SQLite + MuPDF，支持 Android（arm64-v8a，Android 12+）与 Linux x64。
 
-当前版本：**1.0.0-alpha.9**（2026-12-19，全面重写后的首个 Alpha 包）。
+当前版本：**1.0.0-alpha.10**（2026-12-19，并行审计加固后覆盖重建；Alpha.9 为历史重写基线）。
 
-> 说明：当前源码工作树已包含 Alpha.9 交付后的并行审计加固修复（尚未提交，等待/随后由负责人本地提交，不 push）。最终 `scripts/verify.sh`、基准、压力与当前源码 Linux/Android 构建均已通过；`dist/` 中的 Alpha.9 包仍是审计前旧产物，**未覆盖**，修复后模拟器/真机 E2E 未复测。详见 [docs/agent/reports/2026-12-19-parallel-audit-hardening.md](docs/agent/reports/2026-12-19-parallel-audit-hardening.md)。
+> 说明：并行审计加固修复与 Alpha.10 打包已分阶段本地提交（不 push）。最终 `scripts/verify.sh`、基准、压力、Linux/Android 构建与 `dist/` 静态校验均已通过；`dist/` 已覆盖重建为 Alpha.10，旧 Alpha.9 二进制已移除。修复后模拟器复测见 [docs/agent/testing.md](docs/agent/testing.md) §5.3 与 [Alpha.10 打包/复测报告](docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md)；真实 Android 设备仍未验证。
 
 ---
 
@@ -42,13 +42,13 @@ scripts/build_android_apk.sh --verify-only <apk>   # 单独校验已有 APK
 ### 运行
 
 ```bash
-# Linux：当前源码构建产物（dist/ 仍是审计前旧包）
+# Linux：解压 dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz 后运行 bundle/meowo
 ./apps/meowo/build/linux/x64/release/bundle/meowo
 
 # 可选：用独立资料库目录做冒烟测试
 MEOWO_LIBRARY=/tmp/meowo-demo ./apps/meowo/build/linux/x64/release/bundle/meowo
 
-# Android：连接设备后安装当前源码构建的 APK（dist/ 仍是审计前旧包）
+# Android：连接设备后安装 dist/meowo-1.0.0-alpha.10-android-arm64.apk
 adb install -r apps/meowo/build/app/outputs/flutter-apk/app-release.apk
 ```
 
@@ -94,7 +94,7 @@ packages/meowo_core/native/     C++23 核心
   tests/                        CTest（63 用例）、基准、大 PDF 压力工具
 scripts/                        构建、验证、Android 静态校验、基准、压力、MuPDF 引导
 docs/agent/                     架构/格式/协议/UX/测试、计划、交付与审计报告
-dist/                           Alpha.9 审计前旧打包产物与校验和（未覆盖；当前源码构建在 apps/meowo/build/）
+dist/                           Alpha.10 打包产物与 SHA256SUMS（旧 Alpha.9 已移除）
 ```
 
 ---
@@ -116,10 +116,9 @@ dist/                           Alpha.9 审计前旧打包产物与校验和（�
 - 最终 `scripts/verify.sh` exit 0：**CTest 63/63（7 套件）+ Flutter 86/86 + `flutter analyze` 零问题 + Android 文件桥静态校验 + 脚本 `bash -n`**；该次运行包含最新 Linux `openFileWithSystem` 的 `ProcessException` 包装修复。
 - 审计修复后基准（Release，Linux x64，`scripts/bench.sh`）：create 500 pages 20.27 ms；open 500-page doc 2.45 ms；load empty page 0.37 ms；save 20k strokes 502.74 ms；load 20k strokes 179.44 ms；save single element avg 5.41 ms；add 64 MiB asset 130.43 ms；extract 64 MiB asset 25.84 ms；RSS after 500 pages 11.83 MiB；RSS after 20k strokes / peak 144.54 MiB（含测试 JSON 夹具）。
 - 审计修复后压力（`scripts/stress_large_pdf.sh` exit 0）：120 MiB PDF（125,830,077 B）import 430.41 ms、SVG render 226.51 ms、export 2 vector pages 226.49 ms、fallback 0、peak RSS 16.10 MiB；329 MiB PDF（344,982,461 B）import 1216.71 ms、export 2 PNG fallback pages 8.82 ms、`raster`/`large_source_raster`、peak RSS 16.27 MiB。
-- 当前源码构建通过：Linux release bundle `apps/meowo/build/linux/x64/release/bundle/meowo`（8 秒冒烟 `exit 124` 正常超时无崩溃）；Android arm64 release APK `apps/meowo/build/app/outputs/flutter-apk/app-release.apk` 31,853,350 B（脚本静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名）。
-- **`dist/` 未覆盖**：现有 Alpha.9 产物仍是审计前旧二进制，哈希/大小保持原值，旧 APK 含非 arm64 `libdartjni.so` 切片且不含本轮修复；当前源码构建产物位于 `apps/meowo/build/`，未写入 `dist/`。
-- 未在 Android 真机或修复后的模拟器上复测（当前无设备；模拟器已停止，AVD/镜像/临时目录保留）；APK 为 debug 签名，仅用于内部测试。模拟器 E2E 基线发现的高亮卡顿/附件打开/返回只读/200% 截断/SAF 文件名等问题已在源码修复并有单测/静态校验，但**修复后 E2E 项保持未复测**。
-- 工作树改动尚未提交，等待/随后由负责人本地提交，不 push（提交记录参见 `git log`）。
+- Alpha.10 发布产物（`dist/`，已覆盖重建）：Linux `meowo-1.0.0-alpha.10-linux-x64.tar.gz` 41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`（解压 8 秒冒烟 `exit 124` 正常超时无崩溃）；Android `meowo-1.0.0-alpha.10-android-arm64.apk` 31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`（versionCode 10 / versionName 1.0.0-alpha.10，仅 `arm64-v8a`，debug 签名，`--verify-only` 静态校验通过）。旧 Alpha.9 二进制已移除。
+- Android 真机未验证（当前无设备）；APK 为 debug 签名，仅用于内部测试。修复后模拟器复测结果见 `docs/agent/testing.md` §5.3 与 Alpha.10 打包/复测报告；未通过真机验收的项保持未验证。
+- 修复与 Alpha.10 打包已分阶段本地提交，不 push（提交记录见 `git log`）。
 - 其他限制：高亮笔 source-over 待 Impeller/真机确认；掌拒仅实现活动笔/鼠标期间忽略 touch 指针（非完整掌拒）；`extract_asset` 仍同步主线程；`PageThumbnailCache` 为 32 项 FIFO；核心警告为历史兼容字符串（已映射已知模式，未知/未识别回退原因原样/unknown）；无 OCR、阅读器内 PDF 文本层/搜索/大纲/链接、Windows 工程；Markdown 预览为 `flutter_markdown` 基础渲染；详见 [docs/agent/README.md](docs/agent/README.md) 与审计加固报告。
 
 ---

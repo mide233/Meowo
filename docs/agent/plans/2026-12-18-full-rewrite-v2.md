@@ -1,9 +1,9 @@
 # Meowo 全面重写计划（v2）
 
-- 状态：`Complete（Alpha.9 交付基线）`；交付后并行审计修复的最终门禁、基准、压力与当前源码构建已通过，改动尚未提交并等待/随后由负责人本地提交（见 `reports/2026-12-19-parallel-audit-hardening.md`；`dist/` 仍保留审计前旧包，未覆盖）
+- 状态：`Complete（Alpha.9 基线 → Alpha.10 审计加固）`；并行审计修复与 Alpha.10 打包已分阶段本地提交（不 push），最终门禁、基准、压力、构建与 `dist/` 覆盖重建完成（见 `reports/2026-12-19-parallel-audit-hardening.md`、`reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`）
 - 日期：2026-12-18（执行与验收完成于 2026-12-19）
 - 授权：负责人选择「全面重写 / Android + Linux / 仅保证新格式 / 最大自由度 / 完成重设计 UI / 自动门禁 + 基准 + 真机清单 / 分阶段提交 + 新 Alpha 包」
-- 交付版本：`1.0.0-alpha.9+9`（Linux x64 + Android arm64），本地提交，不 push
+- 交付版本：Alpha.9 基线 `1.0.0-alpha.9+9`；并行审计修复后 Alpha.10 `1.0.0-alpha.10+10`（Linux x64 + Android arm64），本地提交，不 push
 
 ---
 
@@ -29,15 +29,15 @@
 - `scripts/bench.sh` 与 `scripts/stress_large_pdf.sh`：交付时均已运行通过（历史数值不再复列，见审计修复后最终复测 §2.2）。
 - Linux release：构建成功，8 秒冒烟 `exit 124` 无崩溃。
 - 交付时 Android arm64 release：构建成功，versionCode 9 / alpha.9，debug 签名；旧 APK 主库在 `lib/arm64-v8a`，但实际还包含 `armeabi-v7a`/`x86_64` 的 `libdartjni.so`。**无真机运行验证（无连接设备）**。
-- 打包（审计前 Alpha.9，未覆盖）：`dist/meowo-1.0.0-alpha.9-linux-x64.tar.gz`、`dist/meowo-1.0.0-alpha.9-android-arm64.apk`、`dist/SHA256SUMS`、`dist/README.md`（哈希保持原值）。
+- 打包（审计前 Alpha.9 历史快照；已从 `dist/` 移除）：`meowo-1.0.0-alpha.9-linux-x64.tar.gz`（41,588,565 B，SHA256 `cfe675b554cac404e305f2c7558d6070e2eba0c893006152f9a1bf8523ccfb24`）、`meowo-1.0.0-alpha.9-android-arm64.apk`（31,833,967 B，SHA256 `856a8d8f026dcbcb77fafb709ab1e741dc40d1d1f22f94111c713b681ce84783`）。当前 Alpha.10 产物见 §2.2。
 
 ### 2.2 审计修复后最终复测（2026-12-19）
 
 - `scripts/verify.sh` exit 0：CTest **63/63**（7 suites）、`flutter analyze` 零问题、`flutter test` **86/86**、`python3 scripts/check_android_bridge.py` 通过、全部脚本 `bash -n` 通过；包含最新 Linux `openFileWithSystem` 的 `ProcessException` 包装修复。
 - `scripts/bench.sh`（Release，Linux x64）：create 500 pages 20.27 ms；open 500-page doc 2.45 ms；load empty page 0.37 ms；save 20k strokes 502.74 ms；load 20k strokes 179.44 ms；save single element avg 5.41 ms；add 64 MiB asset 130.43 ms；extract 64 MiB asset 25.84 ms；RSS after 500 pages 11.83 MiB；RSS after 20k strokes / peak 144.54 MiB（含测试 JSON 夹具）。
 - `scripts/stress_large_pdf.sh` exit 0：120 MiB PDF（125,830,077 B）import 430.41 ms、SVG render 226.51 ms、export 2 vector pages 226.49 ms、fallback 0、peak RSS 16.10 MiB；329 MiB PDF（344,982,461 B）import 1216.71 ms、export 2 PNG fallback pages 8.82 ms、`raster`/`large_source_raster`、peak RSS 16.27 MiB。
-- 当前源码构建：Linux release bundle `apps/meowo/build/linux/x64/release/bundle/meowo`（8 秒冒烟 `exit 124` 正常超时无崩溃）；Android arm64 release APK `apps/meowo/build/app/outputs/flutter-apk/app-release.apk` 31,853,350 B（脚本静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名）。两者未复制到 `dist/`。
-- 修复后 E2E 未在真机或修复后模拟器复测；模拟器已停止，AVD/镜像/临时目录保留；工作树改动尚未提交，等待/随后由负责人本地提交，不 push。
+- Alpha.10 发布产物（2026-12-19）：Linux `dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`（41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`，冒烟 `exit 124` 无崩溃）；Android `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`，versionCode 10 / versionName 1.0.0-alpha.10，仅 arm64-v8a，静态校验通过）。旧 Alpha.9 二进制已移除。
+- 并行审计修复与 Alpha.10 打包已分阶段本地提交，不 push；修复后模拟器复测见 `testing.md` §5.3 与打包/复测报告；真实 Android 设备未验证。
 
 ---
 
@@ -53,4 +53,4 @@
 - 实现提交：`05f02c2 refactor(core): rewrite normalized storage, streaming assets and unified PDF export`
 - 应用提交：`5ca4ebb refactor(app): rebuild typed Flutter UI, localization and editor pipeline`
 - 交付文档/脚本/打包提交紧随其后（见 `git log`）；未 push。
-- 完整交付证据与手工验收清单：`docs/agent/reports/2026-12-19-full-rewrite-delivery.md`、`docs/agent/testing.md`（Alpha.9 交付快照与审计后复测）；交付后并行审计修复、最终门禁/基准/压力/构建与未复测项：`docs/agent/reports/2026-12-19-parallel-audit-hardening.md`。当前工作树改动尚未提交，等待/随后由负责人本地提交，不 push（参见 `git log`）。
+- 完整交付证据与手工验收清单：`docs/agent/reports/2026-12-19-full-rewrite-delivery.md`、`docs/agent/testing.md`（Alpha.9 交付快照与审计后复测）；交付后并行修复/门禁/基准/压力：`docs/agent/reports/2026-12-19-parallel-audit-hardening.md`；Alpha.10 打包与模拟器复测：`docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`。并行审计修复与 Alpha.10 打包已分阶段本地提交，不 push（提交记录见 `git log`）。

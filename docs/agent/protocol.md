@@ -5,7 +5,7 @@
 ## 1. C ABI（6 个函数）
 
 ```c
-const char* meowo_core_version(void);                 // "1.0.0-alpha.9"，静态字符串
+const char* meowo_core_version(void);                 // "1.0.0-alpha.10"，静态字符串
 uint64_t meowo_workspace_open(const char* root, char** error);
 uint64_t meowo_workspace_open_ex(const char* root, int acquire_lock, char** error);
 void meowo_workspace_close(uint64_t handle);

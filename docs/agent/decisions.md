@@ -55,7 +55,7 @@
 
 ## D-044 · 并行审计加固：严格校验/原子发布/源页语义/Android 生命周期/SAF 流式桥/高低亮安全渲染
 
-- 状态：`Accepted`（2026-12-19；本地工作树未提交；`dist/` 仍为审计前旧包，未覆盖）
+- 状态：`Accepted`（2026-12-19；修复与 Alpha.10 打包已分阶段本地提交；`dist/` 已覆盖重建为 Alpha.10，不 push）
 - 决策：
   - **并发/只读/探测**：每句柄 `invoke_mutex_` 串行化 `meowo_invoke`；工作区探测三态（valid/invalid/unavailable），busy/IO 错误不归档；只读句柄使用 SQLite 只读连接 + `query_only`，仅在没有 `-wal/-shm` 旁文件时回退 immutable URI 以支持只读目录/WAL 文档；worker（`acquire_lock=false`）不创建/归档工作区并跳过目录维护。
   - **严格校验与原子发布**：工作区/文档 schema 校验全部列/主键/单行/JSON 元数据，请求字段严格类型/范围/路径（NUL/非法 UTF-8 拒绝），页尺寸 ≤20000 pt，标题按 UTF-8 字符边界截断到 500 字节；`publish_temp_file` 统一发布（`overwrite=false` no-replace、`renameat2`/`link+unlink` 回退、overwrite 仅替换普通文件，拒绝目录/符号链接/特殊文件且不改已有目标）；删除文档文件失败保留 catalog/文件；旧工作区归档含 journal 并失败回滚。
@@ -66,4 +66,4 @@
   - **Android 生命周期与 SAF 桥**：`MeowoApplication` 持有进程级单一 `FlutterEngine`，Activity 销毁重建不重复打开工作区句柄（真实第二进程仍只读）；MainActivity 后台线程 SAF `openDocument` 流式到 app 缓存（`meowo-picked-*`）、`copyFileToUri` 流式复制、`cancelCopy`/`deleteDocument` 取消清理、实际 `DISPLAY_NAME` 回传；FileProvider 仅暴露 `cacheDir/meowo-open/` 并兼容旧 temp staging；Activity 销毁终结未完成异步结果；打包排除非 arm64 ABI，构建/静态脚本校验精确 `.so` 集合。
   - **文档校正**：C ABI 实为 **6 个函数**；更正先前“源页只读/正文可改”矛盾为“正文/结构只读、可批注”；`PageThumbnailCache` FIFO；`extract_asset` 同步；搜索含提取文本但无阅读器文本层；`README/AGENTS/testing/report/plan/decisions` 同步。
 - 理由：并行审计发现多项可导致数据损坏、保存失败、只读误判、卡死/崩溃与验收误报的问题；以源码为准修正实现、测试与文档，优先数据安全与诚实验证。
-- 影响：最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 静态校验与脚本 `bash -n` 通过，含最新 Linux `openFileWithSystem` `ProcessException` 修复）；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 已复测通过，当前源码 Linux release bundle（8 秒冒烟 exit 124 无崩溃）与 Android arm64 `app-release.apk`（31,853,350 B，静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名）构建通过；`dist/` 旧包未覆盖，模拟器 E2E 修复后未复测；改动尚未提交，等待/随后由负责人本地提交，不 push。详见 `reports/2026-12-19-parallel-audit-hardening.md`。
+- 影响：最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 静态校验与脚本 `bash -n` 通过，含最新 Linux `openFileWithSystem` `ProcessException` 修复）；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 已复测通过；Alpha.10 `1.0.0-alpha.10+10` 已覆盖重建 `dist/`：Linux `meowo-1.0.0-alpha.10-linux-x64.tar.gz`（41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`，冒烟 `exit 124` 无崩溃）与 Android `meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`，versionCode 10/versionName 1.0.0-alpha.10，仅 arm64-v8a，debug 签名，静态校验通过），旧 Alpha.9 二进制已移除；修复与打包已分阶段本地提交，不 push；模拟器复测结果见 `testing.md` §5.3。详见 `reports/2026-12-19-parallel-audit-hardening.md` 与 `reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`。

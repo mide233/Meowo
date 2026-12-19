@@ -1,10 +1,10 @@
 # Meowo 文档中心（当前事实来源）
 
-- 当前版本：`1.0.0-alpha.9+9`（2026-12-19）
+- 当前版本：`1.0.0-alpha.10+10`（2026-12-19；并行审计加固后覆盖重建）
 - 覆盖平台：Android arm64-v8a（Android 12+）、Linux x64；Windows 工程未实现
-- 状态：全面重写已交付（Alpha.9）；交付后并行审计修复已进入本地工作树（未提交；当前源码已独立构建，产物未写入 `dist/`）。最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 文件桥静态校验、脚本 `bash -n`，含最新 Linux `openFileWithSystem` `ProcessException` 修复），基准与压力已复测，Linux release bundle 与 Android `app-release.apk` 构建/静态校验通过；`dist/` 仍保留审计前 Alpha.9 旧产物，**未覆盖**。结果与未复测项见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md)
+- 状态：全面重写基线 Alpha.9 已交付；并行审计加固修复已分阶段本地提交，Alpha.10（`1.0.0-alpha.10+10`）已覆盖重建 `dist/`。最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 文件桥静态校验、脚本 `bash -n`），基准/压力已复测，Linux release bundle 8 秒冒烟无崩溃，Android arm64 APK 静态校验通过；详见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md) 与 [Alpha.10 打包/复测报告](reports/2026-12-19-alpha10-packaging-and-emulator-retest.md)
 - Android 真机未验证（无连接设备）；模拟器 E2E 基线已跑并发现/修复若干问题，但修复后尚未在模拟器/真机复测（见 `testing.md` §5）；模拟器已停止，AVD/镜像/临时目录保留
-- 工作树改动尚未提交，等待/随后由负责人本地提交，不 push（提交记录参见 `git log`）
+- 修复与 Alpha.10 打包已分阶段本地提交，不 push（提交记录见 `git log`）
 - 旧版规划、访谈与 Alpha.1–Alpha.8 文档已归档到 `archive/`；原全面重写计划与交付报告作为历史快照保留在 `plans/`、`reports/`，当前执行/验收以本目录当前文档为准
 
 ---
@@ -20,7 +20,7 @@
 | 5 | [testing.md](testing.md) | 自动门禁、基准/压力、真机手工清单、模拟器环境与 E2E 基线 |
 | 6 | [decisions.md](decisions.md) | 重写决策与审计校正记录（D-036 起） |
 | 7 | [plans/2026-12-18-full-rewrite-v2.md](plans/2026-12-18-full-rewrite-v2.md) | 重写执行计划与 Alpha.9 交付快照 |
-| 8 | [reports/2026-12-19-full-rewrite-delivery.md](reports/2026-12-19-full-rewrite-delivery.md) | Alpha.9 交付证据与历史产物；dist 旧包未覆盖，审计后复测见 §8 |
+| 8 | [reports/2026-12-19-full-rewrite-delivery.md](reports/2026-12-19-full-rewrite-delivery.md) | Alpha.9 交付证据与历史快照；Alpha.10 打包与审计后状态见 §8 |
 | 9 | [reports/2026-12-19-parallel-audit-hardening.md](reports/2026-12-19-parallel-audit-hardening.md) | 8 路并行审计发现、修复、最终门禁/基准/压力/构建结果与仍未复测项 |
 
 ## 2. 权威顺序
@@ -58,7 +58,7 @@ scripts/build_android_apk.sh [--verify-only <apk>]
 
 ## 5. 当前限制摘要
 
-- `dist/` 的 Alpha.9 包是审计前旧二进制，仍保留旧产物（未覆盖）；旧 APK 含非 arm64 `libdartjni.so` 切片。当前源码已另行构建 Linux bundle 与 `apps/meowo/build/app/outputs/flutter-apk/app-release.apk`（31,853,350 B，静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名），未写入 `dist/`。后续覆盖 `dist/` 前需重建并更新哈希、校验和与说明。
+- `dist/` 已覆盖重建为 Alpha.10：Linux `meowo-1.0.0-alpha.10-linux-x64.tar.gz`（41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`）与 Android `meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`，versionCode 10/versionName 1.0.0-alpha.10，仅 `arm64-v8a`，debug 签名，静态校验通过）；旧 Alpha.9 二进制已移除。
 - 无 Android 真机运行验证；APK 为 debug 签名，不能用于商店。模拟器 E2E 基线修复后尚未复测；模拟器已停止，AVD/镜像/临时目录保留；基础掌拒仅实现活动笔/鼠标期间忽略 touch 指针。
 - Windows 工程与 Windows Ink 未实现；归档文档中的桌面承诺不代表已交付。
 - 书籍以固定页呈现：加密 PDF（含 owner-only 加密）、EPUB 与 >128 MiB PDF 使用 PNG 页面；不保留阅读器内可搜索文本层/选择/大纲/链接/OCR，但**资料库搜索包含导入时提取的页文本**（≤256 KiB/页）。
@@ -66,5 +66,5 @@ scripts/build_android_apk.sh [--verify-only <apk>]
 - `.meowo` 与 workspace 为 schema v2；旧 Alpha 资料库只自动归档，不做在线迁移；归档保留旧文档但新应用不会列出。
 - `extract_asset` 仍同步执行（不在 worker）；`PageThumbnailCache` 为 32 项 FIFO（非严格 LRU）；高亮笔画布已改 source-over 待 Impeller/真机复测；核心部分警告仍是历史兼容字符串，Dart 只映射已知模式；未识别回退原因显示“Unknown reason”。
 - 未包含完整 AGPL 许可证文本（仅 `LICENSE` 通知），正式发布前需补齐。
-- 工作树改动尚未提交，等待/随后由负责人本地提交，不 push；`dist/` 未覆盖。
+- 修复与 Alpha.10 打包已分阶段本地提交，不 push。
 - 详细手工验收清单见 [testing.md](testing.md)；最新审计/修复见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md)。

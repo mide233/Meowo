@@ -1,9 +1,9 @@
-# 2026-12-19 · 并行审计与加固报告（源码工作树）
+# 2026-12-19 · 并行审计与加固报告（Alpha.10）
 
-- 状态：`Fixes complete（本地源码工作树，未提交；最终门禁、基准、压力与当前源码构建已通过；dist 仍保留审计前旧 Alpha.9，未覆盖；修复后模拟器/真机 E2E 未复测）`
+- 状态：`Fixes complete + Alpha.10 packaged（并行审计修复与 Alpha.10 打包已分阶段本地提交，未 push；最终门禁、基准、压力、Linux/Android 构建与 dist 静态校验通过；修复后模拟器/真机 E2E 复测见 testing.md §5.3）`
 - 日期：2026-12-19
 - 范围：在 Alpha.9 全面重写交付后，按 8 条并行审计线检查源码、测试、文档、打包与 Android 模拟器基线；修复后运行最终自动门禁、基准、压力与当前源码构建，并补充单测/静态校验。
-- 不在本报告范围：正式签名、发布、push、重建 `dist`、真实 Android 设备验收。
+- 不在本报告范围：正式签名、发布、push、真实 Android 设备验收。
 
 ---
 
@@ -109,21 +109,20 @@
 | 120 MiB | 125,830,077 B | 430.41 ms | SVG 可用（2 页渲染 226.51 ms） | 2 页矢量，226.49 ms，fallback 0 | 16.10 MiB |
 | 329 MiB | 344,982,461 B | 1216.71 ms | `raster` / `large_source_raster` | 2 页 PNG 回退，8.82 ms | 16.27 MiB |
 
-### 2.3 当前源码构建（2026-12-19）
+### 2.3 Alpha.10 构建与打包（2026-12-19）
 
-- **Linux release bundle**：`scripts/build_linux_app.sh` 构建成功；`apps/meowo/build/linux/x64/release/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时），无崩溃。
-- **Android arm64 release APK**：`scripts/build_android_apk.sh` 构建成功；`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`，31,853,350 B，脚本静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名。
-- 上述为当前源码构建产物，**未复制到 `dist/`**；`dist/` 仍保留旧包（见 §3）。
+- **Linux release bundle**：`scripts/build_linux_app.sh` 构建成功；`apps/meowo/build/linux/x64/release/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时），无崩溃；已打包为 `dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`（41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`）。
+- **Android arm64 release APK**：`scripts/build_android_apk.sh` 构建成功；`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`，31,853,354 B，脚本静态校验 `arm64-v8a, 1.0.0-alpha.10+10`，versionCode 10 / versionName 1.0.0-alpha.10，debug 签名；仅 `lib/arm64-v8a/` 四个 `.so`（libapp 7,668,616 B、libdartjni 131,248 B、libflutter 11,747,864 B、libmeowo_core 11,555,720 B）；已复制为 `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`）。
+- `scripts/verify.sh`（Alpha.10）exit 0：CTest 63/63、flutter analyze 零问题、Flutter 86/86、Android bridge static checks passed、bash -n 全部通过。
 
 ---
 
 ## 3. 产物与打包状态
 
-- `dist/` 仍保留 **Alpha.9 审计前**的 Linux x64 包与 Android arm64 APK；其 SHA256/大小保持原值（见 `2026-12-19-full-rewrite-delivery.md` 与 `dist/README.md`），**未覆盖、未生成新哈希**。
-- 旧 `dist` APK 仍含审计前的旧 `libdartjni.so` 非 arm64 切片且不含本轮修复，不能作为新源码的验收证据。
-- 当前源码的 Linux release bundle 与 Android `app-release.apk` 已分别构建/冒烟/静态校验通过（§2.3），但位于 `apps/meowo/build/`，未写入 `dist/`；后续如覆盖 `dist/`，需更新哈希、`SHA256SUMS`、`dist/README.md` 并重跑校验/冒烟。
-- 本轮未修改 `dist`；未 push、未发布、未改签名。
-- 工作树改动**尚未提交**，等待/随后由负责人本地提交，不 push（提交记录参见 `git log`）。
+- `dist/` 已按 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建：旧 Alpha.9 二进制已移除，新 `SHA256SUMS`/`dist/README.md` 已同步。
+- Linux x64：`dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`，41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`；解压 `meowo-1.0.0-alpha.10-linux-x64/bundle/meowo`，8 秒冒烟 `exit 124`（正常超时）无崩溃。
+- Android arm64 APK：`dist/meowo-1.0.0-alpha.10-android-arm64.apk`，31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`；versionCode `10` / versionName `1.0.0-alpha.10`，仅 `arm64-v8a`，debug 签名；`--verify-only` 静态校验通过。
+- 本轮未 push、未发布、未改签名；阶段改动已本地提交（提交记录见 `git log`），Alpha.10 打包与模拟器复测记录见 `docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`。
 
 ---
 

@@ -25,7 +25,7 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 - `python3 scripts/check_android_bridge.py`：Android bridge static checks passed
 - 全部 `scripts/*.sh`：`bash -n` 语法检查通过
 
-> 最近一次完整门禁已包含最新 Linux `openFileWithSystem` 对 `ProcessException` 的包装修复；`dist/` 产物仍为审计前旧 Alpha.9，未覆盖（见 §3）。
+> 最终门禁（Alpha.10 `1.0.0-alpha.10+10`）已通过，包含最新 Linux `openFileWithSystem` 对 `ProcessException` 的包装修复；`dist/` 已覆盖重建为 Alpha.10 产物（见 §3）。
 
 ### 1.1 C++ 测试分布（`packages/meowo_core/native/tests/`）
 
@@ -118,22 +118,22 @@ ANDROID_HOME=... scripts/build_android_apk.sh --verify-only <apk>
 ```
 
 Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_android_bridge.py`）检查：
-- 包名 `app.meowo`；versionCode/versionName 与 `apps/meowo/pubspec.yaml`（`1.0.0-alpha.9+9`）一致；`minSdk 31`、`targetSdk 36`（构建环境 Flutter 配置）；debug 证书签名。
+- 包名 `app.meowo`；versionCode/versionName 与 `apps/meowo/pubspec.yaml`（`1.0.0-alpha.10+10`）一致；`minSdk 31`、`targetSdk 36`（构建环境 Flutter 配置）；debug 证书签名。
 - `native-code` **仅 `arm64-v8a`**；APK 的 `lib/` 条目全部位于 `lib/arm64-v8a/`；精确 `.so` 集合为 `libapp.so`、`libdartjni.so`、`libflutter.so`、`libmeowo_core.so`。
-- **`dist/meowo-1.0.0-alpha.9-android-arm64.apk` 仍是审计前旧产物**（31,833,967 B，哈希见交付报告/`dist/README.md`）：含其他 ABI 的 `libdartjni.so` 切片且不含本轮修复，不满足上述新校验，不能作为新源码的验收证据；`dist/` 未被覆盖、未生成新哈希。
+- **`dist/meowo-1.0.0-alpha.10-android-arm64.apk`**：31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`，已通过 `--verify-only` 静态校验（versionCode 10 / versionName 1.0.0-alpha.10、仅 `arm64-v8a`、精确 4 个 `.so`、debug 签名）；旧 Alpha.9 dist 二进制已移除。
 - `scripts/check_android_bridge.py` 静态断言 FileProvider 仅暴露 `cache/meowo-open`、authority 匹配、MethodChannel 方法/签名、进程级 FlutterEngine、SAF 实际显示名、脚本参数与路径约束。**静态校验不声称真机运行通过。**
 
-当前源码构建结果（2026-12-19）：
-- **Linux release bundle**：`scripts/build_linux_app.sh` 构建成功；`apps/meowo/build/linux/x64/release/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时），无崩溃。
-- **Android arm64 release APK**：`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`，31,853,350 B；已通过上述脚本静态校验（`arm64-v8a, 1.0.0-alpha.9+9`），debug 签名。
-- 以上产物位于 `apps/meowo/build/`，未复制到 `dist/`；`dist/` 旧包保持原样。
+Alpha.10 发布产物（2026-12-19，已写入 `dist/`）：
+- **Linux release bundle**：`dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`，41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`；解压 `meowo-1.0.0-alpha.10-linux-x64/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时），无崩溃。
+- **Android arm64 release APK**：`dist/meowo-1.0.0-alpha.10-android-arm64.apk`，31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`；versionCode 10 / versionName 1.0.0-alpha.10，仅 `arm64-v8a`，debug 签名，`--verify-only` 静态校验通过。
+- 构建中间产物位于 `apps/meowo/build/`；`dist/SHA256SUMS` 与 `dist/README.md` 已更新，旧 Alpha.9 二进制已删除。
 
 ## 4. 真机手工验收清单
 
 当前环境没有连接 Android 设备（`adb devices` 为空）。以下场景必须由负责人/测试者在真实设备执行并记录设备型号、Android 版本、笔型号、文件信息与结果。
 
 ### Android（arm64，Android 12+）
-1. 安装当前源码构建的 APK（`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`；`dist/` 仍是审计前旧包，勿用于本轮验收）；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
+1. 安装 `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（或当前源码构建 APK；debug 签名，仅内部测试）；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
 2. 新建书页（A4 横/竖、各背景）→ 手写笔书写、压感、橡皮（像素/整笔、当前/全部图层）、撤销/重做；检查笔迹延迟与断触（记录 P95 目标 <50 ms）；确认高亮笔书写/重开不卡死（source-over 修复后复测）。
 3. 钢笔/荧光笔/选择/移动工具；双指缩放平移、单指翻页；活动笔书写时手掌/其他触控不应打断笔画（基础活动笔隔离）；文本框（Markdown 源码/预览）、页面正文、图片（裁剪/旋转/翻转）、附件（添加、引用保护、系统应用打开、无可用应用提示）。
 4. 图层：新建至 5 层、显隐、锁定、透明度、排序、删除；跨页操作与自动保存指示；切页/后台/杀进程后重开数据完整；切页/切换标签前进行中的擦除/选择变换不丢失。
@@ -147,7 +147,7 @@ Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_andro
 12. 无障碍/布局：系统字体放大 200% 不破版（资料库/编辑器/创建弹窗/图片/压感曲线/拉出菜单可滚动）、横屏/旋转保持页面可见、TalkBack 主要按钮/颜色/页面缩略图可读、外接键盘 Tab 焦点与快捷键（含方向键/缩放/撤销）。
 
 ### Linux x64
-1. 运行当前源码构建的 `apps/meowo/build/linux/x64/release/bundle/meowo`（或解压后续重新打包的 dist 包；当前 `dist/` 仍是审计前旧包）；空资料库、设置语言/主题、重启保持。
+1. 运行 `dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz` 解压后的 `bundle/meowo`（或当前构建产物 `apps/meowo/build/linux/x64/release/bundle/meowo`）；空资料库、设置语言/主题、重启保持。
 2. 资料库新建/导入 PDF/EPUB/Markdown、文件夹、多选、回收站；搜索（标题/正文/附件/书籍提取文本）；导入进度。
 3. 编辑器：鼠标/触屏/数位笔（若可用）绘制、高亮、橡皮、选择变换、复制粘贴、撤销重做、图层/页面管理、自动保存与切换；返回资料库系统返回/退出拦截；右键不绘制。
 4. 导出 PDF/PNG/.meowo：保存位置选择、覆盖确认、进度取消、结果报告；用 `pdftotext`/MuPDF 确认源文字已转轮廓、注释外观保留为静态内容、笔迹矢量、方向正确、取消保留旧目标、PNG 覆盖写为临时文件+rename。
@@ -233,8 +233,8 @@ pgrep -af qemu-system || true
 ## 6. 发布验收门槛
 
 - `scripts/verify.sh` 全绿（含 `python3 scripts/check_android_bridge.py`）；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 结果记录在交付报告/后续复测报告。
-- Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功并通新版静态校验（精确 arm64 `.so` 集合；旧 dist 需重建）。
+- Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功并通过新版静态校验（精确 arm64 `.so` 集合）。
 - 真机清单中标注“已验证”的项有设备/构建/SHA256/结果记录；未验证项明确列为限制，不得宣称完成。
-- 交付文档（计划、架构/格式/协议/UX/测试、报告、README）同步更新；`dist/` 与本轮源码的关系明确（当前 `dist/` 仍为审计前旧包，当前源码构建产物位于 `apps/meowo/build/`；如覆盖 `dist/`，更新哈希并重跑校验/冒烟）。
+- 交付文档（计划、架构/格式/协议/UX/测试、报告、README）同步更新；`dist/` 与源码的关系明确（当前 `dist/` 为 Alpha.10 覆盖重建产物，哈希见 `dist/SHA256SUMS`）。
 
-当前状态（2026-12-19）：最终 `verify.sh`、基准、压力、当前源码 Linux bundle 冒烟与 Android `app-release.apk` 构建/静态校验均已通过；工作树改动尚未提交（等待/随后由负责人本地提交，不 push）；Android 真机与修复后模拟器 E2E 未复测；`dist/` 未覆盖。
+当前状态（2026-12-19）：Alpha.10 最终 `verify.sh`、基准、压力、Linux release bundle 冒烟与 Android `app-release.apk` 构建/静态校验均已通过；修复与 Alpha.10 打包已分阶段本地提交（不 push）；`dist/` 已覆盖重建为 Alpha.10；Android 真机未验证，修复后模拟器复测结果见 §5.3。
