@@ -1,47 +1,79 @@
-# Meowo 1.0.0-alpha.11 构建产物
+# Meowo Alpha.12 构建产物（1.0.0-alpha.12+12）
 
-本目录中的二进制是 2026-12-19 在本机生成的 Alpha.11 构建（Reading Studio），**不是正式发布包**，也未推送或发布。Alpha.10 旧二进制已移除；本轮产物是唯一保留的本地构建。
+- 版本：`1.0.0-alpha.12+12`（核心库 `1.0.0-alpha.12`）
+- 日期：2026-12-20
+- 分支：`feat/alpha11-reading-studio`（本地提交，未 push、未发布）
+- 说明：Alpha.12 在 Alpha.11 阅读工作台基础上新增形状工具、文本/正文样式、多选/对齐/分布/层内前后排列、页面背景编辑、异步资产提取、精确缩略图失效、异步资料库目录刷新与原生只读 worker 回退。旧 Alpha.11 二进制已从 `dist/` 移除（历史哈希/证据见 `docs/agent/reports/2026-12-19-alpha11-reading-studio.md` 与历史报告）。
 
-## 最新：alpha.11（1.0.0-alpha.11+11）
+## 产物与校验
 
-- Android：`meowo-1.0.0-alpha.11-android-arm64.apk`
-  - 32,275,446 bytes；SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`
-  - versionCode `11`，versionName `1.0.0-alpha.11`，minSdk 31 / targetSdk 36，包名 `app.meowo`
-  - 仅 `arm64-v8a`：`libapp.so` 7,996,296 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,649,320 B
-  - 通过 `scripts/build_android_apk.sh --verify-only` 静态校验（包名/版本/ABI/精确 `.so` 集合/签名）
-  - **Android Debug 证书签名**（`CN=Android Debug`，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`），仅内部测试，不能用于商店发布
-  - **`dist` arm64 APK 仅完成构建与静态校验（debug 签名，内部测试用）；未在真实 Android 设备运行**；另以同源码构建的临时 x86_64 审计 APK（不在 `dist/`）在 x86_64 审计模拟器完成 Alpha.11 关键阅读流程 E2E（见下）
-- Linux x64：`meowo-1.0.0-alpha.11-linux-x64.tar.gz`
-  - 41,905,097 bytes；SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`
-  - 解压后运行 `meowo-1.0.0-alpha.11-linux-x64/bundle/meowo`
-  - 静态链接 MuPDF 1.26.3；需要 GTK3、SQLite3 运行环境
-  - 解压后 8 秒冒烟 `exit 124`（正常超时）无崩溃；日志仅有 Impeller OpenGLESSDF 后端提示与无光标主题的 GTK 提示
-- `SHA256SUMS` 列出以上两个文件的校验和；可用 `sha256sum -c SHA256SUMS` 复核。
+| 产物 | 大小 | SHA256 |
+|---|---:|---|
+| `meowo-1.0.0-alpha.12-linux-x64.tar.gz` | 41,932,542 B | `e57f6a360d91812a811831e79217071fcf90f20d1073e57aeb953e16e8e75303` |
+| `meowo-1.0.0-alpha.12-android-arm64.apk` | 32,342,950 B | `91b71264c9be102b4cdf055e3da271fc0aef7436a18d8d0dd4a34144cc3883b3` |
 
-## alpha.11（Reading Studio）主要变化
+`SHA256SUMS` 已更新并通过 `sha256sum -c SHA256SUMS`。
 
-- **原生只读阅读 API（schema v2 不变）**：新增只读白名单操作 `get_book_reader_info`、`get_book_page_reader_data`、`search_book_text`、`list_settings`（prefix/offset 分页）。读取未加密矢量 PDF 的源资产时流式提取到临时目录（0600/0700 best-effort，`TempPath` 清理），不缓存、不落盘、不尝试密码、不跨线程共享 MuPDF 对象；返回 display 点坐标的结构化文本行/字符 quad、链接与目录，不二次变换。输出有字符/链接/JSON 字节/匹配数/嵌套深度/字符串大小上限，支持 `cancelPath` 取消并访问 UTF-8 清理。EPUB/加密/超 128 MiB/源缺失书籍返回不可用原因，不提取源。全局搜索匹配 200 个上限并显式 `truncated`；无 OCR、无批注/扫描文本、无跨页匹配。
-- **Dart 模型/仓库/控制器**：新增严格解析的 `reader_models.dart` 与 `reading_preferences.dart`；`listSettings` worker 自动分页聚合（去重、最多 1000 页，兼容 500+ 设置）；阅读信息懒加载去重；页文本层按源页 ±1 预取，bounded LRU 12 并保护当前页/generation 防过期；文本选择端点归一化与拖动手柄；书内搜索 250 ms 防抖/generation/200 匹配/源页与文档页映射；目录/链接导航；书签 CRUD（40 条、单标签 40 标量且 ≤120 UTF-8 字节、整值 4096 bytes，稳定错误码，删除页清理孤儿并撤销恢复）；页面重排仅生成 `pageOrder` 最小 batch（book 只允许移动笔记页，源页相对顺序不变，撤销/重做保留当前页）；书籍默认阅读模式 + hand 工具并 best-effort 恢复 `reading.<docId>`（只读不写）；新增可选 `PageSummary.annotationCount`、只读 `PageModel.textContent`（不回写）、`get_page` 返回 `textContent`（显式保存须有效 UTF-8 ≤256 KiB 否则 `bad_request`）与 `list_documents sort:"opened"`。
-- **阅读交互/UI**：书籍打开进入无干扰阅读模式（隐藏 app tabs/顶栏/底栏，安全区轻量 chrome，无障碍导航时 chrome 常显；中心/左右边缘点击翻页，缩放手势、滚轮/Ctrl+滚轮、键盘导航与 Ctrl+F）；阅读进度恢复；文本选择工具（只读可用）与复制/Ctrl+C，选择栏与元素选择栏互斥；搜索面板（防抖、Enter 立即、结果分组高亮、截断声明、navigation 尊重保存失败）；目录嵌套展开与外部 URL 仅显示/复制；Page Text 面板可选中/复制全部并声明无 OCR；书签列表/标签编辑/删除；页面总览滚动到当前页、跳页验证、All/Notes/Annotated/Bookmarked 筛选、缩略图、屏蔽源页拖动并支持笔记页拖拽重排与边缘自动滚动、插入笔记页位置（当前后/书末）与背景选项、删除确认；资料库书籍卡片显示作者与有效进度，新增 Recently opened 排序，tab 切回刷新最近打开；新建 UI 文案同时提供英文/简体中文 ARB 并由 `flutter gen-l10n` 生成。
-- **即时手感/性能**：画布静态 `Picture` key 忽略 `DocumentMeta` 身份/标题/updatedAt，仅内容/纸张/笔刷/kind/源页/向量/图片 token 失效；文本选择/搜索高亮/链接/手柄只绘于 live overlay，不进入静态缓存或导出；重绘判定精确化；按页缓存图片资产扫描；paged 平移/缩放 clamp；图片缓存流式解码并发上限 4、stale 丢弃、pin/lease 与 dispose；`PageThumbnailCache` 改 32 项真 LRU + 按 key/epoch 失效；`BookVectorCache` 全局有界 3 页并保留 500 ms retired grace；笔迹绘制定点快路径、Markdown 正则提升；`SaveBatch` identity/正文/元素快速比较；缩略图仍按页 ID 内容复用。
-- **资料库/设置**：`WorkspaceController` 分页读取 `reading.*`（generation/过期防护、失败静默退化、切回资料库先同步已知进度）；purge 成功后 best-effort 清理 `reading.*`/`bookmarks.*`，trash/restore 保留；损坏设置防御式忽略；`reading.*`/`bookmarks.*` 存在 workspace settings，不在 `.meowo` 快照中。
-- **错误/本地化**：映射书签错误与 `source_open_failed`/`source_unavailable`/`text_layer_too_large`/`page_reader_failed`/`outline_load_failed`；搜索匹配数/标注数提供单复数文本 key；隐藏 chrome 不参与焦点遍历、Space 仅画布焦点且不覆盖按钮、键盘翻页忽略按住重复；200% 字体/360 px 窄屏/横屏滚动与布局、深目录缩进上限 6×16 px、删除确认与门控。
+### Linux x64
 
-## 验证摘要（2026-12-19，Linux x64 本机）
+- 包内顶层目录 `meowo-1.0.0-alpha.12-linux-x64/bundle/meowo`（另有 `.bin`、Flutter/Linux 运行库与启动包装脚本）。
+- 解压后执行 `timeout 8s .../bundle/meowo`：退出码 `124`（正常超时），无崩溃；日志 `/tmp/opencode/meowo-alpha12-smoke.log` 仅见 Impeller OpenGLESSDF 提示与无害的 GTK 光标主题消息（`Unable to load  from the cursor theme`）。
+- 仅做冒烟与自动门禁，未做完整人工交互验收。
 
-- `scripts/verify.sh --bench` exit 0：Android bridge 静态校验（`scripts/check_android_bridge.py`）与脚本 `bash -n` 通过；C++ Debug + CTest wrapper 1/1 通过（完整 GTest **83/83，8 套件**，含新 `book_reader_test` 20 用例）；`flutter gen-l10n`；`flutter analyze` **No issues found**；Flutter **218/218 All tests passed**（21 个测试文件）。
-- Release 基准：500 页文档创建 21.51 ms / 打开 2.96 ms、空页加载 0.29 ms；20k 笔迹保存 528.60 ms / 加载 177.36 ms；单元素保存平均 5.97 ms；64 MiB 资产写入 124.07 ms / 读取 24.21 ms；峰值 RSS 144.65 MiB（含测试 JSON 夹具），500 页后 RSS 12.02 MiB。
-- 压力测试（Release，exit 0）：120 MiB PDF 导入 454.46 ms、SVG 渲染 232.43 ms、矢量导出 2 页 224.71 ms、峰值 RSS 14.21 MiB；329 MiB PDF 导入 1,266.36 ms、PNG 回退导出 2 页 7.71 ms、峰值 RSS 14.28 MiB。
-- 已用 `scripts/build_linux_app.sh` 与 `scripts/build_android_apk.sh` 重新构建，产物即本目录所列；Linux 包 8 秒冒烟正常超时（124）无崩溃。
-- **Alpha.11 模拟器验证范围与限制**：2026-12-19 用由 Alpha.11 同源码构建的临时 x86_64 审计 APK（`/tmp/opencode/meowo-emulator/meowo-alpha11-emulator-x86_64.apk`，46,118,247 B，SHA256 `e100527c917340cf62082250b29e8d2ce9f768a5236ab05a51946997190368fa`，不在 `dist/`）在保留 AVD `meowo-audit` 实测通过关键阅读流程——默认阅读模式/chrome/点击翻页、书内搜索与高亮跳转、嵌套目录、书签标签与过滤、文本选择复制到系统剪贴板、内部链接、外部链接安全复制弹窗（不自动打开）、Page Text、Pages 导航/过滤/插入笔记页（Ruled + 文档末尾）/复制/删除确认取消、进度恢复、最近打开排序、force-stop 持久化、同进程重开保持可写；证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`（01..38）与 `docs/agent/testing.md` §5.4。**`dist` 的 arm64 APK 本身仅构建 + 静态校验，未安装运行；真实 Android arm64 真机仍未验证（无设备）**；拖拽重排手势、200%/横屏人工回归、PDF/PNG/.meowo 重名导出 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 批注/导出回归未在该构建上复测。两模拟器均已停止（含中断的后台 QA 会话启动的第二个 AVD `meowo-audit-b`），无 qemu/flutter_tester 残留；AVD/系统镜像/临时目录保留待清理，详见 `docs/agent/testing.md` §5。
+### Android arm64
 
-## 已知限制
+- 包名 `app.meowo`，versionCode `12`，versionName `1.0.0-alpha.12`，minSdk `31`，targetSdk `36`，仅 `arm64-v8a`（未包含其他 ABI）。
+- `.so` 大小：`libapp.so` 8,061,832 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,650,072 B。
+- 签名：Android Debug 证书，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`；`scripts/build_android_apk.sh --verify-only` 静态校验通过。
+- **仅构建 + 静态校验 + debug 签名（内部测试用，不能用于商店发布）；未在模拟器或真实 Android 设备运行。**
 
-- 真实 Android 真机未验证（无设备）；APK 为 debug 签名，仅内部测试；Alpha.11 已在 x86_64 审计模拟器用临时 x86_64 APK 验证关键阅读流程，但 `dist` arm64 APK 未运行，压感/延迟、完整掌拒、SAF 云盘、系统 viewer、长时间稳定性均待真机验收。
-- Windows 工程与 Windows Ink 未实现。
-- 阅读工作台的结构化目录/文本层/选择/书内搜索/链接仅支持未加密矢量 PDF（`vector=="svg"`、`book_source` 0<size≤128 MiB）；EPUB、加密 PDF、超 128 MiB PDF 走 PNG 页面并返回不可用原因/`vector_unavailable`（不尝试密码）。无 OCR、扫描文本、批注/注释搜索、跨页匹配；外部 URL 仅显示/复制，不自动打开（无 url_launcher 依赖）；Page Text 仅显示导入时存储的 `text_content`，可能为空（含 raster/EPUB 导入提取文本）；资料库搜索仍包含导入提取文本。
-- `reading.*`/`bookmarks.*` 仅存 workspace settings，不在 `.meowo` 快照；`.meowo`/workspace schema 仍为 v2（无新表/列/FTS/迁移/持久缓存/sidecar），旧 Alpha 工作区自动归档保留，不做事先迁移。
-- `extract_asset` 仍同步执行于主线程；缩放/翻页为现有按页模式，无连续滚动/双页模式；笔迹压力/高亮 source-over 仍需真机确认。
-- Markdown 预览仍使用已停止维护的 `flutter_markdown`；核心部分警告/回退原因仍为历史字符串（Dart 兼容映射已知模式，未知/未识别原因显示 unknown）；PDF 导出注释/表单仅作为静态外观压平，文字转轮廓无文本层，画布高亮 source-over 与 PDF Multiply 路径存在透明度差异。
-- 未包含完整 AGPL-3.0 许可证文本与最终依赖许可证包；未做覆盖率门禁、fuzz、独立安全审计。
-- 损坏/无效 workspace 设置防御式忽略；阅读进度写入失败不阻塞阅读（仅一次本地化提示）。
+## 已实测的自动门禁与性能
+
+`scripts/verify.sh --bench` exit 0：
+
+- Android bridge 静态校验与脚本 `bash -n` 通过；C++ Debug 构建成功；CTest **1/1** 通过。
+- 直接 GTest：**86/86 用例、8 套件**通过（workspace 21、document_store 7、asset_store 6、book_import 11、book_export 11、mupdf_import 3、mupdf_export 7、book_reader 20），较 Alpha.11 新增 3 个只读 worker 回退相关 workspace 用例。
+- `flutter gen-l10n`、`flutter analyze` **No issues found!**、Flutter 测试 **278/278**（23 个测试文件）。
+- Release 基准（Linux x64）：
+  - `add_64mib_asset_ms` 131.469532
+  - `create_500_pages_ms` 21.229504
+  - `extract_64mib_asset_ms` 26.465166
+  - `load_20k_strokes_ms` 179.040113
+  - `load_empty_page_in_500_doc_ms` 0.271363
+  - `open_500_page_doc_ms` 2.806433
+  - `save_20k_strokes_ms` 498.5224
+  - `save_single_element_avg_ms` 5.96517038
+  - `peak_rss_mib` 144.5546875；`rss_after_20k_strokes_mib` 144.5546875；`rss_after_500_pages_mib` 12.01171875
+- 压力测试 `scripts/stress_large_pdf.sh` exit 0：
+  - 120 MiB 矢量 PDF：`source_bytes` 125,830,077；导入 432.669085 ms；`render_svg` 229.51688 ms；`get_page` 0.342246 ms；导出 221.438897 ms；2 页、矢量 2 页、输出 3,754 B、`peak_rss_mib` 14.1796875。
+  - 329 MiB PDF（PNG 回退）：`source_bytes` 344,982,461；导入 1,102.388142 ms；`render_svg` 0 ms；`get_page` 0.240273 ms；导出 7.5389 ms；2 页、`large_source_raster` 回退 2 页、输出 12,697 B、`peak_rss_mib` 14.296875。
+
+## Alpha.12 主要变化
+
+- **形状工具**：线、箭头、矩形、椭圆以普通 `StrokeElement` 折线保存（不新增元素 kind/schema），支持颜色/线宽、撤销/重做、保存/重开/导出、源页批注；实时预览仅画在 live overlay，不进入静态 Picture 或导出。
+- **文本与正文样式**：选中文本或编辑正文可调字号、行高、对齐、颜色与透明度（控制器字号 4..200、UI 滑杆 8..72；行高 1..3；透明度 0..1）；保留 Markdown；非法/越界/非有限矩形自动修复/限制；book 源页与 infinite 正文修改仍受 `body_no_book_source` 保护。
+- **多选与排列**：选择工具支持多选开关、全选、Shift/Ctrl/Meta 加选、加选套索并集（不移除已选）、6 向对齐、水平/垂直分布、同层内置前/置后；只读可复制/清除/全选但不写。
+- **页面背景**：paged、infinite 与 book 笔记页可切换 Blank/Ruled/Grid/Dotted 背景并可撤销/重做/保存；book 源页仍拒绝 `book_source_immutable`。
+- **即时手感与只读增强**：`extractAssetAsync` 经只读 worker 流式提取（同步 `extractAsset` 保留；不在 `_workerWriteOps`），图片缓存提取在并发 limiter 槽内执行并保持 stale/dispose/lease 语义；手动打开附件/资产使用唯一临时子目录 `meowo-open/<docId>/<uuid>/<safeName>`；缩略图改为按受影响页精确失效而非每次编辑全清；资料库目录刷新改走只读 worker（`listDocumentsAsync`/`listFoldersAsync`），generation latest-wins、保留旧列表、失败可恢复；原生 `Workspace(take_lock=false)` 在只读目录/文件系统条件下回退严格只读连接，写操作返回 `workspace_read_only` 且不产生归档/新库/sidecar 文件。
+- **保留 Alpha.11 阅读工作台**：默认阅读模式、chrome/点击翻页、书内搜索高亮与跳转、嵌套目录、Page Text、书签/标签/过滤、Pages 导航与插入笔记页、内部链接跳转、外部链接安全复制弹窗（不自动打开）、阅读进度恢复与最近打开排序。
+
+## 数据与兼容
+
+- `.meowo` 文档与 workspace 仍为 **schema v2**；Alpha.12 无新表/列/索引/FTS/迁移/持久缓存/sidecar/元素 kind。
+- 旧 Alpha 工作区继续自动归档（`legacy-archive-*`），不做在线迁移；旧 `.meowo` 不兼容。
+- `reading.<docId>` / `bookmarks.<docId>` 仅存 workspace settings，不写入 `.meowo` 快照。
+- 源页结构/几何/背景/正文/提取文本不可变（允许批注）；笔记页可编辑正文/背景；`body_no_book_source`、`book_source_immutable`、`workspace_read_only` 等错误提示已本地化。
+
+## 已知限制与未验证项
+
+- **真实 Android arm64 设备未验证（无设备）；Alpha.12 未在 Android 模拟器或真实设备运行**。Alpha.11 x86_64 审计模拟器复测（`docs/agent/testing.md` §5.4）仅属历史，不覆盖 Alpha.12。拖拽重排手势、200%/横屏人工回归、重名导出 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 批注/导出回归均未在 Alpha.12 上实测。
+- `dist` 的 arm64 APK 未安装运行；模拟器与真机均未验证本包；APK 为 debug 签名，仅内部测试。
+- Linux release 仅 8 秒冒烟，非完整人工验收。
+- Windows 工程/Windows Ink 未实现。
+- 形状无填充、无端点/手柄/顶点编辑、无虚线/阴影；箭头为 retraced 折线；无缝/自由曲线之外的额外形状。
+- 文本样式控制器字号范围 4..200 与 UI 滑杆 8..72 不同；正文样式不支持 book 源页与 infinite；无跨页多选/编组；页内图层最多 5 层上限未变。
+- `openAsset` 临时子目录尚无自动清理策略（可能累积）；`extractAssetAsync` 未在 Dart 侧直接构造损坏 BLOB 测试（原生 `asset_store_test.cpp` 已覆盖并保留正/负路径）；只读 worker 在只读目录/文件带 `-wal/-shm` 旁文件时仍可能返回 `workspace_unavailable`（不丢 WAL、不触碰 sidecar）。
+- 阅读工作台结构化能力仅未加密矢量 PDF；EPUB/加密/超大 PDF 走 PNG，无 OCR/扫描文本/批注注释搜索/跨页匹配；外部 URL 只显示/复制不自动打开。
+- 核心部分警告/回退原因仍兼容历史字符串；无覆盖率/fuzz/独立安全审计；未包含完整 AGPL-3.0 文本与最终依赖许可证包；Markdown 预览使用 `flutter_markdown` 基础渲染；掌拒仅实现活动笔/鼠标期间忽略 touch 指针。
+
+详见仓库根 `README.md`、`docs/agent/README.md`、`docs/agent/HANDOFF.md` 与 `docs/agent/reports/2026-12-20-alpha12-study-pro.md`。
