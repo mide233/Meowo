@@ -78,6 +78,11 @@ bool workspace_schema_valid(Database& db) {
          table_has_columns(db, "settings", {"key", "value"}, {"key"});
 }
 
+bool sqlite_error_is_readonly_condition(int code) {
+  const int base = code & 0xFF;
+  return base == SQLITE_READONLY || base == SQLITE_PERM || base == SQLITE_CANTOPEN;
+}
+
 void validate_export_target(const fs::path& target_path, bool overwrite) {
   const fs::path parent =
       target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
@@ -330,61 +335,68 @@ void Workspace::archive_legacy_workspace() {
   legacy_backup_ = archive.string();
 }
 
-void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
-  if (read_only_) {
-    const bool has_sidecars =
-        path_entry_exists(fs::path(workspace_path_.string() + "-wal")) ||
-        path_entry_exists(fs::path(workspace_path_.string() + "-shm"));
-    auto open_attempt = [&](bool immutable) {
-      if (immutable) {
-        return std::make_unique<Database>(
-            Database::open_readonly_immutable(workspace_path_));
-      }
-      return std::make_unique<Database>(Database::open_readonly(workspace_path_));
-    };
-    try {
-      db_ = open_attempt(false);
-      db_->exec("PRAGMA query_only=ON;");
-      db_->exec("PRAGMA foreign_keys=ON;");
-      if (pragma_int(*db_, "application_id") != kApplicationId ||
-          pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
-          !workspace_schema_valid(*db_)) {
-        db_.reset();
-        throw CoreError("workspace_format_unsupported", "Unsupported library format");
-      }
-      return;
-    } catch (const CoreError& e) {
-      if (e.code() == "workspace_format_unsupported") throw;
-      const int original_code = db_ ? db_->error_code() : 0;
+void Workspace::open_readonly_workspace_db() {
+  const bool has_sidecars =
+      path_entry_exists(fs::path(workspace_path_.string() + "-wal")) ||
+      path_entry_exists(fs::path(workspace_path_.string() + "-shm"));
+  auto open_attempt = [&](bool immutable) {
+    if (immutable) {
+      return std::make_unique<Database>(
+          Database::open_readonly_immutable(workspace_path_));
+    }
+    return std::make_unique<Database>(Database::open_readonly(workspace_path_));
+  };
+  try {
+    db_ = open_attempt(false);
+    db_->exec("PRAGMA query_only=ON;");
+    db_->exec("PRAGMA foreign_keys=ON;");
+    if (pragma_int(*db_, "application_id") != kApplicationId ||
+        pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
+        !workspace_schema_valid(*db_)) {
       db_.reset();
-      if (!has_sidecars) {
-        try {
-          db_ = open_attempt(true);
-          db_->exec("PRAGMA query_only=ON;");
-          db_->exec("PRAGMA foreign_keys=ON;");
-          if (pragma_int(*db_, "application_id") != kApplicationId ||
-              pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
-              !workspace_schema_valid(*db_)) {
-            db_.reset();
-            throw CoreError("workspace_format_unsupported", "Unsupported library format");
-          }
-          return;
-        } catch (const CoreError& immutable_error) {
-          if (immutable_error.code() == "workspace_format_unsupported") throw;
-          const int immutable_code = db_ ? db_->error_code() : 0;
+      throw CoreError("workspace_format_unsupported", "Unsupported library format");
+    }
+    return;
+  } catch (const CoreError& e) {
+    if (e.code() == "workspace_format_unsupported") throw;
+    const int original_code = db_ ? db_->error_code() : 0;
+    db_.reset();
+    if (!has_sidecars) {
+      try {
+        db_ = open_attempt(true);
+        db_->exec("PRAGMA query_only=ON;");
+        db_->exec("PRAGMA foreign_keys=ON;");
+        if (pragma_int(*db_, "application_id") != kApplicationId ||
+            pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
+            !workspace_schema_valid(*db_)) {
           db_.reset();
-          if (sqlite_error_code_is_transient(original_code) ||
-              sqlite_error_code_is_transient(immutable_code)) {
-            throw CoreError("workspace_unavailable", e.message());
-          }
+          throw CoreError("workspace_format_unsupported", "Unsupported library format");
+        }
+        return;
+      } catch (const CoreError& immutable_error) {
+        if (immutable_error.code() == "workspace_format_unsupported") throw;
+        const int immutable_code = db_ ? db_->error_code() : 0;
+        db_.reset();
+        if (sqlite_error_code_is_transient(original_code) ||
+            sqlite_error_code_is_transient(immutable_code)) {
+          throw CoreError("workspace_unavailable", e.message());
         }
       }
-      if (sqlite_error_code_is_transient(original_code)) {
-        throw CoreError("workspace_unavailable", e.message());
-      }
-      throw;
     }
+    if (sqlite_error_code_is_transient(original_code)) {
+      throw CoreError("workspace_unavailable", e.message());
+    }
+    throw;
   }
+}
+
+void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
+  if (read_only_) {
+    open_readonly_workspace_db();
+    return;
+  }
+  const bool worker_open = !take_lock && !fresh;
+  bool fallback_readonly = false;
   try {
     const int flags = fresh ? (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
                             : SQLITE_OPEN_READWRITE;
@@ -396,6 +408,12 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec("PRAGMA application_id=" + std::to_string(kApplicationId) + ";");
       db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
       db_->exec(kWorkspaceSchema);
+    } else if (worker_open && sqlite3_db_readonly(db_->get(), "main") != 0) {
+      // SQLite may silently open a read-only file or directory read-write
+      // as a read-only connection. Workers must honor that condition so they
+      // use the read-only whitelist instead of failing later on writes.
+      db_.reset();
+      fallback_readonly = true;
     } else {
       if (pragma_int(*db_, "application_id") != kApplicationId ||
           pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
@@ -410,10 +428,23 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
   } catch (const CoreError& e) {
     if (e.code() == "workspace_format_unsupported") throw;
     const int code = db_ ? db_->error_code() : 0;
-    if (sqlite_error_code_is_transient(code)) {
-      throw CoreError("workspace_unavailable", e.message());
+    const bool readonly_failure =
+        worker_open &&
+        (e.code() == "storage_open_failed" ||
+         (e.code() == "storage_failed" && sqlite_error_is_readonly_condition(code)));
+    if (readonly_failure) {
+      db_.reset();
+      fallback_readonly = true;
+    } else {
+      if (sqlite_error_code_is_transient(code)) {
+        throw CoreError("workspace_unavailable", e.message());
+      }
+      throw;
     }
-    throw;
+  }
+  if (fallback_readonly) {
+    read_only_ = true;
+    open_readonly_workspace_db();
   }
 }
 

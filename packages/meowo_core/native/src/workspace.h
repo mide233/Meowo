@@ -46,6 +46,7 @@ class Workspace {
   void acquire_lock();
   ProbeResult probe_workspace_db(const std::filesystem::path& path) const;
   void archive_legacy_workspace();
+  void open_readonly_workspace_db();
   void open_or_create_workspace_db(bool fresh, bool take_lock);
   void reconcile_catalog();
   void cleanup_import_artifacts();

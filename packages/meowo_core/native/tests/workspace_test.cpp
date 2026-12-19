@@ -11,6 +11,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,6 +20,22 @@ namespace fs = std::filesystem;
 using namespace meowo_test;
 
 namespace {
+
+std::set<std::string> snapshot_tree(const fs::path& root) {
+  std::set<std::string> entries;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    entries.insert(fs::relative(it->path(), root).string());
+  }
+  return entries;
+}
+
+std::string read_file_bytes(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+}
 
 json raw_invoke(Core& core, const std::string& raw, std::string& error_code) {
   char* error = nullptr;
@@ -748,6 +765,223 @@ TEST(Workspace, ReadOnlyHandleReadsReadOnlyDirectoryAndWALDocument) {
   EXPECT_TRUE(read_only);
   EXPECT_EQ(got_title, "ReadOnly");
   EXPECT_TRUE(page_ok);
+}
+
+TEST(Workspace, WorkerOpenReadOnlyWorkspaceAllowsReadsAndBlocksWrites) {
+  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
+  TempDir library;
+  TempDir scratch;
+  const fs::path source = scratch.path / "source.bin";
+  write_binary_file(source, "asset-payload");
+  const fs::path extracted = scratch.path / "extracted.bin";
+  std::string doc_id;
+  std::string page_id;
+  std::string asset_id;
+  {
+    Core owner(library.path);
+    const json created = owner.call({{"op", "create_document"},
+                                     {"title", "Read-only Worker"},
+                                     {"kind", "paged"}});
+    doc_id = created["document"]["id"];
+    page_id = created["pages"][0]["id"];
+    const json asset = owner.call({{"op", "add_asset_file"},
+                                   {"documentId", doc_id},
+                                   {"sourcePath", source.string()},
+                                   {"kind", "attachment"},
+                                   {"name", "source.bin"}});
+    asset_id = asset["id"];
+    owner.call({{"op", "set_setting"}, {"key", "locale"}, {"value", "zh"}});
+  }
+  set_readonly_permissions(library.path, true);
+  const std::set<std::string> files_before = snapshot_tree(library.path);
+  const std::string workspace_before =
+      read_file_bytes(library.path / "workspace.sqlite");
+  const fs::path doc_file = library.path / "documents" / (doc_id + ".meowo");
+  const std::string doc_before = read_file_bytes(doc_file);
+  {
+    Core worker(library.path, false);
+    EXPECT_EQ(worker.call({{"op", "workspace_info"}})["readOnly"], true);
+    const json listed = worker.call({{"op", "list_documents"}});
+    ASSERT_EQ(listed["items"].size(), 1u);
+    EXPECT_EQ(listed["items"][0]["id"], doc_id);
+    EXPECT_EQ(listed["items"][0]["title"], "Read-only Worker");
+    const json settings =
+        worker.call({{"op", "list_settings"}, {"prefix", "locale"}});
+    ASSERT_EQ(settings["items"].size(), 1u);
+    EXPECT_EQ(settings["items"][0]["key"], "locale");
+    EXPECT_EQ(settings["items"][0]["value"], "zh");
+    EXPECT_EQ(worker.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "zh");
+    EXPECT_EQ(worker.call({{"op", "open_document"}, {"id", doc_id}})["document"]["title"],
+              "Read-only Worker");
+    EXPECT_EQ(worker.call({{"op", "get_page"}, {"documentId", doc_id},
+                           {"pageId", page_id}})["id"],
+              page_id);
+    const json asset_meta = worker.call({{"op", "asset_info"},
+                                         {"documentId", doc_id},
+                                         {"assetId", asset_id}});
+    EXPECT_EQ(asset_meta["size"], 13);
+    const json copied = worker.call({{"op", "extract_asset"},
+                                     {"documentId", doc_id},
+                                     {"assetId", asset_id},
+                                     {"targetPath", extracted.string()}});
+    EXPECT_EQ(copied["path"], extracted.string());
+    EXPECT_EQ(read_file_bytes(extracted), "asset-payload");
+
+    EXPECT_CORE_ERROR(worker.call({{"op", "set_setting"}, {"key", "locale"},
+                                   {"value", "en"}}),
+                      "workspace_read_only");
+    EXPECT_CORE_ERROR(worker.call({{"op", "rename_document"}, {"id", doc_id},
+                                   {"title", "Changed"}}),
+                      "workspace_read_only");
+    EXPECT_CORE_ERROR(worker.call({{"op", "add_asset_file"},
+                                   {"documentId", doc_id},
+                                   {"sourcePath", source.string()}}),
+                      "workspace_read_only");
+    EXPECT_CORE_ERROR(worker.call({{"op", "delete_document"}, {"id", doc_id}}),
+                      "workspace_read_only");
+  }
+  EXPECT_EQ(snapshot_tree(library.path), files_before);
+  EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-wal"));
+  EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-shm"));
+  EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"), workspace_before);
+  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
+  set_readonly_permissions(library.path, false);
+  {
+    Core reopened(library.path);
+    EXPECT_EQ(reopened.call({{"op", "workspace_info"}})["readOnly"], false);
+    const json docs = reopened.call({{"op", "list_documents"}});
+    ASSERT_EQ(docs["items"].size(), 1u);
+    EXPECT_EQ(docs["items"][0]["title"], "Read-only Worker");
+    EXPECT_EQ(reopened.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "zh");
+    EXPECT_EQ(reopened.call({{"op", "list_assets"}, {"documentId", doc_id}})["assets"].size(),
+              1u);
+  }
+}
+
+TEST(Workspace, WorkerOpenOnWritableWorkspaceStillAllowsWrites) {
+  TempDir library;
+  TempDir scratch;
+  const fs::path source = scratch.path / "asset.bin";
+  write_binary_file(source, "worker-asset");
+  std::string doc_id;
+  {
+    Core owner(library.path);
+    const json created = owner.call({{"op", "create_document"},
+                                     {"title", "Writable Worker"},
+                                     {"kind", "paged"}});
+    doc_id = created["document"]["id"];
+    Core worker(library.path, false);
+    EXPECT_EQ(worker.call({{"op", "workspace_info"}})["readOnly"], false);
+    worker.call({{"op", "set_setting"}, {"key", "locale"}, {"value", "en"}});
+    const json asset = worker.call({{"op", "add_asset_file"},
+                                    {"documentId", doc_id},
+                                    {"sourcePath", source.string()},
+                                    {"kind", "attachment"}});
+    EXPECT_EQ(asset["size"], 12);
+    EXPECT_EQ(owner.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "en");
+    const json renamed = worker.call({{"op", "rename_document"}, {"id", doc_id},
+                                      {"title", "Worker Renamed"}});
+    EXPECT_EQ(renamed["title"], "Worker Renamed");
+  }
+  {
+    Core reopened(library.path);
+    EXPECT_EQ(reopened.call({{"op", "workspace_info"}})["readOnly"], false);
+    EXPECT_EQ(reopened.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "en");
+    EXPECT_EQ(reopened.call({{"op", "open_document"}, {"id", doc_id}})["document"]["title"],
+              "Worker Renamed");
+    const json assets = reopened.call({{"op", "list_assets"}, {"documentId", doc_id}});
+    ASSERT_EQ(assets["assets"].size(), 1u);
+  }
+}
+
+TEST(Workspace, WorkerOpenPreservesErrorsAndNeverCreatesWorkspaceFiles) {
+  {
+    TempDir missing;
+    char* error = nullptr;
+    const uint64_t handle =
+        meowo_workspace_open_ex(missing.path.string().c_str(), 0, &error);
+    EXPECT_EQ(handle, 0u);
+    ASSERT_NE(error, nullptr);
+    const json parsed = json::parse(std::string(error), nullptr, false);
+    meowo_free(error);
+    ASSERT_TRUE(parsed.is_object());
+    EXPECT_EQ(parsed["code"], "workspace_unavailable");
+    EXPECT_TRUE(snapshot_tree(missing.path).empty());
+  }
+
+  {
+    TempDir corrupt;
+    write_binary_file(corrupt.path / "workspace.sqlite", "corrupt-workspace");
+    char* error = nullptr;
+    const uint64_t handle =
+        meowo_workspace_open_ex(corrupt.path.string().c_str(), 0, &error);
+    EXPECT_EQ(handle, 0u);
+    ASSERT_NE(error, nullptr);
+    const json parsed = json::parse(std::string(error), nullptr, false);
+    meowo_free(error);
+    ASSERT_TRUE(parsed.is_object());
+    EXPECT_EQ(parsed["code"], "workspace_format_unsupported");
+    const std::set<std::string> entries = snapshot_tree(corrupt.path);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_TRUE(entries.count("workspace.sqlite"));
+    EXPECT_EQ(read_file_bytes(corrupt.path / "workspace.sqlite"),
+              "corrupt-workspace");
+  }
+
+  {
+    TempDir library;
+    {
+      Core owner(library.path);
+      owner.call({{"op", "create_document"}, {"title", "Missing Docs"},
+                  {"kind", "paged"}});
+    }
+    std::error_code ec;
+    fs::remove_all(library.path / "documents", ec);
+    ASSERT_FALSE(ec);
+    char* error = nullptr;
+    const uint64_t handle =
+        meowo_workspace_open_ex(library.path.string().c_str(), 0, &error);
+    EXPECT_EQ(handle, 0u);
+    ASSERT_NE(error, nullptr);
+    const json parsed = json::parse(std::string(error), nullptr, false);
+    meowo_free(error);
+    ASSERT_TRUE(parsed.is_object());
+    EXPECT_EQ(parsed["code"], "workspace_unavailable");
+    EXPECT_FALSE(fs::exists(library.path / "documents"));
+    for (const auto& name : snapshot_tree(library.path)) {
+      EXPECT_NE(name.rfind("legacy-archive-", 0), 0u);
+    }
+  }
+
+  {
+    TempDir busy;
+    {
+      Core seed(busy.path);
+      seed.call({{"op", "create_document"}, {"title", "Busy"}, {"kind", "paged"}});
+    }
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((busy.path / "workspace.sqlite").string().c_str(), &db),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db, "PRAGMA locking_mode=EXCLUSIVE;", nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr), SQLITE_OK);
+    char* error = nullptr;
+    const uint64_t handle =
+        meowo_workspace_open_ex(busy.path.string().c_str(), 0, &error);
+    EXPECT_EQ(handle, 0u);
+    ASSERT_NE(error, nullptr);
+    const json parsed = json::parse(std::string(error), nullptr, false);
+    meowo_free(error);
+    ASSERT_TRUE(parsed.is_object());
+    EXPECT_EQ(parsed["code"], "workspace_unavailable");
+    for (const auto& name : snapshot_tree(busy.path)) {
+      EXPECT_NE(name.rfind("legacy-archive-", 0), 0u);
+    }
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+  }
 }
 
 TEST(Workspace, ExportDocumentRejectsDirectoryAndSymlinkTargetsAndHandlesRelative) {
