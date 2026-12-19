@@ -126,4 +126,4 @@ MethodChannel `app.meowo/files`（`MainActivity.kt`，后台 `ExecutorService`�
 - Markdown 预览为 `flutter_markdown` 基础渲染，不含 LaTeX/代码高亮等完整能力。
 - 桌面系统级文件拖放/剪贴板文件粘贴未接入；图片/附件通过文件选择器添加。
 - 无全屏/专注模式；动画仅页面过渡与标准 Material 动效。
-- 高亮笔 Impeller 卡顿修复（source-over）已在 Alpha.10 x86_64 模拟器复测通过，真机未复测；基础掌拒仅活动笔/鼠标期间忽略 touch，不是完整掌拒；`extract_asset` 仍同步可能卡顿；核心警告仅已知模式本地化；Alpha.11 阅读模式/文本选择/搜索/目录/书签/页面导航未在模拟器或真机复测（真实 Android 设备未验证），模拟器已停止。
+- 高亮笔 Impeller 卡顿修复（source-over）已在 Alpha.10 x86_64 模拟器复测通过，真机未复测；基础掌拒仅活动笔/鼠标期间忽略 touch，不是完整掌拒；`extract_asset` 仍同步可能卡顿；核心警告仅已知模式本地化；Alpha.11 阅读模式/chrome/点击翻页、书内搜索与高亮跳转、嵌套目录、文本选择复制到系统剪贴板、书签标签/过滤、Page Text、内部/外部链接安全弹窗、Pages 导航/过滤/插入笔记页（Ruled + 文档末尾）/复制/删除确认取消、阅读进度恢复、最近打开排序与同进程重开已在 x86_64 审计模拟器实测通过（临时 x86_64 审计 APK，非真机/非 `dist` arm64；证据 `testing.md` §5.4）；拖拽重排手势、200%/横屏人工回归、真实 Android 设备与压感/延迟未验证；两模拟器均停止。

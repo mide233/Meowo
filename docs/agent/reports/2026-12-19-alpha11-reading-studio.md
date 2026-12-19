@@ -1,6 +1,6 @@
 # 2026-12-19 · Alpha.11 Reading Studio 交付报告
 
-- 状态：`Delivered + verified on feat/alpha11-reading-studio（UI 审查关闭；最终 verify/bench/stress/build/dist 完成；未 push/未 release；Android 真机与模拟器未运行 Alpha.11）`
+- 状态：`Delivered + verified on feat/alpha11-reading-studio（UI 审查关闭；最终 verify/bench/stress/build/dist 完成；Alpha.11 x86_64 审计模拟器关键阅读流程 E2E 通过；未 push/未 release；真实 Android arm64 真机未验证）`
 - 分支：`feat/alpha11-reading-studio`（基线 `bba0a2e` Alpha.10）
 - 版本：**`1.0.0-alpha.11+11`**（核心 `1.0.0-alpha.11`）
 - 代码提交：`9cb3d9d`（core/native 阅读只读 API 与进度字段）、`5a3b3aa`（Dart/Flutter Reading Studio、阅读 UI、性能与测试）；文档/Alpha.11 打包提交 `cbea2ad`（最终交接回填提交为分支 HEAD 本地提交），**不 push、不发布**
@@ -109,7 +109,7 @@
 - **Linux**：`dist/meowo-1.0.0-alpha.11-linux-x64.tar.gz`，**41,905,097 B**，SHA256 **`b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`**；解压顶层 `meowo-1.0.0-alpha.11-linux-x64/bundle/meowo`；`scripts/build_linux_app.sh` 成功；解压 bundle 8 秒冒烟 `exit 124`（正常超时）无崩溃，日志仅 Impeller OpenGLESSDF 后端提示与无害 GTK cursor theme 提示。
 - **Android**：`dist/meowo-1.0.0-alpha.11-android-arm64.apk`，**32,275,446 B**，SHA256 **`57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`**；包名 `app.meowo`，versionCode 11 / versionName 1.0.0-alpha.11，minSdk 31 / targetSdk 36，仅 `arm64-v8a`；`libapp.so` 7,996,296 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,649,320 B；Android Debug 证书 SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`；`scripts/build_android_apk.sh --verify-only` 通过（**仅静态校验；debug 签名，仅内部测试，不能用于商店**）。
 - `dist/SHA256SUMS` 已更新；`dist/README.md` 已更新为 Alpha.11；旧 Alpha.10 tar/apk 已移除。Alpha.10 历史产物哈希与模拟器复测仅存于历史报告/§5.3。
-- **未运行范围**：Alpha.11 **未在 Android 模拟器或真实设备运行**；真实 Android 真机未验证（无设备）；Linux 仅冒烟，非完整人工交互验收。模拟器仍停止，AVD/系统镜像/临时目录保留（清理见 `testing.md` §5.2）。
+- **Alpha.11 x86_64 审计模拟器 E2E**：2026-12-19 使用同源码构建的临时 x86_64 审计 APK `/tmp/opencode/meowo-emulator/meowo-alpha11-emulator-x86_64.apk`（46,118,247 B，SHA256 `e100527c917340cf62082250b29e8d2ce9f768a5236ab05a51946997190368fa`，versionCode 11 / versionName 1.0.0-alpha.11，**不在 `dist/`**）在保留 AVD `meowo-audit`（Android 16/API36 x86_64，1080×2340）实测通过关键阅读流程，证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`（01..38 png/xml）：PDF 导入默认进入阅读模式（隐藏 tabs/上下栏）、中心点切换 chrome、右边缘点击翻页；书内搜索 `Quantum` 显示 3 个命中按页分组并可跳转（黄色 live 高亮）；目录 `Chapter One`/`Chapter Two` 及嵌套 `Nested Section` 导航；书签添加/移除、编辑标签保存 `Reading Start`、Bookmarked 过滤；Annotate 中 Text select 选中单词 `selectable` 显示高亮与手柄、Copy 产生 `Copied` 且 Android 剪贴板浮层显示 `selectable`；Page Text 显示提取文本与 Copy all；Pages 导航显示源页提示/跳转 Go/过滤（All/Notes/Annotated/Bookmarked）/计数/插入笔记页，页面操作含 Remove bookmark/Edit label/Insert note page；插入笔记页选择 Ruled + At end of document 生成第 4 页、Duplicate 生成第 5 页、Delete page 显示确认对话框后取消；页 1 内部链接点击跳转页 2；页 2 外部链接打开应用内安全弹窗（`External link`，说明不自动打开，URL `https://example.com/reader`，Close/Copy，Copy 后标签 `Copied`，未启动浏览器）；资料库卡片显示书籍作者/进度 `Continue reading: Page 2 of 5`，排序菜单含 Recently updated/opened/created/Title A–Z 且 Recently opened 可用；force-stop 后冷启动（PID 5628，TotalTime 900ms）保留 5 页与进度 `Page 5 of 5`，点击卡片恢复阅读模式第 5 页；Android 返回 launcher 后 monkey 同进程重开仍为 PID 5628、无只读横幅、`All · 1 document`、New/Import 可用；logcat 无 FATAL/ANR/SIGSEGV/E/flutter/E/AndroidRuntime。**未在该构建上复测**：拖拽重排手势、200%/横屏人工回归、PDF/PNG/.meowo 重名导出 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 批注/导出回归；**真实 Android arm64 真机仍未验证（无设备），`dist` arm64 APK 仅构建 + 静态校验**。两模拟器（主 `emulator-5554` 与中断的后台 QA 会话启动的 `emulator-5556` AVD `meowo-audit-b`）均已停止，`adb devices` 为空、无 qemu/flutter_tester 残留；AVD/系统镜像/临时目录（含 `/tmp/opencode/{alpha11-avd,alpha11-qa}`）保留，清理见 `testing.md` §5.2。
 
 ---
 
@@ -132,12 +132,12 @@
 - 阅读位置/书签只存在 workspace `settings`，不进入 `.meowo` 快照；损坏值宽容忽略（书签跳过非法项）；只读会话不写；purge 后 best-effort 清理、trash/restore 保留；schema v2 无迁移、无 FTS/持久缓存/sidecar。
 - 无持久缓存/索引：每次打开/搜索按需提取；每编辑器文本层缓存 12 页、reader info 单次缓存；无 FTS。
 - `extract_asset` 仍同步主线程；高亮 source-over 等 Alpha.10 模拟器结果不替代真机；完整掌拒/压感延迟/SAF 云盘/系统 viewer/长时间稳定性等仍待真实 Android 真机验收。
-- Alpha.11 未在 Android 模拟器或真实设备运行；Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；无正式签名密钥/完整 AGPL 文本/依赖许可证包；不 push、不发布；无覆盖率/fuzz/独立安全审计；Android 真机未验证。
-- 新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断；后续在当前会话继续推进（其余无未回填项）。
+- 真实 Android 真机未验证（`dist` arm64 APK 仅构建 + 静态校验，Alpha.11 仅用临时 x86_64 审计 APK 完成模拟器 E2E）；Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；无正式签名密钥/完整 AGPL 文本/依赖许可证包；不 push、不发布；无覆盖率/fuzz/独立安全审计。
+- 新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断；其遗留的后台 QA 会话 `ses_d7133847fffdreEVI1o7N0RIiI` 与第二个 AVD `meowo-audit-b` 也已中断/停止并清理残留进程；后续在当前会话继续推进（其余无未回填项）。
 
 ---
 
 ## 5. 后续与交接
 
 - 详见 [HANDOFF.md](../HANDOFF.md)。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交，**不 push、不发布**。
-- 后续：在**当前会话**继续推进（不新开窗口）；`cbea2ad` 及最终交接提交已记录；如需可清理模拟器（`testing.md` §5.2，当前停止、资源保留）。真实 Android 设备验收按 `testing.md` §4（未执行项不得标记通过）。
+- 后续：在**当前会话**继续推进（不新开窗口）；`cbea2ad` 及最终交接提交已记录；Alpha.11 x86_64 审计模拟器 E2E 已完成并记录（证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`），两模拟器均已停止；如需可清理模拟器与临时目录（`testing.md` §5.2，资源保留）。真实 Android 设备验收按 `testing.md` §4（未执行项不得标记通过）。

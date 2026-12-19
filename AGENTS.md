@@ -23,7 +23,7 @@
 - **用户文件永远走文件路径/流式 I/O**：不要把大资产、PDF 源文件、页面 PNG 读成 `std::string`、base64 或整块 SQLite bind。核心提供 `add_asset_file` / `extract_asset`，1 MiB 分块，`zeroblob` + `sqlite3_blob_*`；图片用文件流式解码（`ImmutableBuffer.fromFilePath`），不整文件 `readAsBytes`。
 - **文档不回退**：现有 `.meowo`/workspace schema v2 不兼容旧 Alpha；旧工作区自动归档，不要偷偷改归档语义。Alpha.11 仍为 schema v2（无新表/列/FTS/迁移/持久缓存/sidecar）；`reading.<docId>`/`bookmarks.<docId>` 仅存 workspace settings，不在 `.meowo` 快照。保持文档与源码/测试同步（一次变更更新架构/格式/协议/测试/报告）；Alpha.11 最终验证/基准/构建/产物已记录，新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户“不开新窗口”要求立即中断，后续在当前会话继续推进（见 `docs/agent/HANDOFF.md`），不得编造。
 - **不改生成文件**：`apps/meowo/lib/l10n/generated/` 由 `flutter gen-l10n` 从 ARB 生成；所有新 UI 文案同时加到 `app_en.arb` 与 `app_zh.arb`（键/占位符一致）。
-- **不夸大验证**：Android 无真机时只能声称“构建 + 静态校验通过”，不能声称真机或模拟器功能已验证；Alpha.11 未在 Android 模拟器/真实设备运行，Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；未 push、未发布。
+- **不夸大验证**：Android 无真机时只能声称“构建 + 静态校验通过”，不能声称真机功能已验证；模拟器结果仅限 x86_64 审计临时 APK，不替代真实 Android 设备验收。Alpha.11 已在 x86_64 审计模拟器完成关键阅读流程 E2E（临时审计包，非真机/非 `dist/` arm64 APK），真实 Android 设备未验证，Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；未 push、未发布。
 - **不 push、不发布**：除非负责人明确要求；发布签名密钥不在仓库/Agent 手中。
 
 ## 架构速记
@@ -63,14 +63,14 @@ ANDROID_HOME=... JAVA_HOME=... scripts/build_android_apk.sh [--verify-only <apk>
 
 - C++：`packages/meowo_core/native/tests/*_test.cpp`（GTest，Alpha.11 最终 **83/83 用例、8 套件**：workspace 18/document_store 7/asset_store 6/book_import 11/book_export 11/mupdf_import 3/mupdf_export 7/**book_reader 20**；`ctest` wrapper **1/1** 通过），`helpers.*` 提供 PDF/加密/PNG 夹具与像素检查；不提交大 fixture。
 - Dart：`apps/meowo/test/`（21 个测试文件，最终 **218/218 All tests passed**）：`models_test`、`core_integration_test`（真实 FFI）、`editor_controller_test`、`workspace_controller_test`、`pdf_export_job_test`、`app_widget_test`（真实核心 Widget 测试）、`l10n_test`，`audit_*`（6 文件），Alpha.11 新增 `reader_models_test`（17）、`reader_controller_test`（25）、`reader_integration_test`（12）、`reader_ui_test`（**36**，含 UI 审查收尾 15 个聚焦测试）、`performance_foundation_test`（29）、`workspace_library_test`（8）、`library_ui_progress_test`（4）。
-- 手工/真机清单与模拟器环境：`docs/agent/testing.md`（当前模拟器已停止，仅保留 AVD/镜像/临时目录；Alpha.10 x86_64 关键项复测通过，未复测项见 testing.md §5.3；**Alpha.11 未在模拟器/真机运行**；清理命令见 §5.2）。
+- 手工/真机清单与模拟器环境：`docs/agent/testing.md`（模拟器已停止，仅保留 AVD/镜像/临时目录；**Alpha.11 x86_64 审计模拟器关键阅读流程已按 §5.4 复测通过**，真实 Android 设备未验证；Alpha.10 历史复测见 §5.3；清理命令见 §5.2）。
 - 当前状态：Alpha.11 `1.0.0-alpha.11+11`（核心 `1.0.0-alpha.11`）已完成并验证：`scripts/verify.sh --bench` exit 0、Release 基准与压力已复测、UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 已修复并集成、Linux/Android release 构建成功且 `dist/` 已覆盖为 Alpha.11（旧 Alpha.10 已移除）、`dist/SHA256SUMS` 已更新。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交；**未 push、未发布**。新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 `docs/agent/HANDOFF.md`）。
 
 ## 当前已知限制
 
-- **产物与验证范围**：`dist/` 为 Alpha.11（Linux `meowo-1.0.0-alpha.11-linux-x64.tar.gz` 41,905,097 B，SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`；Android `meowo-1.0.0-alpha.11-android-arm64.apk` 32,275,446 B，SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`，versionCode 11/versionName 1.0.0-alpha.11，仅 `arm64-v8a`，debug 签名，`--verify-only` 静态校验通过）。旧 Alpha.10 二进制已移除（历史哈希/事实见历史报告）。**Android 真机未验证；Alpha.11 未在 Android 模拟器或真机运行**；Linux 仅 8 秒冒烟（exit 124 无崩溃）；APK 为 debug 签名仅内部测试，不能用于商店；不 push、不发布。
+- **产物与验证范围**：`dist/` 为 Alpha.11（Linux `meowo-1.0.0-alpha.11-linux-x64.tar.gz` 41,905,097 B，SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`；Android `meowo-1.0.0-alpha.11-android-arm64.apk` 32,275,446 B，SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`，versionCode 11/versionName 1.0.0-alpha.11，仅 `arm64-v8a`，debug 签名，`--verify-only` 静态校验通过）。旧 Alpha.10 二进制已移除（历史哈希/事实见历史报告）。**Alpha.11 已用同源码临时 x86_64 审计 APK 在 x86_64 模拟器完成关键阅读流程 E2E 复测（证据见 `testing.md` §5.4）；`dist/` arm64 APK 本身仅构建 + 静态校验，真实 Android 真机未验证**；Linux 仅 8 秒冒烟（exit 124 无崩溃）；APK 为 debug 签名仅内部测试，不能用于商店；两模拟器均已停止；不 push、不发布。
 - Windows 工程与构建未实现；验收范围覆盖 Android arm64 与 Linux x64。
-- Android 真机未验证（无设备）；Alpha.10 x86_64 模拟器历史复测（高亮/返回重开/附件/SAF 实际名通过；200%/横屏/源页 PDF 等未复测）仅适用于 Alpha.10；复测后模拟器已停止，AVD/镜像/临时目录保留；基础掌拒仅实现活动笔/鼠标忽略 touch。
+- Android 真机未验证（无设备）；Alpha.11 x86_64 审计模拟器关键阅读流程已复测通过（临时 x86_64 APK，非真机/非 `dist/` arm64；拖拽重排手势、200%/横屏人工回归、导出重名 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 回归未复测）；Alpha.10 x86_64 历史复测仅适用于 Alpha.10；两模拟器均已停止，AVD/镜像/临时目录保留；基础掌拒仅实现活动笔/鼠标忽略 touch。
 - 阅读工作台：结构化目录/文本层/选择/书内搜索/链接仅未加密矢量 PDF（`vector=="svg"`、`book_source` 0<size≤128 MiB）；EPUB/加密/超大 PDF 走 PNG 并返回不可用 `reason`/`vector_unavailable`（不尝试密码），无 OCR/扫描文本/批注注释搜索/跨页匹配；外部 URL 仅显示/复制不自动打开；Page Text 仅显示导入存储的 `text_content`（可能为空；含 raster/EPUB 导入提取文本）。资料库搜索仍包含导入提取文本。
 - 性能/缓存：`extract_asset` 仍同步主线程；缩略图 32 项真 LRU；高亮 source-over 未真机复测；核心部分警告/回退原因仍有兼容/历史字符串（已映射已知模式）；`reading.*`/`bookmarks.*` 存 workspace settings，不在 `.meowo` 快照，schema 仍 v2 无迁移。
 - `.meowo` 与 workspace 为 v2，旧 Alpha 数据迁移通过归档保留，不做在线迁移。

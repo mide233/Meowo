@@ -10,7 +10,7 @@
   - 仅 `arm64-v8a`：`libapp.so` 7,996,296 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,649,320 B
   - 通过 `scripts/build_android_apk.sh --verify-only` 静态校验（包名/版本/ABI/精确 `.so` 集合/签名）
   - **Android Debug 证书签名**（`CN=Android Debug`，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`），仅内部测试，不能用于商店发布
-  - **仅完成构建与静态校验，未在 Android 真机或模拟器运行 Alpha.11**
+  - **`dist` arm64 APK 仅完成构建与静态校验（debug 签名，内部测试用）；未在真实 Android 设备运行**；另以同源码构建的临时 x86_64 审计 APK（不在 `dist/`）在 x86_64 审计模拟器完成 Alpha.11 关键阅读流程 E2E（见下）
 - Linux x64：`meowo-1.0.0-alpha.11-linux-x64.tar.gz`
   - 41,905,097 bytes；SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`
   - 解压后运行 `meowo-1.0.0-alpha.11-linux-x64/bundle/meowo`
@@ -33,11 +33,11 @@
 - Release 基准：500 页文档创建 21.51 ms / 打开 2.96 ms、空页加载 0.29 ms；20k 笔迹保存 528.60 ms / 加载 177.36 ms；单元素保存平均 5.97 ms；64 MiB 资产写入 124.07 ms / 读取 24.21 ms；峰值 RSS 144.65 MiB（含测试 JSON 夹具），500 页后 RSS 12.02 MiB。
 - 压力测试（Release，exit 0）：120 MiB PDF 导入 454.46 ms、SVG 渲染 232.43 ms、矢量导出 2 页 224.71 ms、峰值 RSS 14.21 MiB；329 MiB PDF 导入 1,266.36 ms、PNG 回退导出 2 页 7.71 ms、峰值 RSS 14.28 MiB。
 - 已用 `scripts/build_linux_app.sh` 与 `scripts/build_android_apk.sh` 重新构建，产物即本目录所列；Linux 包 8 秒冒烟正常超时（124）无崩溃。
-- **未做 Alpha.11 模拟器或真机运行验证**：2026-12-19 的 x86_64 模拟器复测属于 Alpha.10（高亮/返回重开/附件/SAF 实际名），Alpha.11 的阅读工作台/新 UI 尚未在模拟器或设备复测；真实 Android 设备（arm64）仍未验证。模拟器当前已停止，AVD/系统镜像/临时目录保留待清理，详见 `docs/agent/testing.md` §5。
+- **Alpha.11 模拟器验证范围与限制**：2026-12-19 用由 Alpha.11 同源码构建的临时 x86_64 审计 APK（`/tmp/opencode/meowo-emulator/meowo-alpha11-emulator-x86_64.apk`，46,118,247 B，SHA256 `e100527c917340cf62082250b29e8d2ce9f768a5236ab05a51946997190368fa`，不在 `dist/`）在保留 AVD `meowo-audit` 实测通过关键阅读流程——默认阅读模式/chrome/点击翻页、书内搜索与高亮跳转、嵌套目录、书签标签与过滤、文本选择复制到系统剪贴板、内部链接、外部链接安全复制弹窗（不自动打开）、Page Text、Pages 导航/过滤/插入笔记页（Ruled + 文档末尾）/复制/删除确认取消、进度恢复、最近打开排序、force-stop 持久化、同进程重开保持可写；证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`（01..38）与 `docs/agent/testing.md` §5.4。**`dist` 的 arm64 APK 本身仅构建 + 静态校验，未安装运行；真实 Android arm64 真机仍未验证（无设备）**；拖拽重排手势、200%/横屏人工回归、PDF/PNG/.meowo 重名导出 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 批注/导出回归未在该构建上复测。两模拟器均已停止（含中断的后台 QA 会话启动的第二个 AVD `meowo-audit-b`），无 qemu/flutter_tester 残留；AVD/系统镜像/临时目录保留待清理，详见 `docs/agent/testing.md` §5。
 
 ## 已知限制
 
-- 真实 Android 真机未验证（无设备）；APK 为 debug 签名，仅内部测试；Alpha.11 未在模拟器或真机运行，压感/延迟、完整掌拒、SAF 云盘、系统 viewer、长时间稳定性均待真机验收。
+- 真实 Android 真机未验证（无设备）；APK 为 debug 签名，仅内部测试；Alpha.11 已在 x86_64 审计模拟器用临时 x86_64 APK 验证关键阅读流程，但 `dist` arm64 APK 未运行，压感/延迟、完整掌拒、SAF 云盘、系统 viewer、长时间稳定性均待真机验收。
 - Windows 工程与 Windows Ink 未实现。
 - 阅读工作台的结构化目录/文本层/选择/书内搜索/链接仅支持未加密矢量 PDF（`vector=="svg"`、`book_source` 0<size≤128 MiB）；EPUB、加密 PDF、超 128 MiB PDF 走 PNG 页面并返回不可用原因/`vector_unavailable`（不尝试密码）。无 OCR、扫描文本、批注/注释搜索、跨页匹配；外部 URL 仅显示/复制，不自动打开（无 url_launcher 依赖）；Page Text 仅显示导入时存储的 `text_content`，可能为空（含 raster/EPUB 导入提取文本）；资料库搜索仍包含导入提取文本。
 - `reading.*`/`bookmarks.*` 仅存 workspace settings，不在 `.meowo` 快照；`.meowo`/workspace schema 仍为 v2（无新表/列/FTS/迁移/持久缓存/sidecar），旧 Alpha 工作区自动归档保留，不做事先迁移。

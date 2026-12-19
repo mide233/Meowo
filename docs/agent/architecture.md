@@ -202,4 +202,4 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 - `extract_asset` 仍在主线程同步执行；大附件提取可能阻塞 UI（后续可移入 worker）；阅读器源 PDF 临时提取走 worker 并在结束时清理。
 - `AssetImageCache` 已流式解码但解码后的 `ui.Image` 仍占原生/GPU 内存；并发解码限 4/stale 丢弃/lease 保护不能消除大图内存本身。
 - C++ 导出警告保留历史字符串，UI 只兼容映射已知模式；未知回退原因显示 unknown。
-- 高亮笔 source-over、返回退出同进程重开/force-stop 持久化、附件 FileProvider 打开与 SAF 实际文件名已在 **Alpha.10 x86_64 模拟器**复测通过；**Alpha.11 未在 Android 模拟器或真机验证**（UI 审查 15 个新测试与 218/218 Flutter 测试仅属自动验证；Linux 仅 8 秒冒烟）；200%/横屏与源页 PDF 真机回归、Alpha.11 阅读工作台真机手势/延迟/无障碍仍未验证（基础掌拒仍仅活动笔/鼠标隔离 touch）。
+- 高亮笔 source-over、返回退出同进程重开/force-stop 持久化、附件 FileProvider 打开与 SAF 实际文件名已在 **Alpha.10 x86_64 模拟器**复测通过；**Alpha.11 已在 x86_64 审计模拟器用临时 x86_64 APK 实测通过关键阅读流程**（阅读模式/chrome/点击翻页、搜索命中/高亮/跳转、嵌套目录、书签标签/过滤、文本选择复制、内部/外部链接安全弹窗、Page Text、Pages 导航/过滤/插入笔记页/复制/删除确认、进度恢复、最近打开排序、同进程重开；证据见 `testing.md` §5.4，非真机/非 `dist` arm64 APK）；**真实 Android 真机仍未验证**（Linux 仅 8 秒冒烟）；200%/横屏与源页 PDF 人工回归、拖拽重排手势、压感/延迟/无障碍/arm64 性能仍未验证（基础掌拒仍仅活动笔/鼠标隔离 touch）。
