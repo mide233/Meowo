@@ -44,6 +44,6 @@ json document_asset_meta(const std::filesystem::path& path);
 
 std::string document_search_text(Database& db);
 void copy_document_snapshot(const std::filesystem::path& source,
-                            const std::filesystem::path& target);
+                            const std::filesystem::path& target, bool overwrite);
 
 }  // namespace meowo

@@ -1,5 +1,7 @@
 #include "helpers.h"
 
+#include <sys/stat.h>
+
 #include <fstream>
 #include <sstream>
 
@@ -297,6 +299,136 @@ TEST(BookImport, EncryptedMetadataUsesRasterFallback) {
   ASSERT_EQ(exported["fallbackPages"].size(), 2u);
   EXPECT_EQ(exported["fallbackPages"][0]["reason"], "encrypted_pdf");
   EXPECT_TRUE(fs::exists(target));
+}
+
+TEST(BookImport, RejectsDirectoriesFifosInvalidMarkdownAndWrongTypes) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path dir = temp.path / "dir.md";
+  fs::create_directories(dir);
+  EXPECT_CORE_ERROR(core.call({{"op", "import_markdown"}, {"sourcePath", dir.string()}}),
+                    "file_unreadable");
+  EXPECT_CORE_ERROR(core.call({{"op", "probe_book"}, {"sourcePath", dir.string()}}),
+                    "file_unreadable");
+  EXPECT_CORE_ERROR(core.call({{"op", "import_book"}, {"sourcePath", dir.string()}}),
+                    "file_unreadable");
+
+  const fs::path fifo = temp.path / "pipe.md";
+  ASSERT_EQ(::mkfifo(fifo.string().c_str(), 0644), 0);
+  EXPECT_CORE_ERROR(core.call({{"op", "import_markdown"}, {"sourcePath", fifo.string()}}),
+                    "file_unreadable");
+  EXPECT_CORE_ERROR(core.call({{"op", "probe_book"}, {"sourcePath", fifo.string()}}),
+                    "file_unreadable");
+
+  const fs::path invalid_utf8 = temp.path / "bad.md";
+  write_binary_file(invalid_utf8, "hello \xFF world");
+  EXPECT_CORE_ERROR(core.call({{"op", "import_markdown"},
+                               {"sourcePath", invalid_utf8.string()}}),
+                    "file_unreadable");
+  std::string nul_path = invalid_utf8.string();
+  nul_path.push_back('\0');
+  nul_path += ".x";
+  EXPECT_CORE_ERROR(core.call({{"op", "import_markdown"}, {"sourcePath", nul_path}}),
+                    "bad_request");
+
+  const fs::path empty = temp.path / "empty.md";
+  write_binary_file(empty, "");
+  const json empty_doc =
+      core.call({{"op", "import_markdown"}, {"sourcePath", empty.string()}});
+  EXPECT_EQ(empty_doc["pages"], 1);
+  EXPECT_CORE_ERROR(core.call({{"op", "import_markdown"}, {"sourcePath", empty.string()},
+                               {"title", 123}}),
+                    "bad_request");
+
+  const fs::path pdf = temp.path / "book.pdf";
+  write_vector_pdf(pdf);
+  EXPECT_CORE_ERROR(core.call({{"op", "probe_book"}, {"sourcePath", pdf.string()},
+                               {"password", 123}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "probe_book"}, {"sourcePath", pdf.string()},
+                               {"password", nullptr}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "import_book"}, {"sourcePath", pdf.string()},
+                               {"progressPath", 123}}),
+                    "bad_request");
+}
+
+TEST(BookImport, DetectsPdfEpubByContentAndRejectsBadPageIndexes) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "actual_pdf.epub";
+  write_vector_pdf(pdf);
+  const json pdf_probe = core.call({{"op", "probe_book"}, {"sourcePath", pdf.string()}});
+  EXPECT_EQ(pdf_probe["pageCount"], 2);
+  const json pdf_imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const json pdf_doc =
+      core.call({{"op", "open_document"}, {"id", pdf_imported["id"]}})["document"];
+  EXPECT_EQ(pdf_doc["book"]["format"], "pdf");
+  EXPECT_EQ(pdf_doc["book"]["mime"], "application/pdf");
+  EXPECT_EQ(pdf_doc["book"]["vector"], "svg");
+
+  const fs::path epub = temp.path / "actual_epub.pdf";
+  fs::copy_file(fixture_path("sample.epub"), epub);
+  const json epub_probe = core.call({{"op", "probe_book"}, {"sourcePath", epub.string()}});
+  EXPECT_GT(epub_probe["pageCount"].get<int>(), 0);
+  const json epub_imported =
+      core.call({{"op", "import_book"}, {"sourcePath", epub.string()}});
+  const json epub_doc =
+      core.call({{"op", "open_document"}, {"id", epub_imported["id"]}})["document"];
+  EXPECT_EQ(epub_doc["book"]["format"], "epub");
+  EXPECT_EQ(epub_doc["book"]["mime"], "application/epub+zip");
+  EXPECT_EQ(epub_doc["book"]["vector"], "raster");
+
+  const std::string id = pdf_imported["id"];
+  EXPECT_CORE_ERROR(core.call({{"op", "render_book_pages_svg"}, {"documentId", id},
+                               {"pageIndexes", json::array({0, 0})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "render_book_pages_svg"}, {"documentId", id},
+                               {"pageIndexes", json::array({1099511627776LL})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "render_book_pages_svg"}, {"documentId", id},
+                               {"pageIndexes", json::array({0.5})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "render_book_pages_svg"}, {"documentId", id},
+                               {"pageIndexes", nullptr}}),
+                    "bad_request");
+}
+
+TEST(BookImport, RejectsSourcePageBodyChangesButAllowsSourceAnnotations) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "book.pdf";
+  write_vector_pdf(pdf);
+  const json imported = core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const std::string page_id = opened["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id},
+                               {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+  json body_page = opened["pages"][0];
+  body_page["body"] = json{{"type", "text"}, {"markdown", "not allowed"}};
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({body_page})}}),
+                    "book_source_immutable");
+  json text_page = opened["pages"][0];
+  text_page["textContent"] = "changed";
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({text_page})}}),
+                    "book_source_immutable");
+
+  const json stroke{{"id", "src-ink"}, {"type", "stroke"}, {"color", "#0000FF"},
+                    {"width", 2.0}, {"opacity", 1.0}, {"highlighter", false},
+                    {"points", json::array({json::array({10.0, 10.0, 1.0}),
+                                            json::array({40.0, 40.0, 1.0})})}};
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"upsertElements", json::array({json{{"id", "src-ink"}, {"layerId", layer},
+                                                   {"index", 0}, {"data", stroke}}})}});
+  const json updated = core.call({{"op", "get_page"}, {"documentId", id},
+                                  {"pageId", page_id}});
+  ASSERT_EQ(updated["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(updated["layers"][0]["elements"][0]["id"], "src-ink");
 }
 
 #endif

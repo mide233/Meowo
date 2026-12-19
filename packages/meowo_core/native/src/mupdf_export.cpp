@@ -3,11 +3,15 @@
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
+#include <sys/stat.h>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -21,22 +25,83 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 namespace meowo {
+
+bool export_cancel_requested(const std::string& cancelPath) {
+  if (cancelPath.empty()) return false;
+  // POSIX stat avoids C++ path construction/allocation in callers that poll
+  // this from inside MuPDF device callbacks / fz_try frames.
+  struct stat status;
+  return ::stat(cancelPath.c_str(), &status) == 0;
+}
+
 namespace {
 
 constexpr const char* kFallbackVectorFailed = "vector_render_failed";
 constexpr const char* kFallbackMissingBitmap = "missing_page_bitmap";
 constexpr const char* kFallbackSourceUnavailable = "source_unavailable";
+constexpr const char* kFallbackSourceOpenFailed = "source_open_failed";
+constexpr const char* kFallbackSourceNotPdf = "source_not_pdf";
+constexpr const char* kFallbackEncryptedNoPassword = "encrypted_pdf_no_password";
 
-std::string catch_message(fz_context* ctx) {
+// Copies the caught MuPDF message without letting a C++ allocation/exception
+// escape an fz_catch/fz_always cleanup path.
+void copy_caught_message(fz_context* ctx, std::string& out) noexcept {
+  try {
+    const char* message = fz_caught_message(ctx);
+    out.assign(message ? message : "未知错误");
+  } catch (...) {
+    out.clear();
+  }
+}
+
+void copy_caught_message_into(fz_context* ctx, char* buffer, size_t size) noexcept {
+  if (!buffer || size == 0) return;
   const char* message = fz_caught_message(ctx);
-  return message ? message : "未知错误";
+  std::snprintf(buffer, size, "%s", message ? message : "未知错误");
+}
+
+void set_error_text(std::string& out, const char* text) noexcept {
+  try {
+    out.assign(text ? text : "");
+  } catch (...) {
+    out.clear();
+  }
+}
+
+void set_error_prefixed(fz_context* ctx, std::string& out, const char* prefix) noexcept {
+  try {
+    const char* message = fz_caught_message(ctx);
+    out.assign(prefix ? prefix : "");
+    if (message) out += message;
+  } catch (...) {
+    set_error_text(out, prefix);
+  }
 }
 
 bool cancel_requested(const std::string& path) {
-  if (path.empty()) return false;
-  std::error_code ec;
-  return fs::exists(path, ec);
+  return export_cancel_requested(path);
 }
+
+// Polls the cooperative cancel file at a bounded rate from MuPDF device
+// callbacks and stroke loops so a single large page can be interrupted too.
+struct CancelState {
+  const std::string* cancel_path = nullptr;
+  std::chrono::steady_clock::time_point last_check{};
+  bool requested = false;
+
+  bool check() {
+    if (requested) return true;
+    if (!cancel_path || cancel_path->empty()) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (last_check.time_since_epoch().count() != 0 &&
+        now - last_check < std::chrono::milliseconds(10)) {
+      return false;
+    }
+    last_check = now;
+    if (cancel_requested(*cancel_path)) requested = true;
+    return requested;
+  }
+};
 
 void write_progress(const std::string& path, const char* phase, int completed,
                     int total, int page_number) {
@@ -161,11 +226,24 @@ void append_path_copy(fz_context* ctx, fz_path* target, fz_path* source) {
 struct FlattenDevice {
   fz_device super;
   fz_device* target = nullptr;
+  CancelState* cancel = nullptr;
   int unsupported = 0;
 };
 
 FlattenDevice* flatten_cast(fz_device* dev) {
   return reinterpret_cast<FlattenDevice*>(dev);
+}
+
+void flatten_abort_if_cancelled(fz_context* ctx, FlattenDevice* self) {
+  if (self->cancel && self->cancel->check()) {
+    // Not FZ_ERROR_ABORT: fz_run_page_contents() swallows aborts, while we
+    // want the export loop to observe cancellation and discard the page.
+    fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+  }
+}
+
+void flatten_check_cancel(fz_context* ctx, fz_device* dev) {
+  flatten_abort_if_cancelled(ctx, flatten_cast(dev));
 }
 
 void flatten_close(fz_context* ctx, fz_device* dev) {
@@ -180,6 +258,7 @@ void flatten_drop(fz_context* ctx, fz_device* dev) {
 void flatten_fill_path(fz_context* ctx, fz_device* dev, const fz_path* path,
                        int even_odd, fz_matrix ctm, fz_colorspace* cs,
                        const float* color, float alpha, fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_fill_path(ctx, flatten_cast(dev)->target, path, even_odd, ctm, cs, color,
                alpha, cp);
 }
@@ -187,17 +266,20 @@ void flatten_stroke_path(fz_context* ctx, fz_device* dev, const fz_path* path,
                          const fz_stroke_state* stroke, fz_matrix ctm,
                          fz_colorspace* cs, const float* color, float alpha,
                          fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_stroke_path(ctx, flatten_cast(dev)->target, path, stroke, ctm, cs, color,
                  alpha, cp);
 }
 void flatten_clip_path(fz_context* ctx, fz_device* dev, const fz_path* path,
                        int even_odd, fz_matrix ctm, fz_rect scissor) {
+  flatten_check_cancel(ctx, dev);
   fz_clip_path(ctx, flatten_cast(dev)->target, path, even_odd, ctm, scissor);
 }
 void flatten_clip_stroke_path(fz_context* ctx, fz_device* dev,
                               const fz_path* path,
                               const fz_stroke_state* stroke, fz_matrix ctm,
                               fz_rect scissor) {
+  flatten_check_cancel(ctx, dev);
   fz_clip_stroke_path(ctx, flatten_cast(dev)->target, path, stroke, ctm,
                       scissor);
 }
@@ -212,6 +294,7 @@ void for_each_glyph(fz_context* ctx, FlattenDevice* self, const fz_text* text,
     if (!span->font) continue;
     fz_matrix tm = span->trm;
     for (int i = 0; i < span->len; ++i) {
+      flatten_abort_if_cancelled(ctx, self);
       const fz_text_item* item = &span->items[i];
       if (item->gid < 0) continue;
       tm.e = item->x;
@@ -233,7 +316,9 @@ void flatten_fill_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                        fz_matrix ctm, fz_colorspace* cs, const float* color,
                        float alpha, fz_color_params cp) {
   FlattenDevice* self = flatten_cast(dev);
+  flatten_check_cancel(ctx, dev);
   for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
+    flatten_abort_if_cancelled(ctx, self);
     fz_fill_path(ctx, self->target, path, 0, fz_identity, cs, color, alpha,
                  cp);
   });
@@ -243,7 +328,9 @@ void flatten_stroke_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                          fz_colorspace* cs, const float* color, float alpha,
                          fz_color_params cp) {
   FlattenDevice* self = flatten_cast(dev);
+  flatten_check_cancel(ctx, dev);
   for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
+    flatten_abort_if_cancelled(ctx, self);
     fz_stroke_path(ctx, self->target, path, stroke, fz_identity, cs, color,
                    alpha, cp);
   });
@@ -251,6 +338,7 @@ void flatten_stroke_text(fz_context* ctx, fz_device* dev, const fz_text* text,
 void flatten_clip_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                        fz_matrix ctm, fz_rect scissor) {
   FlattenDevice* self = flatten_cast(dev);
+  flatten_check_cancel(ctx, dev);
   fz_path* combined = fz_new_path(ctx);
   fz_try(ctx) {
     for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
@@ -266,6 +354,7 @@ void flatten_clip_stroke_text(fz_context* ctx, fz_device* dev,
                               const fz_stroke_state* stroke, fz_matrix ctm,
                               fz_rect scissor) {
   FlattenDevice* self = flatten_cast(dev);
+  flatten_check_cancel(ctx, dev);
   fz_path* combined = fz_new_path(ctx);
   fz_try(ctx) {
     for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
@@ -277,45 +366,57 @@ void flatten_clip_stroke_text(fz_context* ctx, fz_device* dev,
   fz_always(ctx) { fz_drop_path(ctx, combined); }
   fz_catch(ctx) { fz_rethrow(ctx); }
 }
-void flatten_ignore_text(fz_context*, fz_device*, const fz_text*, fz_matrix) {}
+void flatten_ignore_text(fz_context* ctx, fz_device* dev, const fz_text*,
+                         fz_matrix) {
+  flatten_check_cancel(ctx, dev);
+}
 
 void flatten_fill_shade(fz_context* ctx, fz_device* dev, fz_shade* shade,
                         fz_matrix ctm, float alpha, fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_fill_shade(ctx, flatten_cast(dev)->target, shade, ctm, alpha, cp);
 }
 void flatten_fill_image(fz_context* ctx, fz_device* dev, fz_image* image,
                         fz_matrix ctm, float alpha, fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_fill_image(ctx, flatten_cast(dev)->target, image, ctm, alpha, cp);
 }
 void flatten_fill_image_mask(fz_context* ctx, fz_device* dev, fz_image* image,
                              fz_matrix ctm, fz_colorspace* cs,
                              const float* color, float alpha,
                              fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_fill_image_mask(ctx, flatten_cast(dev)->target, image, ctm, cs, color,
                      alpha, cp);
 }
 void flatten_clip_image_mask(fz_context* ctx, fz_device* dev, fz_image* image,
                              fz_matrix ctm, fz_rect scissor) {
+  flatten_check_cancel(ctx, dev);
   fz_clip_image_mask(ctx, flatten_cast(dev)->target, image, ctm, scissor);
 }
 void flatten_pop_clip(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
   fz_pop_clip(ctx, flatten_cast(dev)->target);
 }
 void flatten_begin_mask(fz_context* ctx, fz_device* dev, fz_rect area,
                         int luminosity, fz_colorspace* cs, const float* bc,
                         fz_color_params cp) {
+  flatten_check_cancel(ctx, dev);
   fz_begin_mask(ctx, flatten_cast(dev)->target, area, luminosity, cs, bc, cp);
 }
 void flatten_end_mask(fz_context* ctx, fz_device* dev, fz_function* fn) {
+  flatten_check_cancel(ctx, dev);
   fz_end_mask_tr(ctx, flatten_cast(dev)->target, fn);
 }
 void flatten_begin_group(fz_context* ctx, fz_device* dev, fz_rect area,
                          fz_colorspace* cs, int isolated, int knockout,
                          int blendmode, float alpha) {
+  flatten_check_cancel(ctx, dev);
   fz_begin_group(ctx, flatten_cast(dev)->target, area, cs, isolated, knockout,
                  blendmode, alpha);
 }
 void flatten_end_group(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
   fz_end_group(ctx, flatten_cast(dev)->target);
 }
 #if FZ_VERSION_MAJOR > 1 || \
@@ -323,6 +424,7 @@ void flatten_end_group(fz_context* ctx, fz_device* dev) {
 int flatten_begin_tile(fz_context* ctx, fz_device* dev, fz_rect area,
                        fz_rect view, float xstep, float ystep, fz_matrix ctm,
                        int id, int doc_id) {
+  flatten_check_cancel(ctx, dev);
   return fz_begin_tile_tid(ctx, flatten_cast(dev)->target, area, view, xstep,
                            ystep, ctm, id, doc_id);
 }
@@ -330,37 +432,54 @@ int flatten_begin_tile(fz_context* ctx, fz_device* dev, fz_rect area,
 int flatten_begin_tile(fz_context* ctx, fz_device* dev, fz_rect area,
                        fz_rect view, float xstep, float ystep, fz_matrix ctm,
                        int id) {
+  flatten_check_cancel(ctx, dev);
   return fz_begin_tile_id(ctx, flatten_cast(dev)->target, area, view, xstep,
                           ystep, ctm, id);
 }
 #endif
 void flatten_end_tile(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
   fz_end_tile(ctx, flatten_cast(dev)->target);
 }
 void flatten_render_flags(fz_context* ctx, fz_device* dev, int set, int clear) {
+  flatten_check_cancel(ctx, dev);
   fz_render_flags(ctx, flatten_cast(dev)->target, set, clear);
 }
 void flatten_set_default_colorspaces(fz_context* ctx, fz_device* dev,
                                      fz_default_colorspaces* cs) {
+  flatten_check_cancel(ctx, dev);
   fz_set_default_colorspaces(ctx, flatten_cast(dev)->target, cs);
 }
 void flatten_begin_layer(fz_context* ctx, fz_device* dev, const char* name) {
+  flatten_check_cancel(ctx, dev);
   fz_begin_layer(ctx, flatten_cast(dev)->target, name);
 }
 void flatten_end_layer(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
   fz_end_layer(ctx, flatten_cast(dev)->target);
 }
 // Structure/metatext can carry /ActualText, which would reintroduce a
 // selectable text layer. A flattened export intentionally drops both.
-void flatten_begin_structure(fz_context*, fz_device*, fz_structure, const char*,
-                             int) {}
-void flatten_end_structure(fz_context*, fz_device*) {}
-void flatten_begin_metatext(fz_context*, fz_device*, fz_metatext, const char*) {}
-void flatten_end_metatext(fz_context*, fz_device*) {}
+void flatten_begin_structure(fz_context* ctx, fz_device* dev, fz_structure,
+                             const char*, int) {
+  flatten_check_cancel(ctx, dev);
+}
+void flatten_end_structure(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
+}
+void flatten_begin_metatext(fz_context* ctx, fz_device* dev, fz_metatext,
+                            const char*) {
+  flatten_check_cancel(ctx, dev);
+}
+void flatten_end_metatext(fz_context* ctx, fz_device* dev) {
+  flatten_check_cancel(ctx, dev);
+}
 
-fz_device* new_flatten_device(fz_context* ctx, fz_device* target) {
+fz_device* new_flatten_device(fz_context* ctx, fz_device* target,
+                              CancelState* cancel) {
   FlattenDevice* dev = fz_new_derived_device(ctx, FlattenDevice);
   dev->target = fz_keep_device(ctx, target);
+  dev->cancel = cancel;
   dev->unsupported = 0;
   dev->super.close_device = flatten_close;
   dev->super.drop_device = flatten_drop;
@@ -395,14 +514,68 @@ fz_device* new_flatten_device(fz_context* ctx, fz_device* target) {
   return reinterpret_cast<fz_device*>(dev);
 }
 
+struct ExtGStateDef {
+  double alpha = 1.0;
+  bool highlighter = false;
+  std::string name;
+};
+
+struct PlannedStroke {
+  size_t stroke_index = 0;
+  size_t state_index = 0;
+};
+
+// All C++ containers/strings needed while writing strokes are prepared before
+// entering an fz_try block. MuPDF longjmps would otherwise skip destructors of
+// local C++ objects allocated under the active fz_try frame.
+struct StrokeRenderPlan {
+  std::vector<ExtGStateDef> states;
+  std::vector<PlannedStroke> strokes;
+};
+
+StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
+  StrokeRenderPlan plan;
+  std::unordered_map<std::string, size_t> states_by_key;
+  plan.strokes.reserve(strokes.size());
+  for (size_t i = 0; i < strokes.size(); ++i) {
+    const ExportStroke& stroke = strokes[i];
+    if (stroke.points.empty() || !(stroke.width > 0.0) ||
+        !std::isfinite(stroke.width)) {
+      continue;
+    }
+    const double raw_alpha =
+        stroke.highlighter ? 0.32 * stroke.opacity : stroke.opacity;
+    if (!(raw_alpha > 0.0) || !std::isfinite(raw_alpha)) continue;
+    const double alpha = std::clamp(raw_alpha, 0.0, 1.0);
+    if (alpha <= 0.0) continue;
+    char key[64];
+    std::snprintf(key, sizeof(key), "%.4f/%d", alpha,
+                  stroke.highlighter ? 1 : 0);
+    const std::string state_key(key);
+    auto found = states_by_key.find(state_key);
+    size_t state_index = 0;
+    if (found == states_by_key.end()) {
+      state_index = plan.states.size();
+      states_by_key.emplace(state_key, state_index);
+      plan.states.push_back(
+          ExtGStateDef{alpha, stroke.highlighter,
+                       "GS" + std::to_string(state_index)});
+    } else {
+      state_index = found->second;
+    }
+    plan.strokes.push_back(PlannedStroke{i, state_index});
+  }
+  return plan;
+}
+
 void add_extgstate(fz_context* ctx, pdf_document* doc, pdf_obj* gstates,
-                   const std::string& name, double alpha, bool multiply) {
+                   const char* name, double alpha, bool multiply) {
   pdf_obj* state = pdf_new_dict(ctx, doc, 4);
   pdf_dict_put(ctx, state, PDF_NAME(Type), PDF_NAME(ExtGState));
   pdf_dict_put_real(ctx, state, PDF_NAME(ca), alpha);
   pdf_dict_put_real(ctx, state, PDF_NAME(CA), alpha);
   if (multiply) pdf_dict_put(ctx, state, PDF_NAME(BM), PDF_NAME(Multiply));
-  pdf_dict_puts_drop(ctx, gstates, name.c_str(), state);
+  pdf_dict_puts_drop(ctx, gstates, name, state);
 }
 
 void ensure_resource_dict(fz_context* ctx, pdf_document* doc,
@@ -415,36 +588,34 @@ void ensure_resource_dict(fz_context* ctx, pdf_document* doc,
   *out = dict;
 }
 
+// No C++ allocation or non-trivial local destructor may live in here: it is
+// called inside fz_try, and fz_throw longjmps out without C++ unwinding.
 void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
-                    fz_buffer* content, const std::vector<ExportStroke>& strokes) {
-  if (strokes.empty()) return;
+                    fz_buffer* content, const std::vector<ExportStroke>& strokes,
+                    const StrokeRenderPlan& plan, CancelState* cancel) {
+  if (plan.strokes.empty()) return;
   pdf_obj* extgstates = nullptr;
   ensure_resource_dict(ctx, doc, resources, PDF_NAME(ExtGState), &extgstates);
-  std::unordered_map<std::string, std::string> names;
+  for (const ExtGStateDef& state : plan.states) {
+    add_extgstate(ctx, doc, extgstates, state.name.c_str(), state.alpha,
+                  state.highlighter);
+  }
   fz_append_string(ctx, content, "q\n1 J\n1 j\n");
-  for (const ExportStroke& stroke : strokes) {
-    if (stroke.points.empty() || !(stroke.width > 0.0)) continue;
-    const double alpha =
-        stroke.highlighter ? std::clamp(0.32 * stroke.opacity, 0.0, 1.0)
-                           : std::clamp(stroke.opacity, 0.0, 1.0);
-    if (alpha <= 0.0) continue;
-    char key[64];
-    std::snprintf(key, sizeof(key), "%.4f/%d", alpha,
-                  stroke.highlighter ? 1 : 0);
-    std::string name;
-    const auto found = names.find(key);
-    if (found != names.end()) {
-      name = found->second;
-    } else {
-      name = "GS" + std::to_string(names.size());
-      names.emplace(key, name);
-      add_extgstate(ctx, doc, extgstates, name, alpha, stroke.highlighter);
+  for (const PlannedStroke& planned : plan.strokes) {
+    if (cancel && cancel->check()) {
+      fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
     }
+    if (planned.stroke_index >= strokes.size() ||
+        planned.state_index >= plan.states.size()) {
+      continue;
+    }
+    const ExportStroke& stroke = strokes[planned.stroke_index];
+    const char* name = plan.states[planned.state_index].name.c_str();
     const double r = ((stroke.rgb >> 16) & 0xff) / 255.0;
     const double g = ((stroke.rgb >> 8) & 0xff) / 255.0;
     const double b = (stroke.rgb & 0xff) / 255.0;
-    fz_append_printf(ctx, content, "q /%s gs %g %g %g RG %g %g %g rg\n",
-                     name.c_str(), r, g, b, r, g, b);
+    fz_append_printf(ctx, content, "q /%s gs %g %g %g RG %g %g %g rg\n", name,
+                     r, g, b, r, g, b);
     if (stroke.points.size() == 1) {
       const auto& point = stroke.points.front();
       const double pressure =
@@ -455,6 +626,9 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
       continue;
     }
     for (size_t i = 1; i < stroke.points.size(); ++i) {
+      if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+        fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+      }
       const auto& start = stroke.points[i - 1];
       const auto& end = stroke.points[i];
       const double p = apply_pressure_curve(end.pressure, stroke.pressureCurve);
@@ -472,7 +646,8 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
 
 bool append_image(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
                   fz_buffer* content, const std::string& png,
-                  fz_matrix image_matrix, std::string* error = nullptr) {
+                  fz_matrix image_matrix, char* error_buf = nullptr,
+                  size_t error_size = 0) {
   if (png.empty()) return false;
   fz_buffer* encoded = nullptr;
   fz_image* image = nullptr;
@@ -504,37 +679,81 @@ bool append_image(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
     if (encoded) fz_drop_buffer(ctx, encoded);
   }
   fz_catch(ctx) {
-    // The caller decides whether a missing overlay is fatal or a warning.
-    if (error) *error = catch_message(ctx);
+    copy_caught_message_into(ctx, error_buf, error_size);
     ok = false;
   }
   return ok;
 }
 
+// Reads and validates the overlay before entering an fz_try block. Missing,
+// non-regular, empty or unreadable files are reported to the caller as a
+// warning instead of being silently skipped.
+void prepare_overlay(const BookExportPage& page, std::string& bytes,
+                     std::string& warning) {
+  bytes.clear();
+  warning.clear();
+  if (page.overlayPath.empty()) return;
+  const std::string prefix =
+      "第 " + std::to_string(page.pageNumber) + " 页文字/图片叠加层";
+  std::error_code ec;
+  const fs::file_status status = fs::status(page.overlayPath, ec);
+  if (ec || !fs::exists(status)) {
+    warning = prefix + "文件不存在";
+    return;
+  }
+  if (!fs::is_regular_file(status)) {
+    warning = prefix + "不是普通文件";
+    return;
+  }
+  const uintmax_t size = fs::file_size(page.overlayPath, ec);
+  if (ec) {
+    warning = prefix + "无法读取: " + ec.message();
+    return;
+  }
+  if (size == 0) {
+    warning = prefix + "文件为空";
+    return;
+  }
+  if (size > static_cast<uintmax_t>(std::numeric_limits<size_t>::max())) {
+    warning = prefix + "文件过大";
+    return;
+  }
+  std::ifstream in(page.overlayPath, std::ios::binary);
+  if (!in) {
+    warning = prefix + "无法打开";
+    return;
+  }
+  try {
+    bytes.assign(std::istreambuf_iterator<char>(in),
+                 std::istreambuf_iterator<char>());
+  } catch (const std::exception& e) {
+    bytes.clear();
+    warning = prefix + "无法读取: " + e.what();
+    return;
+  } catch (...) {
+    bytes.clear();
+    warning = prefix + "无法读取";
+    return;
+  }
+  if (in.bad() || bytes.empty() || bytes.size() != static_cast<size_t>(size)) {
+    bytes.clear();
+    warning = prefix + "文件读取失败或为空";
+    return;
+  }
+}
+
 void append_overlay_image(fz_context* ctx, pdf_document* doc,
                           pdf_obj* resources, fz_buffer* content,
                           const BookExportPage& page, double display_width,
-                          double display_height,
-                          std::vector<std::string>& warnings) {
-  if (page.overlayPath.empty()) return;
-  std::error_code ec;
-  std::string bytes;
-  if (fs::exists(page.overlayPath, ec)) {
-    std::ifstream in(page.overlayPath, std::ios::binary);
-    if (in) {
-      bytes.assign(std::istreambuf_iterator<char>(in),
-                   std::istreambuf_iterator<char>());
-    }
-  }
+                          double display_height, const std::string& bytes,
+                          bool& failed, char* error_buf, size_t error_size) {
   if (bytes.empty()) return;
   const fz_matrix placement{static_cast<float>(display_width), 0, 0,
                             static_cast<float>(-display_height), 0,
                             static_cast<float>(display_height)};
-  std::string image_error;
-  if (!append_image(ctx, doc, resources, content, bytes, placement,
-                    &image_error)) {
-    warnings.push_back("第 " + std::to_string(page.pageNumber) +
-                       " 页文字/图片叠加层无法嵌入: " + image_error);
+  if (!append_image(ctx, doc, resources, content, bytes, placement, error_buf,
+                    error_size)) {
+    failed = true;
   }
 }
 
@@ -542,17 +761,30 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
                           pdf_obj* resources, fz_buffer* content,
                           const BookExportPage& page, fz_matrix outer,
                           double display_width, double display_height,
-                          std::vector<std::string>& warnings) {
+                          const std::string& overlay_bytes,
+                          const StrokeRenderPlan& stroke_plan,
+                          CancelState* cancel, bool& overlay_failed,
+                          char* overlay_error, size_t overlay_error_size) {
+  if (cancel && cancel->check()) {
+    fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+  }
   fz_append_string(ctx, content, "q\n");
   append_matrix(ctx, content, outer);
   if (page.overlayBelowInk) {
     append_overlay_image(ctx, doc, resources, content, page, display_width,
-                         display_height, warnings);
-    append_strokes(ctx, doc, resources, content, page.strokes);
+                         display_height, overlay_bytes, overlay_failed,
+                         overlay_error, overlay_error_size);
+    append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
+                   cancel);
   } else {
-    append_strokes(ctx, doc, resources, content, page.strokes);
+    append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
+                   cancel);
     append_overlay_image(ctx, doc, resources, content, page, display_width,
-                         display_height, warnings);
+                         display_height, overlay_bytes, overlay_failed,
+                         overlay_error, overlay_error_size);
+  }
+  if (cancel && cancel->check()) {
+    fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
   }
   fz_append_string(ctx, content, "Q\n");
 }
@@ -587,6 +819,15 @@ void copy_page_attributes(fz_context* ctx, pdf_document* output,
   }
 }
 
+bool source_document_encrypted(fz_context* ctx, fz_document* doc) {
+  char encryption[128] = {};
+  const int n = fz_lookup_metadata(ctx, doc, FZ_META_ENCRYPTION, encryption,
+                                   sizeof(encryption));
+  if (n <= 0) return false;
+  encryption[sizeof(encryption) - 1] = '\0';
+  return encryption[0] != '\0' && std::strcmp(encryption, "None") != 0;
+}
+
 }  // namespace
 
 BookExportResult build_book_pdf(const BookExportRequest& request) {
@@ -596,7 +837,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     result.error = "没有可导出的页面";
     return result;
   }
-  if (cancel_requested(request.cancelPath)) {
+  if (export_cancel_requested(request.cancelPath)) {
     result.cancelled = true;
     return result;
   }
@@ -606,57 +847,134 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     result.error = "无法创建 MuPDF 上下文";
     return result;
   }
-  fz_register_document_handlers(ctx);
 
   fz_document* source_doc = nullptr;
   pdf_document* source_pdf = nullptr;
   pdf_document* output = nullptr;
   bool source_usable = !request.sourcePath.empty();
-  std::string source_error;
+  const char* source_error_code = nullptr;
+  char source_error_detail[512] = {};
   if (request.sourceEncrypted) {
     source_usable = false;
-    source_error = "encrypted_pdf_no_password";
+    source_error_code = kFallbackEncryptedNoPassword;
   }
+
+  // RAII cleanup for MuPDF objects, including C++ exception paths (bad_alloc)
+  // that can escape a per-page try block.
+  struct ExportCleanup {
+    fz_context* ctx = nullptr;
+    fz_document** source_doc = nullptr;
+    pdf_document** output = nullptr;
+    ExportCleanup(fz_context* context, fz_document** source,
+                  pdf_document** out)
+        : ctx(context), source_doc(source), output(out) {}
+    ~ExportCleanup() {
+      if (!ctx) return;
+      if (output && *output) {
+        pdf_drop_document(ctx, *output);
+        *output = nullptr;
+      }
+      if (source_doc && *source_doc) {
+        fz_drop_document(ctx, *source_doc);
+        *source_doc = nullptr;
+      }
+      fz_drop_context(ctx);
+    }
+  } cleanup(ctx, &source_doc, &output);
 
   fz_var(source_doc);
   fz_var(source_pdf);
   fz_var(output);
   fz_var(source_usable);
+  fz_var(source_error_code);
 
+  bool handlers_ok = false;
+  fz_var(handlers_ok);
   fz_try(ctx) {
-    if (source_usable) {
+    fz_register_document_handlers(ctx);
+    handlers_ok = true;
+  }
+  fz_catch(ctx) {
+    copy_caught_message(ctx, result.error);
+    result.ok = false;
+  }
+  if (!handlers_ok) {
+    if (result.error.empty()) {
+      set_error_text(result.error, "Unable to initialize PDF library");
+    }
+    return result;
+  }
+
+  bool needs_source = false;
+  for (const auto& page : request.pages) {
+    if (!page.notePage && !page.forceFallback && page.sourceIndex >= 0) {
+      needs_source = true;
+      break;
+    }
+  }
+  if (!needs_source) source_usable = false;
+
+  if (source_usable) {
+    fz_try(ctx) {
       source_doc = fz_open_document(ctx, request.sourcePath.c_str());
       if (!source_doc) {
         source_usable = false;
-        source_error = "source_open_failed";
-      } else if (fz_needs_password(ctx, source_doc)) {
+        source_error_code = kFallbackSourceOpenFailed;
+      } else if (source_document_encrypted(ctx, source_doc) ||
+                 fz_needs_password(ctx, source_doc)) {
         source_usable = false;
-        source_error = "encrypted_pdf_no_password";
+        source_error_code = kFallbackEncryptedNoPassword;
+        fz_drop_document(ctx, source_doc);
+        source_doc = nullptr;
+        source_pdf = nullptr;
       } else {
         source_pdf = pdf_specifics(ctx, source_doc);
         if (!source_pdf) {
           source_usable = false;
-          source_error = "source_not_pdf";
+          source_error_code = kFallbackSourceNotPdf;
+          fz_drop_document(ctx, source_doc);
+          source_doc = nullptr;
         }
       }
     }
+    fz_catch(ctx) {
+      if (source_doc) {
+        fz_drop_document(ctx, source_doc);
+        source_doc = nullptr;
+      }
+      source_pdf = nullptr;
+      source_usable = false;
+      source_error_code = kFallbackSourceOpenFailed;
+      copy_caught_message_into(ctx, source_error_detail,
+                               sizeof(source_error_detail));
+    }
+  }
+
+  fz_try(ctx) {
     output = pdf_create_document(ctx);
     if (!output) fz_throw(ctx, FZ_ERROR_ARGUMENT, "无法创建 PDF 写入器");
   }
   fz_catch(ctx) {
-    result.error = catch_message(ctx);
-    if (source_doc) fz_drop_document(ctx, source_doc);
-    if (output) pdf_drop_document(ctx, output);
-    fz_drop_context(ctx);
+    copy_caught_message(ctx, result.error);
+    if (result.error.empty()) {
+      set_error_text(result.error, "Unable to create PDF writer");
+    }
+    result.ok = false;
     return result;
   }
 
   write_progress(request.progressPath, "exporting", 0, total, 0);
 
-  int i = 0;
-  fz_var(i);
-  for (i = 0; i < total; ++i) {
-    if (cancel_requested(request.cancelPath)) {
+  const std::string source_error =
+      source_error_code ? std::string(source_error_code) : std::string();
+  const std::string source_detail(source_error_detail);
+
+  CancelState cancel_state;
+  cancel_state.cancel_path = &request.cancelPath;
+
+  for (int i = 0; i < total; ++i) {
+    if (cancel_state.check() || export_cancel_requested(request.cancelPath)) {
+      cancel_state.requested = true;
       result.cancelled = true;
       break;
     }
@@ -675,9 +993,26 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     if (!page.notePage && page.forceFallback && fallback_reason.empty()) {
       fallback_reason = kFallbackSourceUnavailable;
     }
+    if (fallback_detail.empty() && !page.notePage && !source_usable &&
+        !source_detail.empty() && fallback_reason == source_error) {
+      fallback_detail = source_detail;
+    }
+
+    std::string overlay_bytes;
+    std::string overlay_warning;
+    prepare_overlay(page, overlay_bytes, overlay_warning);
+    if (!overlay_warning.empty()) {
+      result.warnings.push_back(overlay_warning);
+    }
+    const StrokeRenderPlan stroke_plan = plan_strokes(page.strokes);
+
+    bool overlay_failed = false;
+    char overlay_error[512] = {};
+    fz_var(overlay_failed);
 
     bool inserted = false;
     fz_var(inserted);
+
     if (!fallback) {
       // Build the vector source page. The page is only inserted after every
       // step succeeds so a failure can be replaced by the PNG fallback.
@@ -687,13 +1022,12 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       fz_buffer* content = nullptr;
       fz_device* pdf_device = nullptr;
       fz_device* flatten = nullptr;
-      pdf_obj* source_page_obj = nullptr;
       pdf_obj* output_page = nullptr;
       pdf_obj* output_ref = nullptr;
       fz_matrix page_ctm = fz_identity;
       fz_rect display_bounds = fz_empty_rect;
       bool unsupported = false;
-      std::string vector_error;
+      char vector_error[512] = {};
       fz_var(source_page);
       fz_var(resources);
       fz_var(source_content);
@@ -723,12 +1057,18 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         source_content = fz_new_buffer(ctx, 4096);
         pdf_device =
             pdf_new_pdf_device(ctx, output, inverse, resources, source_content);
-        flatten = new_flatten_device(ctx, pdf_device);
-        fz_run_page_contents(ctx, source_page, flatten, fz_identity, nullptr);
+        flatten = new_flatten_device(ctx, pdf_device, &cancel_state);
+        // fz_run_page includes contents + annotation/widget appearances, just
+        // like PNG import and SVG rendering; flattening turns all of them into
+        // static page content instead of dropping visible annotations/forms.
+        fz_run_page(ctx, source_page, flatten, fz_identity, nullptr);
         fz_close_device(ctx, flatten);
         unsupported = flatten_cast(flatten)->unsupported;
+        // FlattenDevice keeps its own reference to pdf_device; drop both
+        // references (or the original pdf_device ref leaks with its buffers).
         fz_drop_device(ctx, flatten);
         flatten = nullptr;
+        fz_drop_device(ctx, pdf_device);
         pdf_device = nullptr;
         if (unsupported) {
           fz_throw(ctx, FZ_ERROR_ARGUMENT,
@@ -768,9 +1108,12 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         append_page_overlays(ctx, output, resources, content, page, outer,
                              display_bounds.x1 - display_bounds.x0,
                              display_bounds.y1 - display_bounds.y0,
-                             result.warnings);
+                             overlay_bytes, stroke_plan, &cancel_state,
+                             overlay_failed, overlay_error,
+                             sizeof(overlay_error));
 
-        source_page_obj = pdf_lookup_page_obj(ctx, source_pdf, page.sourceIndex);
+        pdf_obj* source_page_obj =
+            pdf_lookup_page_obj(ctx, source_pdf, page.sourceIndex);
         if (!source_page_obj) {
           fz_throw(ctx, FZ_ERROR_ARGUMENT, "无法读取源页面对象");
         }
@@ -790,9 +1133,11 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         if (flatten) {
           fz_drop_device(ctx, flatten);
           flatten = nullptr;
+        }
+        if (pdf_device) {
+          fz_drop_device(ctx, pdf_device);
           pdf_device = nullptr;
         }
-        if (pdf_device) fz_drop_device(ctx, pdf_device);
         if (content) fz_drop_buffer(ctx, content);
         if (source_content) fz_drop_buffer(ctx, source_content);
         if (resources) pdf_drop_obj(ctx, resources);
@@ -801,38 +1146,81 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         if (source_page) fz_drop_page(ctx, source_page);
       }
       fz_catch(ctx) {
-        vector_error = catch_message(ctx);
+        if (!cancel_state.requested &&
+            cancel_requested(request.cancelPath)) {
+          cancel_state.requested = true;
+        }
+        if (!cancel_state.requested) {
+          copy_caught_message_into(ctx, vector_error, sizeof(vector_error));
+        }
+      }
+
+      if (cancel_state.requested || cancel_requested(request.cancelPath)) {
+        cancel_state.requested = true;
+        result.cancelled = true;
+        break;
       }
       if (inserted) {
         result.vectorPages.push_back(page.pageNumber);
         result.exportedPages.push_back(page.pageNumber);
+        if (overlay_failed) {
+          result.warnings.push_back(
+              "第 " + std::to_string(page.pageNumber) +
+              " 页文字/图片叠加层无法嵌入: " + overlay_error);
+        }
         write_progress(request.progressPath, "exporting", i + 1, total,
                        page.pageNumber);
         continue;
       }
       fallback = true;
       fallback_reason = kFallbackVectorFailed;
-      fallback_detail = vector_error;
+      fallback_detail.assign(vector_error);
+    }
+
+    overlay_failed = false;
+    overlay_error[0] = '\0';
+
+    std::string fallback_png;
+    std::string fallback_png_detail;
+    if (!page.notePage && page.loadFallbackPng) {
+      try {
+        fallback_png = page.loadFallbackPng();
+      } catch (const std::exception& e) {
+        try {
+          fallback_png_detail = e.what();
+        } catch (...) {
+        }
+      } catch (...) {
+      }
+    }
+    const bool has_fallback_png =
+        !page.notePage && static_cast<bool>(page.loadFallbackPng);
+    if (has_fallback_png && fallback_png.empty()) {
+      fallback_reason = kFallbackMissingBitmap;
+      if (fallback_detail.empty() && !fallback_png_detail.empty()) {
+        fallback_detail = fallback_png_detail;
+      }
     }
 
     // Raster fallback (also used for note pages when no vector source exists).
-    pdf_obj* resources = pdf_new_dict(ctx, output, 4);
-    fz_buffer* content = fz_new_buffer(ctx, 4096);
+    pdf_obj* resources = nullptr;
+    fz_buffer* content = nullptr;
     pdf_obj* page_obj = nullptr;
+    pdf_obj* ref = nullptr;
     bool page_ok = false;
-    std::string raster_error;
-    double display_width = page.width > 0 ? page.width : 595.276;
-    double display_height = page.height > 0 ? page.height : 841.89;
+    bool fallback_embed_failed = false;
+    char fallback_embed_error[512] = {};
+    char raster_error[512] = {};
+    const double display_width = page.width > 0 ? page.width : 595.276;
+    const double display_height = page.height > 0 ? page.height : 841.89;
     fz_var(resources);
     fz_var(content);
     fz_var(page_obj);
+    fz_var(ref);
     fz_var(page_ok);
-    fz_var(display_width);
-    fz_var(display_height);
-    const double sx =
-        page.width > 0 ? display_width / page.width : 1.0;
-    const double sy =
-        page.height > 0 ? display_height / page.height : 1.0;
+    fz_var(fallback_embed_failed);
+    const double sx = page.width > 0 ? display_width / page.width : 1.0;
+    const double sy = page.height > 0 ? display_height / page.height : 1.0;
     // Display coordinates use a top-left origin; PDF page space uses a
     // bottom-left origin. Every overlay (fallback bitmap and ink strokes) is
     // drawn in display coordinates, so this flip must also apply when there
@@ -844,33 +1232,22 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         fz_concat(flip, fz_scale(static_cast<float>(sx),
                                  static_cast<float>(sy)));
 
-    if (!page.notePage && page.loadFallbackPng) {
-      std::string png;
-      try {
-        png = page.loadFallbackPng();
-      } catch (const std::exception& e) {
-        fallback_detail = e.what();
-      }
-      if (!png.empty()) {
+    fz_try(ctx) {
+      resources = pdf_new_dict(ctx, output, 4);
+      content = fz_new_buffer(ctx, 4096);
+      if (!page.notePage && !fallback_png.empty()) {
         const fz_matrix placement{static_cast<float>(display_width), 0, 0,
                                   static_cast<float>(display_height), 0, 0};
-        std::string image_error;
-        if (!append_image(ctx, output, resources, content, png, placement,
-                          &image_error)) {
-          result.warnings.push_back("第 " + std::to_string(page.pageNumber) +
-                                    " 页 PNG 回退位图无法嵌入: " +
-                                    image_error);
+        if (!append_image(ctx, output, resources, content, fallback_png,
+                          placement, fallback_embed_error,
+                          sizeof(fallback_embed_error))) {
+          fallback_embed_failed = true;
         }
-      } else {
-        fallback_reason = kFallbackMissingBitmap;
-        result.warnings.push_back("第 " + std::to_string(page.pageNumber) +
-                                  " 页缺少 PNG 回退位图");
       }
-    }
-
-    fz_try(ctx) {
       append_page_overlays(ctx, output, resources, content, page, outer,
-                           display_width, display_height, result.warnings);
+                           display_width, display_height, overlay_bytes,
+                           stroke_plan, &cancel_state, overlay_failed,
+                           overlay_error, sizeof(overlay_error));
       page_obj = pdf_new_dict(ctx, output, 6);
       pdf_dict_put(ctx, page_obj, PDF_NAME(Type), PDF_NAME(Page));
       pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
@@ -880,19 +1257,31 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       resources = nullptr;
       pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),
                         pdf_add_stream(ctx, output, content, nullptr, 1));
-      pdf_obj* ref = pdf_add_object_drop(ctx, output, page_obj);
+      ref = pdf_add_object_drop(ctx, output, page_obj);
       page_obj = nullptr;
       pdf_insert_page(ctx, output, -1, ref);
       pdf_drop_obj(ctx, ref);
+      ref = nullptr;
       page_ok = true;
     }
     fz_always(ctx) {
+      if (ref) pdf_drop_obj(ctx, ref);
       if (page_obj) pdf_drop_obj(ctx, page_obj);
       if (content) fz_drop_buffer(ctx, content);
       if (resources) pdf_drop_obj(ctx, resources);
     }
     fz_catch(ctx) {
-      raster_error = catch_message(ctx);
+      if (!cancel_state.requested && cancel_requested(request.cancelPath)) {
+        cancel_state.requested = true;
+      }
+      if (!cancel_state.requested) {
+        copy_caught_message_into(ctx, raster_error, sizeof(raster_error));
+      }
+    }
+    if (cancel_state.requested || cancel_requested(request.cancelPath)) {
+      cancel_state.requested = true;
+      result.cancelled = true;
+      break;
     }
     if (!page_ok) {
       result.error = "第 " + std::to_string(page.pageNumber) +
@@ -900,19 +1289,38 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       result.ok = false;
       break;
     }
+    if (has_fallback_png && fallback_png.empty()) {
+      result.warnings.push_back(
+          "第 " + std::to_string(page.pageNumber) + " 页缺少 PNG 回退位图");
+    }
+    if (!page.notePage && !fallback_png.empty() && fallback_embed_failed) {
+      result.warnings.push_back(
+          "第 " + std::to_string(page.pageNumber) +
+          " 页 PNG 回退位图无法嵌入: " + fallback_embed_error);
+    }
+    if (overlay_failed) {
+      result.warnings.push_back(
+          "第 " + std::to_string(page.pageNumber) +
+          " 页文字/图片叠加层无法嵌入: " + overlay_error);
+    }
     if (!page.notePage) {
       BookExportFallback entry;
       entry.pageNumber = page.pageNumber;
       entry.reason = fallback_reason.empty() ? kFallbackSourceUnavailable
                                              : fallback_reason;
       entry.detail = fallback_detail;
-      result.fallbackPages.push_back(entry);
+      result.fallbackPages.push_back(std::move(entry));
     }
     result.exportedPages.push_back(page.pageNumber);
     write_progress(request.progressPath, "exporting", i + 1, total,
                    page.pageNumber);
   }
 
+  if (!result.cancelled && result.error.empty() &&
+      (cancel_state.check() || export_cancel_requested(request.cancelPath))) {
+    cancel_state.requested = true;
+    result.cancelled = true;
+  }
   if (result.cancelled) {
     write_progress(request.progressPath, "cancelled",
                    static_cast<int>(result.exportedPages.size()), total, 0);
@@ -926,20 +1334,29 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       result.ok = true;
     }
     fz_catch(ctx) {
-      result.error = "保存 PDF 失败: " + catch_message(ctx);
+      set_error_prefixed(ctx, result.error, "保存 PDF 失败: ");
       result.ok = false;
     }
     if (result.ok) {
-      std::error_code ec;
-      result.outputBytes = fs::file_size(request.targetPath, ec);
-      if (ec) result.outputBytes = 0;
-      write_progress(request.progressPath, "done", total, total, 0);
+      if (export_cancel_requested(request.cancelPath) ||
+          cancel_state.check()) {
+        cancel_state.requested = true;
+        std::error_code ec;
+        fs::remove(request.targetPath, ec);
+        result.ok = false;
+        result.cancelled = true;
+        result.outputBytes = 0;
+        write_progress(request.progressPath, "cancelled",
+                       static_cast<int>(result.exportedPages.size()), total, 0);
+      } else {
+        std::error_code ec;
+        result.outputBytes = fs::file_size(request.targetPath, ec);
+        if (ec) result.outputBytes = 0;
+        write_progress(request.progressPath, "done", total, total, 0);
+      }
     }
   }
 
-  if (output) pdf_drop_document(ctx, output);
-  if (source_doc) fz_drop_document(ctx, source_doc);
-  fz_drop_context(ctx);
   return result;
 }
 

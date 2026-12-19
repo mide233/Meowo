@@ -3,9 +3,14 @@
 #include "common/error.h"
 
 #include <sqlite3.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <fstream>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -24,11 +29,34 @@ std::string mime_from_name(const fs::path& path) {
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (ext == ".png") return "image/png";
   if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+  if (ext == ".gif") return "image/gif";
+  if (ext == ".bmp") return "image/bmp";
   if (ext == ".webp") return "image/webp";
+  if (ext == ".svg") return "image/svg+xml";
+  if (ext == ".tif" || ext == ".tiff") return "image/tiff";
   if (ext == ".pdf") return "application/pdf";
   if (ext == ".epub") return "application/epub+zip";
   if (ext == ".md" || ext == ".markdown") return "text/markdown";
   if (ext == ".txt") return "text/plain";
+  if (ext == ".json") return "application/json";
+  if (ext == ".csv") return "text/csv";
+  if (ext == ".zip") return "application/zip";
+  if (ext == ".doc") return "application/msword";
+  if (ext == ".docx")
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (ext == ".xls") return "application/vnd.ms-excel";
+  if (ext == ".xlsx")
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (ext == ".ppt") return "application/vnd.ms-powerpoint";
+  if (ext == ".pptx")
+    return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  if (ext == ".mp3") return "audio/mpeg";
+  if (ext == ".wav") return "audio/wav";
+  if (ext == ".m4a") return "audio/mp4";
+  if (ext == ".ogg") return "audio/ogg";
+  if (ext == ".mp4") return "video/mp4";
+  if (ext == ".webm") return "video/webm";
+  if (ext == ".mov") return "video/quicktime";
   return "application/octet-stream";
 }
 
@@ -187,7 +215,15 @@ void save_asset_from_file(Database& db, const std::string& id,
                           int64_t size) {
   validate_asset_size(size);
   if (!safe_id(id)) throw CoreError("asset_invalid", "Asset id is invalid");
-  if (!file_exists(source)) throw CoreError("file_not_found", "Source file not found");
+  if (!path_entry_exists(source)) throw CoreError("file_not_found", "Source file not found");
+  if (!is_regular_file_path(source)) {
+    throw CoreError("file_unreadable", "Source path is not a regular file");
+  }
+  std::ifstream in(source, std::ios::binary);
+  if (!in) throw CoreError("file_unreadable", "Unable to read source file");
+  if (size == 0 && in.peek() != std::char_traits<char>::eof()) {
+    throw CoreError("file_unreadable", "Source file changed while reading");
+  }
 
   sqlite3_int64 rowid = 0;
   {
@@ -212,8 +248,6 @@ void save_asset_from_file(Database& db, const std::string& id,
   }
   if (size == 0) return;
 
-  std::ifstream in(source, std::ios::binary);
-  if (!in) throw CoreError("file_unreadable", "Unable to read source file");
   sqlite3_blob* blob = nullptr;
   const int open_rc =
       sqlite3_blob_open(db.get(), "main", "assets", "bytes", rowid, 1, &blob);
@@ -239,6 +273,9 @@ void save_asset_from_file(Database& db, const std::string& id,
       }
       offset += want;
     }
+    if (in.peek() != std::char_traits<char>::eof()) {
+      throw CoreError("file_unreadable", "Source file grew while reading");
+    }
   } catch (...) {
     sqlite3_blob_close(blob);
     throw;
@@ -252,8 +289,12 @@ void save_asset_from_file(Database& db, const std::string& id,
 
 json add_asset_file(Database& db, const fs::path& source, const std::string& name,
                     const std::string& mime, const std::string& kind) {
-  if (!file_exists(source)) throw CoreError("file_not_found", "Source file not found");
-  const int64_t size = file_size_or_zero(source);
+  if (!path_entry_exists(source)) throw CoreError("file_not_found", "Source file not found");
+  int64_t size = 0;
+  std::string size_error;
+  if (!regular_file_size(source, size, size_error)) {
+    throw CoreError("file_unreadable", "Unable to read source file: " + size_error);
+  }
   validate_asset_size(size);
   std::string resolved_mime = mime.empty() ? mime_from_name(source) : mime;
   std::string resolved_kind = kind;
@@ -295,6 +336,20 @@ int64_t get_asset_size(Database& db, const std::string& asset_id) {
 
 void extract_asset_to_file(Database& db, const std::string& asset_id,
                            const fs::path& target) {
+  if (target.empty()) throw CoreError("bad_request", "Target path is required");
+  {
+    std::error_code status_ec;
+    const auto status = fs::symlink_status(target, status_ec);
+    if (status_ec && status_ec != std::errc::no_such_file_or_directory &&
+        status_ec != std::errc::not_a_directory) {
+      throw CoreError("file_write_failed",
+                      "Unable to inspect target path: " + status_ec.message());
+    }
+    if (!status_ec && fs::exists(status) && !fs::is_regular_file(status)) {
+      throw CoreError("file_write_failed",
+                      "Target exists and is not a regular file");
+    }
+  }
   sqlite3_int64 rowid = 0;
   int64_t size = 0;
   {
@@ -305,10 +360,7 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
     size = stmt.column_int64(1);
   }
   validate_asset_size(size);
-  if (target.empty()) throw CoreError("bad_request", "Target path is required");
-  ensure_directory(target.parent_path());
-  const fs::path temp = target.string() + ".tmp-" + new_id();
-  TempPath cleanup(temp);
+  ensure_directory(target.parent_path(), "file_write_failed");
 
   sqlite3_blob* blob = nullptr;
   if (sqlite3_blob_open(db.get(), "main", "assets", "bytes", rowid, 0, &blob) !=
@@ -321,11 +373,23 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
     sqlite3_blob_close(blob);
     throw CoreError("asset_corrupt", "Stored asset size does not match metadata");
   }
-  std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-  if (!out) {
+  const fs::path temp = target.string() + ".tmp-" + new_id();
+  TempPath cleanup(temp);
+  const int fd = ::open(temp.string().c_str(),
+                        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+  if (fd < 0) {
     sqlite3_blob_close(blob);
-    throw CoreError("file_write_failed", "Unable to create target asset file");
+    throw CoreError("file_write_failed",
+                    "Unable to create target asset file: " +
+                        std::string(std::strerror(errno)));
   }
+  bool fd_closed = false;
+  const auto close_fd = [&]() {
+    if (!fd_closed) {
+      ::close(fd);
+      fd_closed = true;
+    }
+  };
   std::vector<char> buffer(kAssetCopyChunkBytes);
   int64_t offset = 0;
   try {
@@ -336,28 +400,41 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
           SQLITE_OK) {
         throw CoreError("asset_read_failed", "Unable to read asset chunk");
       }
-      out.write(buffer.data(), want);
-      if (!out) throw CoreError("file_write_failed", "Unable to write asset file");
+      size_t written = 0;
+      while (written < static_cast<size_t>(want)) {
+        const ssize_t n =
+            ::write(fd, buffer.data() + written, static_cast<size_t>(want) - written);
+        if (n < 0) {
+          if (errno == EINTR) continue;
+          throw CoreError("file_write_failed",
+                          "Unable to write asset file: " +
+                              std::string(std::strerror(errno)));
+        }
+        if (n == 0) throw CoreError("file_write_failed", "Unable to write asset file");
+        written += static_cast<size_t>(n);
+      }
       offset += want;
     }
   } catch (...) {
     sqlite3_blob_close(blob);
-    out.close();
+    close_fd();
     throw;
   }
   const int close_rc = sqlite3_blob_close(blob);
-  out.close();
-  if (close_rc != SQLITE_OK || !out) {
+  if (close_rc != SQLITE_OK) {
+    close_fd();
     throw CoreError("asset_read_failed", "Unable to finish reading asset");
   }
-  std::error_code ec;
-  fs::rename(temp, target, ec);
-  if (ec) {
-    // Windows does not replace existing targets with rename; callers use
-    // unique cache paths, so fall back to remove + rename.
-    fs::remove(target, ec);
-    fs::rename(temp, target, ec);
-    if (ec) throw CoreError("file_write_failed", "Unable to finalize asset file");
+  if (::close(fd) != 0) {
+    fd_closed = true;
+    throw CoreError("file_write_failed",
+                    "Unable to finish writing target asset file");
+  }
+  fd_closed = true;
+  std::string message;
+  const PublishStatus status = publish_temp_file(temp, target, true, message);
+  if (status == PublishStatus::kFailed) {
+    throw CoreError("file_write_failed", "Unable to finalize asset file: " + message);
   }
   cleanup.release();
 }
@@ -435,6 +512,9 @@ json list_document_assets(Database& db) {
 
 json delete_asset(Database& db, const std::string& asset_id) {
   if (asset_id.empty()) throw CoreError("bad_request", "Asset id is required");
+  // Acquire the write lock before scanning references so no other connection
+  // can add a new reference between the check and the DELETE.
+  Transaction tx(db);
   const json meta = get_asset_metadata(db, asset_id);
   const std::string kind = meta.value("kind", "");
   if (kind == "book_page" || kind == "book_source") {
@@ -444,7 +524,6 @@ json delete_asset(Database& db, const std::string& asset_id) {
   if (!refs.empty()) {
     throw CoreError("asset_in_use", "Asset is still referenced");
   }
-  Transaction tx(db);
   Statement stmt(db.get(), "DELETE FROM assets WHERE id=?;");
   stmt.bind_text(1, asset_id);
   stmt.step_done();

@@ -9,7 +9,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <system_error>
@@ -65,6 +67,40 @@ std::string now_stamp() {
   return std::to_string(ms);
 }
 
+bool workspace_schema_valid(Database& db) {
+  return table_has_columns(db, "folders", {"id", "name", "parent_id", "created_at"},
+                           {"id"}) &&
+         table_has_columns(db, "documents",
+                           {"id", "title", "kind", "created_at", "updated_at",
+                            "folder_id", "favorite", "deleted_at", "last_opened",
+                            "page_count", "book_format", "author", "search_text"},
+                           {"id"}) &&
+         table_has_columns(db, "settings", {"key", "value"}, {"key"});
+}
+
+void validate_export_target(const fs::path& target_path, bool overwrite) {
+  const fs::path parent =
+      target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
+  if (!is_directory_path(parent)) {
+    throw CoreError("target_directory_missing", "Target directory does not exist");
+  }
+  std::error_code ec;
+  const auto status = fs::symlink_status(target_path, ec);
+  if (ec == std::errc::no_such_file_or_directory ||
+      ec == std::errc::not_a_directory || ec == std::errc::filename_too_long) {
+    return;
+  }
+  if (ec) {
+    throw CoreError("target_directory_missing",
+                    "Unable to inspect target path: " + ec.message());
+  }
+  if (!fs::exists(status)) return;
+  if (!overwrite) throw CoreError("target_exists", "Target file already exists");
+  if (!fs::is_regular_file(status)) {
+    throw CoreError("target_exists", "Target exists and is not a regular file");
+  }
+}
+
 }  // namespace
 
 Workspace::FileLock::~FileLock() {
@@ -74,30 +110,53 @@ Workspace::FileLock::~FileLock() {
 Workspace::Workspace(fs::path root, bool take_lock)
     : root_(fs::absolute(std::move(root))),
       workspace_path_(root_ / "workspace.sqlite") {
-  ensure_directory(root_);
-  ensure_directory(documents_dir());
+  if (take_lock) {
+    ensure_directory(root_, "workspace_open_failed");
+  } else if (!is_directory_path(root_)) {
+    throw CoreError("workspace_unavailable", "Library directory does not exist");
+  }
   if (take_lock) acquire_lock();
 
-  bool fresh = !file_exists(workspace_path_);
-  if (!fresh && !workspace_is_v2(workspace_path_)) {
+  bool fresh = false;
+  if (!path_entry_exists(workspace_path_)) {
+    if (!take_lock) {
+      throw CoreError("workspace_unavailable", "Workspace database is missing");
+    }
     if (read_only_) {
-      throw CoreError("workspace_format_unsupported",
-                      "The library uses an old or invalid format; close other instances and restart");
-    }
-    archive_legacy_workspace();
-    fresh = true;
-  }
-  if (read_only_ && !file_exists(workspace_path_)) {
-    // The first instance may still be creating the file while holding the
-    // lock; wait briefly for it instead of showing a misleading error.
-    for (int i = 0; i < 100 && !file_exists(workspace_path_); ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    if (!file_exists(workspace_path_)) {
-      throw CoreError("workspace_unavailable", "Another instance is initializing the library");
+      // The first instance may still be creating the file while holding the
+      // lock; wait briefly for it instead of showing a misleading error.
+      for (int i = 0; i < 100 && !path_entry_exists(workspace_path_); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+      if (!path_entry_exists(workspace_path_)) {
+        throw CoreError("workspace_unavailable", "Another instance is initializing the library");
+      }
+    } else {
+      fresh = true;
     }
   }
-  open_or_create_workspace_db(fresh);
+  if (!fresh) {
+    const ProbeResult probe = probe_workspace_db(workspace_path_);
+    if (probe.status == ProbeStatus::kUnavailable) {
+      throw CoreError("workspace_unavailable",
+                      probe.message.empty() ? "Library is temporarily unavailable" : probe.message);
+    }
+    if (probe.status == ProbeStatus::kInvalidFormat) {
+      if (read_only_ || !take_lock) {
+        throw CoreError("workspace_format_unsupported",
+                        "The library uses an old or invalid format; close other instances and restart");
+      }
+      archive_legacy_workspace();
+      fresh = true;
+    }
+  }
+
+  if (fresh) {
+    ensure_directory(documents_dir(), "workspace_open_failed");
+  } else if (!is_directory_path(documents_dir())) {
+    throw CoreError("workspace_unavailable", "Library documents directory is missing");
+  }
+  open_or_create_workspace_db(fresh, take_lock);
   // Background workers (take_lock=false) only perform one focused operation;
   // they must not scan or clean the library while the UI instance owns it.
   if (!read_only_ && take_lock) {
@@ -110,7 +169,11 @@ Workspace::~Workspace() = default;
 
 void Workspace::acquire_lock() {
   const fs::path lock_path = root_ / ".meowo.lock";
-  const int fd = ::open(lock_path.string().c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  int fd = ::open(lock_path.string().c_str(),
+                  O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+  if (fd < 0 && (errno == EACCES || errno == EROFS || errno == EPERM)) {
+    fd = ::open(lock_path.string().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  }
   if (fd < 0) {
     throw CoreError("workspace_open_failed",
                     "Unable to open library lock file: " + std::string(std::strerror(errno)));
@@ -131,75 +194,226 @@ void Workspace::acquire_lock() {
                   "Unable to lock library: " + std::string(std::strerror(error)));
 }
 
-bool Workspace::workspace_is_v2(const fs::path& path) {
-  try {
-    Database probe(path, SQLITE_OPEN_READONLY);
-    if (pragma_int(probe, "application_id") != kApplicationId) return false;
-    if (pragma_int(probe, "user_version") != kWorkspaceSchemaVersion) return false;
-    if (!table_exists(probe, "documents") || !table_exists(probe, "folders") ||
-        !table_exists(probe, "settings")) {
-      return false;
+Workspace::ProbeResult Workspace::probe_workspace_db(const fs::path& path) const {
+  ProbeResult result;
+  std::error_code status_ec;
+  const auto status = fs::symlink_status(path, status_ec);
+  if (status_ec || !fs::exists(status)) {
+    result.status = ProbeStatus::kUnavailable;
+    result.message = "Unable to inspect workspace database";
+    return result;
+  }
+  if (!fs::is_regular_file(status)) {
+    result.status = ProbeStatus::kInvalidFormat;
+    result.message = "Workspace path is not a regular file";
+    return result;
+  }
+  const auto check_db = [&](Database& probe) -> ProbeResult {
+    ProbeResult checked;
+    if (pragma_int(probe, "application_id") != kApplicationId) {
+      checked.status = ProbeStatus::kInvalidFormat;
+      checked.message = "Workspace application id mismatch";
+      return checked;
     }
-    Statement stmt(probe.get(), "SELECT search_text, page_count, book_format, author, "
-                                "last_opened, folder_id, favorite, deleted_at "
-                                "FROM documents LIMIT 0;");
-    return true;
-  } catch (...) {
-    return false;
+    if (pragma_int(probe, "user_version") != kWorkspaceSchemaVersion) {
+      checked.status = ProbeStatus::kInvalidFormat;
+      checked.message = "Workspace schema version mismatch";
+      return checked;
+    }
+    if (!workspace_schema_valid(probe)) {
+      checked.status = ProbeStatus::kInvalidFormat;
+      checked.message = "Workspace schema is incomplete";
+      return checked;
+    }
+    checked.status = ProbeStatus::kValid;
+    return checked;
+  };
+  const bool has_sidecars =
+      path_entry_exists(fs::path(path.string() + "-wal")) ||
+      path_entry_exists(fs::path(path.string() + "-shm"));
+  try {
+    Database probe = Database::open_readonly(path);
+    try {
+      return check_db(probe);
+    } catch (const CoreError& e) {
+      const int code = probe.error_code();
+      if (sqlite_error_code_is_corrupt(code)) {
+        result.status = ProbeStatus::kInvalidFormat;
+        result.message = e.message();
+        return result;
+      }
+      const int base = code & 0xFF;
+      if (base == SQLITE_BUSY || base == SQLITE_LOCKED) {
+        result.status = ProbeStatus::kUnavailable;
+        result.message = e.message();
+        return result;
+      }
+      if (!has_sidecars) {
+        try {
+          Database immutable = Database::open_readonly_immutable(path);
+          try {
+            return check_db(immutable);
+          } catch (const CoreError& immutable_error) {
+            if (sqlite_error_code_is_corrupt(immutable.error_code())) {
+              result.status = ProbeStatus::kInvalidFormat;
+            } else {
+              result.status = ProbeStatus::kUnavailable;
+            }
+            result.message = immutable_error.message();
+            return result;
+          }
+        } catch (const CoreError& immutable_open_error) {
+          result.status = ProbeStatus::kUnavailable;
+          result.message = immutable_open_error.message();
+          return result;
+        }
+      }
+      result.status = ProbeStatus::kUnavailable;
+      result.message = e.message();
+      return result;
+    }
+  } catch (const CoreError& e) {
+    result.status = ProbeStatus::kUnavailable;
+    result.message = e.message();
+    return result;
   }
 }
 
 void Workspace::archive_legacy_workspace() {
   fs::path archive = root_ / ("legacy-archive-" + now_stamp());
   int suffix = 1;
-  while (file_exists(archive)) {
+  while (path_entry_exists(archive)) {
     archive = root_ / ("legacy-archive-" + now_stamp() + "-" + std::to_string(suffix++));
   }
-  ensure_directory(archive);
-  bool moved_any = false;
+  std::error_code ec;
+  fs::create_directories(archive, ec);
+  if (ec || !is_directory_path(archive)) {
+    throw CoreError("workspace_archive_failed",
+                    "Unable to create archive directory: " +
+                        (ec ? ec.message() : std::string("not a directory")));
+  }
+  struct MovedEntry {
+    fs::path from;
+    fs::path to;
+  };
+  std::vector<MovedEntry> moved;
   const std::vector<std::string> entries = {
-      "workspace.sqlite", "workspace.sqlite-wal", "workspace.sqlite-shm",
-      "documents",        ".import",
+      "workspace.sqlite",    "workspace.sqlite-wal",
+      "workspace.sqlite-shm", "workspace.sqlite-journal",
+      "documents",           ".import",
   };
   for (const auto& name : entries) {
     const fs::path from = root_ / name;
-    if (!file_exists(from)) continue;
+    if (!path_entry_exists(from)) continue;
     const fs::path to = archive / name;
-    std::error_code ec;
+    ec.clear();
     fs::rename(from, to, ec);
     if (ec) {
+      const std::string failure = ec.message();
+      for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+        std::error_code rollback_ec;
+        fs::rename(it->to, it->from, rollback_ec);
+      }
+      std::error_code remove_ec;
+      fs::remove(archive, remove_ec);
       throw CoreError("workspace_archive_failed",
-                      "Unable to archive old library data: " + ec.message());
+                      "Unable to archive old library data: " + failure);
     }
-    moved_any = true;
+    moved.push_back({from, to});
   }
-  if (moved_any) legacy_backup_ = archive.string();
-  ensure_directory(documents_dir());
-}
-
-void Workspace::open_or_create_workspace_db(bool fresh) {
-  if (read_only_) {
-    db_ = std::make_unique<Database>(workspace_path_, SQLITE_OPEN_READWRITE);
-    if (pragma_int(*db_, "application_id") != kApplicationId ||
-        pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion) {
-      throw CoreError("workspace_format_unsupported", "Unsupported library format");
-    }
-    db_->exec("PRAGMA foreign_keys=ON;");
+  if (moved.empty()) {
+    std::error_code remove_ec;
+    fs::remove(archive, remove_ec);
+    legacy_backup_.reset();
     return;
   }
-  db_ = std::make_unique<Database>(workspace_path_);
-  db_->exec("PRAGMA foreign_keys=ON;");
-  db_->exec("PRAGMA journal_mode=WAL;");
-  db_->exec("PRAGMA synchronous=FULL;");
-  if (fresh) {
-    db_->exec("PRAGMA application_id=" + std::to_string(kApplicationId) + ";");
-    db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
-    db_->exec(kWorkspaceSchema);
-  } else {
-    if (pragma_int(*db_, "application_id") != kApplicationId ||
-        pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion) {
-      throw CoreError("workspace_format_unsupported", "Unsupported library format");
+  legacy_backup_ = archive.string();
+}
+
+void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
+  if (read_only_) {
+    const bool has_sidecars =
+        path_entry_exists(fs::path(workspace_path_.string() + "-wal")) ||
+        path_entry_exists(fs::path(workspace_path_.string() + "-shm"));
+    auto open_attempt = [&](bool immutable) {
+      if (immutable) {
+        return std::make_unique<Database>(
+            Database::open_readonly_immutable(workspace_path_));
+      }
+      return std::make_unique<Database>(Database::open_readonly(workspace_path_));
+    };
+    try {
+      db_ = open_attempt(false);
+      db_->exec("PRAGMA query_only=ON;");
+      db_->exec("PRAGMA foreign_keys=ON;");
+      if (pragma_int(*db_, "application_id") != kApplicationId ||
+          pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
+          !workspace_schema_valid(*db_)) {
+        db_.reset();
+        throw CoreError("workspace_format_unsupported", "Unsupported library format");
+      }
+      return;
+    } catch (const CoreError& e) {
+      if (e.code() == "workspace_format_unsupported") throw;
+      const int original_code = db_ ? db_->error_code() : 0;
+      db_.reset();
+      if (!has_sidecars) {
+        try {
+          db_ = open_attempt(true);
+          db_->exec("PRAGMA query_only=ON;");
+          db_->exec("PRAGMA foreign_keys=ON;");
+          if (pragma_int(*db_, "application_id") != kApplicationId ||
+              pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
+              !workspace_schema_valid(*db_)) {
+            db_.reset();
+            throw CoreError("workspace_format_unsupported", "Unsupported library format");
+          }
+          return;
+        } catch (const CoreError& immutable_error) {
+          if (immutable_error.code() == "workspace_format_unsupported") throw;
+          const int immutable_code = db_ ? db_->error_code() : 0;
+          db_.reset();
+          if (sqlite_error_code_is_transient(original_code) ||
+              sqlite_error_code_is_transient(immutable_code)) {
+            throw CoreError("workspace_unavailable", e.message());
+          }
+        }
+      }
+      if (sqlite_error_code_is_transient(original_code)) {
+        throw CoreError("workspace_unavailable", e.message());
+      }
+      throw;
     }
+  }
+  try {
+    const int flags = fresh ? (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+                            : SQLITE_OPEN_READWRITE;
+    db_ = std::make_unique<Database>(workspace_path_, flags);
+    db_->exec("PRAGMA foreign_keys=ON;");
+    if (fresh) {
+      db_->exec("PRAGMA journal_mode=WAL;");
+      db_->exec("PRAGMA synchronous=FULL;");
+      db_->exec("PRAGMA application_id=" + std::to_string(kApplicationId) + ";");
+      db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
+      db_->exec(kWorkspaceSchema);
+    } else {
+      if (pragma_int(*db_, "application_id") != kApplicationId ||
+          pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
+          !workspace_schema_valid(*db_)) {
+        throw CoreError("workspace_format_unsupported", "Unsupported library format");
+      }
+      if (take_lock) {
+        db_->exec("PRAGMA journal_mode=WAL;");
+        db_->exec("PRAGMA synchronous=FULL;");
+      }
+    }
+  } catch (const CoreError& e) {
+    if (e.code() == "workspace_format_unsupported") throw;
+    const int code = db_ ? db_->error_code() : 0;
+    if (sqlite_error_code_is_transient(code)) {
+      throw CoreError("workspace_unavailable", e.message());
+    }
+    throw;
   }
 }
 
@@ -278,17 +492,16 @@ json Workspace::summary_from_statement(Statement& stmt) const {
 std::optional<json> Workspace::load_document_for_catalog(const std::string& id,
                                                          bool read_only) const {
   const fs::path path = documents_dir() / document_file_name(id);
-  if (!file_exists(path)) return std::nullopt;
-  try {
-    Database doc = open_document_db(path, read_only);
-    const json meta = load_document_meta(doc);
-    if (meta.value("id", "") != id) return std::nullopt;
-    const json pages = load_pages(doc);
-    std::string search = document_search_text(doc);
-    return json{{"document", meta}, {"pages", pages}, {"searchText", search}};
-  } catch (...) {
-    return std::nullopt;
+  if (!path_entry_exists(path)) return std::nullopt;
+  Database doc = open_document_db(path, read_only);
+  const json meta = load_document_meta(doc);
+  if (meta.value("id", "") != id) {
+    throw CoreError("invalid_document_format",
+                    "Document id does not match its file name");
   }
+  const json pages = load_pages(doc);
+  std::string search = document_search_text(doc);
+  return json{{"document", meta}, {"pages", pages}, {"searchText", search}};
 }
 
 void Workspace::write_catalog_from_header(const std::string& id,
@@ -361,7 +574,7 @@ void Workspace::write_catalog_from_header(const std::string& id,
 void Workspace::sync_document_catalog(const std::string& id) {
   if (read_only_) return;
   const fs::path path = document_path(id);
-  if (!file_exists(path)) {
+  if (!path_entry_exists(path)) {
     Statement del(db_->get(), "DELETE FROM documents WHERE id=?;");
     del.bind_text(1, id);
     del.step_done();
@@ -374,23 +587,74 @@ void Workspace::sync_document_catalog(const std::string& id) {
   tx.commit();
 }
 
+bool Workspace::remove_document_files_checked(const std::string& id,
+                                              std::string& message) const {
+  const fs::path path = document_path(id);
+  const std::vector<fs::path> targets = {
+      path, fs::path(path.string() + "-wal"), fs::path(path.string() + "-shm"),
+      fs::path(path.string() + "-journal"),
+  };
+  for (const auto& target : targets) {
+    std::string local_message;
+    if (!remove_file_checked(target, local_message)) {
+      message = target.filename().string() + ": " + local_message;
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Workspace::document_exists_in_catalog(const std::string& id) const {
+  Statement stmt(db_->get(), "SELECT 1 FROM documents WHERE id=? LIMIT 1;");
+  stmt.bind_text(1, id);
+  return stmt.step_row();
+}
+
 void Workspace::reconcile_catalog() {
+  std::unordered_set<std::string> present_ids;
   std::unordered_set<std::string> valid_ids;
   Transaction tx(*db_);
   std::error_code ec;
-  for (fs::directory_iterator it(documents_dir(), ec), end; !ec && it != end;
-       it.increment(ec)) {
-    if (!it->is_regular_file(ec)) continue;
+  fs::directory_iterator it(documents_dir(), ec);
+  if (ec) {
+    throw CoreError("storage_failed",
+                    "Unable to scan documents directory: " + ec.message());
+  }
+  const fs::directory_iterator end;
+  for (; it != end; it.increment(ec)) {
+    if (ec) {
+      throw CoreError("storage_failed",
+                      "Unable to scan documents directory: " + ec.message());
+    }
+    std::error_code status_ec;
+    const auto status = it->symlink_status(status_ec);
+    if (status_ec) {
+      throw CoreError("storage_failed",
+                      "Unable to inspect documents directory entry: " +
+                          status_ec.message());
+    }
+    if (!fs::is_regular_file(status)) continue;
     const fs::path file = it->path();
     if (file.extension() != ".meowo") continue;
     const std::string name = file.filename().string();
     if (name.empty() || name.front() == '.') continue;
     const std::string id = file.stem().string();
     if (!safe_id(id)) continue;
-    const auto loaded = load_document_for_catalog(id, true);
-    if (!loaded) continue;
-    valid_ids.insert(id);
-    write_catalog_from_header(id, *loaded, loaded->value("searchText", ""), true);
+    present_ids.insert(id);
+    try {
+      const auto loaded = load_document_for_catalog(id, true);
+      if (!loaded) continue;
+      valid_ids.insert(id);
+      write_catalog_from_header(id, *loaded, loaded->value("searchText", ""), true);
+    } catch (const std::exception&) {
+      // The file exists: keep any existing catalog row (folder/favorite/trash
+      // metadata) so a corrupt or temporarily unreadable document never
+      // silently revives or loses its metadata.
+    }
+  }
+  if (ec) {
+    throw CoreError("storage_failed",
+                    "Unable to scan documents directory: " + ec.message());
   }
 
   std::vector<std::string> stale;
@@ -398,7 +662,14 @@ void Workspace::reconcile_catalog() {
     Statement stmt(db_->get(), "SELECT id FROM documents;");
     while (stmt.step_row()) {
       const std::string id = stmt.column_text(0);
-      if (valid_ids.find(id) == valid_ids.end()) stale.push_back(id);
+      if (present_ids.find(id) != present_ids.end()) continue;
+      if (valid_ids.find(id) != valid_ids.end()) continue;
+      if (!safe_id(id)) {
+        stale.push_back(id);
+        continue;
+      }
+      const fs::path path = documents_dir() / document_file_name(id);
+      if (!path_entry_exists(path)) stale.push_back(id);
     }
   }
   for (const auto& id : stale) {
@@ -423,9 +694,9 @@ json Workspace::info() {
 }
 
 json Workspace::invoke(const json& request) {
+  std::lock_guard<std::mutex> guard(invoke_mutex_);
   if (!request.is_object()) throw CoreError("bad_request", "Request must be an object");
-  const std::string op = json_string(request, "op");
-  if (op.empty()) throw CoreError("bad_request", "Missing op");
+  const std::string op = require_string_field(request, "op");
 
   static const std::unordered_set<std::string> kAllowedWhenReadOnly = {
       "workspace_info", "list_documents", "search", "open_document", "get_page",
@@ -476,11 +747,11 @@ json Workspace::invoke(const json& request) {
 }
 
 json Workspace::list_documents(const json& request) {
-  const bool trash = request.value("trash", false);
-  const bool favorites = request.value("favorites", false);
-  const std::string folder = json_string(request, "folderId");
-  const std::string query = trim(json_string(request, "query"));
-  const std::string sort = json_string(request, "sort", "updated");
+  const bool trash = optional_bool_field(request, "trash", false);
+  const bool favorites = optional_bool_field(request, "favorites", false);
+  const std::string folder = optional_string_field(request, "folderId").value_or("");
+  const std::string query = trim(optional_string_field(request, "query").value_or(""));
+  const std::string sort = optional_string_field(request, "sort").value_or("updated");
 
   std::string sql =
       "SELECT id, title, kind, created_at, updated_at, folder_id, favorite, deleted_at, "
@@ -523,20 +794,23 @@ json Workspace::search(const json& request) {
   json req = request;
   req["trash"] = false;
   req["favorites"] = false;
-  if (trim(json_string(req, "query")).empty()) return json{{"items", json::array()}};
+  if (trim(optional_string_field(req, "query").value_or("")).empty()) {
+    return json{{"items", json::array()}};
+  }
   return list_documents(req);
 }
 
 json Workspace::create_document(const json& request) {
   require_writable();
-  const std::string kind = json_string(request, "kind", "paged");
+  const std::string kind = optional_string_field(request, "kind").value_or("paged");
   if (kind != "paged" && kind != "infinite") {
     throw CoreError("bad_request", "Only paged or infinite documents can be created");
   }
   const json paper = paper_from_request(request);
-  const std::string title = validate_title(json_string(request, "title", "Untitled"));
+  const std::string title =
+      validate_title(require_string_field(request, "title", true));
   const std::string id = new_id();
-  const std::string folder = json_string(request, "folderId");
+  const std::string folder = optional_string_field(request, "folderId").value_or("");
   if (!folder.empty() && !find_folder(folder)) {
     throw CoreError("folder_not_found", "Folder not found");
   }
@@ -564,9 +838,12 @@ json Workspace::create_document(const json& request) {
     finalize_document_file(doc);
   }
   const fs::path final_path = document_path(id);
-  std::error_code ec;
-  fs::rename(temp, final_path, ec);
-  if (ec) throw CoreError("storage_failed", "Unable to create document file: " + ec.message());
+  std::string publish_message;
+  const PublishStatus published = publish_temp_file(temp, final_path, false, publish_message);
+  if (published != PublishStatus::kOk) {
+    throw CoreError("storage_failed",
+                    "Unable to create document file: " + publish_message);
+  }
   cleanup.release();
 
   Transaction catalog(*db_);
@@ -586,9 +863,9 @@ json Workspace::create_document(const json& request) {
 }
 
 json Workspace::open_document(const json& request) {
-  const std::string id = json_string(request, "id");
+  const std::string id = require_string_field(request, "id");
   const fs::path path = document_path(id);
-  if (!file_exists(path)) throw CoreError("document_not_found", "Document not found");
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
   const json header = load_document_header(path, true);
   if (header["document"].value("id", "") != id) {
     throw CoreError("invalid_document_format", "Document id does not match its file name");
@@ -603,18 +880,34 @@ json Workspace::open_document(const json& request) {
 }
 
 json Workspace::get_page(const json& request) {
-  const std::string id = json_string(request, "documentId");
-  const std::string page_id = json_string(request, "pageId");
-  const int page_index = request.value("pageIndex", -1);
+  const std::string id = require_string_field(request, "documentId");
+  const auto page_id = optional_string_field(request, "pageId");
+  const auto raw_index = optional_int64_field(request, "pageIndex");
+  if (raw_index && (*raw_index < 0 || *raw_index > std::numeric_limits<int>::max())) {
+    throw CoreError("bad_request", "pageIndex is out of range");
+  }
+  if (page_id) {
+    if (page_id->empty()) {
+      throw CoreError("bad_request", "pageId must not be empty");
+    }
+    if (!safe_id(*page_id)) {
+      throw CoreError("bad_request", "Invalid pageId");
+    }
+    Database doc = open_document_db(document_path(id), true);
+    return load_page(doc, *page_id, -1);
+  }
   Database doc = open_document_db(document_path(id), true);
-  return load_page(doc, page_id, page_index);
+  if (!raw_index) {
+    throw CoreError("bad_request", "Either pageId or pageIndex is required");
+  }
+  return load_page(doc, "", static_cast<int>(*raw_index));
 }
 
 json Workspace::save_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "documentId");
+  const std::string id = require_string_field(request, "documentId");
   const fs::path path = document_path(id);
-  if (!file_exists(path)) throw CoreError("document_not_found", "Document not found");
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
   const json result = save_document_file(path, request);
   sync_document_catalog(id);
   return result;
@@ -622,19 +915,20 @@ json Workspace::save_document(const json& request) {
 
 json Workspace::rename_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
+  const std::string id = require_string_field(request, "id");
+  const std::string title = require_string_field(request, "title", true);
   const fs::path path = document_path(id);
-  if (!file_exists(path)) throw CoreError("document_not_found", "Document not found");
-  const json result = update_document_title(path, json_string(request, "title"));
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
+  const json result = update_document_title(path, title);
   sync_document_catalog(id);
   return json{{"id", id}, {"title", result["title"]}, {"updatedAt", result["updatedAt"]}};
 }
 
 json Workspace::toggle_favorite(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
+  const std::string id = require_string_field(request, "id");
   const fs::path path = document_path(id);
-  if (!file_exists(path)) throw CoreError("document_not_found", "Document not found");
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
   auto ensure_row = [&] {
     Statement exists(db_->get(), "SELECT 1 FROM documents WHERE id=?;");
     exists.bind_text(1, id);
@@ -652,9 +946,9 @@ json Workspace::toggle_favorite(const json& request) {
 
 json Workspace::move_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
-  const std::string folder = json_string(request, "folderId");
-  if (!file_exists(document_path(id))) {
+  const std::string id = require_string_field(request, "id");
+  const std::string folder = optional_string_field(request, "folderId").value_or("");
+  if (!path_entry_exists(document_path(id))) {
     throw CoreError("document_not_found", "Document not found");
   }
   if (!folder.empty() && !find_folder(folder)) {
@@ -680,16 +974,14 @@ json Workspace::move_document(const json& request) {
 
 json Workspace::delete_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
-  if (!file_exists(document_path(id))) {
+  const std::string id = require_string_field(request, "id");
+  if (!path_entry_exists(document_path(id))) {
     throw CoreError("document_not_found", "Document not found");
   }
-  auto ensure_row = [&] {
-    Statement exists(db_->get(), "SELECT 1 FROM documents WHERE id=?;");
-    exists.bind_text(1, id);
-    if (!exists.step_row()) sync_document_catalog(id);
-  };
-  ensure_row();
+  if (!document_exists_in_catalog(id)) sync_document_catalog(id);
+  if (!document_exists_in_catalog(id)) {
+    throw CoreError("document_not_found", "Document not found");
+  }
   Statement stmt(db_->get(), "UPDATE documents SET deleted_at=? WHERE id=?;");
   stmt.bind_int64(1, now_ms());
   stmt.bind_text(2, id);
@@ -699,7 +991,17 @@ json Workspace::delete_document(const json& request) {
 
 json Workspace::restore_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
+  const std::string id = require_string_field(request, "id");
+  if (!document_exists_in_catalog(id)) {
+    if (path_entry_exists(document_path(id))) {
+      sync_document_catalog(id);
+    } else {
+      throw CoreError("document_not_found", "Document not found");
+    }
+  }
+  if (!path_entry_exists(document_path(id))) {
+    throw CoreError("document_not_found", "Document not found");
+  }
   Statement stmt(db_->get(), "UPDATE documents SET deleted_at=NULL WHERE id=?;");
   stmt.bind_text(1, id);
   stmt.step_done();
@@ -711,19 +1013,27 @@ json Workspace::restore_document(const json& request) {
 
 json Workspace::purge_document(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
-  {
-    Transaction tx(*db_);
-    Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
-    stmt.bind_text(1, id);
-    stmt.step_done();
-    tx.commit();
-  }
+  const std::string id = require_string_field(request, "id");
   const fs::path path = document_path(id);
-  remove_path_quietly(path);
-  remove_path_quietly(path.string() + "-wal");
-  remove_path_quietly(path.string() + "-shm");
-  remove_path_quietly(path.string() + "-journal");
+  bool any_entry = path_entry_exists(path);
+  for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+    if (path_entry_exists(fs::path(path.string() + suffix))) any_entry = true;
+  }
+  const bool catalog_present = document_exists_in_catalog(id);
+  if (!any_entry && !catalog_present) {
+    throw CoreError("document_not_found", "Document not found");
+  }
+  if (any_entry) {
+    std::string message;
+    if (!remove_document_files_checked(id, message)) {
+      throw CoreError("storage_failed", "Unable to delete document files: " + message);
+    }
+  }
+  Transaction tx(*db_);
+  Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
+  stmt.bind_text(1, id);
+  stmt.step_done();
+  tx.commit();
   return json{{"id", id}, {"purged", true}};
 }
 
@@ -732,29 +1042,30 @@ json Workspace::bulk_document_action(const json& request) {
   if (!request.contains("ids") || !request["ids"].is_array()) {
     throw CoreError("bad_request", "ids must be an array");
   }
-  const std::string action = json_string(request, "action");
-  const std::string folder = json_string(request, "folderId");
-  if (action == "move" && !folder.empty() && !find_folder(folder)) {
-    throw CoreError("folder_not_found", "Folder not found");
-  }
+  const std::string action = require_string_field(request, "action");
+  const std::string folder = optional_string_field(request, "folderId").value_or("");
   if (action != "favorite" && action != "unfavorite" && action != "trash" &&
       action != "restore" && action != "move") {
     throw CoreError("bad_request", "Unknown bulk action: " + action);
   }
+  if (action == "move" && !folder.empty() && !find_folder(folder)) {
+    throw CoreError("folder_not_found", "Folder not found");
+  }
   int updated = 0;
   Transaction tx(*db_);
   for (const auto& item : request["ids"]) {
-    if (!item.is_string()) continue;
+    if (!item.is_string()) {
+      throw CoreError("bad_request", "ids must contain strings");
+    }
     const std::string id = item.get<std::string>();
     if (!safe_id(id)) throw CoreError("bad_request", "Invalid document id");
-    // Make sure a missing catalog row cannot make a bulk action silently skip.
-    Statement exists(db_->get(), "SELECT 1 FROM documents WHERE id=?;");
-    exists.bind_text(1, id);
-    if (!exists.step_row()) {
-      if (!file_exists(document_path(id))) continue;
-      // sync_document_catalog is not used here because we hold a transaction.
+    const fs::path path = document_path(id);
+    if (!path_entry_exists(path)) continue;
+    if (!document_exists_in_catalog(id)) {
       const auto loaded = load_document_for_catalog(id, true);
-      if (loaded) write_catalog_from_header(id, *loaded, loaded->value("searchText", ""), true);
+      if (loaded) {
+        write_catalog_from_header(id, *loaded, loaded->value("searchText", ""), true);
+      }
     }
     const char* sql = nullptr;
     if (action == "favorite") sql = "UPDATE documents SET favorite=1 WHERE id=?;";
@@ -785,24 +1096,35 @@ json Workspace::bulk_purge_documents(const json& request) {
     throw CoreError("bad_request", "ids must be an array");
   }
   std::vector<std::string> ids;
-  Transaction tx(*db_);
+  std::unordered_set<std::string> seen;
   for (const auto& item : request["ids"]) {
-    if (!item.is_string()) continue;
+    if (!item.is_string()) {
+      throw CoreError("bad_request", "ids must contain strings");
+    }
     const std::string id = item.get<std::string>();
     if (!safe_id(id)) throw CoreError("bad_request", "Invalid document id");
+    if (!seen.insert(id).second) continue;
+    const fs::path path = document_path(id);
+    bool any_entry = path_entry_exists(path);
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) {
+      if (path_entry_exists(fs::path(path.string() + suffix))) any_entry = true;
+    }
+    if (!any_entry && !document_exists_in_catalog(id)) continue;
+    ids.push_back(id);
+  }
+  for (const auto& id : ids) {
+    std::string message;
+    if (!remove_document_files_checked(id, message)) {
+      throw CoreError("storage_failed", "Unable to delete document files: " + message);
+    }
+  }
+  Transaction tx(*db_);
+  for (const auto& id : ids) {
     Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
     stmt.bind_text(1, id);
     stmt.step_done();
-    ids.push_back(id);
   }
   tx.commit();
-  for (const auto& id : ids) {
-    const fs::path path = document_path(id);
-    remove_path_quietly(path);
-    remove_path_quietly(path.string() + "-wal");
-    remove_path_quietly(path.string() + "-shm");
-    remove_path_quietly(path.string() + "-journal");
-  }
   return json{{"ids", ids}};
 }
 
@@ -810,20 +1132,21 @@ json Workspace::empty_trash() {
   require_writable();
   std::vector<std::string> ids;
   {
-    Transaction tx(*db_);
     Statement stmt(db_->get(), "SELECT id FROM documents WHERE deleted_at IS NOT NULL;");
     while (stmt.step_row()) ids.push_back(stmt.column_text(0));
-    Statement del(db_->get(), "DELETE FROM documents WHERE deleted_at IS NOT NULL;");
-    del.step_done();
-    tx.commit();
   }
   for (const auto& id : ids) {
     if (!safe_id(id)) continue;
-    const fs::path path = document_path(id);
-    remove_path_quietly(path);
-    remove_path_quietly(path.string() + "-wal");
-    remove_path_quietly(path.string() + "-shm");
-    remove_path_quietly(path.string() + "-journal");
+    std::string message;
+    if (!remove_document_files_checked(id, message)) {
+      throw CoreError("storage_failed", "Unable to delete document files: " + message);
+    }
+  }
+  {
+    Transaction tx(*db_);
+    Statement del(db_->get(), "DELETE FROM documents WHERE deleted_at IS NOT NULL;");
+    del.step_done();
+    tx.commit();
   }
   return json{{"ids", ids}, {"count", ids.size()}};
 }
@@ -844,10 +1167,10 @@ json Workspace::list_folders() {
 
 json Workspace::create_folder(const json& request) {
   require_writable();
-  std::string name = trim(json_string(request, "name"));
+  std::string name = trim(require_string_field(request, "name", true));
   if (name.empty()) throw CoreError("bad_request", "Folder name is required");
   if (name.size() > 200) throw CoreError("bad_request", "Folder name is too long");
-  const std::string parent = json_string(request, "parentId");
+  const std::string parent = optional_string_field(request, "parentId").value_or("");
   if (!parent.empty()) {
     if (!find_folder(parent)) throw CoreError("folder_not_found", "Parent folder not found");
     if (folder_depth(parent) >= 3) {
@@ -869,8 +1192,8 @@ json Workspace::create_folder(const json& request) {
 
 json Workspace::rename_folder(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
-  std::string name = trim(json_string(request, "name"));
+  const std::string id = require_string_field(request, "id");
+  std::string name = trim(require_string_field(request, "name", true));
   if (name.empty()) throw CoreError("bad_request", "Folder name is required");
   if (name.size() > 200) throw CoreError("bad_request", "Folder name is too long");
   Statement stmt(db_->get(), "UPDATE folders SET name=? WHERE id=?;");
@@ -883,7 +1206,7 @@ json Workspace::rename_folder(const json& request) {
 
 json Workspace::delete_folder(const json& request) {
   require_writable();
-  const std::string id = json_string(request, "id");
+  const std::string id = require_string_field(request, "id");
   if (!find_folder(id)) throw CoreError("folder_not_found", "Folder not found");
   Transaction tx(*db_);
   std::string parent;
@@ -907,7 +1230,7 @@ json Workspace::delete_folder(const json& request) {
 }
 
 json Workspace::get_setting(const json& request) {
-  const std::string key = json_string(request, "key");
+  const std::string key = require_string_field(request, "key", true);
   if (!valid_setting_key(key)) throw CoreError("bad_request", "Invalid setting key");
   Statement stmt(db_->get(), "SELECT value FROM settings WHERE key=?;");
   stmt.bind_text(1, key);
@@ -917,7 +1240,7 @@ json Workspace::get_setting(const json& request) {
 
 json Workspace::set_setting(const json& request) {
   require_writable();
-  const std::string key = json_string(request, "key");
+  const std::string key = require_string_field(request, "key", true);
   if (!valid_setting_key(key)) throw CoreError("bad_request", "Invalid setting key");
   if (request.contains("value") && request["value"].is_null()) {
     Statement del(db_->get(), "DELETE FROM settings WHERE key=?;");
@@ -949,29 +1272,28 @@ json Workspace::statistics() {
 
 json Workspace::add_asset_file(const json& request) {
   require_writable();
-  const std::string document_id = json_string(request, "documentId");
+  const std::string document_id = require_string_field(request, "documentId");
   const fs::path path = document_path(document_id);
-  if (!file_exists(path)) throw CoreError("document_not_found", "Document not found");
-  const std::string source = json_string(request, "sourcePath");
-  if (source.empty()) throw CoreError("bad_request", "sourcePath is required");
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
+  const std::string source = require_path_field(request, "sourcePath");
   const fs::path source_path(source);
-  if (!file_exists(source_path)) throw CoreError("file_not_found", "Source file not found");
-  const std::string kind = json_string(request, "kind");
+  if (!path_entry_exists(source_path)) throw CoreError("file_not_found", "Source file not found");
+  const std::string kind = optional_string_field(request, "kind").value_or("");
   if (!kind.empty() && kind != "image" && kind != "attachment") {
     throw CoreError("bad_request", "Invalid asset kind");
   }
+  const std::string name = optional_string_field(request, "name").value_or("");
+  const std::string mime = optional_string_field(request, "mime").value_or("");
   Database doc = open_document_db(path, false);
-  const json meta = meowo::add_asset_file(doc, source_path, json_string(request, "name"),
-                                          json_string(request, "mime"), kind);
+  const json meta = meowo::add_asset_file(doc, source_path, name, mime, kind);
   sync_document_catalog(document_id);
   return meta;
 }
 
 json Workspace::extract_asset(const json& request) {
-  const std::string document_id = json_string(request, "documentId");
-  const std::string asset_id = json_string(request, "assetId");
-  const std::string target = json_string(request, "targetPath");
-  if (target.empty()) throw CoreError("bad_request", "targetPath is required");
+  const std::string document_id = require_string_field(request, "documentId");
+  const std::string asset_id = require_string_field(request, "assetId");
+  const std::string target = require_path_field(request, "targetPath");
   const fs::path path = document_path(document_id);
   Database doc = open_document_db(path, true);
   const json meta = get_asset_metadata(doc, asset_id);
@@ -980,22 +1302,22 @@ json Workspace::extract_asset(const json& request) {
 }
 
 json Workspace::asset_info(const json& request) {
-  const std::string document_id = json_string(request, "documentId");
-  const std::string asset_id = json_string(request, "assetId");
+  const std::string document_id = require_string_field(request, "documentId");
+  const std::string asset_id = require_string_field(request, "assetId");
   Database doc = open_document_db(document_path(document_id), true);
   return get_asset_metadata(doc, asset_id);
 }
 
 json Workspace::list_assets(const json& request) {
-  const std::string document_id = json_string(request, "documentId");
+  const std::string document_id = require_string_field(request, "documentId");
   Database doc = open_document_db(document_path(document_id), true);
   return list_document_assets(doc);
 }
 
 json Workspace::delete_asset(const json& request) {
   require_writable();
-  const std::string document_id = json_string(request, "documentId");
-  const std::string asset_id = json_string(request, "assetId");
+  const std::string document_id = require_string_field(request, "documentId");
+  const std::string asset_id = require_string_field(request, "assetId");
   const fs::path path = document_path(document_id);
   {
     Database doc = open_document_db(path, false);
@@ -1006,20 +1328,14 @@ json Workspace::delete_asset(const json& request) {
 }
 
 json Workspace::export_document(const json& request) {
-  const std::string id = json_string(request, "id");
-  const std::string target = json_string(request, "targetPath");
-  if (target.empty()) throw CoreError("bad_request", "targetPath is required");
+  const std::string id = require_string_field(request, "id");
+  const std::string target = require_path_field(request, "targetPath");
   const fs::path source = document_path(id);
-  if (!file_exists(source)) throw CoreError("document_not_found", "Document not found");
-  const bool overwrite = request.value("overwrite", false);
+  if (!path_entry_exists(source)) throw CoreError("document_not_found", "Document not found");
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
   const fs::path target_path(target);
-  if (file_exists(target_path) && !overwrite) {
-    throw CoreError("target_exists", "Target file already exists");
-  }
-  if (!file_exists(target_path.parent_path())) {
-    throw CoreError("target_directory_missing", "Target directory does not exist");
-  }
-  copy_document_snapshot(source, target_path);
+  validate_export_target(target_path, overwrite);
+  copy_document_snapshot(source, target_path, overwrite);
   return json{{"path", target_path.string()}, {"size", file_size_or_zero(target_path)}};
 }
 

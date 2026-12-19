@@ -1,6 +1,7 @@
 #include "helpers.h"
 
 #include <fstream>
+#include <iterator>
 
 namespace fs = std::filesystem;
 using namespace meowo_test;
@@ -341,6 +342,104 @@ TEST(BookExport, RejectsInvalidRangeAndUnknownDocument) {
   EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", "missing"},
                                {"targetPath", target.string()}}),
                     "document_not_found");
+}
+
+
+TEST(BookExport, RejectsSpecialTargetsPreservesTargetOnCancelAndValidatesOptions) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = create_paged(core, "Targets");
+
+  const fs::path empty_dir = temp.path / "pdf_target_dir";
+  fs::create_directories(empty_dir);
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", empty_dir.string()}, {"overwrite", true}}),
+                    "target_exists");
+  EXPECT_TRUE(fs::is_directory(empty_dir));
+
+  const fs::path victim = temp.path / "victim.txt";
+  write_binary_file(victim, "VICTIM");
+  const fs::path link = temp.path / "link_target.pdf";
+  fs::create_symlink(victim, link);
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", link.string()}, {"overwrite", true}}),
+                    "target_exists");
+  EXPECT_TRUE(fs::is_symlink(link));
+  EXPECT_EQ(fs::file_size(victim), 6u);
+
+  const fs::path target = temp.path / "existing.pdf";
+  write_binary_file(target, "OLD-IMPORTANT-PDF");
+  const fs::path cancel = temp.path / "cancel.flag";
+  write_binary_file(cancel, "1");
+  const json cancelled = core.call({{"op", "export_pdf"}, {"documentId", id},
+                                    {"targetPath", target.string()},
+                                    {"pageIndexes", json::array({0})},
+                                    {"overwrite", true},
+                                    {"cancelPath", cancel.string()}});
+  EXPECT_EQ(cancelled["cancelled"], true);
+  {
+    std::ifstream in(target, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_EQ(data, "OLD-IMPORTANT-PDF");
+  }
+  for (const auto& entry : fs::directory_iterator(temp.path)) {
+    EXPECT_EQ(entry.path().filename().string().find(".tmp-"), std::string::npos);
+  }
+  fs::remove(cancel);
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", target.string()},
+                               {"pageIndexes", json::array({0})}}),
+                    "target_exists");
+  const json replaced = core.call({{"op", "export_pdf"}, {"documentId", id},
+                                   {"targetPath", target.string()},
+                                   {"pageIndexes", json::array({0})},
+                                   {"overwrite", true}});
+  EXPECT_EQ(replaced["cancelled"], false);
+  EXPECT_GT(fs::file_size(target), 20u);
+
+  const fs::path parent_file = temp.path / "parent_file";
+  write_binary_file(parent_file, "x");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", (parent_file / "out.pdf").string()}}),
+                    "target_directory_missing");
+  const fs::path invalid_target = temp.path / "invalid-options.pdf";
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", invalid_target.string()},
+                               {"region", "full"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", invalid_target.string()},
+                               {"overwrite", "true"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", invalid_target.string()},
+                               {"pageIndexes", json::array({0, 0})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", invalid_target.string()},
+                               {"pageIndexes", json::array({1099511627776LL})}}),
+                    "bad_request");
+
+  const std::string text_id = create_paged(core, "OverlayText");
+  const json setup = setup_page_with_layer(core, text_id);
+  core.call({{"op", "save_document"}, {"documentId", text_id},
+             {"upsertElements", json::array({json{
+                  {"id", "txt"}, {"layerId", setup["layerId"]}, {"index", 0},
+                  {"data", {{"id", "txt"}, {"type", "text"}, {"x", 40.0}, {"y", 40.0},
+                            {"w", 200.0}, {"h", 80.0}, {"markdown", "hello"}}}}})}});
+  const fs::path overlay_dir = temp.path / "overlays";
+  fs::create_directories(overlay_dir / "overlay-0.png");
+  const fs::path overlay_out = temp.path / "overlay-out.pdf";
+  const json overlay_result =
+      core.call({{"op", "export_pdf"}, {"documentId", text_id},
+                 {"targetPath", overlay_out.string()},
+                 {"overlayDir", overlay_dir.string()}});
+  EXPECT_EQ(overlay_result["cancelled"], false);
+  ASSERT_FALSE(overlay_result["warnings"].empty());
+  EXPECT_NE(overlay_result["warnings"][0].get<std::string>().find("overlay"),
+            std::string::npos);
+  EXPECT_TRUE(fs::exists(overlay_out));
 }
 
 #endif

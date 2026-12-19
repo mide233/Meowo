@@ -2,6 +2,9 @@
 
 #include "common/error.h"
 
+#include <algorithm>
+#include <set>
+#include <system_error>
 #include <utility>
 
 namespace meowo {
@@ -12,6 +15,32 @@ std::string sqlite_message(sqlite3* db) {
   if (!db) return "unknown sqlite error";
   const char* message = sqlite3_errmsg(db);
   return message ? message : "unknown sqlite error";
+}
+
+std::string percent_encode_path(const std::string& path) {
+  static const char* kHex = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(path.size() * 3);
+  for (const unsigned char c : path) {
+    const bool unreserved = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                            c == '_' || c == '~' || c == '/';
+    if (unreserved) {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[c >> 4]);
+      out.push_back(kHex[c & 0x0F]);
+    }
+  }
+  return out;
+}
+
+std::string immutable_uri(const std::filesystem::path& path) {
+  std::error_code ec;
+  const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+  const std::string raw = ec ? path.string() : absolute.lexically_normal().string();
+  return "file:" + percent_encode_path(raw) + "?mode=ro&immutable=1";
 }
 
 }  // namespace
@@ -34,6 +63,39 @@ Database::Database(const std::filesystem::path& path, int flags) {
 Database::~Database() {
   if (db_) sqlite3_close(db_);
 }
+
+Database Database::open_readonly(const std::filesystem::path& path) {
+  try {
+    return Database(path, SQLITE_OPEN_READONLY);
+  } catch (const CoreError& first_error) {
+    std::error_code wal_ec;
+    std::error_code shm_ec;
+    const bool has_wal =
+        std::filesystem::exists(std::filesystem::path(path.string() + "-wal"), wal_ec);
+    const bool has_shm =
+        std::filesystem::exists(std::filesystem::path(path.string() + "-shm"), shm_ec);
+    if (!has_wal && !has_shm) {
+      try {
+        return Database(std::filesystem::path(immutable_uri(path)),
+                        SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+      } catch (...) {
+      }
+    }
+    throw first_error;
+  }
+}
+
+Database Database::open_readonly_immutable(const std::filesystem::path& path) {
+  return Database(std::filesystem::path(immutable_uri(path)),
+                  SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+}
+
+int Database::error_code() const {
+  if (!db_) return SQLITE_MISUSE;
+  return sqlite3_extended_errcode(db_);
+}
+
+std::string Database::error_message() const { return sqlite_message(db_); }
 
 Database::Database(Database&& other) noexcept : db_(other.db_) {
   other.db_ = nullptr;
@@ -62,7 +124,14 @@ void Database::pragma(const std::string& statement) {
 }
 
 void Database::backup_to(const std::filesystem::path& target) {
-  std::filesystem::create_directories(target.parent_path());
+  if (!target.parent_path().empty()) {
+    std::error_code dir_ec;
+    std::filesystem::create_directories(target.parent_path(), dir_ec);
+    if (dir_ec) {
+      throw CoreError("storage_export_failed",
+                      "Unable to create export directory: " + dir_ec.message());
+    }
+  }
   sqlite3* dest = nullptr;
   const int open_rc = sqlite3_open_v2(
       target.string().c_str(), &dest,
@@ -223,6 +292,53 @@ bool table_exists(Database& db, const std::string& table) {
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1;");
   stmt.bind_text(1, table);
   return stmt.step_row();
+}
+
+bool sqlite_error_code_is_transient(int code) {
+  const int base = code & 0xFF;
+  switch (base) {
+    case SQLITE_BUSY:
+    case SQLITE_LOCKED:
+    case SQLITE_IOERR:
+    case SQLITE_FULL:
+    case SQLITE_CANTOPEN:
+    case SQLITE_PROTOCOL:
+    case SQLITE_NOMEM:
+    case SQLITE_ABORT:
+    case SQLITE_INTERRUPT:
+    case SQLITE_PERM:
+    case SQLITE_READONLY:
+    case SQLITE_AUTH:
+    case SQLITE_RANGE:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool sqlite_error_code_is_corrupt(int code) {
+  const int base = code & 0xFF;
+  return base == SQLITE_CORRUPT || base == SQLITE_NOTADB || base == SQLITE_MISMATCH;
+}
+
+bool table_has_columns(Database& db, const std::string& table,
+                       const std::vector<std::string>& required_columns,
+                       const std::vector<std::string>& primary_key_columns) {
+  if (!table_exists(db, table)) return false;
+  Statement stmt(db.get(), ("PRAGMA table_info(\"" + table + "\");").c_str());
+  std::set<std::string> names;
+  std::set<std::string> pk_columns;
+  while (stmt.step_row()) {
+    const std::string name = stmt.column_text(1);
+    names.insert(name);
+    if (stmt.column_int(5) > 0) pk_columns.insert(name);
+  }
+  for (const auto& required : required_columns) {
+    if (names.find(required) == names.end()) return false;
+  }
+  std::set<std::string> expected_pk(primary_key_columns.begin(),
+                                    primary_key_columns.end());
+  return pk_columns == expected_pk;
 }
 
 }  // namespace meowo

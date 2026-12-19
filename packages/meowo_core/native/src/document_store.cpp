@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
+#include <system_error>
 #include <unordered_set>
 
 namespace fs = std::filesystem;
@@ -17,6 +19,7 @@ namespace {
 
 constexpr int kMaxPagedPages = 500;
 constexpr int kMaxLayersPerPage = 5;
+constexpr double kMaxPageDimensionPt = 20000.0;
 
 const char* kDocumentSchema = R"SQL(
 CREATE TABLE document (
@@ -73,6 +76,107 @@ CREATE TABLE assets (
 json parse_json_or(const std::string& text, json fallback) {
   const json parsed = json::parse(text, nullptr, false);
   return parsed.is_discarded() ? std::move(fallback) : parsed;
+}
+
+json parse_json_strict(const std::string& text, const char* field) {
+  const json parsed = json::parse(text, nullptr, false);
+  if (parsed.is_discarded()) {
+    throw CoreError("invalid_document_format",
+                    std::string("Invalid JSON metadata in ") + field);
+  }
+  return parsed;
+}
+
+void validate_page_payload(const json& page) {
+  if (!page.is_object()) throw CoreError("bad_request", "Page must be an object");
+  const std::string id = require_string_field(page, "id");
+  if (!safe_id(id)) throw CoreError("bad_request", "Page id is invalid");
+  const double width = optional_number_field(page, "width").value_or(0.0);
+  const double height = optional_number_field(page, "height").value_or(0.0);
+  if (!(width > 0) || !(height > 0) || !std::isfinite(width) || !std::isfinite(height) ||
+      width > kMaxPageDimensionPt || height > kMaxPageDimensionPt) {
+    throw CoreError("bad_request", "Page size is invalid");
+  }
+  const std::string background = optional_string_field(page, "background").value_or("blank");
+  if (background != "blank" && background != "ruled" && background != "grid" &&
+      background != "dotted") {
+    throw CoreError("bad_request", "Unknown page background");
+  }
+  if (page.contains("isNotePage") && !page["isNotePage"].is_boolean()) {
+    throw CoreError("bad_request", "isNotePage must be a boolean");
+  }
+  if (page.contains("sourceIndex") && !page["sourceIndex"].is_null()) {
+    const int64_t source_index = optional_int64_field(page, "sourceIndex").value_or(0);
+    if (source_index < 0 || source_index > std::numeric_limits<int>::max()) {
+      throw CoreError("bad_request", "sourceIndex is invalid");
+    }
+  }
+  if (page.contains("sourceAssetId") && !page["sourceAssetId"].is_null()) {
+    if (!page["sourceAssetId"].is_string() ||
+        !safe_id(page["sourceAssetId"].get<std::string>())) {
+      throw CoreError("bad_request", "sourceAssetId is invalid");
+    }
+  }
+  if (page.contains("body") && !page["body"].is_null() && !page["body"].is_object()) {
+    throw CoreError("bad_request", "body must be an object or null");
+  }
+  if (page.contains("textContent") && !page["textContent"].is_string()) {
+    throw CoreError("bad_request", "textContent must be a string");
+  }
+  int64_field(page, "index", 0, 0, std::numeric_limits<int>::max());
+}
+
+void validate_element_payload(const json& data) {
+  const std::string type = json_string(data, "type");
+  const auto check_number = [&](const char* key) {
+    if (!data.contains(key) || data[key].is_null()) return;
+    const auto value = optional_number_field(data, key);
+    if (!value || !std::isfinite(*value)) {
+      throw CoreError("bad_request", std::string("Invalid numeric element field: ") + key);
+    }
+  };
+  for (const char* key : {"x", "y", "w", "h", "width", "fontSize", "lineHeight",
+                          "opacity", "rotation", "cropLeft", "cropTop", "cropRight",
+                          "cropBottom", "size"}) {
+    check_number(key);
+  }
+  if (data.contains("opacity") && !data["opacity"].is_null()) {
+    const double opacity = data["opacity"].get<double>();
+    if (opacity < 0.0 || opacity > 1.0) {
+      throw CoreError("bad_request", "Element opacity must be between 0 and 1");
+    }
+  }
+  for (const char* key : {"color", "align", "markdown", "name", "mime", "assetId"}) {
+    if (data.contains(key) && !data[key].is_null() && !data[key].is_string()) {
+      throw CoreError("bad_request", std::string("Expected string element field: ") + key);
+    }
+  }
+  for (const char* key : {"highlighter", "flipH", "flipV"}) {
+    if (data.contains(key) && !data[key].is_null() && !data[key].is_boolean()) {
+      throw CoreError("bad_request", std::string("Expected boolean element field: ") + key);
+    }
+  }
+  if (data.contains("points") && !data["points"].is_null()) {
+    if (!data["points"].is_array()) {
+      throw CoreError("bad_request", "Element points must be an array");
+    }
+    for (const auto& point : data["points"]) {
+      if (!point.is_array() || point.size() < 2 || point.size() > 3) {
+        throw CoreError("bad_request", "Invalid stroke point");
+      }
+      for (const auto& coordinate : point) {
+        if (!coordinate.is_number()) {
+          throw CoreError("bad_request", "Stroke point values must be numbers");
+        }
+        if (!std::isfinite(coordinate.get<double>())) {
+          throw CoreError("bad_request", "Stroke point values must be finite");
+        }
+      }
+    }
+  }
+  if (type != "stroke" && type != "text" && type != "image" && type != "attachment") {
+    throw CoreError("bad_request", "Unknown element type: " + type);
+  }
 }
 
 void update_page_indexes(Database& db, const std::vector<std::string>& ids) {
@@ -181,41 +285,31 @@ void validate_kind(const std::string& kind) {
   }
 }
 
-void validate_page_fields(const json& page) {
-  if (!page.is_object()) throw CoreError("bad_request", "Page must be an object");
-  const std::string id = json_string(page, "id");
-  if (!safe_id(id)) throw CoreError("bad_request", "Page id is invalid");
-  const double width = page.value("width", 0.0);
-  const double height = page.value("height", 0.0);
-  if (!(width > 0) || !(height > 0) || !std::isfinite(width) || !std::isfinite(height)) {
-    throw CoreError("bad_request", "Page size is invalid");
-  }
-  const std::string background = json_string(page, "background", "blank");
-  if (background != "blank" && background != "ruled" && background != "grid" &&
-      background != "dotted") {
-    throw CoreError("bad_request", "Unknown page background");
-  }
-}
+void validate_page_fields(const json& page) { validate_page_payload(page); }
 
 void insert_or_update_page(Database& db, const json& page, bool insert_only,
                            const std::string& text_content) {
   validate_page_fields(page);
-  const std::string id = page["id"];
-  const int index = page.value("index", 0);
-  if (index < 0) throw CoreError("bad_request", "Page index must be non-negative");
-  const double width = page["width"];
-  const double height = page["height"];
-  const std::string background = page.value("background", "blank");
-  const bool is_note = page.value("isNotePage", false);
+  const std::string id = require_string_field(page, "id");
+  const int index =
+      static_cast<int>(int64_field(page, "index", 0, 0, std::numeric_limits<int>::max()));
+  const double width = optional_number_field(page, "width").value_or(0.0);
+  const double height = optional_number_field(page, "height").value_or(0.0);
+  const std::string background = optional_string_field(page, "background").value_or("blank");
+  const bool is_note = optional_bool_field(page, "isNotePage", false);
   std::optional<int> source_index;
   if (page.contains("sourceIndex") && !page["sourceIndex"].is_null()) {
-    if (!page["sourceIndex"].is_number_integer()) {
-      throw CoreError("bad_request", "sourceIndex must be an integer");
+    const int64_t value = optional_int64_field(page, "sourceIndex").value_or(0);
+    if (value < 0 || value > std::numeric_limits<int>::max()) {
+      throw CoreError("bad_request", "sourceIndex is invalid");
     }
-    source_index = page["sourceIndex"].get<int>();
+    source_index = static_cast<int>(value);
   }
   std::optional<std::string> source_asset;
   if (page.contains("sourceAssetId") && !page["sourceAssetId"].is_null()) {
+    if (!page["sourceAssetId"].is_string()) {
+      throw CoreError("bad_request", "sourceAssetId is invalid");
+    }
     const auto value = page["sourceAssetId"].get<std::string>();
     if (!safe_id(value)) throw CoreError("bad_request", "sourceAssetId is invalid");
     source_asset = value;
@@ -262,17 +356,24 @@ void insert_or_update_page(Database& db, const json& page, bool insert_only,
 
 void insert_or_update_layer(Database& db, const json& layer) {
   if (!layer.is_object()) throw CoreError("bad_request", "Layer must be an object");
-  const std::string id = json_string(layer, "id");
-  const std::string page_id = json_string(layer, "pageId");
+  const std::string id = require_string_field(layer, "id");
+  const std::string page_id = require_string_field(layer, "pageId");
   if (!safe_id(id) || !safe_id(page_id)) throw CoreError("bad_request", "Invalid layer/page id");
-  const int index = layer.value("index", 0);
-  if (index < 0) throw CoreError("bad_request", "Layer index must be non-negative");
-  const std::string name = json_string(layer, "name", "");
-  const bool visible = layer.value("visible", true);
-  const bool locked = layer.value("locked", false);
-  const double opacity = layer.value("opacity", 1.0);
-  if (!(opacity >= 0.0 && opacity <= 1.0)) {
+  const int index = static_cast<int>(
+      int64_field(layer, "index", 0, 0, std::numeric_limits<int>::max()));
+  const std::string name = optional_string_field(layer, "name").value_or("");
+  const bool visible = optional_bool_field(layer, "visible", true);
+  const bool locked = optional_bool_field(layer, "locked", false);
+  const double opacity = optional_number_field(layer, "opacity").value_or(1.0);
+  if (!(opacity >= 0.0 && opacity <= 1.0) || !std::isfinite(opacity)) {
     throw CoreError("bad_request", "Layer opacity must be between 0 and 1");
+  }
+  {
+    Statement page_exists(db.get(), "SELECT 1 FROM pages WHERE id=? LIMIT 1;");
+    page_exists.bind_text(1, page_id);
+    if (!page_exists.step_row()) {
+      throw CoreError("bad_request", "Layer references a missing page");
+    }
   }
   Statement stmt(
       db.get(),
@@ -293,21 +394,29 @@ void insert_or_update_layer(Database& db, const json& layer) {
 
 void insert_or_update_element(Database& db, const json& item) {
   if (!item.is_object()) throw CoreError("bad_request", "Element must be an object");
-  const std::string id = json_string(item, "id");
-  const std::string layer_id = json_string(item, "layerId");
+  const std::string id = require_string_field(item, "id");
+  const std::string layer_id = require_string_field(item, "layerId");
   if (!safe_id(id) || !safe_id(layer_id)) {
     throw CoreError("bad_request", "Invalid element/layer id");
   }
-  const int index = item.value("index", 0);
-  if (index < 0) throw CoreError("bad_request", "Element index must be non-negative");
+  const int index = static_cast<int>(
+      int64_field(item, "index", 0, 0, std::numeric_limits<int>::max()));
   if (!item.contains("data") || !item["data"].is_object()) {
     throw CoreError("bad_request", "Element data must be an object");
   }
   const json& data = item["data"];
-  const std::string data_id = json_string(data, "id");
-  const std::string type = json_string(data, "type");
+  const std::string data_id = require_string_field(data, "id");
+  const std::string type = require_string_field(data, "type");
   if (data_id != id) throw CoreError("bad_request", "Element id mismatch");
   validate_kind(type);
+  validate_element_payload(data);
+  {
+    Statement layer_exists(db.get(), "SELECT 1 FROM layers WHERE id=? LIMIT 1;");
+    layer_exists.bind_text(1, layer_id);
+    if (!layer_exists.step_row()) {
+      throw CoreError("bad_request", "Element references a missing layer");
+    }
+  }
   Statement stmt(
       db.get(),
       "INSERT INTO elements(id, layer_id, element_index, kind, data_json) "
@@ -386,6 +495,14 @@ void validate_document_invariants(Database& db, const std::string& kind) {
     }
   }
   if (page_ids.empty()) throw CoreError("invalid_structure", "Document has no pages");
+  if (kind != "book") {
+    Statement note_pages(db.get(), "SELECT COUNT(*) FROM pages WHERE is_note_page != 0;");
+    note_pages.step_row();
+    if (note_pages.column_int64(0) != 0) {
+      throw CoreError("invalid_structure",
+                      "Only book documents may contain note pages");
+    }
+  }
   check_contiguous_indexes(db, "pages", "", "page_index");
 
   // Layer count / ordering per page.
@@ -415,10 +532,11 @@ json default_brushes() {
 }
 
 json paper_from_request(const json& request) {
-  const json paper = request.contains("paper") && request["paper"].is_object()
-                         ? request["paper"]
-                         : json::object();
-  std::string preset = json_string(paper, "preset", "A4");
+  if (request.contains("paper") && !request["paper"].is_object()) {
+    throw CoreError("bad_request", "paper must be an object");
+  }
+  const json paper = request.contains("paper") ? request["paper"] : json::object();
+  std::string preset = optional_string_field(paper, "preset").value_or("A4");
   double width = 595.276;
   double height = 841.89;
   if (preset == "A4") {
@@ -437,8 +555,8 @@ json paper_from_request(const json& request) {
     width = 612.0;
     height = 1008.0;
   } else if (preset == "custom") {
-    const double mm_width = paper.value("width", 210.0);
-    const double mm_height = paper.value("height", 297.0);
+    const double mm_width = optional_number_field(paper, "width").value_or(210.0);
+    const double mm_height = optional_number_field(paper, "height").value_or(297.0);
     if (!(mm_width >= 50 && mm_width <= 2000) || !(mm_height >= 50 && mm_height <= 2000)) {
       throw CoreError("bad_request", "Custom paper must be between 50 and 2000 mm");
     }
@@ -447,12 +565,12 @@ json paper_from_request(const json& request) {
   } else {
     throw CoreError("bad_request", "Unknown paper preset: " + preset);
   }
-  const bool landscape = paper.value("landscape", false);
+  const bool landscape = optional_bool_field(paper, "landscape", false);
   if (landscape) std::swap(width, height);
-  std::string background = json_string(paper, "background", "blank");
+  const std::string background = optional_string_field(paper, "background").value_or("blank");
   if (background != "blank" && background != "ruled" && background != "grid" &&
       background != "dotted") {
-    background = "blank";
+    throw CoreError("bad_request", "Unknown page background");
   }
   return json{{"preset", preset},
               {"width", width},
@@ -462,14 +580,61 @@ json paper_from_request(const json& request) {
 }
 
 std::string validate_title(const std::string& raw) {
-  std::string title = trim(raw);
-  if (title.empty()) title = "Untitled";
-  if (title.size() > 500) title.resize(500);
-  return title;
+  const std::string trimmed = trim(raw);
+  if (trimmed.empty()) return "Untitled";
+  // Titles are capped at 500 UTF-8 bytes. Copy complete code points so a
+  // multi-byte character is never split (which would create invalid UTF-8 in
+  // SQLite and break every later JSON catalog response).
+  std::string title;
+  title.reserve(std::min<size_t>(trimmed.size(), 500));
+  for (size_t i = 0; i < trimmed.size();) {
+    const unsigned char lead = static_cast<unsigned char>(trimmed[i]);
+    size_t length = 0;
+    if (lead < 0x80) {
+      length = 1;
+    } else if ((lead & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((lead & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((lead & 0xF8) == 0xF0) {
+      length = 4;
+    } else {
+      ++i;
+      continue;
+    }
+    if (i + length > trimmed.size()) break;
+    bool valid = true;
+    for (size_t j = 1; j < length; ++j) {
+      if ((static_cast<unsigned char>(trimmed[i + j]) & 0xC0) != 0x80) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid && length == 2) {
+      valid = lead >= 0xC2;
+    } else if (valid && length == 3) {
+      const unsigned char second = static_cast<unsigned char>(trimmed[i + 1]);
+      if (lead == 0xE0) valid = second >= 0xA0;
+      else if (lead == 0xED) valid = second <= 0x9F;
+    } else if (valid && length == 4) {
+      const unsigned char second = static_cast<unsigned char>(trimmed[i + 1]);
+      if (lead == 0xF0) valid = second >= 0x90;
+      else if (lead == 0xF4) valid = second <= 0x8F;
+      else if (lead > 0xF4) valid = false;
+    }
+    if (!valid) {
+      ++i;
+      continue;
+    }
+    if (title.size() + length > 500) break;
+    title.append(trimmed, i, length);
+    i += length;
+  }
+  return title.empty() ? "Untitled" : title;
 }
 
 Database create_new_document_db(const fs::path& path) {
-  if (file_exists(path)) {
+  if (path_entry_exists(path)) {
     throw CoreError("storage_failed", "Document file already exists: " + path.string());
   }
   ensure_directory(path.parent_path());
@@ -484,35 +649,153 @@ Database create_new_document_db(const fs::path& path) {
 }
 
 void validate_document_db(Database& db, const fs::path& path) {
-  const int64_t app_id = pragma_int(db, "application_id");
-  const int64_t version = pragma_int(db, "user_version");
-  if (app_id != kApplicationId) {
-    throw CoreError("invalid_document_format",
-                    "Not a Meowo document: " + path.filename().string());
-  }
-  if (version != kDocumentSchemaVersion) {
-    throw CoreError(version == 1 ? "legacy_document_format"
-                                 : "unsupported_document_version",
-                    "Unsupported document version " + std::to_string(version));
-  }
-  if (!table_exists(db, "document") || !table_exists(db, "pages") ||
-      !table_exists(db, "layers") || !table_exists(db, "elements") ||
-      !table_exists(db, "assets")) {
-    throw CoreError("invalid_document_format", "Document schema is incomplete");
+  try {
+    const int64_t app_id = pragma_int(db, "application_id");
+    const int64_t version = pragma_int(db, "user_version");
+    if (app_id != kApplicationId) {
+      throw CoreError("invalid_document_format",
+                      "Not a Meowo document: " + path.filename().string());
+    }
+    if (version != kDocumentSchemaVersion) {
+      throw CoreError(version == 1 ? "legacy_document_format"
+                                   : "unsupported_document_version",
+                      "Unsupported document version " + std::to_string(version));
+    }
+    const bool schema_complete =
+        table_has_columns(db, "document",
+                          {"id", "title", "kind", "created_at", "updated_at",
+                           "paper_json", "book_json", "brushes_json"},
+                          {"id"}) &&
+        table_has_columns(db, "pages",
+                          {"id", "page_index", "width", "height", "background",
+                           "is_note_page", "source_index", "source_asset_id",
+                           "body_json", "text_content"},
+                          {"id"}) &&
+        table_has_columns(db, "layers",
+                          {"id", "page_id", "layer_index", "name", "visible",
+                           "locked", "opacity"},
+                          {"id"}) &&
+        table_has_columns(db, "elements",
+                          {"id", "layer_id", "element_index", "kind", "data_json"},
+                          {"id"}) &&
+        table_has_columns(db, "assets",
+                          {"id", "name", "mime", "kind", "size", "bytes"},
+                          {"id"});
+    if (!schema_complete) {
+      throw CoreError("invalid_document_format", "Document schema is incomplete");
+    }
+    {
+      Statement count(db.get(), "SELECT COUNT(*) FROM document;");
+      count.step_row();
+      if (count.column_int64(0) != 1) {
+        throw CoreError("invalid_document_format",
+                        "Document database must contain exactly one document row");
+      }
+    }
+    {
+      Statement meta(db.get(),
+                     "SELECT kind, title, paper_json, book_json, brushes_json "
+                     "FROM document;");
+      if (!meta.step_row()) {
+        throw CoreError("invalid_document_format", "Document row missing");
+      }
+      const std::string kind = meta.column_text(0);
+      if (kind != "paged" && kind != "infinite" && kind != "book") {
+        throw CoreError("invalid_document_format", "Invalid document kind");
+      }
+      if (!is_valid_utf8(meta.column_text(1))) {
+        throw CoreError("invalid_document_format", "Document title is not valid UTF-8");
+      }
+      const json paper = parse_json_strict(meta.column_text(2), "paper_json");
+      if (!paper.is_object()) {
+        throw CoreError("invalid_document_format", "paper_json must be an object");
+      }
+      if (!meta.is_null(3)) {
+        const json book = parse_json_strict(meta.column_text(3), "book_json");
+        if (!book.is_object()) {
+          throw CoreError("invalid_document_format", "book_json must be an object");
+        }
+      }
+      const json brushes = parse_json_strict(meta.column_text(4), "brushes_json");
+      if (!brushes.is_object()) {
+        throw CoreError("invalid_document_format", "brushes_json must be an object");
+      }
+    }
+  } catch (const CoreError& e) {
+    if (e.code() == "invalid_document_format" ||
+        e.code() == "legacy_document_format" ||
+        e.code() == "unsupported_document_version") {
+      throw;
+    }
+    if (sqlite_error_code_is_transient(db.error_code())) {
+      // Read-only/WAL initialization, busy and I/O failures are not format
+      // corruption; preserve the storage error so callers can retry safely.
+      throw;
+    }
+    if (e.code() == "storage_failed") {
+      throw CoreError("invalid_document_format",
+                      "Corrupt or invalid document database: " + e.message());
+    }
+    throw;
   }
 }
 
 Database open_document_db(const fs::path& path, bool read_only) {
-  if (!file_exists(path)) {
+  std::error_code ec;
+  const auto link_status = fs::symlink_status(path, ec);
+  if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) {
     throw CoreError("document_not_found", "Document file not found");
+  }
+  if (ec) {
+    throw CoreError("storage_open_failed", "Unable to inspect document file: " + ec.message());
+  }
+  if (!fs::exists(link_status)) {
+    throw CoreError("document_not_found", "Document file not found");
+  }
+  if (fs::is_symlink(link_status)) {
+    throw CoreError("invalid_document_format", "Document file must not be a symbolic link");
+  }
+  if (!fs::is_regular_file(link_status)) {
+    throw CoreError("invalid_document_format", "Document path is not a regular file");
+  }
+  if (read_only) {
+    const bool has_sidecars =
+        path_entry_exists(fs::path(path.string() + "-wal")) ||
+        path_entry_exists(fs::path(path.string() + "-shm"));
+    try {
+      Database db = Database::open_readonly(path);
+      validate_document_db(db, path);
+      db.exec("PRAGMA query_only=ON;");
+      db.exec("PRAGMA foreign_keys=ON;");
+      return db;
+    } catch (const CoreError& e) {
+      if (e.code() == "invalid_document_format" || e.code() == "legacy_document_format" ||
+          e.code() == "unsupported_document_version") {
+        throw;
+      }
+      if (!has_sidecars) {
+        try {
+          Database db = Database::open_readonly_immutable(path);
+          validate_document_db(db, path);
+          db.exec("PRAGMA query_only=ON;");
+          db.exec("PRAGMA foreign_keys=ON;");
+          return db;
+        } catch (const CoreError& immutable_error) {
+          if (immutable_error.code() == "invalid_document_format" ||
+              immutable_error.code() == "legacy_document_format" ||
+              immutable_error.code() == "unsupported_document_version") {
+            throw;
+          }
+        }
+      }
+      throw;
+    }
   }
   Database db(path, SQLITE_OPEN_READWRITE);
   validate_document_db(db, path);
   db.exec("PRAGMA foreign_keys=ON;");
-  if (!read_only) {
-    db.exec("PRAGMA journal_mode=WAL;");
-    db.exec("PRAGMA synchronous=FULL;");
-  }
+  db.exec("PRAGMA journal_mode=WAL;");
+  db.exec("PRAGMA synchronous=FULL;");
   return db;
 }
 
@@ -545,7 +828,8 @@ void insert_document_row(Database& db, const json& document) {
 }
 
 void insert_page_row(Database& db, const json& page) {
-  insert_or_update_page(db, page, true, json_string(page, "textContent"));
+  const auto text = optional_string_field(page, "textContent");
+  insert_or_update_page(db, page, true, text.value_or(""));
 }
 
 void insert_layer_row(Database& db, const json& layer) {
@@ -563,10 +847,25 @@ json load_document_meta(Database& db) {
             {"kind", stmt.column_text(2)},
             {"createdAt", stmt.column_int64(3)},
             {"updatedAt", stmt.column_int64(4)}};
-  meta["paper"] = parse_json_or(stmt.column_text(5), json::object());
-  meta["book"] = stmt.is_null(6) ? json(nullptr)
-                                 : parse_json_or(stmt.column_text(6), json(nullptr));
-  meta["brushes"] = parse_json_or(stmt.column_text(7), default_brushes());
+  const json paper = parse_json_strict(stmt.column_text(5), "paper_json");
+  if (!paper.is_object()) {
+    throw CoreError("invalid_document_format", "paper_json must be an object");
+  }
+  meta["paper"] = paper;
+  if (stmt.is_null(6)) {
+    meta["book"] = nullptr;
+  } else {
+    const json book = parse_json_strict(stmt.column_text(6), "book_json");
+    if (!book.is_object()) {
+      throw CoreError("invalid_document_format", "book_json must be an object");
+    }
+    meta["book"] = book;
+  }
+  const json brushes = parse_json_strict(stmt.column_text(7), "brushes_json");
+  if (!brushes.is_object()) {
+    throw CoreError("invalid_document_format", "brushes_json must be an object");
+  }
+  meta["brushes"] = brushes;
   return meta;
 }
 
@@ -613,6 +912,13 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
       "source_asset_id, body_json FROM pages WHERE id=?;");
   page_stmt.bind_text(1, resolved_id);
   if (!page_stmt.step_row()) throw CoreError("page_not_found", "Page not found");
+  json body = nullptr;
+  if (!page_stmt.is_null(8)) {
+    body = parse_json_strict(page_stmt.column_text(8), "pages.body_json");
+    if (!body.is_object()) {
+      throw CoreError("invalid_document_format", "Page body must be an object");
+    }
+  }
   json page{{"id", page_stmt.column_text(0)},
             {"index", page_stmt.column_int(1)},
             {"width", page_stmt.column_double(2)},
@@ -621,8 +927,7 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
             {"isNotePage", page_stmt.column_int(5) != 0},
             {"sourceIndex", page_stmt.is_null(6) ? json(nullptr) : json(page_stmt.column_int(6))},
             {"sourceAssetId", page_stmt.is_null(7) ? json(nullptr) : json(page_stmt.column_text(7))},
-            {"body", page_stmt.is_null(8) ? json(nullptr)
-                                           : parse_json_or(page_stmt.column_text(8), json(nullptr))}};
+            {"body", std::move(body)}};
 
   json layers = json::array();
   Statement layer_stmt(
@@ -640,11 +945,23 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
     json elements = json::array();
     Statement element_stmt(
         db.get(),
-        "SELECT data_json FROM elements WHERE layer_id=? ORDER BY element_index, id;");
+        "SELECT id, kind, data_json FROM elements WHERE layer_id=? "
+        "ORDER BY element_index, id;");
     element_stmt.bind_text(1, layer["id"].get<std::string>());
     while (element_stmt.step_row()) {
-      const json parsed = json::parse(element_stmt.column_text(0), nullptr, false);
-      if (!parsed.is_discarded()) elements.push_back(parsed);
+      const std::string element_id = element_stmt.column_text(0);
+      const std::string kind = element_stmt.column_text(1);
+      const json parsed = parse_json_strict(element_stmt.column_text(2), "elements.data_json");
+      if (!parsed.is_object() || json_string(parsed, "id") != element_id ||
+          json_string(parsed, "type") != kind) {
+        throw CoreError("invalid_document_format", "Element metadata does not match its row");
+      }
+      try {
+        validate_element_payload(parsed);
+      } catch (const CoreError&) {
+        throw CoreError("invalid_document_format", "Element data is invalid");
+      }
+      elements.push_back(parsed);
     }
     layer["elements"] = std::move(elements);
     layers.push_back(std::move(layer));
@@ -688,7 +1005,9 @@ json save_document_file(const fs::path& path, const json& request) {
     }
   }
 
-  // Page upserts (body edits on source pages are allowed; source structure is not).
+  // Page upserts. Book source content is read-only: geometry/source fields,
+  // page body and extracted text cannot be modified, while annotations are
+  // stored as ordinary elements on the source page's layers.
   if (request.contains("upsertPages")) {
     if (!request["upsertPages"].is_array()) {
       throw CoreError("bad_request", "upsertPages must be an array");
@@ -702,39 +1021,87 @@ json save_document_file(const fs::path& path, const json& request) {
         return stmt.step_row();
       }();
       if (kind == "book") {
+        const bool new_note = optional_bool_field(page, "isNotePage", false);
         if (exists) {
-          Statement original(db.get(),
-                             "SELECT is_note_page, width, height, background, "
-                             "source_index, source_asset_id FROM pages WHERE id=?;");
+          Statement original(
+              db.get(),
+              "SELECT is_note_page, width, height, background, source_index, "
+              "source_asset_id, body_json, text_content FROM pages WHERE id=?;");
           original.bind_text(1, id);
           if (!original.step_row()) throw CoreError("page_not_found", "Page not found");
           const bool was_note = original.column_int(0) != 0;
           if (!was_note) {
-            const bool new_note = page.value("isNotePage", false);
-            const bool same_size = std::abs(page.value("width", 0.0) - original.column_double(1)) < 0.0001 &&
-                                   std::abs(page.value("height", 0.0) - original.column_double(2)) < 0.0001;
-            const bool same_bg = json_string(page, "background", "blank") ==
-                                 original.column_text(3);
+            const double width = optional_number_field(page, "width").value_or(0.0);
+            const double height = optional_number_field(page, "height").value_or(0.0);
+            const bool same_size =
+                std::abs(width - original.column_double(1)) < 0.0001 &&
+                std::abs(height - original.column_double(2)) < 0.0001;
+            const std::string background =
+                optional_string_field(page, "background").value_or("blank");
+            const bool same_bg = background == original.column_text(3);
+            const bool original_source_null = original.is_null(4);
+            const bool new_source_null =
+                !page.contains("sourceIndex") || page["sourceIndex"].is_null();
+            const int64_t original_source = original.column_int(4);
+            const int64_t new_source =
+                new_source_null ? 0 : optional_int64_field(page, "sourceIndex").value_or(0);
             const bool same_source_index =
-                page.contains("sourceIndex") && !page["sourceIndex"].is_null() &&
-                page["sourceIndex"].get<int>() == original.column_int(4);
+                original_source_null == new_source_null &&
+                (original_source_null || original_source == new_source);
+            const bool original_asset_null = original.is_null(5);
+            const std::string original_asset =
+                original_asset_null ? std::string() : original.column_text(5);
+            const bool new_asset_null =
+                !page.contains("sourceAssetId") || page["sourceAssetId"].is_null();
+            const std::string new_asset =
+                new_asset_null ? std::string() : page["sourceAssetId"].get<std::string>();
             const bool same_source_asset =
-                page.contains("sourceAssetId") && !page["sourceAssetId"].is_null() &&
-                page["sourceAssetId"].get<std::string>() == original.column_text(5);
+                original_asset_null == new_asset_null &&
+                (original_asset_null || original_asset == new_asset);
             if (new_note || !same_size || !same_bg || !same_source_index ||
                 !same_source_asset) {
               throw CoreError("book_source_immutable",
                               "Book source pages cannot be modified or reordered");
             }
-          } else if (!page.value("isNotePage", false)) {
+            const bool original_body_null = original.is_null(6);
+            json original_body = nullptr;
+            if (!original_body_null) {
+              original_body = parse_json_strict(original.column_text(6), "pages.body_json");
+              if (!original_body.is_object()) {
+                throw CoreError("invalid_document_format", "Page body must be an object");
+              }
+            }
+            json new_body = nullptr;
+            if (page.contains("body") && !page["body"].is_null()) {
+              new_body = page["body"];
+            }
+            const bool same_body =
+                (original_body_null && new_body.is_null()) ||
+                (!original_body_null && !new_body.is_null() &&
+                 original_body == new_body);
+            if (!same_body) {
+              throw CoreError("book_source_immutable",
+                              "Book source page body cannot be modified");
+            }
+            const std::string original_text =
+                original.is_null(7) ? std::string() : original.column_text(7);
+            if (page.contains("textContent")) {
+              const auto new_text = optional_string_field(page, "textContent").value_or("");
+              if (new_text != original_text) {
+                throw CoreError("book_source_immutable",
+                                "Book source page text cannot be modified");
+              }
+            }
+          } else if (!new_note) {
             throw CoreError("book_source_immutable", "Note pages cannot become source pages");
           }
-        } else if (!page.value("isNotePage", false)) {
+        } else if (!new_note) {
           throw CoreError("book_source_immutable",
                           "New pages in a book must be note pages");
         }
       }
-      insert_or_update_page(db, page, false, json_string(page, "textContent"));
+      const auto text_content = optional_string_field(page, "textContent");
+      insert_or_update_page(db, page, false, text_content.value_or(""));
     }
   }
 
@@ -768,8 +1135,11 @@ json save_document_file(const fs::path& path, const json& request) {
     }
     for (const auto& entry : request["layerOrder"]) {
       if (!entry.is_object()) throw CoreError("bad_request", "layerOrder entry must be an object");
-      const std::string page_id = json_string(entry, "pageId");
+      const std::string page_id = require_string_field(entry, "pageId");
       if (!safe_id(page_id)) throw CoreError("bad_request", "Invalid pageId in layerOrder");
+      if (!entry.contains("ids")) {
+        throw CoreError("bad_request", "layerOrder entry is missing ids");
+      }
       const auto ids = require_ids(entry["ids"], "layerOrder.ids");
       require_order_matches(ids_of_page_layers(db, page_id), ids, "layerOrder");
       renumber_layers(db, page_id, ids);
@@ -781,20 +1151,27 @@ json save_document_file(const fs::path& path, const json& request) {
     }
     for (const auto& entry : request["elementOrder"]) {
       if (!entry.is_object()) throw CoreError("bad_request", "elementOrder entry must be an object");
-      const std::string layer_id = json_string(entry, "layerId");
+      const std::string layer_id = require_string_field(entry, "layerId");
       if (!safe_id(layer_id)) throw CoreError("bad_request", "Invalid layerId in elementOrder");
+      if (!entry.contains("ids")) {
+        throw CoreError("bad_request", "elementOrder entry is missing ids");
+      }
       const auto ids = require_ids(entry["ids"], "elementOrder.ids");
       require_order_matches(ids_of_layer_elements(db, layer_id), ids, "elementOrder");
       renumber_elements(db, layer_id, ids);
     }
   }
 
-  if (request.contains("title") && request["title"].is_string()) {
+  if (request.contains("title")) {
+    const std::string title = require_string_field(request, "title", true);
     Statement stmt(db.get(), "UPDATE document SET title=?;");
-    stmt.bind_text(1, validate_title(request["title"].get<std::string>()));
+    stmt.bind_text(1, validate_title(title));
     stmt.step_done();
   }
-  if (request.contains("brushes") && request["brushes"].is_object()) {
+  if (request.contains("brushes")) {
+    if (!request["brushes"].is_object()) {
+      throw CoreError("bad_request", "brushes must be an object");
+    }
     Statement stmt(db.get(), "UPDATE document SET brushes_json=?;");
     stmt.bind_text(1, request["brushes"].dump());
     stmt.step_done();
@@ -905,7 +1282,13 @@ std::string document_search_text(Database& db) {
   return text;
 }
 
-void copy_document_snapshot(const fs::path& source, const fs::path& target) {
+void copy_document_snapshot(const fs::path& source, const fs::path& target,
+                            bool overwrite) {
+  const fs::path parent =
+      target.parent_path().empty() ? fs::path(".") : target.parent_path();
+  if (!is_directory_path(parent)) {
+    throw CoreError("target_directory_missing", "Target directory does not exist");
+  }
   Database db = open_document_db(source, true);
   const fs::path temp = target.string() + ".tmp-" + new_id();
   TempPath cleanup(temp);
@@ -915,13 +1298,14 @@ void copy_document_snapshot(const fs::path& source, const fs::path& target) {
     Database exported(temp);
     exported.exec("PRAGMA journal_mode=DELETE;");
   }
-  ensure_directory(target.parent_path());
-  std::error_code ec;
-  fs::rename(temp, target, ec);
-  if (ec) {
-    fs::remove(target, ec);
-    fs::rename(temp, target, ec);
-    if (ec) throw CoreError("storage_export_failed", "Unable to finalize document export");
+  std::string message;
+  const PublishStatus status = publish_temp_file(temp, target, overwrite, message);
+  if (status == PublishStatus::kExists) {
+    throw CoreError("target_exists", "Target file already exists");
+  }
+  if (status == PublishStatus::kFailed) {
+    throw CoreError("storage_export_failed",
+                    "Unable to finalize document export: " + message);
   }
   cleanup.release();
 }

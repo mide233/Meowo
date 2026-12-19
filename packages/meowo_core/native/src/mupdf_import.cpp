@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -17,10 +20,12 @@ namespace {
 constexpr float kRenderDpi = 96.0f;
 constexpr float kPointsPerInch = 72.0f;
 constexpr float kMaxRenderPixels = 5000.0f;
-constexpr int kMetaBuffer = 512;
 // A single page is returned through JSON/FFI; keep the transfer bounded.
 constexpr size_t kMaxSvgBytes = 24ull * 1024ull * 1024ull;
 constexpr size_t kMaxBatchSvgBytes = 48ull * 1024ull * 1024ull;
+// Metadata is read dynamically (so valid long UTF-8 titles/authors are not
+// split mid-codepoint), but still bounded against pathological documents.
+constexpr size_t kMaxMetadataBytes = 64ull * 1024ull;
 // vector_graphics_compiler rejects documents with more than 1000 <use>
 // expansions. Font glyph references are inlined below; anything left is
 // treated as unsupported so the caller keeps the PNG snapshot.
@@ -28,11 +33,163 @@ constexpr int kMaxUnresolvedUseRefs = 800;
 
 void write_import_progress(const std::string& path, int completed, int total) {
   if (path.empty()) return;
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out) return;
-  out << "{\"phase\":\"rendering\",\"completed\":" << completed
-      << ",\"total\":" << total << ",\"pageNumber\":" << completed << "}";
+  try {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << "{\"phase\":\"rendering\",\"completed\":" << completed
+        << ",\"total\":" << total << ",\"pageNumber\":" << completed << "}";
+  } catch (...) {
+    // Progress reporting is advisory and must never abort rendering.
+  }
 }
+
+void copy_caught_message(fz_context* ctx, std::string& out) noexcept {
+  try {
+    const char* message = fz_caught_message(ctx);
+    out.assign(message ? message : "未知错误");
+  } catch (...) {
+    try {
+      out.clear();
+    } catch (...) {
+    }
+  }
+}
+
+void copy_caught_message_into(fz_context* ctx, char* buffer, size_t size) noexcept {
+  if (!buffer || size == 0) return;
+  const char* message = fz_caught_message(ctx);
+  std::snprintf(buffer, size, "%s", message ? message : "未知错误");
+}
+
+void set_error_text(std::string& out, const char* text) noexcept {
+  try {
+    out.assign(text ? text : "");
+  } catch (...) {
+    try {
+      out.clear();
+    } catch (...) {
+    }
+  }
+}
+
+bool next_utf8_codepoint(const char* data, size_t size, size_t index,
+                         size_t& length) {
+  const unsigned char lead = static_cast<unsigned char>(data[index]);
+  if (lead < 0x80) {
+    length = 1;
+    return true;
+  }
+  if ((lead & 0xE0) == 0xC0) {
+    length = 2;
+  } else if ((lead & 0xF0) == 0xE0) {
+    length = 3;
+  } else if ((lead & 0xF8) == 0xF0) {
+    length = 4;
+  } else {
+    return false;
+  }
+  if (index + length > size) return false;
+  for (size_t j = 1; j < length; ++j) {
+    if ((static_cast<unsigned char>(data[index + j]) & 0xC0) != 0x80) {
+      return false;
+    }
+  }
+  const unsigned char second = static_cast<unsigned char>(data[index + 1]);
+  if (length == 2) return lead >= 0xC2;
+  if (length == 3) {
+    if (lead == 0xE0) return second >= 0xA0;
+    if (lead == 0xED) return second <= 0x9F;
+    return true;
+  }
+  if (lead == 0xF0) return second >= 0x90;
+  if (lead == 0xF4) return second <= 0x8F;
+  return lead <= 0xF4;
+}
+
+std::string utf8_safe_copy(const char* data, size_t max_bytes) {
+  std::string out;
+  if (!data || max_bytes == 0) return out;
+  const size_t size = std::min(max_bytes, std::strlen(data));
+  size_t i = 0;
+  while (i < size) {
+    size_t length = 0;
+    if (next_utf8_codepoint(data, size, i, length)) {
+      if (out.size() + length > max_bytes) break;
+      out.append(data + i, length);
+      i += length;
+    } else {
+      if (out.size() + 3 > max_bytes) break;
+      out.append("\xEF\xBF\xBD");
+      ++i;
+    }
+  }
+  return out;
+}
+
+// Dynamic metadata buffer read inside fz_try. Uses plain malloc (no C++
+// exceptions crossing MuPDF's longjmp boundary); the caller owns/frees |out|.
+void lookup_metadata_heap(fz_context* ctx, fz_document* doc, const char* key,
+                          char*& out) {
+  out = nullptr;
+  char probe[1] = {};
+  const int needed = fz_lookup_metadata(ctx, doc, key, probe, sizeof(probe));
+  if (needed <= 1) return;
+  const size_t size = std::min<size_t>(
+      static_cast<size_t>(needed), kMaxMetadataBytes + 1);
+  char* buffer = static_cast<char*>(std::malloc(size));
+  if (!buffer) return;
+  out = buffer;
+  buffer[0] = '\0';
+  fz_lookup_metadata(ctx, doc, key, buffer, size);
+  buffer[size - 1] = '\0';
+}
+
+bool document_is_encrypted(fz_context* ctx, fz_document* doc) {
+  char encryption[128] = {};
+  const int n = fz_lookup_metadata(ctx, doc, FZ_META_ENCRYPTION, encryption,
+                                   sizeof(encryption));
+  if (n <= 0) return false;
+  encryption[sizeof(encryption) - 1] = '\0';
+  return encryption[0] != '\0' && std::strcmp(encryption, "None") != 0;
+}
+
+// Owns the MuPDF context/document and any dynamically read metadata buffers.
+struct PdfImportResources {
+  fz_context* ctx = nullptr;
+  fz_document** doc = nullptr;
+  char** title = nullptr;
+  char** author = nullptr;
+  char** format = nullptr;
+
+  PdfImportResources(fz_context* context, fz_document** document,
+                     char** title_out, char** author_out, char** format_out)
+      : ctx(context),
+        doc(document),
+        title(title_out),
+        author(author_out),
+        format(format_out) {}
+
+  ~PdfImportResources() {
+    if (title && *title) {
+      std::free(*title);
+      *title = nullptr;
+    }
+    if (author && *author) {
+      std::free(*author);
+      *author = nullptr;
+    }
+    if (format && *format) {
+      std::free(*format);
+      *format = nullptr;
+    }
+    if (!ctx) return;
+    if (doc && *doc) {
+      fz_drop_document(ctx, *doc);
+      *doc = nullptr;
+    }
+    fz_drop_context(ctx);
+  }
+};
 
 std::string attr_value(const std::string& tag, const std::string& name) {
   const std::string needle = " " + name + "=\"";
@@ -166,13 +323,21 @@ void render_pdf_page_svg(fz_context* ctx, fz_document* doc, int page_index,
     unsigned char* data = nullptr;
     const size_t length = fz_buffer_storage(ctx, buffer, &data);
     if (!data || length == 0) fz_throw(ctx, FZ_ERROR_ARGUMENT, "页面矢量输出为空");
-    raw_svg.assign(reinterpret_cast<const char*>(data), length);
+    bool assigned = true;
+    try {
+      raw_svg.assign(reinterpret_cast<const char*>(data), length);
+    } catch (...) {
+      assigned = false;
+    }
+    if (!assigned) {
+      fz_throw(ctx, FZ_ERROR_LIMIT, "页面矢量内容过大");
+    }
     rendered = true;
   }
   fz_catch(ctx) {
     result.ok = false;
     result.svg.clear();
-    result.error = fz_caught_message(ctx);
+    copy_caught_message(ctx, result.error);
   }
 
   if (writer) fz_drop_document_writer(ctx, writer);
@@ -185,24 +350,24 @@ void render_pdf_page_svg(fz_context* ctx, fz_document* doc, int page_index,
     std::string flatten_error;
     if (!flatten_font_uses(raw_svg, flattened, flatten_error)) {
       result.ok = false;
-      result.error = flatten_error;
+      result.error.assign(flatten_error);
       return;
     }
     result.svg = std::move(flattened);
     result.ok = true;
   } catch (const std::exception& e) {
     result.ok = false;
-    result.error = e.what();
+    result.svg.clear();
+    try {
+      result.error.assign(e.what());
+    } catch (...) {
+      result.error.clear();
+    }
+  } catch (...) {
+    result.ok = false;
+    result.svg.clear();
+    result.error.clear();
   }
-}
-
-void lookup_metadata(fz_context* ctx, fz_document* doc, const char* key, char* out,
-                     int out_size) {
-  if (!out || out_size <= 0) return;
-  out[0] = '\0';
-  const int n = fz_lookup_metadata(ctx, doc, key, out, out_size);
-  if (n < 0) out[0] = '\0';
-  out[out_size - 1] = '\0';
 }
 
 }  // namespace
@@ -226,24 +391,33 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
   fz_stext_page* stext = nullptr;
   fz_buffer* text_buffer = nullptr;
   int pageCount = 0;
-  char title[kMetaBuffer]{};
-  char author[kMetaBuffer]{};
-  char format[kMetaBuffer]{};
+  char* raw_title = nullptr;
+  char* raw_author = nullptr;
+  char* raw_format = nullptr;
+  bool setup_ok = false;
+  bool encrypted = false;
 
+  PdfImportResources cleanup(ctx, &doc, &raw_title, &raw_author, &raw_format);
   fz_var(doc);
   fz_var(page);
   fz_var(pix);
   fz_var(stext);
   fz_var(text_buffer);
   fz_var(pageCount);
+  fz_var(raw_title);
+  fz_var(raw_author);
+  fz_var(raw_format);
+  fz_var(setup_ok);
+  fz_var(encrypted);
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
     doc = fz_open_document(ctx, sourcePath.c_str());
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
 
+    if (document_is_encrypted(ctx, doc)) encrypted = true;
     if (fz_needs_password(ctx, doc)) {
-      result.encrypted = true;
+      encrypted = true;
       // fz_needs_password remains true after successful authentication; the
       // return value of fz_authenticate_password is the authoritative result.
       if (password.empty() ||
@@ -262,10 +436,64 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
     if (maxPages > 0 && pageCount > maxPages) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档页数超过当前导入上限");
     }
-    write_import_progress(progressPath, 0, pageCount);
+    lookup_metadata_heap(ctx, doc, FZ_META_INFO_TITLE, raw_title);
+    lookup_metadata_heap(ctx, doc, FZ_META_INFO_AUTHOR, raw_author);
+    lookup_metadata_heap(ctx, doc, FZ_META_FORMAT, raw_format);
+    setup_ok = true;
+  }
+  fz_catch(ctx) {
+    copy_caught_message(ctx, result.error);
+    result.ok = false;
+  }
+  if (!setup_ok) {
+    if (result.error.empty()) {
+      set_error_text(result.error, "MuPDF 无法打开文档");
+    }
+    return result;
+  }
 
+  result.encrypted = encrypted;
+  result.pageCount = pageCount;
+
+  bool reserved = true;
+  try {
     result.pages.reserve(static_cast<size_t>(pageCount));
-    for (int i = 0; i < pageCount; ++i) {
+  } catch (...) {
+    reserved = false;
+  }
+  if (!reserved) {
+    set_error_text(result.error, "内存不足");
+    return result;
+  }
+  write_import_progress(progressPath, 0, pageCount);
+
+  for (int i = 0; i < pageCount; ++i) {
+    char png_name[64] = {};
+    char text_name[64] = {};
+    std::snprintf(png_name, sizeof(png_name), "page-%04d.png", i + 1);
+    std::snprintf(text_name, sizeof(text_name), "page-%04d.txt", i + 1);
+    std::string png_path;
+    std::string text_path;
+    bool paths_ok = true;
+    try {
+      const std::filesystem::path base(outputDir);
+      png_path = (base / std::filesystem::path(png_name)).string();
+      text_path = (base / std::filesystem::path(text_name)).string();
+    } catch (...) {
+      paths_ok = false;
+    }
+    if (!paths_ok) {
+      set_error_text(result.error, "内存不足");
+      return result;
+    }
+
+    bool page_ok = false;
+    float page_width = 0.0f;
+    float page_height = 0.0f;
+    fz_var(page_ok);
+    fz_var(page_width);
+    fz_var(page_height);
+    fz_try(ctx) {
       page = fz_load_page(ctx, doc, i);
       if (!page) fz_throw(ctx, FZ_ERROR_ARGUMENT, "无法加载页面");
       const fz_rect bounds = fz_bound_page(ctx, page);
@@ -282,23 +510,19 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
       pix = fz_new_pixmap_from_page(ctx, page, ctm, fz_device_rgb(ctx), 0);
       if (!pix) fz_throw(ctx, FZ_ERROR_ARGUMENT, "页面渲染失败");
 
-      char pngPath[4096]{};
-      char textPath[4096]{};
-      std::snprintf(pngPath, sizeof(pngPath), "%s/page-%04d.png",
-                    outputDir.c_str(), i + 1);
-      std::snprintf(textPath, sizeof(textPath), "%s/page-%04d.txt",
-                    outputDir.c_str(), i + 1);
-      fz_save_pixmap_as_png(ctx, pix, pngPath);
+      fz_save_pixmap_as_png(ctx, pix, png_path.c_str());
 
       stext = fz_new_stext_page_from_page(ctx, page, nullptr);
       if (stext) {
         text_buffer = fz_new_buffer_from_stext_page(ctx, stext);
-        if (text_buffer) fz_save_buffer(ctx, text_buffer, textPath);
+        if (text_buffer) fz_save_buffer(ctx, text_buffer, text_path.c_str());
       }
 
-      result.pages.push_back(
-          {static_cast<double>(width), static_cast<double>(height)});
-
+      page_width = width;
+      page_height = height;
+      page_ok = true;
+    }
+    fz_always(ctx) {
       if (text_buffer) {
         fz_drop_buffer(ctx, text_buffer);
         text_buffer = nullptr;
@@ -307,38 +531,49 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
         fz_drop_stext_page(ctx, stext);
         stext = nullptr;
       }
-      fz_drop_pixmap(ctx, pix);
-      pix = nullptr;
-      fz_drop_page(ctx, page);
-      page = nullptr;
-      write_import_progress(progressPath, i + 1, pageCount);
+      if (pix) {
+        fz_drop_pixmap(ctx, pix);
+        pix = nullptr;
+      }
+      if (page) {
+        fz_drop_page(ctx, page);
+        page = nullptr;
+      }
+    }
+    fz_catch(ctx) {
+      copy_caught_message(ctx, result.error);
+      result.ok = false;
+    }
+    if (!page_ok) {
+      if (result.error.empty()) {
+        set_error_text(result.error, "页面渲染失败");
+      }
+      return result;
     }
 
-    result.pageCount = pageCount;
-    lookup_metadata(ctx, doc, FZ_META_INFO_TITLE, title, sizeof(title));
-    lookup_metadata(ctx, doc, FZ_META_INFO_AUTHOR, author, sizeof(author));
-    lookup_metadata(ctx, doc, FZ_META_FORMAT, format, sizeof(format));
-  }
-  fz_always(ctx) {
-    if (text_buffer) fz_drop_buffer(ctx, text_buffer);
-    if (stext) fz_drop_stext_page(ctx, stext);
-    if (pix) fz_drop_pixmap(ctx, pix);
-    if (page) fz_drop_page(ctx, page);
-  }
-  fz_catch(ctx) {
-    result.error = fz_caught_message(ctx);
-    result.ok = false;
+    bool pushed = true;
+    try {
+      result.pages.push_back(
+          {static_cast<double>(page_width), static_cast<double>(page_height)});
+    } catch (...) {
+      pushed = false;
+    }
+    if (!pushed) {
+      set_error_text(result.error, "内存不足");
+      return result;
+    }
+    write_import_progress(progressPath, i + 1, pageCount);
   }
 
-  if (doc) fz_drop_document(ctx, doc);
-  fz_drop_context(ctx);
-
-  if (result.error.empty()) {
-    result.ok = true;
-    result.title = title;
-    result.author = author;
-    result.format = format;
+  try {
+    result.title = utf8_safe_copy(raw_title, kMaxMetadataBytes);
+    result.author = utf8_safe_copy(raw_author, kMaxMetadataBytes);
+    result.format = utf8_safe_copy(raw_format, kMaxMetadataBytes);
+  } catch (...) {
+    set_error_text(result.error, "内存不足");
+    return result;
   }
+  result.ok = true;
   return result;
 }
 
@@ -351,48 +586,79 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
     return result;
   }
   fz_document* doc = nullptr;
-  char title[kMetaBuffer]{};
-  char author[kMetaBuffer]{};
-  char format[kMetaBuffer]{};
+  char* raw_title = nullptr;
+  char* raw_author = nullptr;
+  char* raw_format = nullptr;
+  PdfImportResources cleanup(ctx, &doc, &raw_title, &raw_author, &raw_format);
   fz_var(doc);
+  fz_var(raw_title);
+  fz_var(raw_author);
+  fz_var(raw_format);
+  bool ok = false;
+  bool encrypted = false;
+  bool needs_password = false;
+  bool wrong_password = false;
+  int page_count = 0;
+  fz_var(ok);
+  fz_var(encrypted);
+  fz_var(needs_password);
+  fz_var(wrong_password);
+  fz_var(page_count);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
     doc = fz_open_document(ctx, sourcePath.c_str());
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
+    if (document_is_encrypted(ctx, doc)) encrypted = true;
     if (fz_needs_password(ctx, doc)) {
-      result.encrypted = true;
+      encrypted = true;
       if (password.empty()) {
-        result.needsPassword = true;
+        needs_password = true;
         fz_throw(ctx, FZ_ERROR_ARGUMENT, "book_password_required");
       }
       if (!fz_authenticate_password(ctx, doc, password.c_str())) {
-        result.needsPassword = true;
-        result.wrongPassword = true;
+        needs_password = true;
+        wrong_password = true;
         fz_throw(ctx, FZ_ERROR_ARGUMENT, "book_password_invalid");
       }
     }
     if (fz_is_document_reflowable(ctx, doc)) {
       fz_layout_document(ctx, doc, 595.276f, 841.89f, 12.0f);
     }
-    result.pageCount = fz_count_pages(ctx, doc);
-    lookup_metadata(ctx, doc, FZ_META_INFO_TITLE, title, sizeof(title));
-    lookup_metadata(ctx, doc, FZ_META_INFO_AUTHOR, author, sizeof(author));
-    lookup_metadata(ctx, doc, FZ_META_FORMAT, format, sizeof(format));
-    result.ok = true;
+    page_count = fz_count_pages(ctx, doc);
+    lookup_metadata_heap(ctx, doc, FZ_META_INFO_TITLE, raw_title);
+    lookup_metadata_heap(ctx, doc, FZ_META_INFO_AUTHOR, raw_author);
+    lookup_metadata_heap(ctx, doc, FZ_META_FORMAT, raw_format);
+    ok = true;
   }
   fz_catch(ctx) {
-    result.error = fz_caught_message(ctx);
-    result.ok = false;
+    copy_caught_message(ctx, result.error);
   }
-  if (doc) fz_drop_document(ctx, doc);
-  fz_drop_context(ctx);
-  if (result.ok) {
-    result.title = title;
-    result.author = author;
-    result.format = format;
-  } else if (result.needsPassword) {
-    result.error = result.wrongPassword ? "book_password_invalid"
-                                        : "book_password_required";
+  result.ok = false;
+  result.encrypted = encrypted;
+  result.needsPassword = needs_password;
+  result.wrongPassword = wrong_password;
+  result.pageCount = page_count;
+  if (needs_password) {
+    try {
+      result.error = wrong_password ? "book_password_invalid"
+                                    : "book_password_required";
+    } catch (...) {
+      result.error.clear();
+    }
+  }
+  if (ok) {
+    try {
+      result.title = utf8_safe_copy(raw_title, kMaxMetadataBytes);
+      result.author = utf8_safe_copy(raw_author, kMaxMetadataBytes);
+      result.format = utf8_safe_copy(raw_format, kMaxMetadataBytes);
+      result.ok = true;
+    } catch (...) {
+      result.ok = false;
+      result.title.clear();
+      result.author.clear();
+      result.format.clear();
+      set_error_text(result.error, "内存不足");
+    }
   }
   return result;
 }
@@ -416,47 +682,68 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
 
   fz_document* doc = nullptr;
   fz_var(doc);
+  struct DocCleanup {
+    fz_context* ctx;
+    fz_document** doc;
+    DocCleanup(fz_context* context, fz_document** document)
+        : ctx(context), doc(document) {}
+    ~DocCleanup() {
+      if (*doc) {
+        fz_drop_document(ctx, *doc);
+        *doc = nullptr;
+      }
+      fz_drop_context(ctx);
+    }
+  } cleanup(ctx, &doc);
 
+  bool setup_ok = false;
+  int page_count = 0;
+  std::string outer_error;
+  fz_var(setup_ok);
+  fz_var(page_count);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
     doc = fz_open_document(ctx, pdfPath.c_str());
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开 PDF");
-    if (fz_needs_password(ctx, doc)) {
+    if (document_is_encrypted(ctx, doc) || fz_needs_password(ctx, doc)) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档已加密，保留位图页面");
     }
-    const int page_count = fz_count_pages(ctx, doc);
-    size_t total_svg_bytes = 0;
-    bool batch_full = false;
-    for (auto& result : results) {
-      if (batch_full) {
-        result.error = "批量矢量内容过大";
-        continue;
-      }
-      if (result.pageIndex < 0 || result.pageIndex >= page_count) {
-        result.error = "页面序号超出范围";
-        continue;
-      }
-      render_pdf_page_svg(ctx, doc, result.pageIndex, result);
-      if (result.ok) {
-        total_svg_bytes += result.svg.size();
-        if (total_svg_bytes > kMaxBatchSvgBytes) {
-          result.ok = false;
-          result.svg.clear();
-          result.error = "批量矢量内容过大";
-          batch_full = true;
-        }
-      }
-    }
+    page_count = fz_count_pages(ctx, doc);
+    setup_ok = true;
   }
   fz_catch(ctx) {
-    const std::string message = fz_caught_message(ctx);
-    for (auto& result : results) {
-      if (!result.ok && result.error.empty()) result.error = message;
+    copy_caught_message(ctx, outer_error);
+  }
+  if (!setup_ok) {
+    if (outer_error.empty()) outer_error = "MuPDF 无法打开 PDF";
+    for (auto& page : results) {
+      if (!page.ok && page.error.empty()) page.error = outer_error;
     }
+    return results;
   }
 
-  if (doc) fz_drop_document(ctx, doc);
-  fz_drop_context(ctx);
+  size_t total_svg_bytes = 0;
+  bool batch_full = false;
+  for (auto& result : results) {
+    if (batch_full) {
+      result.error = "批量矢量内容过大";
+      continue;
+    }
+    if (result.pageIndex < 0 || result.pageIndex >= page_count) {
+      result.error = "页面序号超出范围";
+      continue;
+    }
+    render_pdf_page_svg(ctx, doc, result.pageIndex, result);
+    if (result.ok) {
+      total_svg_bytes += result.svg.size();
+      if (total_svg_bytes > kMaxBatchSvgBytes) {
+        result.ok = false;
+        result.svg.clear();
+        result.error = "批量矢量内容过大";
+        batch_full = true;
+      }
+    }
+  }
   return results;
 }
 

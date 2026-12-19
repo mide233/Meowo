@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace meowo {
 
@@ -24,19 +25,56 @@ std::string new_id();
 bool safe_id(const std::string& value);
 std::string trim(std::string value);
 
-void ensure_directory(const std::filesystem::path& path);
+bool is_valid_utf8(const std::string& value);
+std::string sanitize_utf8(const std::string& value);
+std::string truncate_utf8(const std::string& value, size_t max_bytes);
+bool has_nul_byte(const std::string& value);
+
+void ensure_directory(const std::filesystem::path& path,
+                      const char* error_code = "storage_failed");
 int64_t file_size_or_zero(const std::filesystem::path& path);
+bool regular_file_size(const std::filesystem::path& path, int64_t& size,
+                       std::string& message);
 std::optional<std::string> read_small_text_file(const std::filesystem::path& path,
                                                 size_t max_bytes);
+bool read_utf8_text_file(const std::filesystem::path& path, size_t max_bytes,
+                         std::string& out, std::string& code, std::string& message);
 bool file_exists(const std::filesystem::path& path);
+bool path_entry_exists(const std::filesystem::path& path);
+bool is_regular_file_path(const std::filesystem::path& path);
+bool is_directory_path(const std::filesystem::path& path);
 void remove_path_quietly(const std::filesystem::path& path);
+bool remove_file_checked(const std::filesystem::path& path, std::string& message);
 void remove_tree_quietly(const std::filesystem::path& path);
+
+enum class PublishStatus { kOk, kExists, kFailed };
+// Atomically publishes |temp| at |target|. Existing directories, symlinks and
+// special files are rejected; existing regular files are only replaced when
+// |overwrite| is true. The caller keeps ownership of |temp| on failure.
+PublishStatus publish_temp_file(const std::filesystem::path& temp,
+                                const std::filesystem::path& target, bool overwrite,
+                                std::string& message);
 
 std::string json_dump(const json& value);
 std::string error_json(const std::string& code, const std::string& message);
 std::optional<int64_t> json_int64_or_none(const json& object, const char* key);
 std::string json_string(const json& object, const char* key,
                         const std::string& fallback = "");
+
+// Strict request field helpers: wrong types return bad_request instead of
+// silently falling back to defaults.
+std::string require_string_field(const json& object, const char* key,
+                                 bool allow_empty = false);
+std::optional<std::string> optional_string_field(const json& object, const char* key);
+bool optional_bool_field(const json& object, const char* key, bool fallback);
+std::optional<int64_t> optional_int64_field(const json& object, const char* key);
+int64_t int64_field(const json& object, const char* key, int64_t fallback,
+                    int64_t min_value, int64_t max_value);
+std::optional<double> optional_number_field(const json& object, const char* key);
+std::string require_path_field(const json& object, const char* key,
+                               bool allow_empty = false);
+std::optional<std::string> optional_path_field(const json& object, const char* key,
+                                               bool allow_empty = true);
 
 // Removes a temporary file or directory when leaving scope.
 class TempPath {

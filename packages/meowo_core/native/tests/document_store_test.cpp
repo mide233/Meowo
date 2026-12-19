@@ -1,11 +1,24 @@
 #include "helpers.h"
 
+#include <sqlite3.h>
+
 using namespace meowo_test;
 
 namespace {
 
 json create_paged(Core& core, const std::string& title = "Doc") {
   return core.call({{"op", "create_document"}, {"title", title}, {"kind", "paged"}});
+}
+
+void exec_doc_sql(const fs::path& db_path, const std::string& sql) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(db_path.string().c_str(), &db), SQLITE_OK);
+  char* error = nullptr;
+  const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error);
+  const std::string message = error ? error : "";
+  sqlite3_free(error);
+  sqlite3_close(db);
+  ASSERT_EQ(rc, SQLITE_OK) << message;
 }
 
 }  // namespace
@@ -211,4 +224,171 @@ TEST(DocumentStore, BodyTextCanBeEditedOnNoteAndPagedPages) {
   const json loaded = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page["id"]}});
   EXPECT_EQ(loaded["body"]["markdown"], "正文内容");
   EXPECT_EQ(core.call({{"op", "search"}, {"query", "正文内容"}})["items"].size(), 1u);
+}
+
+TEST(DocumentStore, RejectsCorruptSchemaMetadataAndRowCounts) {
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path,
+                 "PRAGMA foreign_keys=OFF; ALTER TABLE elements RENAME TO elements_old;"
+                 "DROP TABLE elements_old;"
+                 "CREATE TABLE elements(id TEXT PRIMARY KEY, layer_id TEXT NOT NULL,"
+                 "element_index INTEGER NOT NULL, kind TEXT NOT NULL);");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+    EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
+                                 {"pageId", page_id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path, "DELETE FROM document;");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path,
+                 "INSERT INTO document(id,title,kind,created_at,updated_at,paper_json,"
+                 "book_json,brushes_json) SELECT 'second',title,kind,created_at,updated_at,"
+                 "paper_json,book_json,brushes_json FROM document;");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path, "UPDATE document SET paper_json='{bad';");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path, "UPDATE pages SET body_json='{bad';");
+    EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
+                                 {"pageId", page_id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    exec_doc_sql(db_path,
+                 "INSERT INTO elements(id,layer_id,element_index,kind,data_json) "
+                 "SELECT 'broken', id, 0, 'stroke', '{bad' FROM layers LIMIT 1;");
+    EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
+                                 {"pageId", page_id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
+    write_binary_file(db_path, "not a sqlite database");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+}
+
+TEST(DocumentStore, RejectsMissingOrderIdsAndInvalidTypedBatchesAtomically) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = create_paged(core);
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"layerOrder", json::array({json{{"pageId", page_id}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"elementOrder", json::array({json{{"layerId", layer}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"elementOrder", json::array({json{{"ids", json::array()}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"pageOrder", nullptr}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-bad-index"}, {"layerId", layer},
+                                    {"index", 0.5},
+                                    {"data", {{"id", "e-bad-index"}, {"type", "stroke"}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-bad-width"}, {"layerId", layer}, {"index", 0},
+                                    {"data", {{"id", "e-bad-width"}, {"type", "stroke"},
+                                              {"width", "wide"}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-bad-points"}, {"layerId", layer}, {"index", 0},
+                                    {"data", {{"id", "e-bad-points"}, {"type", "stroke"},
+                                              {"points", "nope"}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-missing-layer"}, {"layerId", "no-such-layer"},
+                                    {"index", 0},
+                                    {"data", {{"id", "e-missing-layer"}, {"type", "stroke"}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertLayers", json::array({json{
+                                    {"id", "l-missing-page"}, {"pageId", "no-such-page"},
+                                    {"index", 0}, {"name", ""}, {"visible", true},
+                                    {"locked", false}, {"opacity", 1.0}}})}}),
+                    "bad_request");
+  const json note_page{{"id", "paged-note"}, {"index", 1}, {"width", 300.0},
+                       {"height", 400.0}, {"background", "blank"},
+                       {"isNotePage", true}, {"sourceIndex", nullptr},
+                       {"sourceAssetId", nullptr}, {"body", nullptr}};
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({note_page})}}),
+                    "invalid_structure");
+  const json huge_page{{"id", "paged-huge"}, {"index", 1}, {"width", 1e308},
+                       {"height", 400.0}, {"background", "blank"},
+                       {"isNotePage", false}, {"sourceIndex", nullptr},
+                       {"sourceAssetId", nullptr}, {"body", nullptr}};
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({huge_page})}}),
+                    "bad_request");
+  const json float_index_page{{"id", "paged-float"}, {"index", 0.5}, {"width", 300.0},
+                              {"height", 400.0}, {"background", "blank"},
+                              {"isNotePage", false}, {"body", nullptr}};
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({float_index_page})}}),
+                    "bad_request");
+  const json after = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  EXPECT_EQ(after["layers"].size(), 1u);
+  EXPECT_TRUE(after["layers"][0]["elements"].empty());
+  EXPECT_EQ(core.call({{"op", "open_document"}, {"id", id}})["pages"].size(), 1u);
 }

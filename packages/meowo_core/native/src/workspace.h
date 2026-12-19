@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -27,6 +28,11 @@ class Workspace {
     int fd = -1;
     ~FileLock();
   };
+  enum class ProbeStatus { kValid, kInvalidFormat, kUnavailable };
+  struct ProbeResult {
+    ProbeStatus status = ProbeStatus::kUnavailable;
+    std::string message;
+  };
 
   std::filesystem::path root_;
   std::filesystem::path workspace_path_;
@@ -34,12 +40,13 @@ class Workspace {
   FileLock lock_;
   std::unique_ptr<Database> db_;
   std::optional<std::string> legacy_backup_;
+  std::mutex invoke_mutex_;
 
   // Lifecycle / storage helpers.
   void acquire_lock();
-  bool workspace_is_v2(const std::filesystem::path& path);
+  ProbeResult probe_workspace_db(const std::filesystem::path& path) const;
   void archive_legacy_workspace();
-  void open_or_create_workspace_db(bool fresh);
+  void open_or_create_workspace_db(bool fresh, bool take_lock);
   void reconcile_catalog();
   void cleanup_import_artifacts();
   void require_writable() const;
@@ -55,6 +62,8 @@ class Workspace {
   void sync_document_catalog(const std::string& id);
   std::optional<json> load_document_for_catalog(const std::string& id,
                                                 bool read_only) const;
+  bool remove_document_files_checked(const std::string& id, std::string& message) const;
+  bool document_exists_in_catalog(const std::string& id) const;
   std::string document_file_name(const std::string& id) const { return id + ".meowo"; }
   bool find_folder(const std::string& id) const;
   int folder_depth(const std::string& id) const;

@@ -1,0 +1,370 @@
+#include "helpers.h"
+
+#include "mupdf_export.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+namespace fs = std::filesystem;
+using namespace meowo_test;
+
+#ifdef MEOWO_HAS_MUPDF
+
+namespace {
+
+std::string build_pdf_bytes(const std::vector<std::string>& objects) {
+  std::string pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
+  std::vector<size_t> offsets;
+  offsets.reserve(objects.size());
+  for (size_t i = 0; i < objects.size(); ++i) {
+    offsets.push_back(pdf.size());
+    pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+  }
+  const size_t xref = pdf.size();
+  pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n";
+  pdf += "0000000000 65535 f \n";
+  for (size_t offset : offsets) {
+    char line[32];
+    std::snprintf(line, sizeof(line), "%010zu 00000 n \n", offset);
+    pdf += line;
+  }
+  pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) +
+         " /Root 1 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n";
+  return pdf;
+}
+
+std::string rect_pages_pdf_bytes(size_t operation_count) {
+  std::string content;
+  content.reserve(operation_count * 31 + 1);
+  for (size_t i = 0; i < operation_count; ++i) {
+    content += "0 0 1 rg 20 20 260 100 re f\n";
+  }
+  const std::vector<std::string> objects = {
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] "
+      "/Resources << >> /Contents 4 0 R >>",
+      "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" +
+          content + "endstream",
+  };
+  return build_pdf_bytes(objects);
+}
+
+std::string annotated_pdf_bytes() {
+  const std::string content = "0 0 1 rg 20 20 100 60 re f\n";
+  const std::string appearance = "0 1 0 rg 0 0 100 100 re f\n";
+  const std::vector<std::string> objects = {
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] "
+      "/Annots [5 0 R] /Contents 4 0 R >>",
+      "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" +
+          content + "endstream",
+      "<< /Type /Annot /Subtype /Square /Rect [50 50 250 250] /F 4 "
+      "/AP << /N 6 0 R >> >>",
+      "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+      "/Resources << >> /Length " +
+          std::to_string(appearance.size()) + " >>\nstream\n" + appearance +
+          "endstream",
+  };
+  return build_pdf_bytes(objects);
+}
+
+std::string create_text_paged_document(Core& core) {
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Overlay"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const std::string page_id = opened["pages"][0]["id"];
+  const json page =
+      core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements",
+              json::array({json{{"id", "txt1"},
+                                {"layerId", layer_id},
+                                {"index", 0},
+                                {"data", {{"id", "txt1"},
+                                          {"type", "text"},
+                                          {"x", 40.0},
+                                          {"y", 40.0},
+                                          {"w", 200.0},
+                                          {"h", 80.0},
+                                          {"markdown", "hello"}}}}})}});
+  return id;
+}
+
+int count_green_pixels(const RgbImage& image) {
+  int count = 0;
+  for (int y = 0; y < image.height; ++y) {
+    for (int x = 0; x < image.width; ++x) {
+      const unsigned char* p = image.pixel(x, y);
+      if (p[0] < 80 && p[1] > 150 && p[2] < 80) ++count;
+    }
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST(MupdfExport, FlattensVisibleAnnotationAppearances) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp / "annotated.pdf";
+  write_binary_file(pdf, annotated_pdf_bytes());
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+  const fs::path target = temp / "annotated-out.pdf";
+  const json result = core.call({{"op", "export_pdf"},
+                                 {"documentId", id},
+                                 {"targetPath", target.string()},
+                                 {"pageIndexes", json::array({0})}});
+  EXPECT_EQ(result["vectorPages"], json::array({1}));
+  EXPECT_TRUE(result["fallbackPages"].empty());
+  ASSERT_TRUE(fs::exists(target));
+  const RgbImage rendered = render_pdf_page(target, 0);
+  ASSERT_EQ(rendered.width, 300);
+  ASSERT_EQ(rendered.height, 400);
+  EXPECT_GT(count_green_pixels(rendered), 1000);
+}
+
+TEST(MupdfExport, EmptyOverlayFileProducesWarningInsteadOfSilentSkip) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = create_text_paged_document(core);
+  const fs::path overlay_dir = temp / "overlays";
+  fs::create_directories(overlay_dir);
+  write_binary_file(overlay_dir / "overlay-0.png", "");
+
+  const fs::path target = temp / "empty-overlay.pdf";
+  const json result = core.call({{"op", "export_pdf"},
+                                 {"documentId", id},
+                                 {"targetPath", target.string()},
+                                 {"overlayDir", overlay_dir.string()}});
+  EXPECT_EQ(result["ok"], true);
+  ASSERT_FALSE(result["warnings"].empty());
+  bool found_overlay_warning = false;
+  for (const auto& warning : result["warnings"]) {
+    const std::string text = warning.get<std::string>();
+    if (text.find("overlay") != std::string::npos ||
+        text.find("叠加层") != std::string::npos) {
+      found_overlay_warning = true;
+    }
+  }
+  EXPECT_TRUE(found_overlay_warning);
+  EXPECT_TRUE(fs::exists(target));
+}
+
+TEST(MupdfExport, DirectBuilderWarnsForEmptyOverlayFile) {
+  TempDir temp;
+  const fs::path overlay = temp / "empty-overlay.png";
+  write_binary_file(overlay, "");
+  meowo::BookExportRequest request;
+  request.targetPath = (temp / "direct-empty-overlay.pdf").string();
+  meowo::BookExportPage page;
+  page.pageNumber = 1;
+  page.documentPageIndex = 0;
+  page.notePage = true;
+  page.overlayBelowInk = true;
+  page.width = 300.0;
+  page.height = 400.0;
+  page.overlayPath = overlay.string();
+  request.pages.push_back(page);
+
+  const meowo::BookExportResult result = meowo::build_book_pdf(request);
+  ASSERT_TRUE(result.ok) << result.error;
+  bool found_overlay_warning = false;
+  for (const auto& warning : result.warnings) {
+    if (warning.find("叠加层") != std::string::npos) {
+      found_overlay_warning = true;
+    }
+  }
+  EXPECT_TRUE(found_overlay_warning);
+}
+
+TEST(MupdfExport, DirectBuilderCancelsDuringPageAndNeverCreatesTarget) {
+  TempDir temp;
+  const fs::path source = temp / "slow-source.pdf";
+  write_binary_file(source, rect_pages_pdf_bytes(150000));
+  const fs::path progress = temp / "builder-progress.json";
+  const fs::path cancel = temp / "builder-cancel.flag";
+  const fs::path target = temp / "builder-cancelled.pdf";
+
+  meowo::BookExportRequest request;
+  request.targetPath = target.string();
+  request.sourcePath = source.string();
+  request.progressPath = progress.string();
+  request.cancelPath = cancel.string();
+  meowo::BookExportPage page;
+  page.pageNumber = 1;
+  page.documentPageIndex = 0;
+  page.notePage = false;
+  page.width = 300.0;
+  page.height = 400.0;
+  page.sourceIndex = 0;
+  request.pages.push_back(page);
+
+  std::atomic<bool> stop{false};
+  std::thread watcher([&] {
+    for (int i = 0; i < 5000 && !stop.load(); ++i) {
+      std::error_code ec;
+      if (fs::exists(progress, ec)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        write_binary_file(cancel, "1");
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  const meowo::BookExportResult result = meowo::build_book_pdf(request);
+  stop = true;
+  watcher.join();
+
+  EXPECT_TRUE(result.cancelled);
+  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(fs::exists(target));
+}
+
+TEST(MupdfExport, CorruptSourceFallsBackToStoredPng) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp / "source.pdf";
+  write_vector_pdf(pdf);
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+
+  const fs::path garbage = temp / "garbage.bin";
+  write_binary_file(garbage, std::string(256, 'x'));
+  const json added = core.call({{"op", "add_asset_file"},
+                                {"documentId", id},
+                                {"sourcePath", garbage.string()},
+                                {"kind", "attachment"}});
+  const fs::path db = temp.path / "documents" / (id + ".meowo");
+  modify_book_json(db, [&](json& book) {
+    book["assetId"] = added["id"];
+    book["format"] = "pdf";
+    book["vector"] = "svg";
+    book["vectorFallbackReason"] = "";
+    book["encrypted"] = false;
+  });
+
+  const fs::path target = temp / "fallback.pdf";
+  const json result = core.call({{"op", "export_pdf"},
+                                 {"documentId", id},
+                                 {"targetPath", target.string()},
+                                 {"pageIndexes", json::array({0})}});
+  EXPECT_EQ(result["ok"], true);
+  EXPECT_TRUE(result["vectorPages"].empty());
+  ASSERT_EQ(result["fallbackPages"].size(), 1u);
+  EXPECT_EQ(result["fallbackPages"][0]["reason"], "source_open_failed");
+  ASSERT_TRUE(fs::exists(target));
+  const RgbImage rendered = render_pdf_page(target, 0);
+  EXPECT_EQ(rendered.width, 300);
+  EXPECT_EQ(rendered.height, 400);
+}
+
+TEST(MupdfExport, CancelDuringLastPageDoesNotOverwriteExistingTarget) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp / "slow.pdf";
+  write_binary_file(pdf, rect_pages_pdf_bytes(150000));
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+
+  const std::string old_bytes = "OLD_PDF_BYTES";
+  const fs::path target = temp / "cancelled.pdf";
+  write_binary_file(target, old_bytes);
+  const fs::path progress = temp / "progress.json";
+  const fs::path cancel = temp / "cancel.flag";
+  std::atomic<bool> stop{false};
+  std::thread watcher([&] {
+    for (int i = 0; i < 5000 && !stop.load(); ++i) {
+      std::error_code ec;
+      if (fs::exists(progress, ec)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        write_binary_file(cancel, "1");
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+
+  json result;
+  std::string failure;
+  try {
+    result = core.call({{"op", "export_pdf"},
+                        {"documentId", id},
+                        {"targetPath", target.string()},
+                        {"pageIndexes", json::array({0})},
+                        {"overwrite", true},
+                        {"progressPath", progress.string()},
+                        {"cancelPath", cancel.string()}});
+  } catch (const CoreFailure& error) {
+    failure = error.what();
+  }
+  stop = true;
+  watcher.join();
+  ASSERT_TRUE(failure.empty()) << failure;
+  EXPECT_EQ(result["cancelled"], true);
+  std::ifstream in(target, std::ios::binary);
+  const std::string contents((std::istreambuf_iterator<char>(in)),
+                             std::istreambuf_iterator<char>());
+  EXPECT_EQ(contents, old_bytes);
+}
+
+#if defined(__GLIBC__)
+TEST(MupdfExport, RepeatedVectorExportReleasesPdfDeviceBuffers) {
+  TempDir temp;
+  const fs::path source = temp / "leak-source.pdf";
+  write_binary_file(source, rect_pages_pdf_bytes(4000));
+  const fs::path target = temp / "leak-out.pdf";
+
+  meowo::BookExportRequest request;
+  request.targetPath = target.string();
+  request.sourcePath = source.string();
+  meowo::BookExportPage page;
+  page.pageNumber = 1;
+  page.documentPageIndex = 0;
+  page.notePage = false;
+  page.width = 300.0;
+  page.height = 400.0;
+  page.sourceIndex = 0;
+  request.pages.push_back(page);
+
+  for (int i = 0; i < 2; ++i) {
+    std::error_code ec;
+    fs::remove(target, ec);
+    const meowo::BookExportResult warmup = meowo::build_book_pdf(request);
+    ASSERT_TRUE(warmup.ok) << warmup.error;
+  }
+  struct mallinfo2 before_info = mallinfo2();
+  const size_t before = before_info.uordblks;
+  for (int i = 0; i < 40; ++i) {
+    std::error_code ec;
+    fs::remove(target, ec);
+    const meowo::BookExportResult result = meowo::build_book_pdf(request);
+    ASSERT_TRUE(result.ok) << result.error;
+  }
+  struct mallinfo2 after_info = mallinfo2();
+  const size_t after = after_info.uordblks;
+  const size_t growth = after > before ? after - before : 0;
+  EXPECT_LT(growth, 1024u * 1024u)
+      << "unexpected heap growth across repeated vector exports: " << growth;
+}
+#endif
+
+#endif

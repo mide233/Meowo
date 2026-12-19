@@ -1,11 +1,80 @@
 #include "helpers.h"
 
-#include <sqlite3.h>
+#include "common/util.h"
 
+#include <fcntl.h>
+#include <sqlite3.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace meowo_test;
+
+namespace {
+
+json raw_invoke(Core& core, const std::string& raw, std::string& error_code) {
+  char* error = nullptr;
+  char* result = meowo_invoke(core.handle(), raw.c_str(), &error);
+  error_code.clear();
+  if (!result) {
+    const std::string text = error ? error : "";
+    meowo_free(error);
+    const json parsed = json::parse(text, nullptr, false);
+    EXPECT_TRUE(parsed.is_object()) << text;
+    if (parsed.is_object()) error_code = parsed.value("code", "");
+    return json(nullptr);
+  }
+  const std::string output(result);
+  meowo_free(result);
+  return json::parse(output);
+}
+
+void run_sql(const fs::path& path, const std::string& sql) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(path.string().c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+  sqlite3_close(db);
+}
+
+void set_readonly_permissions(const fs::path& root, bool read_only) {
+  std::error_code ec;
+  const auto dir_perms = read_only
+                             ? fs::perms::owner_read | fs::perms::owner_exec |
+                                   fs::perms::group_read | fs::perms::group_exec |
+                                   fs::perms::others_read | fs::perms::others_exec
+                             : fs::perms::owner_all | fs::perms::group_read |
+                                   fs::perms::group_exec | fs::perms::others_read |
+                                   fs::perms::others_exec;
+  const auto file_perms = read_only
+                              ? fs::perms::owner_read | fs::perms::group_read |
+                                    fs::perms::others_read
+                              : fs::perms::owner_read | fs::perms::owner_write |
+                                    fs::perms::group_read | fs::perms::others_read;
+  const fs::path docs = root / "documents";
+  if (fs::exists(docs)) {
+    for (const auto& entry : fs::directory_iterator(docs, ec)) {
+      if (fs::is_regular_file(entry.path(), ec)) fs::permissions(entry.path(), file_perms, ec);
+    }
+    fs::permissions(docs, dir_perms, ec);
+  }
+  const fs::path ws = root / "workspace.sqlite";
+  if (fs::exists(ws)) fs::permissions(ws, file_perms, ec);
+  for (const char* suffix : {"-wal", "-shm"}) {
+    const fs::path p = root / (std::string("workspace.sqlite") + suffix);
+    if (fs::exists(p)) fs::permissions(p, file_perms, ec);
+  }
+  fs::permissions(root, dir_perms, ec);
+}
+
+}  // namespace
 
 TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   TempDir temp;
@@ -59,6 +128,46 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   core.call({{"op", "purge_document"}, {"id", id}});
   EXPECT_TRUE(core.call({{"op", "list_documents"}, {"trash", true}})["items"].empty());
   EXPECT_FALSE(fs::exists(temp.path / "documents" / (id + ".meowo")));
+}
+
+TEST(Workspace, TitleTruncationKeepsValidUtf8AndCatalogUsable) {
+  TempDir temp;
+  Core core(temp.path);
+  std::string cjk;
+  for (int i = 0; i < 167; ++i) cjk += "\xe4\xb8\xad";  // 501 UTF-8 bytes
+  const json created =
+      core.call({{"op", "create_document"}, {"title", cjk}, {"kind", "paged"}});
+  const std::string truncated = created["document"]["title"];
+  EXPECT_EQ(truncated.size(), 498u);
+  std::string expected_cjk;
+  for (int i = 0; i < 166; ++i) expected_cjk += "\xe4\xb8\xad";
+  EXPECT_EQ(truncated, expected_cjk);
+  EXPECT_NO_THROW(created.dump());
+
+  const std::string emoji = "\xf0\x9f\x93\x98";  // U+1F4D8, 4 bytes
+  std::string many_emoji;
+  for (int i = 0; i < 126; ++i) many_emoji += emoji;
+  const json emoji_capped =
+      core.call({{"op", "create_document"}, {"title", many_emoji}, {"kind", "paged"}});
+  const std::string emoji_title = emoji_capped["document"]["title"];
+  EXPECT_EQ(emoji_title.size(), 500u);
+  std::string expected_emoji;
+  for (int i = 0; i < 125; ++i) expected_emoji += emoji;
+  EXPECT_EQ(emoji_title, expected_emoji);
+  EXPECT_NO_THROW(emoji_capped.dump());
+
+  const json plain =
+      core.call({{"op", "create_document"}, {"title", "Plain"}, {"kind", "paged"}});
+  EXPECT_EQ(plain["document"]["title"], "Plain");
+
+  const json listed = core.call({{"op", "list_documents"}});
+  ASSERT_EQ(listed["items"].size(), 3u);
+  EXPECT_EQ(core.call({{"op", "search"}, {"query", "中"}})["items"].size(), 1u);
+  const std::string id = created["document"]["id"];
+  const json renamed =
+      core.call({{"op", "rename_document"}, {"id", id}, {"title", cjk + "后缀"}});
+  EXPECT_EQ(renamed["title"].get<std::string>().size(), 498u);
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 3u);
 }
 
 TEST(Workspace, FoldersBulkActionsAndEmptyTrash) {
@@ -240,4 +349,472 @@ TEST(Workspace, ExportsConsistentStandaloneSnapshot) {
   const json overwritten = core.call({{"op", "export_document"}, {"id", id},
                                       {"targetPath", target.string()}, {"overwrite", true}});
   EXPECT_GT(overwritten["size"].get<int64_t>(), 0);
+}
+
+TEST(Workspace, RejectsInvalidUtf8AbiInputsAndMapsSerializationErrors) {
+  TempDir temp;
+  Core core(temp.path);
+  std::string code;
+  const json bad_utf8 = raw_invoke(
+      core, std::string("{\"op\":\"workspace_info\",\"x\":\"") + "\xFF" + "\"}", code);
+  EXPECT_EQ(bad_utf8, nullptr);
+  EXPECT_EQ(code, "bad_request");
+
+  const json overlong =
+      raw_invoke(core, std::string("{\"op\":\"workspace_info\",\"x\":\"") + "\xC0\xAF" + "\"}",
+                 code);
+  EXPECT_EQ(overlong, nullptr);
+  EXPECT_EQ(code, "bad_request");
+
+  const json nested = raw_invoke(core, std::string(300, '[') + std::string(300, ']'), code);
+  EXPECT_EQ(nested, nullptr);
+  EXPECT_EQ(code, "bad_request");
+
+  std::string bad_root = temp.path.string() + "/bad_";
+  bad_root.push_back('\xFF');
+  bad_root += "_lib";
+  char* error = nullptr;
+  const uint64_t handle =
+      meowo_workspace_open_ex(bad_root.c_str(), 1, &error);
+  EXPECT_EQ(handle, 0u);
+  ASSERT_NE(error, nullptr);
+  const json open_error = json::parse(std::string(error), nullptr, false);
+  meowo_free(error);
+  ASSERT_TRUE(open_error.is_object());
+  EXPECT_EQ(open_error["code"], "bad_request");
+
+  // A stored invalid UTF-8 value makes JSON serialization fail; the ABI must
+  // report internal_error rather than bad_request or terminate.
+  const json created = core.call({{"op", "create_document"}, {"title", "Valid"}, {"kind", "paged"}});
+  ASSERT_TRUE(created.contains("document"));
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "UPDATE documents SET title=?;", -1, &stmt, nullptr),
+            SQLITE_OK);
+  const char bad_byte = static_cast<char>(0xFF);
+  sqlite3_bind_text(stmt, 1, &bad_byte, 1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+  const json listed = raw_invoke(core, "{\"op\":\"list_documents\"}", code);
+  EXPECT_EQ(listed, nullptr);
+  EXPECT_EQ(code, "internal_error");
+}
+
+TEST(Workspace, ValidatesRequestFieldTypesAndNulPaths) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call({{"op", "create_document"}, {"title", "Typed"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  EXPECT_CORE_ERROR(core.call({{"op", "rename_document"}, {"id", id}, {"title", 123}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "rename_document"}, {"id", id}}), "bad_request");
+  EXPECT_EQ(core.call({{"op", "open_document"}, {"id", id}})["document"]["title"], "Typed");
+  EXPECT_CORE_ERROR(core.call({{"op", "list_documents"}, {"folderId", 999}}), "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "list_documents"}, {"trash", "yes"}}), "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "list_documents"}, {"query", 123}}), "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "move_document"}, {"id", id}, {"folderId", 999}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "create_folder"}, {"name", 123}}), "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "create_folder"}, {"name", "X"}, {"parentId", 123}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "get_setting"}, {"key", 123}}), "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id}, {"title", 123}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"brushes", "not-object"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "bulk_document_action"}, {"ids", {123}},
+                               {"action", "favorite"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "bulk_purge_documents"}, {"ids", {123}}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id}, {"pageIndex", 1.5}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
+                               {"pageIndex", int64_t{1} << 40}}),
+                    "bad_request");
+
+  const std::string source = (temp.path / "asset.bin").string();
+  write_binary_file(source, "abc");
+  std::string nul_path = source;
+  nul_path.push_back('\0');
+  nul_path += ".ignored";
+  EXPECT_CORE_ERROR(core.call({{"op", "add_asset_file"}, {"documentId", id},
+                               {"sourcePath", nul_path}}),
+                    "bad_request");
+  const std::string target = (temp.path / "out.bin").string();
+  std::string nul_target = target;
+  nul_target.push_back('\0');
+  nul_target += ".tmp";
+  const json asset = core.call({{"op", "add_asset_file"}, {"documentId", id},
+                                {"sourcePath", source}, {"kind", "attachment"}});
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
+                               {"assetId", asset["id"]}, {"targetPath", nul_target}}),
+                    "bad_request");
+  EXPECT_FALSE(fs::exists(target));
+  EXPECT_CORE_ERROR(core.call({{"op", "export_document"}, {"id", id},
+                               {"targetPath", nul_target}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_pdf"}, {"documentId", id},
+                               {"targetPath", nul_target}}),
+                    "bad_request");
+}
+
+TEST(Workspace, SerializesConcurrentInvokesOnOneHandle) {
+  TempDir temp;
+  Core core(temp.path);
+  std::vector<std::string> ids;
+  for (int i = 0; i < 4; ++i) {
+    ids.push_back(core.call({{"op", "create_document"}, {"title", "D" + std::to_string(i)},
+                             {"kind", "paged"}})["document"]["id"]);
+  }
+  std::atomic<int> failures{0};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < 4; ++t) {
+    threads.emplace_back([&, t]() {
+      for (int j = 0; j < 25; ++j) {
+        try {
+          core.call({{"op", "rename_document"}, {"id", ids[static_cast<size_t>(t)]},
+                     {"title", "T" + std::to_string(t) + "-" + std::to_string(j)}});
+        } catch (...) {
+          ++failures;
+        }
+      }
+    });
+  }
+  for (auto& thread : threads) thread.join();
+  EXPECT_EQ(failures.load(), 0);
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 4u);
+}
+
+TEST(Workspace, BusyProbeDoesNotArchiveValidWorkspace) {
+  TempDir temp;
+  std::string id;
+  {
+    Core core(temp.path);
+    id = core.call({{"op", "create_document"}, {"title", "Keep"}, {"kind", "paged"}})
+             ["document"]["id"];
+  }
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db, "PRAGMA locking_mode=EXCLUSIVE;", nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr), SQLITE_OK);
+  std::string code;
+  try {
+    Core unexpected(temp.path);
+  } catch (const CoreFailure& failure) {
+    code = failure.code();
+  }
+  EXPECT_EQ(code, "workspace_unavailable");
+  for (const auto& entry : fs::directory_iterator(temp.path)) {
+    EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
+  }
+  sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+  sqlite3_close(db);
+  Core reopened(temp.path);
+  const json items = reopened.call({{"op", "list_documents"}})["items"];
+  ASSERT_EQ(items.size(), 1u);
+  EXPECT_EQ(items[0]["id"], id);
+}
+
+TEST(Workspace, WorkerOpenNeverCreatesOrArchivesWorkspace) {
+  TempDir legacy_root;
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((legacy_root.path / "workspace.sqlite").string().c_str(), &db),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db,
+                           "CREATE TABLE documents(id TEXT PRIMARY KEY, title TEXT);"
+                           "PRAGMA user_version=1;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    sqlite3_close(db);
+  }
+  char* error = nullptr;
+  uint64_t handle = meowo_workspace_open_ex(legacy_root.path.string().c_str(), 0, &error);
+  EXPECT_EQ(handle, 0u);
+  ASSERT_NE(error, nullptr);
+  json parsed = json::parse(std::string(error), nullptr, false);
+  meowo_free(error);
+  ASSERT_TRUE(parsed.is_object());
+  EXPECT_EQ(parsed["code"], "workspace_format_unsupported");
+  EXPECT_TRUE(fs::exists(legacy_root.path / "workspace.sqlite"));
+  for (const auto& entry : fs::directory_iterator(legacy_root.path)) {
+    EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
+  }
+
+  TempDir missing_root;
+  error = nullptr;
+  handle = meowo_workspace_open_ex(missing_root.path.string().c_str(), 0, &error);
+  EXPECT_EQ(handle, 0u);
+  ASSERT_NE(error, nullptr);
+  parsed = json::parse(std::string(error), nullptr, false);
+  meowo_free(error);
+  ASSERT_TRUE(parsed.is_object());
+  EXPECT_EQ(parsed["code"], "workspace_unavailable");
+  EXPECT_FALSE(fs::exists(missing_root.path / "workspace.sqlite"));
+  EXPECT_FALSE(fs::exists(missing_root.path / "documents"));
+}
+
+TEST(Workspace, ArchiveIncludesJournalAndReportsFailureWithoutLeftovers) {
+  TempDir temp;
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db,
+                           "CREATE TABLE documents(id TEXT PRIMARY KEY, title TEXT);"
+                           "PRAGMA user_version=1;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    sqlite3_close(db);
+    write_binary_file(temp.path / "workspace.sqlite-journal", "old-journal");
+  }
+  {
+    Core core(temp.path);
+    const json info = core.call({{"op", "workspace_info"}});
+    ASSERT_TRUE(info.contains("legacyBackup"));
+    const fs::path backup(info["legacyBackup"].get<std::string>());
+    EXPECT_TRUE(fs::exists(backup / "workspace.sqlite"));
+    EXPECT_TRUE(fs::exists(backup / "workspace.sqlite-journal"));
+    EXPECT_FALSE(fs::exists(temp.path / "workspace.sqlite-journal"));
+  }
+
+  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
+  TempDir ro;
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((ro.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db,
+                           "CREATE TABLE documents(id TEXT PRIMARY KEY, title TEXT);"
+                           "PRAGMA user_version=1;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    sqlite3_close(db);
+    write_binary_file(ro.path / ".meowo.lock", "");
+  }
+  std::error_code ec;
+  fs::permissions(ro.path,
+                  fs::perms::owner_read | fs::perms::owner_exec |
+                      fs::perms::group_read | fs::perms::group_exec |
+                      fs::perms::others_read | fs::perms::others_exec,
+                  ec);
+  std::string code;
+  try {
+    Core unexpected(ro.path);
+  } catch (const CoreFailure& failure) {
+    code = failure.code();
+  }
+  fs::permissions(ro.path, fs::perms::all, ec);
+  EXPECT_EQ(code, "workspace_archive_failed");
+  EXPECT_TRUE(fs::exists(ro.path / "workspace.sqlite"));
+  for (const auto& entry : fs::directory_iterator(ro.path)) {
+    EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
+  }
+}
+
+TEST(Workspace, PurgeAndEmptyTrashPreserveCatalogWhenUnlinkFails) {
+  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = core.call({{"op", "create_document"}, {"title", "TrashMe"},
+                                    {"kind", "paged"}})["document"]["id"];
+  core.call({{"op", "delete_document"}, {"id", id}});
+  const fs::path docs_dir = temp.path / "documents";
+  std::error_code ec;
+  fs::permissions(docs_dir,
+                  fs::perms::owner_read | fs::perms::owner_exec |
+                      fs::perms::group_read | fs::perms::group_exec |
+                      fs::perms::others_read | fs::perms::others_exec,
+                  ec);
+  std::string code;
+  try {
+    core.call({{"op", "purge_document"}, {"id", id}});
+  } catch (const CoreFailure& failure) {
+    code = failure.code();
+  }
+  fs::permissions(docs_dir, fs::perms::all, ec);
+  EXPECT_EQ(code, "storage_failed");
+  EXPECT_TRUE(fs::exists(docs_dir / (id + ".meowo")));
+  ASSERT_EQ(core.call({{"op", "list_documents"}, {"trash", true}})["items"].size(), 1u);
+
+  fs::permissions(docs_dir,
+                  fs::perms::owner_read | fs::perms::owner_exec |
+                      fs::perms::group_read | fs::perms::group_exec |
+                      fs::perms::others_read | fs::perms::others_exec,
+                  ec);
+  code.clear();
+  try {
+    core.call({{"op", "empty_trash"}});
+  } catch (const CoreFailure& failure) {
+    code = failure.code();
+  }
+  fs::permissions(docs_dir, fs::perms::all, ec);
+  EXPECT_EQ(code, "storage_failed");
+  EXPECT_EQ(core.call({{"op", "list_documents"}, {"trash", true}})["items"].size(), 1u);
+  core.call({{"op", "empty_trash"}});
+  EXPECT_TRUE(core.call({{"op", "list_documents"}, {"trash", true}})["items"].empty());
+  EXPECT_FALSE(fs::exists(docs_dir / (id + ".meowo")));
+  EXPECT_CORE_ERROR(core.call({{"op", "purge_document"}, {"id", id}}),
+                    "document_not_found");
+}
+
+TEST(Workspace, ReconcilePreservesMetadataForCorruptDocument) {
+  TempDir temp;
+  std::string id;
+  std::string folder_id;
+  {
+    Core core(temp.path);
+    folder_id = core.call({{"op", "create_folder"}, {"name", "Important"}})["id"];
+    id = core.call({{"op", "create_document"}, {"title", "Valuable"}, {"kind", "paged"}})
+             ["document"]["id"];
+    core.call({{"op", "move_document"}, {"id", id}, {"folderId", folder_id}});
+    core.call({{"op", "toggle_favorite"}, {"id", id}});
+    core.call({{"op", "delete_document"}, {"id", id}});
+  }
+  const fs::path document_file = temp.path / "documents" / (id + ".meowo");
+  const fs::path backup = temp.path / "doc-backup.meowo";
+  fs::copy_file(document_file, backup);
+  write_binary_file(document_file, "corrupt document bytes");
+
+  {
+    Core reopened(temp.path);
+    EXPECT_TRUE(reopened.call({{"op", "list_documents"}})["items"].empty());
+    const json trash = reopened.call({{"op", "list_documents"}, {"trash", true}})["items"];
+    ASSERT_EQ(trash.size(), 1u);
+    EXPECT_EQ(trash[0]["id"], id);
+    EXPECT_EQ(trash[0]["folderId"], folder_id);
+    EXPECT_EQ(trash[0]["favorite"], true);
+    EXPECT_CORE_ERROR(reopened.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  fs::copy_file(backup, document_file, fs::copy_options::overwrite_existing);
+  {
+    Core reopened(temp.path);
+    const json trash = reopened.call({{"op", "list_documents"}, {"trash", true}})["items"];
+    ASSERT_EQ(trash.size(), 1u);
+    EXPECT_EQ(trash[0]["folderId"], folder_id);
+    EXPECT_EQ(trash[0]["favorite"], true);
+    reopened.call({{"op", "restore_document"}, {"id", id}});
+    const json active = reopened.call({{"op", "list_documents"}})["items"];
+    ASSERT_EQ(active.size(), 1u);
+    EXPECT_EQ(active[0]["folderId"], folder_id);
+    EXPECT_EQ(active[0]["favorite"], true);
+  }
+}
+
+TEST(Workspace, ReadOnlyHandleReadsReadOnlyDirectoryAndWALDocument) {
+  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
+  TempDir temp;
+  std::string id;
+  std::string page_id;
+  {
+    Core first(temp.path);
+    const json created = first.call({{"op", "create_document"}, {"title", "RO"},
+                                     {"kind", "paged"}});
+    id = created["document"]["id"];
+    page_id = created["pages"][0]["id"];
+    // Saving/renaming leaves the document header in WAL journal mode.
+    first.call({{"op", "rename_document"}, {"id", id}, {"title", "ReadOnly"}});
+  }
+  const int lock_fd =
+      ::open((temp.path / ".meowo.lock").string().c_str(), O_RDWR | O_CREAT, 0644);
+  ASSERT_GE(lock_fd, 0);
+  ASSERT_EQ(::flock(lock_fd, LOCK_EX | LOCK_NB), 0);
+  set_readonly_permissions(temp.path, true);
+  std::string got_title;
+  bool read_only = false;
+  bool page_ok = false;
+  std::string code;
+  try {
+    Core second(temp.path);
+    read_only = second.call({{"op", "workspace_info"}})["readOnly"].get<bool>();
+    const json opened = second.call({{"op", "open_document"}, {"id", id}});
+    got_title = opened["document"]["title"];
+    const json page = second.call({{"op", "get_page"}, {"documentId", id},
+                                   {"pageId", page_id}});
+    page_ok = page["id"] == page_id;
+  } catch (const CoreFailure& failure) {
+    code = failure.code() + ": " + failure.message();
+  }
+  set_readonly_permissions(temp.path, false);
+  ::flock(lock_fd, LOCK_UN);
+  ::close(lock_fd);
+  EXPECT_EQ(code, "");
+  EXPECT_TRUE(read_only);
+  EXPECT_EQ(got_title, "ReadOnly");
+  EXPECT_TRUE(page_ok);
+}
+
+TEST(Workspace, ExportDocumentRejectsDirectoryAndSymlinkTargetsAndHandlesRelative) {
+  TempDir temp;
+  Core core(temp.path);
+  const std::string id = core.call({{"op", "create_document"}, {"title", "Export"},
+                                    {"kind", "paged"}})["document"]["id"];
+  const fs::path empty_dir = temp.path / "target_dir";
+  fs::create_directories(empty_dir);
+  EXPECT_CORE_ERROR(core.call({{"op", "export_document"}, {"id", id},
+                               {"targetPath", empty_dir.string()}, {"overwrite", true}}),
+                    "target_exists");
+  EXPECT_TRUE(fs::is_directory(empty_dir));
+
+  const fs::path victim = temp.path / "victim.txt";
+  write_binary_file(victim, "VICTIM");
+  const fs::path link = temp.path / "link.meowo";
+  fs::create_symlink(victim, link);
+  EXPECT_CORE_ERROR(core.call({{"op", "export_document"}, {"id", id},
+                               {"targetPath", link.string()}, {"overwrite", true}}),
+                    "target_exists");
+  EXPECT_TRUE(fs::is_symlink(link));
+  EXPECT_EQ(fs::file_size(victim), 6u);
+
+  const fs::path old_cwd = fs::current_path();
+  std::error_code ec;
+  fs::current_path(temp.path, ec);
+  ASSERT_FALSE(ec);
+  std::string code;
+  json result;
+  try {
+    result = core.call({{"op", "export_document"}, {"id", id},
+                        {"targetPath", "relative.meowo"}});
+  } catch (const CoreFailure& failure) {
+    code = failure.code();
+  }
+  fs::current_path(old_cwd, ec);
+  EXPECT_EQ(code, "");
+  EXPECT_TRUE(result.contains("path"));
+  EXPECT_TRUE(fs::exists(temp.path / "relative.meowo"));
+}
+
+TEST(Workspace, FailedPublishPreservesExistingTargetAndKeepsNoReplaceSemantics) {
+  TempDir temp;
+  const fs::path target = temp.path / "target.bin";
+  write_binary_file(target, "OLD-TARGET");
+  const fs::path missing_temp = temp.path / "missing.tmp";
+  std::string message;
+  EXPECT_EQ(meowo::publish_temp_file(missing_temp, target, true, message),
+            meowo::PublishStatus::kFailed);
+  {
+    std::ifstream in(target, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_EQ(data, "OLD-TARGET");
+  }
+
+  const fs::path new_temp = temp.path / "new.tmp";
+  write_binary_file(new_temp, "NEW-DATA");
+  message.clear();
+  EXPECT_EQ(meowo::publish_temp_file(new_temp, target, false, message),
+            meowo::PublishStatus::kExists);
+  {
+    std::ifstream in(target, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_EQ(data, "OLD-TARGET");
+  }
+  EXPECT_TRUE(fs::exists(new_temp));
 }

@@ -9,10 +9,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <set>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,7 @@ void write_progress(const std::string& path, const char* phase, int completed,
     const fs::path target(path);
     ensure_directory(target.parent_path());
     const fs::path temp = target.string() + ".tmp-" + new_id();
+    TempPath cleanup(temp);
     const json value{{"phase", phase},
                      {"completed", completed},
                      {"total", total},
@@ -48,18 +51,16 @@ void write_progress(const std::string& path, const char* phase, int completed,
       out.flush();
       if (!out) return;
     }
-    std::error_code ec;
-    fs::rename(temp, target, ec);
-    if (ec) {
-      fs::remove(target, ec);
-      fs::rename(temp, target, ec);
-    }
+    std::string message;
+    const PublishStatus status = publish_temp_file(temp, target, true, message);
+    if (status == PublishStatus::kOk) cleanup.release();
   } catch (...) {
     // Progress is advisory and must never abort a long operation.
   }
 }
 
 bool file_starts_with_pdf_header(const fs::path& path) {
+  if (!is_regular_file_path(path)) return false;
   std::ifstream in(path, std::ios::binary);
   if (!in) return false;
   char header[5] = {};
@@ -67,17 +68,76 @@ bool file_starts_with_pdf_header(const fs::path& path) {
   return in.gcount() == 5 && std::string(header, 5) == "%PDF-";
 }
 
-std::string source_mime_for(const fs::path& path) {
-  std::string ext = path.extension().string();
-  std::transform(ext.begin(), ext.end(), ext.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  if (ext == ".epub") return "application/epub+zip";
-  if (file_starts_with_pdf_header(path)) return "application/pdf";
-  return "application/epub+zip";
+bool file_looks_like_epub(const fs::path& path) {
+  if (!is_regular_file_path(path)) return false;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  char data[1024] = {};
+  in.read(data, sizeof(data));
+  const std::streamsize count = in.gcount();
+  if (count < 4 || std::memcmp(data, "PK\x03\x04", 4) != 0) return false;
+  const std::string prefix(data, static_cast<size_t>(count));
+  return prefix.find("application/epub+zip") != std::string::npos;
 }
 
-bool is_pdf_path(const fs::path& path) {
-  return source_mime_for(path) == "application/pdf";
+std::string source_mime_for(const fs::path& path) {
+  if (file_starts_with_pdf_header(path)) return "application/pdf";
+  if (file_looks_like_epub(path)) return "application/epub+zip";
+  return "";
+}
+
+void require_readable_source_file(const fs::path& path, const char* missing_code,
+                                  const char* missing_message) {
+  if (!path_entry_exists(path)) throw CoreError(missing_code, missing_message);
+  if (!is_regular_file_path(path)) {
+    throw CoreError("file_unreadable", "Source path is not a regular file");
+  }
+  std::ifstream in(path, std::ios::binary);
+  if (!in) throw CoreError("file_unreadable", "Unable to read source file");
+}
+
+void validate_export_target(const fs::path& target_path, bool overwrite) {
+  const fs::path parent =
+      target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
+  if (!is_directory_path(parent)) {
+    throw CoreError("target_directory_missing", "Target directory does not exist");
+  }
+  std::error_code ec;
+  const auto status = fs::symlink_status(target_path, ec);
+  if (ec == std::errc::no_such_file_or_directory ||
+      ec == std::errc::not_a_directory || ec == std::errc::filename_too_long) {
+    return;
+  }
+  if (ec) {
+    throw CoreError("target_directory_missing",
+                    "Unable to inspect target path: " + ec.message());
+  }
+  if (!fs::exists(status)) return;
+  if (!overwrite) throw CoreError("target_exists", "Target file already exists");
+  if (!fs::is_regular_file(status)) {
+    throw CoreError("target_exists", "Target exists and is not a regular file");
+  }
+}
+
+json cancelled_export_response(const std::vector<std::string>& warnings) {
+  return json{{"ok", true},
+              {"cancelled", true},
+              {"exportedPages", json::array()},
+              {"vectorPages", json::array()},
+              {"fallbackPages", json::array()},
+              {"warnings", warnings},
+              {"outputBytes", 0}};
+}
+
+bool overlay_file_has_png_signature(const fs::path& path) {
+  if (!is_regular_file_path(path)) return false;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  unsigned char header[8] = {};
+  in.read(reinterpret_cast<char*>(header), sizeof(header));
+  static constexpr unsigned char kPngSignature[8] = {0x89, 'P', 'N', 'G',
+                                                     0x0D, 0x0A, 0x1A, 0x0A};
+  return in.gcount() == 8 && std::memcmp(header, kPngSignature, 8) == 0;
 }
 
 uint32_t parse_hex_color(const std::string& raw) {
@@ -183,9 +243,30 @@ bool page_has_raster_content(const json& page) {
   return false;
 }
 
+int strict_page_index(const json& item, int page_count) {
+  if (!item.is_number_integer()) {
+    throw CoreError("bad_request", "pageIndexes must contain integers");
+  }
+  int64_t raw = 0;
+  if (item.is_number_unsigned()) {
+    const uint64_t value = item.get<uint64_t>();
+    if (value > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+      throw CoreError("bad_request", "pageIndexes contains an out-of-range page");
+    }
+    raw = static_cast<int64_t>(value);
+  } else {
+    raw = item.get<int64_t>();
+  }
+  if (raw < 0 || raw > static_cast<int64_t>(std::numeric_limits<int>::max()) ||
+      raw >= page_count) {
+    throw CoreError("bad_request", "pageIndexes contains an out-of-range page");
+  }
+  return static_cast<int>(raw);
+}
+
 std::vector<int> parse_page_indexes(const json& request, int page_count) {
   std::vector<int> indexes;
-  if (!request.contains("pageIndexes") || request["pageIndexes"].is_null()) {
+  if (!request.contains("pageIndexes")) {
     indexes.reserve(static_cast<size_t>(page_count));
     for (int i = 0; i < page_count; ++i) indexes.push_back(i);
     return indexes;
@@ -195,13 +276,7 @@ std::vector<int> parse_page_indexes(const json& request, int page_count) {
   }
   std::set<int> seen;
   for (const auto& item : request["pageIndexes"]) {
-    if (!item.is_number_integer()) {
-      throw CoreError("bad_request", "pageIndexes must contain integers");
-    }
-    const int index = item.get<int>();
-    if (index < 0 || index >= page_count) {
-      throw CoreError("bad_request", "pageIndexes contains an out-of-range page");
-    }
+    const int index = strict_page_index(item, page_count);
     if (!seen.insert(index).second) {
       throw CoreError("bad_request", "pageIndexes contains a duplicate page");
     }
@@ -214,11 +289,14 @@ std::vector<int> parse_page_indexes(const json& request, int page_count) {
 }  // namespace
 
 json Workspace::probe_book(const json& request) {
-  const std::string source = json_string(request, "sourcePath");
-  if (source.empty()) throw CoreError("bad_request", "sourcePath is required");
-  if (!file_exists(source)) throw CoreError("file_not_found", "Book file not found");
-  const MuPdfProbe probe =
-      probe_with_mupdf(source, json_string(request, "password"));
+  const std::string source = require_path_field(request, "sourcePath");
+  const fs::path source_path(source);
+  require_readable_source_file(source_path, "file_not_found", "Book file not found");
+  const std::string password = optional_string_field(request, "password").value_or("");
+  if (source_mime_for(source_path).empty()) {
+    throw CoreError("book_open_failed", "Only PDF and EPUB books are supported");
+  }
+  const MuPdfProbe probe = probe_with_mupdf(source, password);
   if (!probe.ok) {
     if (probe.needsPassword) {
       throw CoreError(probe.wrongPassword ? "book_password_invalid" : "book_password_required",
@@ -231,22 +309,32 @@ json Workspace::probe_book(const json& request) {
   return json{{"pageCount", probe.pageCount},
               {"encrypted", probe.encrypted},
               {"needsPassword", probe.needsPassword},
-              {"title", probe.title},
-              {"author", probe.author},
-              {"format", probe.format}};
+              {"title", sanitize_utf8(probe.title)},
+              {"author", sanitize_utf8(probe.author)},
+              {"format", sanitize_utf8(probe.format)}};
 }
 
 json Workspace::import_book(const json& request) {
   require_writable();
-  const std::string source = json_string(request, "sourcePath");
-  if (source.empty()) throw CoreError("bad_request", "sourcePath is required");
+  const std::string source = require_path_field(request, "sourcePath");
   const fs::path source_path(source);
-  if (!file_exists(source_path)) throw CoreError("file_not_found", "Book file not found");
-  const int64_t source_size = file_size_or_zero(source_path);
+  require_readable_source_file(source_path, "file_not_found", "Book file not found");
+  int64_t source_size = 0;
+  std::string size_error;
+  if (!regular_file_size(source_path, source_size, size_error)) {
+    throw CoreError("file_unreadable", "Unable to read book source: " + size_error);
+  }
   if (static_cast<uint64_t>(source_size) > static_cast<uint64_t>(kMaxAssetBytes)) {
     throw CoreError("asset_too_large", "A book source cannot exceed 512 MiB");
   }
-  const std::string password = json_string(request, "password");
+  const std::string password = optional_string_field(request, "password").value_or("");
+  const auto requested_title = optional_string_field(request, "title");
+  const std::string progress_path =
+      optional_path_field(request, "progressPath").value_or("");
+  const std::string mime = source_mime_for(source_path);
+  if (mime.empty()) {
+    throw CoreError("book_import_failed", "Only PDF and EPUB books are supported");
+  }
   const MuPdfProbe probe = probe_with_mupdf(source_path.string(), password);
   if (!probe.ok) {
     if (probe.needsPassword) {
@@ -259,17 +347,17 @@ json Workspace::import_book(const json& request) {
   }
   if (probe.pageCount <= 0) throw CoreError("book_import_failed", "Book has no pages");
 
-  const bool pdf = is_pdf_path(source_path);
-  const std::string mime = source_mime_for(source_path);
-  std::string title = json_string(request, "title");
-  if (trim(title).empty()) title = probe.title;
-  if (trim(title).empty()) title = source_path.stem().string();
+  const bool pdf = mime == "application/pdf";
+  const std::string probe_title = sanitize_utf8(probe.title);
+  const std::string probe_author = sanitize_utf8(probe.author);
+  std::string title = requested_title.value_or("");
+  if (trim(title).empty()) title = probe_title;
+  if (trim(title).empty()) title = sanitize_utf8(source_path.stem().string());
   title = validate_title(title);
 
   const std::string id = new_id();
-  const std::string progress_path = json_string(request, "progressPath");
   const fs::path render_dir = import_dir() / id;
-  ensure_directory(render_dir);
+  ensure_directory(render_dir, "book_import_failed");
   TempPath render_cleanup(render_dir);
   const fs::path temp_doc = documents_dir() / (".import-" + id + ".meowo");
   TempPath doc_cleanup(temp_doc);
@@ -284,6 +372,9 @@ json Workspace::import_book(const json& request) {
   }
   if (rendered.pageCount <= 0) {
     throw CoreError("book_import_failed", "Rendered book has no pages");
+  }
+  if (rendered.pages.size() < static_cast<size_t>(rendered.pageCount)) {
+    throw CoreError("book_import_failed", "Rendered book pages are incomplete");
   }
 
   const int64_t created = now_ms();
@@ -313,8 +404,8 @@ json Workspace::import_book(const json& request) {
             {"mime", mime},
             {"assetId", source_asset_id},
             {"pageCount", rendered.pageCount},
-            {"title", probe.title},
-            {"author", probe.author},
+            {"title", probe_title},
+            {"author", probe_author},
             {"vector", vector},
             {"encrypted", probe.encrypted}};
   if (!vector_reason.empty()) book["vectorFallbackReason"] = vector_reason;
@@ -331,7 +422,8 @@ json Workspace::import_book(const json& request) {
                                     {"createdAt", created}, {"updatedAt", created},
                                     {"paper", paper}, {"book", book},
                                     {"brushes", default_brushes()}});
-      save_asset_from_file(doc, source_asset_id, source_path.filename().string(), mime,
+      save_asset_from_file(doc, source_asset_id,
+                           sanitize_utf8(source_path.filename().string()), mime,
                            "book_source", source_path, source_size);
       tx.commit();
     }
@@ -343,10 +435,15 @@ json Workspace::import_book(const json& request) {
       char text_name[64];
       std::snprintf(text_name, sizeof(text_name), "page-%04d.txt", i + 1);
       const fs::path png_path = render_dir / page_name;
-      if (!file_exists(png_path)) {
+      if (!path_entry_exists(png_path)) {
         throw CoreError("book_import_failed", "Rendered page image is missing");
       }
-      const int64_t png_size = file_size_or_zero(png_path);
+      int64_t png_size = 0;
+      std::string png_error;
+      if (!regular_file_size(png_path, png_size, png_error)) {
+        throw CoreError("book_import_failed",
+                        "Rendered page image is invalid: " + png_error);
+      }
       if (static_cast<uint64_t>(png_size) > static_cast<uint64_t>(kMaxAssetBytes)) {
         throw CoreError("asset_too_large", "Rendered page exceeds the asset limit");
       }
@@ -377,10 +474,11 @@ json Workspace::import_book(const json& request) {
 
   const fs::path final_path = document_path(id);
   {
-    std::error_code ec;
-    fs::rename(temp_doc, final_path, ec);
-    if (ec) {
-      throw CoreError("storage_failed", "Unable to finalize imported book: " + ec.message());
+    std::string message;
+    const PublishStatus status =
+        publish_temp_file(temp_doc, final_path, false, message);
+    if (status != PublishStatus::kOk) {
+      throw CoreError("storage_failed", "Unable to finalize imported book: " + message);
     }
     doc_cleanup.release();
   }
@@ -398,22 +496,28 @@ json Workspace::import_book(const json& request) {
 
 json Workspace::import_markdown(const json& request) {
   require_writable();
-  const std::string source = json_string(request, "sourcePath");
-  if (source.empty()) throw CoreError("bad_request", "sourcePath is required");
+  const std::string source = require_path_field(request, "sourcePath");
   const fs::path source_path(source);
-  if (!file_exists(source_path)) throw CoreError("file_not_found", "Markdown file not found");
-  constexpr int64_t kMaxMarkdownBytes = 8ll * 1024ll * 1024ll;
-  if (file_size_or_zero(source_path) > kMaxMarkdownBytes) {
-    throw CoreError("file_too_large", "Markdown files above 8 MiB are not supported");
+  if (!path_entry_exists(source_path)) {
+    throw CoreError("file_not_found", "Markdown file not found");
   }
-  const auto content = read_small_text_file(source_path, static_cast<size_t>(kMaxMarkdownBytes));
-  if (!content) throw CoreError("file_unreadable", "Unable to read Markdown file");
-  std::string title = json_string(request, "title");
-  if (trim(title).empty()) title = source_path.stem().string();
+  constexpr int64_t kMaxMarkdownBytes = 8ll * 1024ll * 1024ll;
+  std::string content;
+  std::string read_code;
+  std::string read_message;
+  if (!read_utf8_text_file(source_path, static_cast<size_t>(kMaxMarkdownBytes),
+                           content, read_code, read_message)) {
+    throw CoreError(read_code.empty() ? "file_unreadable" : read_code, read_message);
+  }
+  const auto requested_title = optional_string_field(request, "title");
+  const auto progress_path = optional_path_field(request, "progressPath");
+  (void)progress_path;
+  std::string title = requested_title.value_or("");
+  if (trim(title).empty()) title = sanitize_utf8(source_path.stem().string());
   title = validate_title(title);
-  const json paper = paper_from_request(request.contains("paper")
-                                            ? request
-                                            : json{{"paper", json{{"preset", "A4"}}}});
+  const json paper = paper_from_request(
+      request.contains("paper") ? request
+                                : json{{"paper", json{{"preset", "A4"}}}});
   const std::string id = new_id();
   const int64_t created = now_ms();
   const fs::path temp = documents_dir() / (".create-" + id + ".meowo");
@@ -439,7 +543,7 @@ json Workspace::import_markdown(const json& request) {
                            {"x", 48.0}, {"y", 48.0},
                            {"w", paper["width"].get<double>() - 96.0},
                            {"h", paper["height"].get<double>() - 96.0},
-                           {"markdown", *content}, {"fontSize", 16.0},
+                           {"markdown", content}, {"fontSize", 16.0},
                            {"lineHeight", 1.5}, {"color", "#222222"},
                            {"align", "left"}, {"opacity", 1.0}}}});
     insert_layer_row(doc, json{{"id", layer_id}, {"pageId", page_id}, {"index", 0},
@@ -448,16 +552,18 @@ json Workspace::import_markdown(const json& request) {
     tx.commit();
   }
   const fs::path final_path = document_path(id);
-  std::error_code ec;
-  fs::rename(temp, final_path, ec);
-  if (ec) throw CoreError("storage_failed", "Unable to create document file: " + ec.message());
+  std::string publish_message;
+  const PublishStatus status = publish_temp_file(temp, final_path, false, publish_message);
+  if (status != PublishStatus::kOk) {
+    throw CoreError("storage_failed", "Unable to create document file: " + publish_message);
+  }
   cleanup.release();
   sync_document_catalog(id);
   return json{{"id", id}, {"title", title}, {"pages", 1}};
 }
 
 json Workspace::render_book_pages_svg(const json& request) {
-  const std::string doc_id = json_string(request, "documentId");
+  const std::string doc_id = require_string_field(request, "documentId");
   const fs::path path = document_path(doc_id);
   Database doc = open_document_db(path, true);
   const json meta = load_document_meta(doc);
@@ -478,11 +584,11 @@ json Workspace::render_book_pages_svg(const json& request) {
   }
   const int page_count = book.value("pageCount", 0);
   std::vector<int> indexes;
+  std::set<int> seen;
   for (const auto& item : raw_indexes) {
-    if (!item.is_number_integer()) throw CoreError("bad_request", "Page index must be an integer");
-    const int index = item.get<int>();
-    if (index < 0 || index >= page_count) {
-      throw CoreError("bad_request", "Page index out of range");
+    const int index = strict_page_index(item, page_count);
+    if (!seen.insert(index).second) {
+      throw CoreError("bad_request", "pageIndexes contains duplicate pages");
     }
     indexes.push_back(index);
   }
@@ -507,26 +613,57 @@ json Workspace::render_book_pages_svg(const json& request) {
                            {"height", page.height},
                            {"svg", page.svg}});
     } else {
-      failures.push_back(json{{"index", page.pageIndex},
-                              {"error", page.error.empty() ? "vector render failed" : page.error}});
+      failures.push_back(json{
+          {"index", page.pageIndex},
+          {"error", sanitize_utf8(page.error.empty() ? "vector render failed"
+                                                     : page.error)}});
     }
   }
   return json{{"pages", pages}, {"failures", failures}};
 }
 
 json Workspace::export_pdf(const json& request) {
-  const std::string doc_id = json_string(request, "documentId");
-  const std::string target = json_string(request, "targetPath");
-  if (target.empty()) throw CoreError("bad_request", "targetPath is required");
+  const std::string doc_id = require_string_field(request, "documentId");
+  const std::string target = require_path_field(request, "targetPath");
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
+  const std::string overlay_dir =
+      optional_path_field(request, "overlayDir").value_or("");
+  const std::string progress_path =
+      optional_path_field(request, "progressPath").value_or("");
+  const std::string cancel_path =
+      optional_path_field(request, "cancelPath").value_or("");
   const fs::path doc_path = document_path(doc_id);
-  if (!file_exists(doc_path)) throw CoreError("document_not_found", "Document not found");
-  const fs::path target_path(target);
-  if (!file_exists(target_path.parent_path())) {
-    throw CoreError("target_directory_missing", "Target directory does not exist");
+  if (!path_entry_exists(doc_path)) {
+    throw CoreError("document_not_found", "Document not found");
   }
-  const bool overwrite = request.value("overwrite", false);
-  if (file_exists(target_path) && !overwrite) {
-    throw CoreError("target_exists", "Target file already exists");
+  const fs::path target_path(target);
+  validate_export_target(target_path, overwrite);
+
+  bool has_region = false;
+  double region_x = 0.0;
+  double region_y = 0.0;
+  double region_width = 0.0;
+  double region_height = 0.0;
+  if (request.contains("region")) {
+    if (!request["region"].is_object()) {
+      throw CoreError("bad_request", "region must be an object");
+    }
+    const json& region = request["region"];
+    region_x = optional_number_field(region, "x").value_or(0.0);
+    region_y = optional_number_field(region, "y").value_or(0.0);
+    region_width = optional_number_field(region, "width").value_or(0.0);
+    region_height = optional_number_field(region, "height").value_or(0.0);
+    if (!(region_width > 0) || !(region_height > 0) || !std::isfinite(region_width) ||
+        !std::isfinite(region_height) || !std::isfinite(region_x) ||
+        !std::isfinite(region_y) || region_width > 1000000.0 ||
+        region_height > 1000000.0) {
+      throw CoreError("bad_request", "Invalid export region");
+    }
+    has_region = true;
+  }
+
+  if (export_cancel_requested(cancel_path)) {
+    return cancelled_export_response({});
   }
 
   Database doc = open_document_db(doc_path, true);
@@ -534,7 +671,8 @@ json Workspace::export_pdf(const json& request) {
   const std::string kind = meta.value("kind", "paged");
   const json pages = load_pages(doc);
   const json brushes = meta.value("brushes", default_brushes());
-  const std::vector<int> indexes = parse_page_indexes(request, static_cast<int>(pages.size()));
+  const std::vector<int> indexes =
+      parse_page_indexes(request, static_cast<int>(pages.size()));
   const json& book_ref = meta.contains("book") && meta["book"].is_object()
                              ? meta["book"]
                              : json::object();
@@ -543,32 +681,18 @@ json Workspace::export_pdf(const json& request) {
   const bool encrypted = is_book && book_ref.value("encrypted", false);
   const bool vector_mode = is_book && book_ref.value("vector", "raster") == "svg";
 
-  bool has_region = false;
-  double region_x = 0.0;
-  double region_y = 0.0;
-  double region_width = 0.0;
-  double region_height = 0.0;
-  if (request.contains("region") && request["region"].is_object()) {
-    const json& region = request["region"];
-    region_x = region.value("x", 0.0);
-    region_y = region.value("y", 0.0);
-    region_width = region.value("width", 0.0);
-    region_height = region.value("height", 0.0);
-    if (!(region_width > 0) || !(region_height > 0) || !std::isfinite(region_width) ||
-        !std::isfinite(region_height) || !std::isfinite(region_x) ||
-        !std::isfinite(region_y)) {
-      throw CoreError("bad_request", "Invalid export region");
+  bool any_source_page = false;
+  for (const int index : indexes) {
+    const json& summary = pages[static_cast<size_t>(index)];
+    if (is_book && !summary.value("isNotePage", false)) {
+      any_source_page = true;
+      break;
     }
-    has_region = true;
   }
-
-  const std::string overlay_dir = json_string(request, "overlayDir");
-  const std::string progress_path = json_string(request, "progressPath");
-  const std::string cancel_path = json_string(request, "cancelPath");
 
   int64_t source_size = 0;
   const std::string source_asset_id = json_string(book_ref, "assetId");
-  if (is_book && !source_asset_id.empty()) {
+  if (is_book && any_source_page && !source_asset_id.empty()) {
     try {
       source_size = get_asset_size(doc, source_asset_id);
     } catch (...) {
@@ -580,21 +704,27 @@ json Workspace::export_pdf(const json& request) {
   if (is_book) {
     if (!book_pdf) fallback_reason = kFallbackEpub;
     else if (encrypted) fallback_reason = kFallbackEncrypted;
-    else if (static_cast<uint64_t>(source_size) > static_cast<uint64_t>(kMaxVectorSourceBytes)) {
+    else if (source_size <= 0) fallback_reason = kFallbackStreamFailed;
+    else if (static_cast<uint64_t>(source_size) >
+             static_cast<uint64_t>(kMaxVectorSourceBytes)) {
       fallback_reason = kFallbackLarge;
     } else if (!vector_mode) {
-      fallback_reason = json_string(book_ref, "vectorFallbackReason");
+      fallback_reason =
+          sanitize_utf8(json_string(book_ref, "vectorFallbackReason"));
       if (fallback_reason.empty()) fallback_reason = kFallbackLarge;
     }
   }
 
   bool use_source = is_book && book_pdf && !encrypted && vector_mode &&
-                    source_size > 0 &&
+                    any_source_page && source_size > 0 &&
                     static_cast<uint64_t>(source_size) <=
                         static_cast<uint64_t>(kMaxVectorSourceBytes);
   TempPath source_temp;
   bool source_stream_failed = false;
   if (use_source) {
+    if (export_cancel_requested(cancel_path)) {
+      return cancelled_export_response({});
+    }
     const fs::path temp_source =
         fs::temp_directory_path() / ("meowo-export-src-" + new_id() + ".pdf");
     source_temp.set(temp_source);
@@ -607,6 +737,9 @@ json Workspace::export_pdf(const json& request) {
       source_stream_failed = true;
       fallback_reason = kFallbackStreamFailed;
     }
+  }
+  if (export_cancel_requested(cancel_path)) {
+    return cancelled_export_response({});
   }
 
   const fs::path temp_target = target_path.string() + ".tmp-" + new_id();
@@ -634,9 +767,15 @@ json Workspace::export_pdf(const json& request) {
       out.height = 841.89;
     }
     if (!overlay_dir.empty()) {
-      const fs::path overlay = fs::path(overlay_dir) / ("overlay-" + std::to_string(index) + ".png");
-      if (file_exists(overlay)) {
-        out.overlayPath = overlay.string();
+      const fs::path overlay =
+          fs::path(overlay_dir) / ("overlay-" + std::to_string(index) + ".png");
+      if (path_entry_exists(overlay)) {
+        if (is_regular_file_path(overlay) && overlay_file_has_png_signature(overlay)) {
+          out.overlayPath = overlay.string();
+        } else {
+          pre_warnings.push_back("Page " + std::to_string(index + 1) +
+                                 " overlay image is invalid");
+        }
       } else if (page_has_raster_content(page)) {
         pre_warnings.push_back("Page " + std::to_string(index + 1) +
                                " has no raster overlay image");
@@ -669,51 +808,54 @@ json Workspace::export_pdf(const json& request) {
         const fs::path path = doc_path;
         out.loadFallbackPng = [path, page_asset]() {
           Database source_db = open_document_db(path, true);
-          return load_asset_bytes(source_db, page_asset, 64ll * 1024ll * 1024ll);
+          constexpr int64_t kMaxFallbackPngBytes = 64ll * 1024ll * 1024ll;
+          const int64_t size = get_asset_size(source_db, page_asset);
+          if (size > kMaxFallbackPngBytes) {
+            throw CoreError("asset_too_large",
+                            "Stored page bitmap exceeds the 64 MiB PDF fallback limit");
+          }
+          return load_asset_bytes(source_db, page_asset, kMaxFallbackPngBytes);
         };
       }
     }
     export_request.pages.push_back(std::move(out));
   }
 
+  if (export_cancel_requested(cancel_path)) {
+    return cancelled_export_response(pre_warnings);
+  }
   BookExportResult result = build_book_pdf(export_request);
   if (result.cancelled) {
-    return json{{"ok", true},
-                {"cancelled", true},
-                {"exportedPages", json::array()},
-                {"vectorPages", json::array()},
-                {"fallbackPages", json::array()},
-                {"warnings", pre_warnings},
-                {"outputBytes", 0}};
+    return cancelled_export_response(pre_warnings);
   }
   if (!result.ok) {
     throw CoreError("pdf_export_failed",
                     result.error.empty() ? "PDF export failed" : result.error);
   }
-  if (file_exists(target_path) && overwrite) remove_path_quietly(target_path);
-  {
-    std::error_code ec;
-    fs::rename(temp_target, target_path, ec);
-    if (ec) {
-      // Cross-device fallback is not expected because the temp file lives next
-      // to the target, but handle replacement failures gracefully.
-      fs::remove(target_path, ec);
-      fs::rename(temp_target, target_path, ec);
-      if (ec) {
-        throw CoreError("pdf_export_failed", "Unable to finalize PDF: " + ec.message());
-      }
-    }
+  if (export_cancel_requested(cancel_path)) {
+    return cancelled_export_response(pre_warnings);
+  }
+  std::string publish_message;
+  const PublishStatus status =
+      publish_temp_file(temp_target, target_path, overwrite, publish_message);
+  if (status == PublishStatus::kExists) {
+    throw CoreError("target_exists", "Target file already exists");
+  }
+  if (status == PublishStatus::kFailed) {
+    throw CoreError("pdf_export_failed", "Unable to finalize PDF: " + publish_message);
   }
   target_cleanup.release();
   result.outputBytes = static_cast<size_t>(file_size_or_zero(target_path));
   json fallbacks = json::array();
   for (const auto& fallback : result.fallbackPages) {
     fallbacks.push_back(json{{"pageNumber", fallback.pageNumber},
-                             {"reason", fallback.reason},
-                             {"detail", fallback.detail}});
+                             {"reason", sanitize_utf8(fallback.reason)},
+                             {"detail", sanitize_utf8(fallback.detail)}});
   }
   json warnings = pre_warnings;
-  for (const auto& warning : result.warnings) warnings.push_back(warning);
+  for (const auto& warning : result.warnings) {
+    warnings.push_back(sanitize_utf8(warning));
+  }
   return json{{"ok", true},
               {"cancelled", false},
               {"exportedPages", result.exportedPages},

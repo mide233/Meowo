@@ -75,9 +75,15 @@ struct BookExportResult {
   size_t outputBytes = 0;
 };
 
+// Returns true when |cancelPath| is non-empty and exists. Callers that wrap
+// build_book_pdf (notably book_ops) should check this before expensive source
+// extraction and again immediately before publishing the temporary target.
+bool export_cancel_requested(const std::string& cancelPath);
+
 // Builds a flattened PDF. Original PDF source pages are rebuilt as vector
-// content (text converted to outlines), ink/highlighter strokes are written as
-// PDF paths, and only the Dart-rendered raster overlay is embedded as an image.
+// content (text converted to outlines), visible annotation/widget appearances
+// are flattened into the page, ink/highlighter strokes are written as PDF
+// paths, and only the Dart-rendered raster overlay is embedded as an image.
 // Per-page failures fall back to the stored page PNG instead of aborting.
 BookExportResult build_book_pdf(const BookExportRequest& request);
 

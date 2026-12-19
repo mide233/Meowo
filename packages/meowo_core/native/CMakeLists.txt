@@ -97,6 +97,8 @@ if(NOT ANDROID)
     tests/asset_store_test.cpp
     tests/book_import_test.cpp
     tests/book_export_test.cpp
+    tests/mupdf_import_test.cpp
+    tests/mupdf_export_test.cpp
   )
   target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE
