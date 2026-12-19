@@ -2,7 +2,7 @@
 
 公开头文件：`packages/meowo_core/native/include/meowo_core.h`。其余 C++ 符号不属于稳定 ABI。
 
-## 1. C ABI
+## 1. C ABI（6 个函数）
 
 ```c
 const char* meowo_core_version(void);                 // "1.0.0-alpha.9"，静态字符串
@@ -13,15 +13,18 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error);
 void meowo_free(char* ptr);
 ```
 
-- `acquire_lock=1`：尝试 `flock` 独占锁；拿不到锁时**不失败**，以只读模式打开（`workspace_info.readOnly=true`）。`acquire_lock=0`：后台 worker，不加锁，允许写但跳过启动维护。
-- 失败返回 0/NULL，`*error` 为 malloc 分配的 UTF-8 JSON：`{"code":"stable_code","message":"human fallback"}`，调用方用 `meowo_free` 释放。
-- 成功 `meowo_invoke` 返回 malloc 分配的 JSON 对象字符串；句柄无效返回 `invalid_handle`；未知操作 `unknown_op`；空请求 `bad_request`。
+- `meowo_workspace_open_ex(root, acquire_lock, error)`：`root` 非空、有效 UTF-8；`acquire_lock=1` 时尝试 `.meowo.lock` `flock` 独占锁，拿不到锁（`EWOULDBLOCK`/`EAGAIN`）**不失败**，以只读模式打开（`workspace_info.readOnly=true`）；只读打开在不存在 `-wal/-shm` 旁文件时可用 immutable URI 回退读取只读目录；busy/不可用探测返回 `workspace_unavailable` 而不归档。`acquire_lock=0`（worker）：要求已有资料库目录与 `workspace.sqlite`，**绝不创建或归档**工作区，跳过目录扫描/清理；缺少目录/数据库返回 `workspace_unavailable`，旧/无效格式返回 `workspace_format_unsupported`。
+- 失败返回 `0`/`NULL`，`*error` 为 malloc 分配的 UTF-8 JSON（字段经 UTF-8 清理）：`{"code":"stable_code","message":"human fallback"}`，调用方用 `meowo_free` 释放。
+- `meowo_invoke` 请求必须是非空、有效 UTF-8 的 JSON 对象（嵌套深度上限 256）；句柄无效 `invalid_handle`；空指针/空文本/非法 UTF-8/过深/解析失败/非对象请求 `bad_request`；未知操作 `unknown_op`；响应 JSON 序列化失败 `internal_error`。同一句柄上的并发 `meowo_invoke` 由每句柄互斥锁串行化。
+- 错误/响应字符串均为 malloc 分配（OOM 返回 `out_of_memory`），调用方用 `meowo_free` 释放。
 
 ## 2. 通用约定
 
-- 所有 op 请求为 `{"op":"...", ...}`。ID 为 1–64 位 `[A-Za-z0-9_-]`（实际使用 UUIDv7）；非法 ID 返回 `bad_request`。
-- 路径均为 UTF-8 文件系统路径；目标目录必须存在（`extract_asset` 会创建 target 父目录；`export_document` 不创建不存在的 target 父目录）。
-- 只读工作区允许的 op：`workspace_info`, `list_documents`, `search`, `open_document`, `get_page`, `list_folders`, `get_setting`, `asset_info`, `list_assets`, `extract_asset`, `export_document`, `statistics`, `probe_book`, `render_book_pages_svg`, `export_pdf`；其余返回 `workspace_read_only`。
+- 所有 op 请求为 `{"op":"...", ...}`。所有字段类型严格校验：应有字符串/布尔/整数/数字/对象/数组的字段出现错误类型均返回 `bad_request`（不再静默回退默认值）；用于路径的字段另行校验（见下）。ID 为 1–64 位 `[A-Za-z0-9_-]`（实际使用 UUIDv7）；作为路径/显式校验的 ID（`documentId`/`id`、`pageId`、文件夹查询 `folderId` 等）非法返回 `bad_request`，只用于资源查询的 ID（如 `assetId`/部分 `folderId`）不匹配按对应 `*_not_found` 返回。
+- **路径**：所有路径为有效 UTF-8 且不得含 NUL 字节（否则 `bad_request`）；源/目标按用途要求普通文件/目录；目录参数必须存在且为目录（`export_document`/`export_pdf` 不创建不存在的目标父目录，返回 `target_directory_missing`；`extract_asset` 会创建目标父目录）。相对目标路径按其父目录（空则 `.`）解析。
+- **只读工作区允许的 op**：`workspace_info`, `list_documents`, `search`, `open_document`, `get_page`, `list_folders`, `get_setting`, `asset_info`, `list_assets`, `extract_asset`, `export_document`, `statistics`, `probe_book`, `render_book_pages_svg`, `export_pdf`；其余（含所有写操作与 `import_book`/`import_markdown`/`add_asset_file`/`delete_asset`/`delete_*`/批量写/设置写等）返回 `workspace_read_only`。只读状态下 `open_document` 不更新 `last_opened`。
+- **严格文件类型**：源文件为目录/FIFO/设备/不可读、非普通文件返回 `file_unreadable`（源符号链接按普通文件目标检查）；文档/工作区路径为符号链接或非普通文件按对应格式错误拒绝；输出/提取目标若已存在且非普通文件（目录、符号链接、特殊文件），`export_document`/`export_pdf` 返回 `target_exists`（即使 `overwrite=true`），`extract_asset` 返回 `file_write_failed`，均不触碰原目标。
+- **页码范围**：`pageIndexes` 元素必须为 JSON 整数（不接受浮点/字符串/溢出），范围 `0..INT32_MAX` 且小于文档/源页数；重复元素 `bad_request`。
 
 ### 主要错误码
 
@@ -32,28 +35,28 @@ void meowo_free(char* ptr);
 | op | 请求 | 返回 |
 |---|---|---|
 | `workspace_info` | — | `{root, version, schema:2, documentSchema:2, readOnly, documentCount, legacyBackup?}` |
-| `list_documents` | `{trash?:bool, favorites?:bool, folderId?, query?, sort?:"updated"\|"created"\|"title"}` | `{items:[DocumentSummary]}` |
-| `search` | `{query}` | `{items:[...]}`（非回收站；子串匹配标题/缓存搜索文本） |
-| `create_document` | `{title, kind:"paged"\|"infinite", paper?:{preset?,landscape?,background?}, folderId?}` | `{document: DocumentMeta, pages:[PageSummary]}` |
-| `open_document` | `{id}` | `{document, pages}`（更新 `last_opened`） |
-| `get_page` | `{documentId, pageId?}` 或 `{documentId, pageIndex}` | `Page`（含 `layers[].elements[]`、`body`） |
-| `save_document` | 见 format.md §2.4 | `{updatedAt}` |
-| `rename_document` | `{id, title}` | `{id, title, updatedAt}` |
+| `list_documents` | `{trash?:bool, favorites?:bool, folderId?:string, query?:string, sort?:"updated"\|"created"\|"title"}` | `{items:[DocumentSummary]}` |
+| `search` | `{query?:string}` | `{items:[...]}`（非回收站；子串匹配标题/缓存搜索文本；空查询返回空） |
+| `create_document` | `{title:string, kind?:"paged"\|"infinite", paper?:{preset?,width?,height?,landscape?,background?}, folderId?:string}` | `{document: DocumentMeta, pages:[PageSummary]}` |
+| `open_document` | `{id:string}` | `{document, pages}`（仅可写时更新 `last_opened`） |
+| `get_page` | `{documentId, pageId?:string}` 或 `{documentId, pageIndex:integer}`（必须有其一；`pageIndex` 0..INT32_MAX） | `Page`（含 `layers[].elements[]`、`body`） |
+| `save_document` | 见 `format.md §2.4`（严格字段类型） | `{updatedAt}` |
+| `rename_document` | `{id, title:string}`（空串 trim 后 `Untitled`，≤500 UTF-8 字节按码点截断） | `{id, title, updatedAt}` |
 | `toggle_favorite` | `{id}` | `{id, favorite}` |
-| `move_document` | `{id, folderId?}`（空=未分类） | `{id, folderId}` |
-| `delete_document` / `restore_document` | `{id}` | `{id, deleted/restored}` |
-| `purge_document` | `{id}` | `{id, purged}` |
-| `bulk_document_action` | `{ids:[...], action:"favorite"\|"unfavorite"\|"trash"\|"restore"\|"move", folderId?}` | `{updated}` |
-| `bulk_purge_documents` | `{ids:[...]}` | `{ids:[...]}` |
-| `empty_trash` | — | `{ids:[...], count}` |
+| `move_document` | `{id, folderId?:string}`（空/省略=未分类） | `{id, folderId}` |
+| `delete_document` / `restore_document` | `{id}` | `{id, deleted}` / `{id, restored}` |
+| `purge_document` | `{id}` | `{id, purged}`（先删文件，失败 `storage_failed` 保留 catalog/文件） |
+| `bulk_document_action` | `{ids:[string], action:"favorite"\|"unfavorite"\|"trash"\|"restore"\|"move", folderId?:string}` | `{updated}` |
+| `bulk_purge_documents` | `{ids:[string]}` | `{ids:[...]}`（先删文件，失败 `storage_failed` 不删 catalog） |
+| `empty_trash` | — | `{ids:[...], count}`（同上） |
 | `list_folders` | — | `{items:[{id,name,parentId,createdAt}]}` |
-| `create_folder` | `{name, parentId?}` | `{id,name,parentId,createdAt}`（最多 3 层） |
-| `rename_folder` | `{id, name}` | `{id, name}` |
+| `create_folder` | `{name:string, parentId?:string}`（trim 后 1–200 字节） | `{id,name,parentId,createdAt}`（最多 3 层，超限 `folder_depth_limit`） |
+| `rename_folder` | `{id, name:string}` | `{id, name}` |
 | `delete_folder` | `{id}` | `{id, deleted}`（文档移未分类，子文件夹提升） |
-| `get_setting` | `{key}` | `{key, value:string\|null}` |
-| `set_setting` | `{key, value:string\|null}`（null 删除） | `{key, value}` |
+| `get_setting` | `{key:string}` | `{key, value:string\|null}` |
+| `set_setting` | `{key:string, value:string\|null}`（null 删除；value ≤4096 字节） | `{key, value}` |
 | `statistics` | — | `{documents, trash}` |
-| `export_document` | `{id, targetPath, overwrite?:bool}` | `{path, size}` |
+| `export_document` | `{id, targetPath:string, overwrite?:bool}` | `{path, size}`（目标父目录必须存在；已有普通目标仅 `overwrite=true` 替换；目录/符号链接/特殊目标 `target_exists`；原子发布且不复制 WAL/SHM） |
 
 `DocumentSummary`：`{id,title,kind,createdAt,updatedAt,folderId,favorite,deletedAt,lastOpened,pageCount,bookFormat,author}`。  
 `DocumentMeta`：`{id,title,kind,createdAt,updatedAt,paper,brushes,book}`。  
@@ -64,32 +67,34 @@ void meowo_free(char* ptr);
 
 | op | 请求 | 返回 |
 |---|---|---|
-| `add_asset_file` | `{documentId, sourcePath, name?, mime?, kind?:"image"\|"attachment"}` | `{id,name,mime,kind,size}`（从文件流式写入，512 MiB 上限） |
+| `add_asset_file` | `{documentId, sourcePath, name?:string, mime?:string, kind?:"image"\|"attachment"}` | `{id,name,mime,kind,size}`（源必须普通可读文件；目录/FIFO/设备/不可读 `file_unreadable`；512 MiB 上限；0 字节文件允许） |
 | `asset_info` | `{documentId, assetId}` | `{id,name,mime,kind,size}` |
-| `list_assets` | `{documentId}` | `{assets:[{id,name,mime,kind,size,referenced,referenceCount,references:[{pageIndex?,type,elementId?,layerId?}]}]}`（排除 book_source/book_page） |
-| `extract_asset` | `{documentId, assetId, targetPath}` | `{path, size, mime}`（流式写入；覆盖 target） |
-| `delete_asset` | `{documentId, assetId}` | `{id, deleted}`；内部资产 `asset_protected`；被引用 `asset_in_use` |
+| `list_assets` | `{documentId}` | `{assets:[{id,name,mime,kind,size,referenced,referenceCount,references:[{pageIndex?,pageId?,type,elementId?,layerId?}]}]}`（排除 `book_source`/`book_page`） |
+| `extract_asset` | `{documentId, assetId, targetPath}` | `{path, size, mime}`（流式写入目标临时文件后覆盖普通目标；目标目录/符号链接/特殊文件 `file_write_failed`；BLOB 大小不一致 `asset_corrupt` 且不改已有目标、清理临时文件） |
+| `delete_asset` | `{documentId, assetId}` | `{id, deleted}`；内部资产 `asset_protected`；被引用 `asset_in_use`（写事务内原子引用扫描） |
 
-`add_asset_file` 与 `extract_asset` 均不通过 JSON/base64 传输文件内容。
+`add_asset_file` 与 `extract_asset` 均不通过 JSON/base64 传输文件内容。引用扫描包含页正文、元素 `assetId`/Markdown `meowo://asset/<id>` 链接、页 `source_asset_id` 与 `book_json.assetId`。
 
 ## 5. 书籍 / Markdown
 
 | op | 请求 | 返回 |
 |---|---|---|
-| `probe_book` | `{sourcePath, password?}` | `{pageCount, encrypted, needsPassword:false, title, author, format}`；密码错误/缺失分别 `book_password_invalid`/`book_password_required` |
-| `import_book` | `{sourcePath, password?, title?, progressPath?}` | `{id, title, pages, engine:"mupdf", version}`；进度文件 phase `rendering`→`saving`→`done` |
-| `import_markdown` | `{sourcePath, title?}` | `{id, title, pages:1}`（≤8 MiB，写入 A4 页面正文） |
-| `render_book_pages_svg` | `{documentId, pageIndexes:[1..8 个源页索引]}` | `{pages:[{index,width,height,svg}], failures:[{index,error}]}`；仅 `format=pdf && vector=svg` 且源 ≤128 MiB，否则 `vector_unavailable` |
-| `export_pdf` | `{documentId, targetPath, pageIndexes?, overlayDir?, progressPath?, cancelPath?, overwrite?:bool, region?:{x,y,width,height}}` | `{ok, cancelled, exportedPages:[1-based 文档页码], vectorPages:[源矢量页], fallbackPages:[{pageNumber,reason,detail}], warnings:[...], outputBytes}` |
+| `probe_book` | `{sourcePath, password?:string}` | `{pageCount, encrypted, needsPassword:false, title, author, format}`；按内容识别 PDF（`%PDF-`）或 EPUB（zip 头 + `application/epub+zip`），非 PDF/EPUB 返回 `book_open_failed`；密码缺失/错误分别 `book_password_required`/`book_password_invalid`；owner-only 加密也标记 `encrypted=true` |
+| `import_book` | `{sourcePath, password?:string, title?:string, progressPath?:string}` | `{id, title, pages, engine:"mupdf", version}`；源 ≤512 MiB；进度文件 phase `rendering`→`saving`→`done`；标题/作者元数据动态读取 ≤64 KiB/字段并 UTF-8 安全复制 |
+| `import_markdown` | `{sourcePath, title?:string, paper?:object, progressPath?:string}` | `{id, title, pages:1}`（普通 UTF-8 文件 ≤8 MiB；超限 `file_too_large`，非法 UTF-8/目录/FIFO/不可读 `file_unreadable`；空文件允许；`progressPath` 当前接受但不写进度） |
+| `render_book_pages_svg` | `{documentId, pageIndexes:[1..8 个 0 基源 PDF 页索引]}` | `{pages:[{index,width,height,svg}], failures:[{index,error}]}`；仅 `format=pdf && vector=svg` 且源 ≤128 MiB，否则 `vector_unavailable`；`pageIndexes` 必须 1–8 个互异、严格整数且在源页数内（非法/重复/空/超 8 `bad_request`）；单页 SVG ≤24 MiB、批 ≤48 MiB；临时提取源 PDF 后清理 |
+| `export_pdf` | `{documentId, targetPath, pageIndexes?, overlayDir?, progressPath?, cancelPath?, overwrite?:bool, region?:{x,y,width,height}}` | `{ok, cancelled, exportedPages:[1-based 文档页码], vectorPages:[源矢量页页码], fallbackPages:[{pageNumber,reason,detail}], warnings:[...], outputBytes}` |
 
 `export_pdf` 行为：
-- `pageIndexes` 省略=全部页；空数组 `no_pages`；重复/越界 `bad_request`；目标已存在且 `overwrite!=true` → `target_exists`。
-- 叠加层文件按 `overlayDir/overlay-<pageIndex>.png` 查找；含文本/图片/附件但缺失时在 `warnings` 报告；书页源页无栅格内容时不需要叠加层。
-- 源页矢量条件：书籍源为未加密 PDF、`vector=svg`、源大小 ≤128 MiB；否则源页回退存储的 PNG，`fallbackPages.reason` 为 `large_source_raster` / `encrypted_pdf` / `epub_fixed_page` / `source_stream_failed` / `missing_source_index` / `vector_render_failed` / `missing_page_bitmap` 等。
-- 普通书页/笔记页始终走“叠加层（含纸张背景）+ 矢量笔迹”路径（不进入 `fallbackPages`）；源页矢量导出在失败时逐页回退 PNG。
-- `region`：用于无限画布裁剪导出（页面尺寸取 region，笔迹坐标按 region 原点平移）。
-- `progressPath` 文件 JSON：`{phase:"exporting"|"saving"|"done"|"cancelled", completed, total, pageNumber}`；`cancelPath` 文件存在即协作取消，取消不产生/不覆盖目标。
-- 输出 PDF 为压平静态文件：无注释/表单，源页文字转为轮廓（无文本层）；笔迹/荧光笔为 PDF 路径；叠加层为 PNG。
+- `pageIndexes` 省略=全部页（按文档页索引 0 基）；空数组 `no_pages`；非整数/越界/重复 `bad_request`。`overwrite` 非布尔 `bad_request`；`region` 必须为对象，x/y/width/height 有限数且 width/height >0 且 ≤1,000,000。
+- 目标父目录必须存在且为目录（`target_directory_missing`）；目标已存在且 `overwrite=false` 或目标非普通文件（目录/符号链接等，即便 `overwrite=true`）→ `target_exists`，不触碰原目标；相对路径目标支持。
+- 叠加层文件查找 `overlayDir/overlay-<pageIndex>.png`：必须存在、普通文件且具有 PNG 8 字节签名；缺失且页面有栅格内容（正文/文本/图片/附件，可见层且 opacity>0.01）时在 `warnings` 报告 `Page N has no raster overlay image`；文件存在但非普通/非 PNG/空/不可读时产生兼容警告（预检 `Page N overlay image is invalid` 或导出阶段 `第 N 页...`），不静默忽略。书页源页无栅格内容时不需要叠加层。
+- 源页矢量条件：书籍源为未加密 PDF、`vector=svg`、源大小 >0 且 ≤128 MiB；否则源页回退存储的 PNG（每页读取上限 64 MiB），`fallbackPages.reason` 可为 `large_source_raster`、`encrypted_pdf`、`epub_fixed_page`、`source_stream_failed`、`missing_source_index`、`vector_render_failed`、`missing_page_bitmap`、`source_open_failed`、`source_not_pdf`、`encrypted_pdf_no_password`、`source_unavailable` 等，`detail` 为错误详情。
+- 普通书页/笔记页始终走“叠加层（含纸张背景）+ 矢量笔迹”路径（不进入 `fallbackPages`）；源页矢量导出失败时逐页回退 PNG 并记录 fallback；源页可见注释/表单外观被压平为静态路径/内容（文字转轮廓，无文本层）。
+- `region`：用于无限画布裁剪导出（页面尺寸取 region，笔迹坐标按 region 原点平移）；覆盖 `overlayDir` 与进度/取消路径规则。
+- `progressPath` 文件 JSON：`{phase:"exporting"|"saving"|"done"|"cancelled", completed, total, pageNumber}`；进度为尽力而为（`.tmp` 替换，读取端忽略解析失败）。`cancelPath` 文件存在即协作取消（在开始、源提取前后、每页、MuPDF 回调/笔迹路径循环与最终保存后检查）；取消返回 `{ok:true,cancelled:true,...空数组...,warnings,outputBytes:0}`，不产生/不覆盖目标，临时文件清理。
+- 输出 PDF 为**压平静态文件**：无交互注释/表单；源页文字转为轮廓（无文本层），笔迹/荧光笔为 PDF 路径（高亮路径使用 0.32 透明度 + Multiply 混合）；叠加层为 PNG；普通页/笔记页叠加层在笔迹下，源页透明叠加层在笔迹上。
+- 导出先写目标同目录 `.tmp-<id>` 临时文件，成功后按 `overwrite` 通过 `publish_temp_file` 原子发布；失败/取消保留已有目标并清理临时文件。`warnings` 为核心兼容字符串（英文/中文），Dart 仅对已知模式本地化。
 
 ## 6. 后台 worker 约定
 
@@ -97,10 +102,10 @@ Dart 慢操作（`import_book`, `import_markdown`, `probe_book`, `render_book_pa
 ```
 MeowoCore.open(root, acquireLock: false) → call(op, args) → close()
 ```
-返回值必须是可跨 isolate 传输的普通 Map/List/primitive；错误包装为 `{ok:false, code, message}` 后主线程抛出 `MeowoException`。worker 打开工作区时跳过 `reconcile_catalog` 与 `cleanup_import_artifacts`；不参与 UI 生命周期。UI 侧导入期间通过 180 ms 轮询进度文件显示进度。
+返回值必须是可跨 isolate 传输的普通 Map/List/primitive；错误包装为 `{ok:false, code, message}` 后主线程抛出 `MeowoException`。worker 打开工作区时要求目录与 `workspace.sqlite` 已存在，**不创建/归档**，跳过 `reconcile_catalog` 与 `cleanup_import_artifacts`；不参与 UI 生命周期。Dart `MeowoRepository` 对只读句柄上的 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）直接抛 `workspace_read_only`。UI 侧导入期间通过 180 ms 轮询进度文件显示进度（带 generation 防过期回调）。
 
 ## 7. 进度文件与临时文件
 
-- 进度文件通过临时文件 + rename 原子替换（导入进度为核心直接截断写，读取端忽略解析失败；PDF 导出进度用 `.tmp` + rename）。
-- 导入源资产大小在写入前检查；页面 PNG 逐页提交到隐藏临时文档；进程崩溃残留的 `documents/.*` 与 `.import/` 在下次可写工作区启动时清理。
-- 导出临时目标与源 PDF 临时提取使用唯一后缀/临时目录，在结束、取消或异常路径清理。
+- 进度文件是最佳努力且非事务性：导入 `rendering` 阶段核心直接截断写，导入 `saving/done` 与 PDF 导出进度使用临时文件替换（`.tmp`/唯一后缀）；读取端忽略解析失败，进度失败不影响主操作。
+- 导入源资产大小在写入前检查；页面 PNG 逐页提交到隐藏临时文档（`.import-<id>.meowo`）；Markdown 导入使用 `.create-<id>.meowo`；发布使用 `publish_temp_file(..., overwrite=false)`。进程崩溃残留的 `documents/.*` 与 `.import/` 在下次可写工作区启动时清理，worker/只读不清理。
+- 导出临时目标（`<target>.tmp-<id>`）、源 PDF 临时提取、SVG 渲染临时文件、PDF 导出临时目录使用唯一后缀/系统临时目录，在结束、取消或异常路径清理；目标发布失败不删除已有目标（临时文件由 `TempPath` 清理）。

@@ -1,9 +1,11 @@
 # Meowo 文档中心（当前事实来源）
 
 - 当前版本：`1.0.0-alpha.9+9`（2026-12-19）
-- 覆盖平台：Android arm64-v8a（Android 12+）、Linux x64
-- 状态：全面重写完成，自动门禁与 Linux 压力验证通过；Android 真机未验证（无连接设备）
-- 旧版规划、访谈与 Alpha.1–Alpha.8 报告已归档到 `archive/`，仅作历史参考
+- 覆盖平台：Android arm64-v8a（Android 12+）、Linux x64；Windows 工程未实现
+- 状态：全面重写已交付（Alpha.9）；交付后并行审计修复已进入本地工作树（未提交；当前源码已独立构建，产物未写入 `dist/`）。最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 文件桥静态校验、脚本 `bash -n`，含最新 Linux `openFileWithSystem` `ProcessException` 修复），基准与压力已复测，Linux release bundle 与 Android `app-release.apk` 构建/静态校验通过；`dist/` 仍保留审计前 Alpha.9 旧产物，**未覆盖**。结果与未复测项见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md)
+- Android 真机未验证（无连接设备）；模拟器 E2E 基线已跑并发现/修复若干问题，但修复后尚未在模拟器/真机复测（见 `testing.md` §5）；模拟器已停止，AVD/镜像/临时目录保留
+- 工作树改动尚未提交，等待/随后由负责人本地提交，不 push（提交记录参见 `git log`）
+- 旧版规划、访谈与 Alpha.1–Alpha.8 文档已归档到 `archive/`；原全面重写计划与交付报告作为历史快照保留在 `plans/`、`reports/`，当前执行/验收以本目录当前文档为准
 
 ---
 
@@ -11,20 +13,21 @@
 
 | 顺序 | 文档 | 内容 |
 |---:|---|---|
-| 1 | [architecture.md](architecture.md) | 分层、模块职责、内存/并发/保存/导出策略 |
-| 2 | [format.md](format.md) | workspace 与 `.meowo` schema v2、不变量、归档策略 |
-| 3 | [protocol.md](protocol.md) | C ABI、错误 JSON、全部核心操作 |
-| 4 | [ux.md](ux.md) | 全新界面结构、输入与快捷键、本地化、Android 文件桥 |
-| 5 | [testing.md](testing.md) | 自动门禁、基准、压力测试、真机手工清单 |
-| 6 | [decisions.md](decisions.md) | 本轮重写决策记录（D-036 起） |
-| 7 | [plans/2026-12-18-full-rewrite-v2.md](plans/2026-12-18-full-rewrite-v2.md) | 本轮执行计划与结果 |
-| 8 | [reports/2026-12-19-full-rewrite-delivery.md](reports/2026-12-19-full-rewrite-delivery.md) | 交付证据、产物哈希、限制与待验收项 |
+| 1 | [architecture.md](architecture.md) | 分层、模块职责、并发/只读/发布/保存/缓存/导出策略、进程与 worker |
+| 2 | [format.md](format.md) | workspace 与 `.meowo` schema v2、严格校验、不变量、原子发布/归档 |
+| 3 | [protocol.md](protocol.md) | C ABI（6 个函数）、严格请求/路径规则、全部核心操作与错误语义 |
+| 4 | [ux.md](ux.md) | 全新界面结构、输入/快捷键、无障碍、本地化、Android 文件桥/进程 |
+| 5 | [testing.md](testing.md) | 自动门禁、基准/压力、真机手工清单、模拟器环境与 E2E 基线 |
+| 6 | [decisions.md](decisions.md) | 重写决策与审计校正记录（D-036 起） |
+| 7 | [plans/2026-12-18-full-rewrite-v2.md](plans/2026-12-18-full-rewrite-v2.md) | 重写执行计划与 Alpha.9 交付快照 |
+| 8 | [reports/2026-12-19-full-rewrite-delivery.md](reports/2026-12-19-full-rewrite-delivery.md) | Alpha.9 交付证据与历史产物；dist 旧包未覆盖，审计后复测见 §8 |
+| 9 | [reports/2026-12-19-parallel-audit-hardening.md](reports/2026-12-19-parallel-audit-hardening.md) | 8 路并行审计发现、修复、最终门禁/基准/压力/构建结果与仍未复测项 |
 
 ## 2. 权威顺序
 
 1. 负责人当前明确指令；
 2. 本目录当前文档（`architecture/format/protocol/ux/testing/decisions`）；
-3. 计划与报告；
+3. 当前计划、交付与审计报告；
 4. `archive/` 中的历史文档（不得作为当前实现依据）；
 5. 代码注释。
 
@@ -36,25 +39,32 @@
 - AI/协作者规则：[AGENTS.md](../../AGENTS.md)
 - 第三方许可证清单：[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)
 - 计划模板与历史计划：`plans/`、`archive/plans/`
-- 交付报告：`reports/`
+- 交付报告：`reports/`（当前审计加固见 `reports/2026-12-19-parallel-audit-hardening.md`）
 
 ## 4. 常用命令
 
 ```bash
-scripts/verify.sh                # 核心 Debug + CTest + gen-l10n + analyze + Flutter tests
+scripts/verify.sh                # Android 静态校验 + 核心 Debug + CTest + gen-l10n + analyze + Flutter tests
 scripts/verify.sh --bench        # 再跑 Release 基准
+python3 scripts/check_android_bridge.py  # Android 文件桥/打包静态校验（verify 已先执行）
 scripts/bench.sh                 # 500 页 / 20k 笔迹 / 64 MiB 资产 / 峰值 RSS
 scripts/stress_large_pdf.sh      # 120 MiB 矢量 + 329 MiB PNG 回退压力
+scripts/build_mupdf.sh [--skip-android]   # 准备 MuPDF 1.26.3（Linux 库；默认要求 Android NDK）
 scripts/build_linux_app.sh
-ANDROID_HOME=... JAVA_HOME=... scripts/build_android_apk.sh
+scripts/build_android_apk.sh [--verify-only <apk>]
 ```
+
+工具路径/环境变量：`FLUTTER`、`MEOWO_MUPDF_ROOT`、`MEOWO_MUPDF_CACHE_DIR`、`MEOWO_MUPDF_ARCHIVE`、`MEOWO_MUPDF_SHA256`、`ANDROID_HOME`/`ANDROID_SDK_ROOT`、`ANDROID_NDK_HOME`、`JAVA_HOME`、`JOBS`。
 
 ## 5. 当前限制摘要
 
-- 无 Android 真机运行验证；APK 为 debug 签名，不能用于商店。
+- `dist/` 的 Alpha.9 包是审计前旧二进制，仍保留旧产物（未覆盖）；旧 APK 含非 arm64 `libdartjni.so` 切片。当前源码已另行构建 Linux bundle 与 `apps/meowo/build/app/outputs/flutter-apk/app-release.apk`（31,853,350 B，静态校验 `arm64-v8a, 1.0.0-alpha.9+9`，debug 签名），未写入 `dist/`。后续覆盖 `dist/` 前需重建并更新哈希、校验和与说明。
+- 无 Android 真机运行验证；APK 为 debug 签名，不能用于商店。模拟器 E2E 基线修复后尚未复测；模拟器已停止，AVD/镜像/临时目录保留；基础掌拒仅实现活动笔/鼠标期间忽略 touch 指针。
 - Windows 工程与 Windows Ink 未实现；归档文档中的桌面承诺不代表已交付。
-- 书籍以固定页呈现：加密 PDF、EPUB 与 >128 MiB PDF 使用 PNG 页面；不保留可搜索文本层/大纲/链接/OCR。
+- 书籍以固定页呈现：加密 PDF（含 owner-only 加密）、EPUB 与 >128 MiB PDF 使用 PNG 页面；不保留阅读器内可搜索文本层/选择/大纲/链接/OCR，但**资料库搜索包含导入时提取的页文本**（≤256 KiB/页）。
 - Markdown 预览使用已停止维护的 `flutter_markdown`；公式/代码高亮等未完整实现。
 - `.meowo` 与 workspace 为 schema v2；旧 Alpha 资料库只自动归档，不做在线迁移；归档保留旧文档但新应用不会列出。
+- `extract_asset` 仍同步执行（不在 worker）；`PageThumbnailCache` 为 32 项 FIFO（非严格 LRU）；高亮笔画布已改 source-over 待 Impeller/真机复测；核心部分警告仍是历史兼容字符串，Dart 只映射已知模式；未识别回退原因显示“Unknown reason”。
 - 未包含完整 AGPL 许可证文本（仅 `LICENSE` 通知），正式发布前需补齐。
-- 详细真机验收清单见 [testing.md](testing.md)。
+- 工作树改动尚未提交，等待/随后由负责人本地提交，不 push；`dist/` 未覆盖。
+- 详细手工验收清单见 [testing.md](testing.md)；最新审计/修复见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md)。

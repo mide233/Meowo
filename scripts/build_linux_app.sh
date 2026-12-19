@@ -14,6 +14,19 @@ if [ -z "$FLUTTER" ]; then
   exit 1
 fi
 export PATH="$(dirname "$FLUTTER"):$PATH"
+
+MUPDF_ROOT="${MEOWO_MUPDF_ROOT:-$ROOT/.tools/mupdf/mupdf-1.26.3-source}"
+if [ ! -d "$MUPDF_ROOT" ]; then
+  echo "MuPDF root not found at $MUPDF_ROOT; run scripts/build_mupdf.sh or set MEOWO_MUPDF_ROOT." >&2
+  exit 1
+fi
+# Flutter's Linux CMake project builds the native core in packages/meowo_core/
+# native/build. Seed the cache so MEOWO_MUPDF_ROOT is honoured there too.
+cmake -S "$ROOT/packages/meowo_core/native" \
+  -B "$ROOT/packages/meowo_core/native/build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DMEOWO_MUPDF_ROOT="$MUPDF_ROOT" >/dev/null
+
 cd "$ROOT/apps/meowo"
 "$FLUTTER" build linux --release
 "$ROOT/scripts/package_linux_bundle.sh"

@@ -5,32 +5,40 @@
 统一入口：
 
 ```bash
-scripts/verify.sh          # = scripts/test_all.sh
+scripts/verify.sh          # 校验 Android 文件桥静态约束 + scripts/test_all.sh
 scripts/verify.sh --bench  # 额外运行 Release 基准
 ```
 
-`scripts/test_all.sh` 执行：
+`scripts/verify.sh` 只接受 `--bench`（未知参数报错退出），先运行 `python3 scripts/check_android_bridge.py`，再执行 `scripts/test_all.sh`：
+
 1. `scripts/build_core_linux.sh Debug`（CMake + Ninja，需 `.tools/mupdf` 或 `MEOWO_MUPDF_ROOT`）
 2. `ctest --test-dir packages/meowo_core/native/build --output-on-failure`
 3. `flutter gen-l10n`
 4. `flutter analyze`（必须零问题）
 5. `MEOWO_CORE_LIB=... flutter test`
 
-当前基线结果（2026-12-19）：
-- CTest：**32/32** 通过（1 个测试可执行，含 32 个 GTest 用例）
+当前工作树最终结果（2026-12-19，`scripts/verify.sh` exit 0，审计修复后）：
+
+- CTest：**63/63** 通过（`meowo_core_tests` 单个可执行，7 个测试套件共 63 个 GTest 用例）
 - `flutter analyze`：No issues found
-- `flutter test`：**47/47** 通过
+- `flutter test`：**86/86** 通过
+- `python3 scripts/check_android_bridge.py`：Android bridge static checks passed
+- 全部 `scripts/*.sh`：`bash -n` 语法检查通过
+
+> 最近一次完整门禁已包含最新 Linux `openFileWithSystem` 对 `ProcessException` 的包装修复；`dist/` 产物仍为审计前旧 Alpha.9，未覆盖（见 §3）。
 
 ### 1.1 C++ 测试分布（`packages/meowo_core/native/tests/`）
 
-| 文件 | 覆盖 |
+| 文件（用例数） | 覆盖 |
 |---|---|
-| `workspace_test.cpp` | 文档生命周期/文件夹/批量/回收站、设置/搜索/目录重建、只读第二实例、旧工作区归档、快照导出与覆盖保护 |
-| `document_store_test.cpp` | 实体批次保存/更新/删除、顺序不变量、层上限、分页/无限页约束、畸形请求、正文编辑与搜索 |
-| `asset_store_test.cpp` | 5 MiB 流式写入/提取逐字节校验、引用保护（元素与 Markdown 链接）、512 MiB 超限拒绝 |
-| `book_import_test.cpp` | PDF 探测/导入/搜索/SVG 渲染、5 MiB 源流式校验、>128 MiB 元数据回退、EPUB 固定页与源保留、Markdown 导入、书籍源页不可变/笔记页插入、加密 PDF 密码与回退 |
-| `book_export_test.cpp` | 源页矢量几何与去文字层、矢量笔迹/高亮 blend、旋转裁剪页叠加层/笔迹方向、普通页叠加层在笔迹下、PNG 回退方向、笔记页实际页码、无限画布 region 偏移、缺失叠加层警告、覆盖/取消/进度、非法范围 |
-| `helpers.cpp` | 测试 PDF/加密 PDF/PNG 夹具、MuPDF 渲染像素采样、流式资产比对、测试 DB 元数据/书籍 JSON 修改 |
+| `workspace_test.cpp`（18） | 文档生命周期/文件夹/批量/回收站、设置/搜索/目录重建、标题 UTF-8 安全截断、只读第二实例、旧工作区归档、快照导出与覆盖保护、非法 UTF-8/深层 JSON/序列化错误码、严格字段类型与 NUL 路径、同句柄并发 invoke、忙碌探测不归档、worker 不创建/归档、归档含 journal 与失败回滚、purge/empty_trash 删除失败保留 catalog/文件、损坏文档保留 catalog 元数据、只读目录/WAL 文档读取、导出目标拒绝目录/符号链接与相对路径、发布失败保留旧目标与 no-replace |
+| `document_store_test.cpp`（7） | 实体批次保存/更新/删除、顺序不变量、层上限、分页/无限页/非 book 禁笔记页、畸形请求、正文编辑与搜索、损坏 schema/元数据/行数拒绝、缺失顺序 ID 与严格类型批次原子拒绝（维度/索引/引用/点） |
+| `asset_store_test.cpp`（6） | 5 MiB 流式写入/提取逐字节校验、引用保护（元素与 Markdown 链接）、512 MiB 超限拒绝、目录/FIFO/设备源拒绝与 0 字节文件、提取保留已有目标并拒绝特殊目标/损坏清理、并发写引用与 delete_asset 原子性 |
+| `book_import_test.cpp`（11） | PDF 探测/导入/搜索/SVG 渲染、5 MiB 源流式校验、>128 MiB 元数据回退、EPUB 固定页与源保留、Markdown 导入、书籍源页不可变/笔记页插入、加密 PDF 密码与回退、目录/FIFO/非法 UTF-8/错误字段类型拒绝、按内容识别 PDF/EPUB 与非法 pageIndexes、源页正文/textContent 拒绝但批注元素允许 |
+| `book_export_test.cpp`（11） | 源页矢量几何与去文字层、矢量笔迹/高亮路径、旋转裁剪页叠加层/笔迹方向、普通页叠加层在笔迹下、PNG 回退方向、笔记页实际页码、无限画布 region 偏移、缺失叠加层警告、覆盖/取消/进度、非法范围、特殊目标拒绝/取消保留已有目标/参数校验/无效叠加层警告 |
+| `mupdf_import_test.cpp`（3） | 长 UTF-8 标题/作者（>512 字节）不截断码点、owner-only 加密标记 encrypted 并回退 raster、Unicode 输出目录/进度文件 |
+| `mupdf_export_test.cpp`（7） | 可见注释/表单外观压平、空叠加层警告（核心导出+直接 builder）、直接 builder 页内取消不产生目标、损坏源回退存储 PNG、最后一页取消不覆盖已有目标、重复矢量导出缓冲/堆增长回归（glibc） |
+| `helpers.cpp` | 测试 PDF/加密 PDF/PNG 夹具、MuPDF 渲染/文本/内容采样、流式资产比对、测试 DB 元数据/书籍 JSON 修改 |
 | `bench.cpp` | 500 页打开/加载、20k 笔迹保存/加载、单元素保存平均耗时、64 MiB 资产写/读、峰值 RSS |
 | `stress_pdf.cpp` | 大 PDF 导入/首屏/矢量渲染/导出耗时与峰值 RSS（配合 `scripts/stress_large_pdf.sh`） |
 
@@ -45,87 +53,188 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 | `pdf_export_job_test.dart` | 叠加层准备+矢量导出+进度+覆盖保护、取消、无限画布 region、页面/叠加层 PNG 编码 |
 | `app_widget_test.dart` | 新建并打开编辑器（真实核心）、手机 360 px 无溢出、画笔拖动提交/撤销、选择移动/复制/删除/撤销、语言/主题切换、只读第二实例 UI、资料库多选/移入回收站/清空回收站 |
 | `l10n_test.dart` | 中英 ARB 键集合一致、非空 |
+| `audit_dart_fixes_test.dart`（14） | 编辑后删页 pending 清理与撤销、`SaveBatch.deletePage` 持久层清理、历史权重、goToPage 失败保持原页、实时擦除/选择变换跨页提交、页缓存 16 LRU、隐藏层显示后加载图片、只读仓库拦截 worker 写操作、disposed 编辑器拒绝修改/flush、超大页码/共线多边形/多片段擦除、无效模型 JSON 跳过/旋转视觉边界、`PageThumbnailCache` 错误与 epoch、`BookVectorCache` 恢复 retired、`PdfExportJob` 防重入/销毁 |
+| `audit_ui_canvas_test.dart`（3） | 短横屏分页 fit 边距、笔/高亮 source-over 像素校验、旋转/resize 重新居中 |
+| `audit_ui_dialog_test.dart`（5） | 文本输入空值校验/聚焦全选、UTF-8 字节限制、压感曲线横屏与键盘、Markdown 宽屏实时预览、图片编辑 200%/旋转 |
+| `audit_ui_editor_test.dart`（6） | Tab 焦点遍历后快捷键可用、页总览无 Material 断言与单复数、200% 只读横幅、图层 tooltip/只读隐藏菜单、右键/多指不产生笔画、200% 底栏缩放/粗细 |
+| `audit_ui_library_test.dart`（6） | 返回资料库搜索框同步、搜索时清空回收站计数、只读回收站隐藏清空/卡片操作、文件夹内新建继承文件夹、200% 竖/横屏空状态与创建弹窗、200% 卡片收藏/菜单不重叠与单复数 |
+| `audit_ui_unit_test.dart`（5） | 新错误码映射/未知错误保留详情、PDF 中英文警告映射、单复数文案、`truncateUtf8`/输入格式化、ARB 键与占位符一致 |
 
-测试不依赖网络、真实用户目录或外部 PDF 生成器；大文件用内存/流式生成或临时文件，不提交大 fixture（`tests/fixtures/sample.epub`、加密 PDF 在测试运行时生成）。
+测试不依赖网络、真实用户目录或外部 PDF 生成器；`packages/meowo_core/native/tests/fixtures/sample.epub` 与 `apps/meowo/test/fixtures/encrypted.pdf` 为已提交的小 fixture；C++ 测试中加密/注释 PDF/PNG 夹具由 `helpers.cpp` 运行时生成，不提交大 fixture。
 
 ## 2. 基准与压力测试
 
+> 以下为审计修复后的最终复测结果（Release，Linux x64，本机，2026-12-19）；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 均已重新运行通过。
+
 ### 2.1 核心基准：`scripts/bench.sh`
 
-Release 构建 `meowo_core_bench`，在临时资料库中执行并打印 JSON。当前参考结果（Linux x64，本机）：
+Release 构建 `meowo_core_bench`（尊重 `MEOWO_MUPDF_ROOT`/`MEOWO_BENCH_BUILD`），在临时资料库中执行并打印 JSON。审计修复后结果：
 
 | 指标 | 结果 |
 |---|---:|
-| 创建 500 页（批量） | 19.4 ms |
-| 打开 500 页文档 | 2.6 ms |
-| 加载 500 页文档中的空页 | 0.3 ms |
-| 保存 20k 笔迹页（批量） | 423 ms |
-| 加载 20k 笔迹页 | 156 ms |
-| 保存单条元素平均 | 5.19 ms |
-| 写入 64 MiB 资产（流式） | 118 ms |
-| 提取 64 MiB 资产（流式） | 22 ms |
-| 500 页后 RSS | 11.8 MiB |
-| 基准进程峰值 RSS | 139 MiB（含 20k 笔迹 JSON 夹具） |
+| 创建 500 页（批量） | 20.27 ms |
+| 打开 500 页文档 | 2.45 ms |
+| 加载 500 页文档中的空页 | 0.37 ms |
+| 保存 20k 笔迹页（批量） | 502.74 ms |
+| 加载 20k 笔迹页 | 179.44 ms |
+| 保存单条元素平均 | 5.41 ms |
+| 写入 64 MiB 资产（流式） | 130.43 ms |
+| 提取 64 MiB 资产（流式） | 25.84 ms |
+| 500 页后 RSS | 11.83 MiB |
+| 20k 笔迹后 / 峰值 RSS | 144.54 MiB（含 20k 笔迹 JSON 夹具） |
 
 判读：20k 笔迹单页加载/保存与 64 MiB 资产流式在处理时间内完成；峰值 RSS 主要来自基准进程同时持有完整 JSON 测试数据，而非核心拷贝。Android 真机数值仍需实测。
 
 ### 2.2 大 PDF 压力：`scripts/stress_large_pdf.sh`
 
-`gen_padded_pdf.py` 流式生成 2 页合法矢量 PDF（大注释填充），在独立临时资料库中运行 `meowo_stress_large_pdf`：
+`gen_padded_pdf.py` 流式生成 2 页合法矢量 PDF（大注释填充），脚本总会重新构建 `meowo_stress_large_pdf` 并在独立临时资料库运行；审计修复后脚本退出码 0：
 
-| 场景 | 源大小 | 导入 | 矢量页 | 导出 | 峰值 RSS |
+| 场景 | 源大小 | 导入 | 矢量/回退 | 导出 | 峰值 RSS |
 |---|---:|---:|---|---|---:|
-| 120 MiB | 125,830,077 B | 426 ms | 可用（2 页 SVG，214 ms） | 2 页矢量，221 ms，无回退 | 16.4 MiB |
-| 329 MiB | 344,982,461 B | 1177 ms | 不可用（`raster` / `large_source_raster`） | 2 页 PNG 回退，8 ms | 16.4 MiB |
+| 120 MiB | 125,830,077 B | 430.41 ms | 可用（2 页 SVG，226.51 ms） | 2 页矢量，226.49 ms，fallback 0 | 16.10 MiB |
+| 329 MiB | 344,982,461 B | 1216.71 ms | 不可用（`raster` / `large_source_raster`） | 2 页 PNG 回退，8.82 ms | 16.27 MiB |
 
 这些是 Linux x64 进程峰值内存（核心在同一进程内）；证明源文件体积与峰值内存解耦，但不替代 Android 真机验证。
 
 ## 3. 构建与静态校验
 
 ```bash
+# 准备 MuPDF 1.26.3（Linux 静态库；默认需要 Android NDK，纯 Linux 可加 --skip-android）
+scripts/build_mupdf.sh [--skip-android]
+# 环境：MEOWO_MUPDF_ROOT（默认 .tools/mupdf/mupdf-1.26.3-source）、
+#       MEOWO_MUPDF_CACHE_DIR / MEOWO_MUPDF_ARCHIVE / 可选 MEOWO_MUPDF_SHA256
+
 # Linux
-scripts/build_linux_app.sh
+scripts/build_linux_app.sh      # 需 readelf；打包脚本递归复制非系统依赖并检查 ldd 未解析库
 # 冒烟（超时退出 124 为正常）
 SMOKE=$(mktemp -d); cd apps/meowo/build/linux/x64/release/bundle
 MEOWO_LIBRARY="$SMOKE/library" timeout 8 ./meowo; echo $?
 
-# Android arm64（需要 SDK/NDK/JDK）
+# Android arm64（需要 SDK/NDK 28.2.13676358/JDK 17+）
 ANDROID_HOME=... JAVA_HOME=... scripts/build_android_apk.sh
-AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
-"$AAPT" dump badging apps/meowo/build/app/outputs/flutter-apk/app-release.apk | head -5
+# 或在构建后单独静态校验任一 APK：
+ANDROID_HOME=... scripts/build_android_apk.sh --verify-only <apk>
+# 脚本内部会执行 aapt dump badging + unzip 校验，不再手工只 head -5
 ```
 
-Android APK 静态检查：包名 `app.meowo`、versionCode 9、versionName `1.0.0-alpha.9`、minSdk 31、targetSdk 36、仅 `lib/arm64-v8a`（`libapp.so`/`libflutter.so`/`libmeowo_core.so`）、debug 证书签名。**不声称真机运行通过。**
+Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_android_bridge.py`）检查：
+- 包名 `app.meowo`；versionCode/versionName 与 `apps/meowo/pubspec.yaml`（`1.0.0-alpha.9+9`）一致；`minSdk 31`、`targetSdk 36`（构建环境 Flutter 配置）；debug 证书签名。
+- `native-code` **仅 `arm64-v8a`**；APK 的 `lib/` 条目全部位于 `lib/arm64-v8a/`；精确 `.so` 集合为 `libapp.so`、`libdartjni.so`、`libflutter.so`、`libmeowo_core.so`。
+- **`dist/meowo-1.0.0-alpha.9-android-arm64.apk` 仍是审计前旧产物**（31,833,967 B，哈希见交付报告/`dist/README.md`）：含其他 ABI 的 `libdartjni.so` 切片且不含本轮修复，不满足上述新校验，不能作为新源码的验收证据；`dist/` 未被覆盖、未生成新哈希。
+- `scripts/check_android_bridge.py` 静态断言 FileProvider 仅暴露 `cache/meowo-open`、authority 匹配、MethodChannel 方法/签名、进程级 FlutterEngine、SAF 实际显示名、脚本参数与路径约束。**静态校验不声称真机运行通过。**
+
+当前源码构建结果（2026-12-19）：
+- **Linux release bundle**：`scripts/build_linux_app.sh` 构建成功；`apps/meowo/build/linux/x64/release/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时），无崩溃。
+- **Android arm64 release APK**：`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`，31,853,350 B；已通过上述脚本静态校验（`arm64-v8a, 1.0.0-alpha.9+9`），debug 签名。
+- 以上产物位于 `apps/meowo/build/`，未复制到 `dist/`；`dist/` 旧包保持原样。
 
 ## 4. 真机手工验收清单
 
 当前环境没有连接 Android 设备（`adb devices` 为空）。以下场景必须由负责人/测试者在真实设备执行并记录设备型号、Android 版本、笔型号、文件信息与结果。
 
 ### Android（arm64，Android 12+）
-1. 安装 APK；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
-2. 新建书页（A4 横/竖、各背景）→ 手写笔书写、压感、橡皮（像素/整笔、当前/全部图层）、撤销/重做；检查笔迹延迟与断触（记录 P95 目标 <50 ms）。
-3. 钢笔/荧光笔/选择/移动工具；双指缩放平移、单指翻页；文本框（Markdown 源码/预览）、页面正文、图片（裁剪/旋转/翻转）、附件（添加、引用保护、系统应用打开）。
-4. 图层：新建至 5 层、显隐、锁定、透明度、排序、删除；跨页操作与自动保存指示；切页/后台/杀进程后重开数据完整。
-5. 导入约 120 MiB PDF：进度显示、打开（矢量页）、翻页与缩放、批注、保存后重开；监视内存与临时空间（矢量渲染需提取源 PDF 到临时文件）。
-6. 导入约 329 MiB PDF：导入成功不 OOM；首屏 PNG 显示；批注；导出 PDF 报告 PNG 回退且文件可在系统/外部 viewer 打开。
-7. 导入 >500 页 PDF：确认提示、取消/继续；导入 EPUB：固定页 PNG、原文保留、导出 PDF 回退报告；加密 PDF：密码缺失/错误/正确流程；导入 Markdown。
-8. 导出：当前页 PNG、`.meowo` 快照、自定义页码范围 PDF（含旋转/裁剪源页、笔记页、文字/图片/附件叠加方向）；通过 SAF 保存到 Downloads/云盘并在外部应用打开检查；覆盖确认与取消/导出中取消。
-9. 多选批量收藏/移动/移入回收站/恢复/永久删除/清空回收站；文件夹三级、重命名、删除；搜索标题/正文/附件名。
-10. 第二实例/分屏/后台：应用切后台时保存；强制结束进程后已保存内容不丢（最多丢当前未提交笔画）；存储不足/只读目录失败提示（可选）。
-11. 无障碍基础：系统字体放大 200% 不破版、TalkBack 主要按钮可读、键盘（外接）Tab 焦点。
+1. 安装当前源码构建的 APK（`apps/meowo/build/app/outputs/flutter-apk/app-release.apk`；`dist/` 仍是审计前旧包，勿用于本轮验收）；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
+2. 新建书页（A4 横/竖、各背景）→ 手写笔书写、压感、橡皮（像素/整笔、当前/全部图层）、撤销/重做；检查笔迹延迟与断触（记录 P95 目标 <50 ms）；确认高亮笔书写/重开不卡死（source-over 修复后复测）。
+3. 钢笔/荧光笔/选择/移动工具；双指缩放平移、单指翻页；活动笔书写时手掌/其他触控不应打断笔画（基础活动笔隔离）；文本框（Markdown 源码/预览）、页面正文、图片（裁剪/旋转/翻转）、附件（添加、引用保护、系统应用打开、无可用应用提示）。
+4. 图层：新建至 5 层、显隐、锁定、透明度、排序、删除；跨页操作与自动保存指示；切页/后台/杀进程后重开数据完整；切页/切换标签前进行中的擦除/选择变换不丢失。
+5. 返回键/系统返回：编辑器内返回先保存回资料库，保存失败阻止返回；按返回结束 Activity 后同进程重开资料库应保持可写（不出现误读只读横幅）；导入中不能被返回打断。
+6. 导入约 120 MiB PDF：进度显示、打开（矢量页）、翻页与缩放、批注、保存后重开；监视内存与临时空间（矢量渲染需提取源 PDF 到临时文件）；确认源页可批注但正文不可编辑。
+7. 导入约 329 MiB PDF：导入成功不 OOM；首屏 PNG 显示；批注；导出 PDF 报告 PNG 回退且文件可在系统/外部 viewer 打开；损坏 PDF/目录或不支持类型被拒绝。
+8. 导入 >500 页 PDF：确认提示、取消/继续；导入 EPUB：固定页 PNG、原文保留、导出 PDF 回退报告；加密 PDF（含 owner-only）：密码缺失/错误/正确流程；导入 Markdown（非法 UTF-8/超限提示）。
+9. 导出：当前页 PNG、`.meowo` 快照、自定义页码范围 PDF（含旋转/裁剪源页、笔记页、文字/图片/附件叠加方向、源页注释/表单外观压平）；通过 SAF 保存到 Downloads/云盘并在外部应用打开检查；覆盖确认与取消/导出中取消（取消后不残留 SAF 目标/临时文件）；重名文件显示实际 `(1)` 后缀文件名。
+10. 多选批量收藏/移动/移入回收站/恢复/永久删除/清空回收站（搜索时确认数量仍为全部回收站）；文件夹三级、重命名、删除；文件夹内新建继承文件夹；搜索标题/正文/附件名/书籍提取文本。
+11. 第二实例/分屏/后台：应用切后台时保存；强制结束进程后已保存内容不丢（最多丢当前未提交笔画）；存储不足/只读目录失败提示（可选）；第二实例只读横幅且所有编辑入口禁用。
+12. 无障碍/布局：系统字体放大 200% 不破版（资料库/编辑器/创建弹窗/图片/压感曲线/拉出菜单可滚动）、横屏/旋转保持页面可见、TalkBack 主要按钮/颜色/页面缩略图可读、外接键盘 Tab 焦点与快捷键（含方向键/缩放/撤销）。
 
 ### Linux x64
-1. 解压 dist 包运行 `bundle/meowo`；空资料库、设置语言/主题、重启保持。
-2. 资料库新建/导入 PDF/EPUB/Markdown、文件夹、多选、回收站；搜索；导入进度。
-3. 编辑器：鼠标/触屏/数位笔（若可用）绘制、橡皮、选择变换、复制粘贴、撤销重做、图层/页面管理、自动保存与切换。
-4. 导出 PDF/PNG/.meowo：保存位置选择、覆盖确认、进度取消、结果报告；用 `pdftotext` 或 MuPDF 确认源文字已转轮廓、笔迹矢量、方向正确。
-5. 附件：添加、引用保护、`xdg-open` 系统打开；移除引用后删除。
-6. 两个实例同时打开：第二实例只读横幅、所有编辑/导入入口不可用；关闭第一实例后重开可写。
-7. 旧 Alpha 工作区：放入旧 `workspace.sqlite`/`documents`，启动后自动归档到 `legacy-archive-*` 并提示；新资料库为空。
+1. 运行当前源码构建的 `apps/meowo/build/linux/x64/release/bundle/meowo`（或解压后续重新打包的 dist 包；当前 `dist/` 仍是审计前旧包）；空资料库、设置语言/主题、重启保持。
+2. 资料库新建/导入 PDF/EPUB/Markdown、文件夹、多选、回收站；搜索（标题/正文/附件/书籍提取文本）；导入进度。
+3. 编辑器：鼠标/触屏/数位笔（若可用）绘制、高亮、橡皮、选择变换、复制粘贴、撤销重做、图层/页面管理、自动保存与切换；返回资料库系统返回/退出拦截；右键不绘制。
+4. 导出 PDF/PNG/.meowo：保存位置选择、覆盖确认、进度取消、结果报告；用 `pdftotext`/MuPDF 确认源文字已转轮廓、注释外观保留为静态内容、笔迹矢量、方向正确、取消保留旧目标、PNG 覆盖写为临时文件+rename。
+5. 附件：添加、引用保护、`xdg-open` 系统打开（缺少 xdg-open 时本地化错误）；移除引用后删除。
+6. 两个实例同时打开：第二实例只读横幅、所有编辑/导入入口不可用；关闭第一实例后重开可写。只读目录下已有 WAL 文档可读（immutable 回退无旁文件场景）。
+7. 旧 Alpha 工作区：放入旧 `workspace.sqlite`/`documents`/`.import`（含 `workspace.sqlite-journal`），启动后自动归档到 `legacy-archive-*` 并提示；归档失败不产生半归档；新资料库为空。
+8. 异常/边界：非法字段类型、NUL 路径、目录/FIFO/设备当附件源、符号链接/目录当导出目标不被覆盖、保存失败阻止切页/关闭/导出。
 
-## 5. 发布验收门槛
+## 5. 本机临时 Android 模拟器审计环境（2026-12-19 批准部署，可清理）
 
-- `scripts/verify.sh` 全绿；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 结果记录在交付报告。
-- Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功且静态校验通过。
+负责人于 2026-12-19 批准在本机部署 Android 模拟器用于并行审计与测试。以下资源均为**临时审计设施**，不属于产品依赖，审计/修复完成后可按本节清理；模拟器结果**不替代真实 Android 设备验收**。
+
+**当前状态（2026-12-19 审计记录）**：模拟器已停止（`adb -s emulator-5554 emu kill` 成功）；AVD 目录、系统镜像与 `/tmp/opencode` 下临时审计目录**仍保留**，可按 §5.2 清理。修复后尚未重新启动模拟器或安装新构建做 E2E 复测。
+
+### 5.1 部署内容
+
+| 项目 | 位置 / 值 |
+|---|---|
+| Android SDK / Emulator | `/home/mide/Android/Sdk`（Emulator 37.2.12，KVM `/dev/kvm` 可用） |
+| 新增系统镜像 | `system-images;android-36;google_apis;x86_64`（约 4.3 GiB，位于 `$ANDROID_HOME/system-images/android-36/google_apis/x86_64`） |
+| AVD 名称 | `meowo-audit`（Pixel 5 profile，Android 16 / API 36，x86_64） |
+| AVD 根目录（仓库内 gitignored） | `/home/mide/local_playground/Meowo/.tools/android-avd`（`meowo-audit.ini` + `meowo-audit.avd/`，userdata 约 1.6 GiB） |
+| ADB 设备 / 端口 | `emulator-5554`（console 5554，adb 5555）；1080×2340，440 dpi |
+| 运行方式 | 无窗口、软件 GPU（`-gpu swiftshader`）、4 核 / 4 GiB RAM、`-no-snapshot` |
+| 临时审计 APK（基线旧构建） | `/tmp/opencode/meowo-emulator/meowo-alpha9-emulator-x86_64.apk`（从临时副本 `app-src` 构建的 x86_64 release 审计包；仓库内 dist 的 arm64 APK 在 x86_64 模拟器上因 `libflutter.so` 为 `EM_AARCH64` 无法 dlopen，不是应用缺陷；**该 APK 早于审计修复，不能用于验证修复后行为，需重新构建临时包**） |
+| 日志/截图/PID | `/tmp/opencode/meowo-emulator/`（`emulator.log`、`emulator.pid`、`shots/`）与 `/tmp/opencode/emulator-qa/`（含 `FINDINGS.md` 与截图/日志） |
+| 并行审计临时产物 | `/tmp/opencode/audit-*/`（各审计子任务临时探针） |
+| 额外本地构建产物 | `.tools/mupdf/mupdf-1.26.3-source/build/android-x86_64/obj/local/x86_64/*.a` 与 `/tmp/opencode/meowo-emulator/{core-x86_64,app-src}` |
+
+启动命令（复现/重启用）：
+
+```bash
+export ANDROID_HOME=/home/mide/Android/Sdk JAVA_HOME=/usr/local/android-studio/jbr
+export ANDROID_AVD_HOME=/home/mide/local_playground/Meowo/.tools/android-avd
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+mkdir -p /tmp/opencode/meowo-emulator
+nohup emulator -avd meowo-audit -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader -memory 4096 -cores 4 -netdelay none -netspeed full \
+  > /tmp/opencode/meowo-emulator/emulator.log 2>&1 &
+echo $! > /tmp/opencode/meowo-emulator/emulator.pid
+adb wait-for-device
+adb shell getprop sys.boot_completed   # 等待返回 1
+```
+
+### 5.2 清理步骤（审计完成后执行，仍有效）
+
+```bash
+export ANDROID_HOME=/home/mide/Android/Sdk JAVA_HOME=/usr/local/android-studio/jbr
+export ANDROID_AVD_HOME=/home/mide/local_playground/Meowo/.tools/android-avd
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+
+adb -s emulator-5554 emu kill || kill "$(cat /tmp/opencode/meowo-emulator/emulator.pid 2>/dev/null)" 2>/dev/null || true
+sleep 2
+avdmanager delete avd -n meowo-audit || true
+rm -rf "$ANDROID_AVD_HOME"
+sdkmanager --uninstall "system-images;android-36;google_apis;x86_64"
+rm -rf /tmp/opencode/meowo-emulator /tmp/opencode/emulator-qa /tmp/opencode/audit-*
+rm -rf /home/mide/local_playground/Meowo/.tools/mupdf/mupdf-1.26.3-source/build/android-x86_64
+rm -f ~/.android/modem-nv-ram-5554 ~/.android/emu-last-feature-flags.protobuf ~/.android/emu-update-last-check.ini
+# 可选：无其他模拟器时停止 adb
+# adb kill-server
+pgrep -af qemu-system || true
+```
+
+清理判定：无 `qemu-system-*` 进程、AVD 目录与系统镜像已删除、`/tmp/opencode` 审计临时文件已删除；SDK 中仅保留原有的 `emulator`/`platform-tools`/`build-tools`/`platforms`/`ndk`。若清理系统镜像时提示其他 AVD 正在使用，先确认没有其他 AVD 依赖该镜像。
+
+### 5.3 模拟器 E2E 基线与修复状态（修复后未复测）
+
+2026-12-19 使用上述基线 APK（x86_64，审计前源码）执行了手工/脚本 E2E，记录于 `/tmp/opencode/emulator-qa/FINDINGS.md`。基线成功覆盖：空资料库、设置语言/主题持久化、画笔/橡皮/撤销重做、图层上限、文本框/正文、页总览/多选、附件添加/引用保护/删除、资料库搜索/收藏/文件夹/批量/回收站、PDF/EPUB/加密 PDF/Markdown 导入（含 PNG 回退报告）、SAF 导出 PNG/PDF/`.meowo`、SAF 取消清理、强杀重开数据恢复、HOME 后台/前台保持可写。基线主要问题与当前源码状态：
+
+| 基线问题 | 基线证据/原因 | 源码修复与测试 | 修复后模拟器/真机复测 |
+|---|---|---|---|
+| 高亮笔画冻结/重影，重开仍卡死（`raster` 线程 ~100% CPU） | Android Impeller/GLES 对 `BlendMode.multiply` 高亮路径异常 | 画布/PNG 高亮改普通 `source-over`（0.38×透明度）；新增像素单测（`audit_ui_canvas_test`）；PDF 导出仍 Multiply 矢量路径 | **未复测**（需真机/修复后模拟器） |
+| 附件“系统应用打开”失败显示通用错误 | FileProvider 旧路径含 `cache/files`，Dart 提取到 `code_cache`（`Directory.systemTemp`）；错误映射泛化 | MainActivity 仅暴露 `cache/meowo-open`，旧 `code_cache` 后台 staging；检查 viewer 并返回 `no_handler`；Dart 映射本地化；静态校验 | **未复测** |
+| 按返回结束 Activity 后同进程重开误显示只读 | 新 Activity/新版 FlutterEngine 在旧 Dart isolate 仍持有核心句柄时重开第二个句柄 | `MeowoApplication` 进程级 FlutterEngine 复用 + Activity 销毁清理异步结果；静态校验/生命周期测试 | **未复测** |
+| 旋转/resize 后页面偏移/移出屏幕；200% 字体/横屏弹窗与资料库截断；收藏星标与菜单重叠 | 固定布局/未保持缩放中心/固定高度；窄屏非滚动容器 | 画布边距自适应/中心保持；响应式 slivers/滚动/最小高度/单行省略；卡片高度随文字缩放；widget 测试（`audit_ui_canvas/dialog/editor/library_test`） | **未复测** |
+| SAF 重名导出文件显示名不准确（实际 `(1).pdf` 仍显示原名） | 未查询 provider `DISPLAY_NAME` | MainActivity `createDocument` 返回 `uri+displayName`；`copyFileToUri` 后回传实际名并更新 UI；静态/Dart 检查 | **未复测** |
+| 页总览复数文案（“2 documents”）、图层显隐/锁定 tooltip 固定、源页“只读”提示不准确、只读模式仍露出部分编辑入口 | 文案/只读控制遗漏 | 单复数函数、隐藏/显示与锁定/解锁 tooltip、源页提示“结构/内容只读可批注”、只读隐藏图层菜单/附件删除/回收站清空；widget 测试 | **未复测** |
+| 返回/旋转/布局/SAF 等 | 上述之外的无障碍焦点、快捷键在 Tab 后失效 | 快捷键提升整个编辑器+方向/缩放；对话框 200% 可滚动；错误对比度/语义标签；单元/widget 测试 | **未复测** |
+
+修复后自动化（`scripts/verify.sh` exit 0：CTest 63/63、`flutter analyze` 0、`flutter test` 86/86、Android 静态校验、脚本 `bash -n`）、基准/压力与当前源码 Linux/Android 构建均已通过，但这些 E2E 问题均**尚未在模拟器/真机复测**，不得记为已验证。
+
+## 6. 发布验收门槛
+
+- `scripts/verify.sh` 全绿（含 `python3 scripts/check_android_bridge.py`）；`scripts/bench.sh` 与 `scripts/stress_large_pdf.sh` 结果记录在交付报告/后续复测报告。
+- Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功并通新版静态校验（精确 arm64 `.so` 集合；旧 dist 需重建）。
 - 真机清单中标注“已验证”的项有设备/构建/SHA256/结果记录；未验证项明确列为限制，不得宣称完成。
-- 交付文档（计划、架构/格式/协议/UX/测试、报告、README）同步更新；dist 产物与 `SHA256SUMS` 一致。
+- 交付文档（计划、架构/格式/协议/UX/测试、报告、README）同步更新；`dist/` 与本轮源码的关系明确（当前 `dist/` 仍为审计前旧包，当前源码构建产物位于 `apps/meowo/build/`；如覆盖 `dist/`，更新哈希并重跑校验/冒烟）。
+
+当前状态（2026-12-19）：最终 `verify.sh`、基准、压力、当前源码 Linux bundle 冒烟与 Android `app-release.apk` 构建/静态校验均已通过；工作树改动尚未提交（等待/随后由负责人本地提交，不 push）；Android 真机与修复后模拟器 E2E 未复测；`dist/` 未覆盖。

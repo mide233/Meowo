@@ -2,9 +2,22 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${MEOWO_STRESS_BUILD:-$ROOT/packages/meowo_core/native/build}"
+BUILD_TYPE="${MEOWO_STRESS_BUILD_TYPE:-Debug}"
+MUPDF_ROOT="${MEOWO_MUPDF_ROOT:-$ROOT/.tools/mupdf/mupdf-1.26.3-source}"
+if [ ! -d "$MUPDF_ROOT" ]; then
+  echo "MuPDF root not found at $MUPDF_ROOT; run scripts/build_mupdf.sh or set MEOWO_MUPDF_ROOT." >&2
+  exit 1
+fi
+# Always converge the build directory, including when an older stress binary
+# already exists, so source changes are never silently skipped.
+cmake -S "$ROOT/packages/meowo_core/native" -B "$BUILD" -G Ninja \
+  -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+  -DMEOWO_MUPDF_ROOT="$MUPDF_ROOT" >/dev/null
+cmake --build "$BUILD" --target meowo_stress_large_pdf -j "${JOBS:-2}" >/dev/null
 BIN="$BUILD/meowo_stress_large_pdf"
 if [ ! -x "$BIN" ]; then
-  "$ROOT/scripts/build_core_linux.sh" "${MEOWO_STRESS_BUILD_TYPE:-Debug}" >/dev/null
+  echo "Stress binary not found after build: $BIN" >&2
+  exit 1
 fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/meowo-stress-XXXXXX")"
 cleanup() {

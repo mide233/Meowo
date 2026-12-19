@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Static consistency checks for the Android file bridge and build config.
+
+These checks run without Android SDK/NDK or a device and guard the invariants
+that are easy to regress in source edits:
+- FileProvider exposes only cacheDir/meowo-open and matches MainActivity's authority
+- The arm64-only jniLibs exclusions stay in place
+- MethodChannel method names match between MainActivity and export_target.dart
+- Public Dart bridge signatures remain stable for UI callers
+- A single process-wide FlutterEngine owns the native workspace lock
+- SAF create/copy return the provider's actual DISPLAY_NAME
+- Scripts do not reintroduce audit-only paths/arguments or skip validation
+"""
+from __future__ import annotations
+
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def check_file_provider() -> None:
+    manifest = ET.parse(ROOT / "apps/meowo/android/app/src/main/AndroidManifest.xml").getroot()
+    providers = manifest.findall(".//provider")
+    provider = next(
+        (p for p in providers if p.attrib.get(ANDROID_NS + "name") == "androidx.core.content.FileProvider"),
+        None,
+    )
+    require(provider is not None, "FileProvider declaration missing from AndroidManifest.xml")
+    require(
+        provider.attrib.get(ANDROID_NS + "authorities") == "${applicationId}.fileprovider",
+        "FileProvider authority must remain ${applicationId}.fileprovider",
+    )
+    require(provider.attrib.get(ANDROID_NS + "exported") == "false", "FileProvider must not be exported")
+    require(
+        provider.attrib.get(ANDROID_NS + "grantUriPermissions") == "true",
+        "FileProvider must allow temporary URI grants",
+    )
+
+    paths = ET.parse(ROOT / "apps/meowo/android/app/src/main/res/xml/file_paths.xml").getroot()
+    children = list(paths)
+    require(len(children) == 1, "file_paths.xml must expose only the meowo-open cache directory")
+    only = children[0]
+    require(only.tag == "cache-path", "file_paths.xml must use cache-path")
+    require(only.attrib.get("name") == "open", "file_paths.xml cache-path name must be 'open'")
+    require(only.attrib.get("path") == "meowo-open/", "file_paths.xml cache-path must be 'meowo-open/'")
+
+    gradle = read("apps/meowo/android/app/build.gradle.kts")
+    require('applicationId = "app.meowo"' in gradle, "applicationId changed; update FILE_PROVIDER_AUTHORITY check")
+    kotlin = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
+    require(
+        'private const val FILE_PROVIDER_AUTHORITY = "app.meowo.fileprovider"' in kotlin,
+        "MainActivity FILE_PROVIDER_AUTHORITY must match ${applicationId}.fileprovider",
+    )
+    require(
+        'private const val OPEN_DIR_NAME = "meowo-open"' in kotlin,
+        "MainActivity OPEN_DIR_NAME must match file_paths.xml (meowo-open/)",
+    )
+    require("FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, file)" in kotlin,
+            "MainActivity must resolve FileProvider URIs with FILE_PROVIDER_AUTHORITY")
+
+
+def check_android_packaging() -> None:
+    gradle = read("apps/meowo/android/app/build.gradle.kts")
+    require("packaging {" in gradle and "jniLibs {" in gradle, "jniLibs packaging block missing")
+    for abi in ("armeabi-v7a", "x86", "x86_64"):
+        require(f'"lib/{abi}/**"' in gradle, f"jniLibs exclusion for {abi} missing")
+    apk_script = read("scripts/build_android_apk.sh")
+    require("verify_apk()" in apk_script, "build_android_apk.sh must verify the packaged APK")
+    require("native-code: 'arm64-v8a'" in apk_script, "APK verification must require arm64-v8a only")
+    require("libdartjni.so" in apk_script and "libmeowo_core.so" in apk_script,
+            "APK verification must assert the expected arm64 .so set")
+
+
+def check_method_channel_contract() -> None:
+    kotlin = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
+    dart = read("apps/meowo/lib/platform/export_target.dart")
+    for method in ("createDocument", "openDocument", "copyFileToUri", "deleteDocument", "cancelCopy", "openFile"):
+        require(f'"{method}"' in kotlin, f"MainActivity missing MethodChannel method {method}")
+        require(f"'{method}'" in dart, f"export_target.dart missing MethodChannel method {method}")
+    require('CHANNEL_NAME = "app.meowo/files"' in kotlin, "MainActivity channel name changed")
+    require("MethodChannel('app.meowo/files')" in dart, "Dart channel name changed")
+    require("Executors.newCachedThreadPool()" in kotlin, "MainActivity must copy/stream off the main thread")
+    require("ByteArray(1024 * 1024)" in kotlin, "stream buffer must be 1 MiB")
+    require("cancelCopy" in kotlin and "deleteDocumentBlocking" in kotlin,
+            "MainActivity must implement copy cancellation and SAF deletion")
+    for signature in (
+        "const MethodChannel _filesChannel = MethodChannel('app.meowo/files');",
+        "class ExportDestination {",
+        "class PickedFile {",
+        "Future<PickedFile?> pickFileForImport({",
+        "Future<void> discardPickedFile(PickedFile file) async",
+        "Future<ExportDestination?> chooseExportDestination({",
+        "Future<void> commitExportDestination(ExportDestination destination) async",
+        "Future<void> discardExportDestination(ExportDestination destination) async",
+        "Future<void> cancelSafCopy(String contentUri) async",
+        "Future<void> deleteSafDocument(String contentUri)",
+        "Future<void> openFileWithSystem({required String path, required String mime}) async",
+    ):
+        require(signature in dart, f"export_target.dart public contract missing: {signature}")
+    require("isInside(canonicalSource, cacheOpenRoot)" in kotlin,
+            "MainActivity must recognize cacheDir/meowo-open paths directly")
+    require("isAppPrivate(canonicalSource)" in kotlin,
+            "MainActivity must stage legacy code_cache temp files into cacheDir/meowo-open")
+    # SAF display-name reporting (DocumentsUI disambiguation, e.g. name (1).pdf).
+    require("queryDocumentDisplayName(uri)" in kotlin,
+            "MainActivity must query OpenableColumns.DISPLAY_NAME for SAF destinations")
+    require('"displayName" to displayName' in kotlin and '"uri" to uri.toString()' in kotlin,
+            "createDocument must return uri + displayName")
+    require("destination.displayName = actualName;" in dart,
+            "copyFileToUri success must update ExportDestination.displayName")
+    require("String displayName;" in dart,
+            "ExportDestination.displayName must be mutable for actual-name updates")
+    require("raw['displayName']" in dart,
+            "export_target.dart must parse actual displayName from channel responses")
+
+
+def check_engine_lifecycle() -> None:
+    manifest = ET.parse(ROOT / "apps/meowo/android/app/src/main/AndroidManifest.xml").getroot()
+    application = manifest.find(".//application")
+    require(application is not None, "application declaration missing")
+    require(
+        application.attrib.get(ANDROID_NS + "name") == ".MeowoApplication",
+        "AndroidManifest must use .MeowoApplication for the process-wide engine",
+    )
+    application_kt = ROOT / "apps/meowo/android/app/src/main/kotlin/app/meowo/MeowoApplication.kt"
+    require(application_kt.is_file(), "MeowoApplication.kt is missing")
+    application_source = application_kt.read_text(encoding="utf-8")
+    require("class MeowoApplication : Application()" in application_source,
+            "MeowoApplication must extend Application")
+    require("getOrCreateFlutterEngine()" in application_source and "FlutterEngine(this)" in application_source,
+            "MeowoApplication must cache one FlutterEngine for the process")
+    kotlin = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
+    require("override fun provideFlutterEngine(context: Context): FlutterEngine" in kotlin,
+            "MainActivity must provide the Application-owned FlutterEngine")
+    require("override fun shouldDestroyEngineWithHost(): Boolean = false" in kotlin,
+            "MainActivity must not destroy the shared FlutterEngine with the Activity")
+    require("override fun shouldRestoreAndSaveState(): Boolean = false" in kotlin,
+            "host-provided engine must disable Activity state restoration")
+    require("pendingAsyncResults" in kotlin and "activity_destroyed" in kotlin,
+            "MainActivity must fail in-flight async results when the Activity is destroyed")
+
+
+def check_scripts_invariants() -> None:
+    build_mupdf = read("scripts/build_mupdf.sh")
+    require("/tmp/opencode" not in build_mupdf, "build_mupdf.sh must not use /tmp/opencode")
+    require("--skip-android" in build_mupdf, "build_mupdf.sh must expose explicit --skip-android")
+    require("exit 1" in build_mupdf, "build_mupdf.sh must fail on missing NDK by default")
+    for script in (
+        "scripts/build_core_linux.sh",
+        "scripts/build_linux_app.sh",
+        "scripts/bench.sh",
+        "scripts/stress_large_pdf.sh",
+    ):
+        require("MEOWO_MUPDF_ROOT" in read(script), f"{script} must honour MEOWO_MUPDF_ROOT")
+    verify = read("scripts/verify.sh")
+    require("Unknown argument" in verify, "verify.sh must reject unknown arguments")
+    require("check_android_bridge.py" in verify, "verify.sh must run Android static checks")
+
+
+def main() -> int:
+    checks = (
+        check_file_provider,
+        check_android_packaging,
+        check_method_channel_contract,
+        check_engine_lifecycle,
+        check_scripts_invariants,
+    )
+    try:
+        for check in checks:
+            check()
+    except AssertionError as error:
+        print(f"Android bridge static check failed: {error}", file=sys.stderr)
+        return 1
+    print("Android bridge static checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
