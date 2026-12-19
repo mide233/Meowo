@@ -58,7 +58,8 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
         alignLabelWithHint: true,
       ),
       onChanged: (_) {
-        if (!wide && _showPreviewOnly) setState(() {});
+        // Rebuild preview in wide side-by-side mode and in narrow preview mode.
+        if (wide || _showPreviewOnly) setState(() {});
       },
     );
     final preview = Container(

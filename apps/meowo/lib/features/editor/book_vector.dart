@@ -56,6 +56,8 @@ class BookVectorCache {
   final _retireTimers = <String, Timer>{};
   final _pending = <String, Future<BookVectorPage?>>{};
   final _unavailable = <String>{};
+  final Set<String> _desired = <String>{};
+  bool _hasDesired = false;
   int _epoch = 0;
 
   BookVectorPage? operator [](String key) => _pages[key];
@@ -89,7 +91,7 @@ class BookVectorCache {
         if (epoch == _epoch) _unavailable.add(key);
         return null;
       }
-      if (epoch != _epoch) {
+      if (epoch != _epoch || (_hasDesired && !_desired.contains(key))) {
         page.dispose();
         return null;
       }
@@ -100,12 +102,26 @@ class BookVectorCache {
     return future;
   }
 
-  /// Drops every picture whose cache key is not in [keep].
+  /// Drops every picture whose cache key is not in [keep]. Restores pictures
+  /// that were retired recently when the user returns to the same page before
+  /// the grace timer fires.
   ///
   /// Removal is deferred briefly because a page-slide transition keeps the
   /// outgoing canvas mounted for 240 ms; disposing its picture immediately
   /// would leave the old widget painting a disposed Picture.
   void retain(Set<String> keep) {
+    _hasDesired = true;
+    _desired
+      ..clear()
+      ..addAll(keep);
+    final restore = _retired.keys.where(keep.contains).toList();
+    for (final key in restore) {
+      _retireTimers.remove(key)?.cancel();
+      final page = _retired.remove(key);
+      if (page == null) continue;
+      _pages[key]?.dispose();
+      _pages[key] = page;
+    }
     final remove = _pages.keys.where((key) => !keep.contains(key)).toList();
     for (final key in remove) {
       final page = _pages.remove(key);
@@ -122,6 +138,8 @@ class BookVectorCache {
 
   void dispose() {
     _epoch += 1;
+    _hasDesired = true;
+    _desired.clear();
     for (final timer in _retireTimers.values) {
       timer.cancel();
     }

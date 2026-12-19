@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
-import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../data/export_models.dart';
 import '../../l10n/error_text.dart';
@@ -22,7 +20,10 @@ import 'markdown_dialog.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pressure_curve_dialog.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
+import '../../ui/text_limits.dart';
+import '../../ui/theme.dart';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.controller, required this.workspace});
@@ -38,6 +39,7 @@ class _EditorScreenState extends State<EditorScreen> {
   final _canvasKey = GlobalKey<CanvasViewState>();
   final _zoomNotifier = ValueNotifier<double>(1.0);
   bool _layersPanelOpen = true;
+  bool _exportBusy = false;
   EditorController get controller => widget.controller;
 
   @override
@@ -95,15 +97,12 @@ class _EditorScreenState extends State<EditorScreen> {
   void _showErrorSnack(Object error) {
     if (!mounted) return;
     final l10n = context.l10n;
-    final message = describeError(l10n, error);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: Theme.of(context).colorScheme.errorContainer,
-        ),
-      );
+    _showErrorSnackText(describeError(l10n, error));
+  }
+
+  void _showErrorSnackText(String message) {
+    if (!mounted) return;
+    showErrorSnackBar(context, message);
   }
 
   Future<void> _runGuarded(Future<void> Function() action) async {
@@ -127,7 +126,9 @@ class _EditorScreenState extends State<EditorScreen> {
       onPickPressureCurve: _pickPressureCurve,
       onInsertText: _insertText,
       onInsertImage: _insertImage,
-      onInsertAttachment: _insertAttachment,
+      onInsertAttachment: () {
+        unawaited(_insertAttachment());
+      },
       onInsertBody: _insertBody,
       onOpenPagePicker: _openPagePicker,
       onAddPage: _addPage,
@@ -164,7 +165,11 @@ class _EditorScreenState extends State<EditorScreen> {
                   const SizedBox(height: 12),
                   Text(l10n.errorGeneric, style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 6),
-                  SelectableText(controller.loadError ?? '', textAlign: TextAlign.center),
+                  Text(
+                    l10n.errorPageLoadFailed,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: () => controller.initialize(),
@@ -179,10 +184,15 @@ class _EditorScreenState extends State<EditorScreen> {
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 1120;
         final shortcuts = <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): controller.undo,
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
-              controller.redo,
-          const SingleActivator(LogicalKeyboardKey.keyY, control: true): controller.redo,
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+            if (!controller.readOnly) controller.undo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
+            if (!controller.readOnly) controller.redo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+            if (!controller.readOnly) controller.redo();
+          },
           const SingleActivator(LogicalKeyboardKey.keyC, control: true): controller.copySelection,
           const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
             if (!controller.readOnly) controller.pasteClipboard();
@@ -197,9 +207,12 @@ class _EditorScreenState extends State<EditorScreen> {
             if (!controller.readOnly && controller.hasSelection) controller.deleteSelection();
           },
           const SingleActivator(LogicalKeyboardKey.escape): controller.clearSelection,
-          const SingleActivator(LogicalKeyboardKey.keyP): () => controller.setTool(EditorTool.pen),
-          const SingleActivator(LogicalKeyboardKey.keyE): () =>
-              controller.setTool(EditorTool.eraser),
+          const SingleActivator(LogicalKeyboardKey.keyP): () {
+            if (!controller.readOnly) controller.setTool(EditorTool.pen);
+          },
+          const SingleActivator(LogicalKeyboardKey.keyE): () {
+            if (!controller.readOnly) controller.setTool(EditorTool.eraser);
+          },
           const SingleActivator(LogicalKeyboardKey.keyV): () =>
               controller.setTool(EditorTool.select),
           const SingleActivator(LogicalKeyboardKey.keyH): () => controller.setTool(EditorTool.hand),
@@ -210,48 +223,51 @@ class _EditorScreenState extends State<EditorScreen> {
             if (controller.kind != DocumentKind.infinite) controller.turnPage(-1);
           },
         };
-        return Column(
-          children: [
-            EditorTopBar(controller: controller, actions: actions),
-            if (controller.readOnly)
-              Material(
-                color: Theme.of(context).colorScheme.tertiaryContainer,
-                child: SizedBox(
-                  height: 30,
-                  width: double.infinity,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: 15,
-                        color: Theme.of(context).colorScheme.onTertiaryContainer,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        l10n.readOnlyBanner,
-                        style: TextStyle(
-                          fontSize: 12,
+        return CallbackShortcuts(
+          bindings: shortcuts,
+          child: Column(
+            children: [
+              EditorTopBar(controller: controller, actions: actions),
+              if (controller.readOnly)
+                Material(
+                  color: Theme.of(context).colorScheme.tertiaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.lock_outline,
+                          size: 15,
                           color: Theme.of(context).colorScheme.onTertiaryContainer,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            l10n.readOnlyBanner,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.onTertiaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            Expanded(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            color: Theme.of(context).colorScheme.surfaceContainerLowest,
-                            child: CallbackShortcuts(
-                              bindings: shortcuts,
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              color: Theme.of(context).colorScheme.surfaceContainerLowest,
                               child: Focus(
                                 autofocus: true,
+                                onKeyEvent: _handleCanvasKeyEvent,
                                 child: CanvasView(
                                   key: _canvasKey,
                                   controller: controller,
@@ -260,33 +276,69 @@ class _EditorScreenState extends State<EditorScreen> {
                               ),
                             ),
                           ),
-                        ),
-                        if (controller.hasSelection) SelectionBar(controller: controller, actions: actions),
-                        EditorBottomBar(
-                          controller: controller,
-                          actions: actions,
-                          zoomNotifier: _zoomNotifier,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (wide && _layersPanelOpen) ...[
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      width: 268,
-                      child: LayersPanel(
-                        controller: controller,
-                        onClose: () => setState(() => _layersPanelOpen = false),
+                          if (controller.hasSelection) SelectionBar(controller: controller, actions: actions),
+                          EditorBottomBar(
+                            controller: controller,
+                            actions: actions,
+                            zoomNotifier: _zoomNotifier,
+                          ),
+                        ],
                       ),
                     ),
+                    if (wide && _layersPanelOpen) ...[
+                      const VerticalDivider(width: 1),
+                      SizedBox(
+                        width: 268,
+                        child: LayersPanel(
+                          controller: controller,
+                          onClose: () => setState(() => _layersPanelOpen = false),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
+  }
+
+  KeyEventResult _handleCanvasKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final canvas = _canvasKey.currentState;
+    if (canvas == null) return KeyEventResult.ignored;
+    const panStep = 40.0;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowLeft:
+        canvas.panByScreen(const Offset(panStep, 0));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        canvas.panByScreen(const Offset(-panStep, 0));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        canvas.panByScreen(const Offset(0, panStep));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        canvas.panByScreen(const Offset(0, -panStep));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.equal ||
+            LogicalKeyboardKey.add ||
+            LogicalKeyboardKey.numpadAdd:
+        canvas.zoomBy(1.25);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
+        canvas.zoomBy(0.8);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
+        canvas.resetToFit();
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -305,6 +357,9 @@ class _EditorScreenState extends State<EditorScreen> {
       initialValue: controller.meta.title,
       labelText: l10n.titleLabel,
       maxLength: 200,
+      maxUtf8Bytes: 500,
+      emptyErrorText: l10n.titleRequired,
+      selectAllOnFocus: true,
     );
     if (result == null || !mounted) return;
     await _runGuarded(() async {
@@ -317,45 +372,79 @@ class _EditorScreenState extends State<EditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _pickColor() async {
-    final l10n = context.l10n;
     final highlighter = controller.tool == EditorTool.highlighter;
-    final palette = highlighter ? _highlighterPalette : _penPalette;
+    final palette = highlighter ? AppColors.highlighterPalette : AppColors.penPalette;
     final current = controller.activeColor;
     final result = await showDialog<Color>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.penColor),
-        content: Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            for (final color in palette)
-              InkWell(
-                borderRadius: BorderRadius.circular(24),
-                onTap: () => Navigator.pop(dialogContext, color),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: color.toARGB32() == current.toARGB32()
-                          ? Theme.of(dialogContext).colorScheme.primary
-                          : Theme.of(dialogContext).colorScheme.outlineVariant,
-                      width: color.toARGB32() == current.toARGB32() ? 3 : 1,
-                    ),
-                  ),
+      builder: (dialogContext) {
+        final dialogL10n = dialogContext.l10n;
+        return AlertDialog(
+          title: Text(dialogL10n.penColor),
+          content: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final color in palette)
+                Builder(
+                  builder: (_) {
+                    final selected = color.toARGB32() == current.toARGB32();
+                    return Semantics(
+                      button: true,
+                      selected: selected,
+                      label: _colorName(dialogL10n, color),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => Navigator.pop(dialogContext, color),
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: selected
+                                  ? Theme.of(dialogContext).colorScheme.primary
+                                  : Theme.of(dialogContext).colorScheme.outlineVariant,
+                              width: selected ? 3 : 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(dialogL10n.cancel),
+            ),
           ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(l10n.cancel)),
-        ],
-      ),
+        );
+      },
     );
     if (result != null) controller.setActiveColor(result);
+  }
+
+  String _colorName(AppLocalizations l10n, Color color) {
+    return switch (color.toARGB32()) {
+      0xFF2B2A27 => l10n.colorBlack,
+      0xFFB3261E => l10n.colorRed,
+      0xFFB4692A => l10n.colorOrange,
+      0xFF2E6B4F => l10n.colorGreen,
+      0xFF275D8C => l10n.colorBlue,
+      0xFF6B4C9A => l10n.colorPurple,
+      0xFFD8A21B || 0xFFF4D35E => l10n.colorYellow,
+      0xFF767676 => l10n.colorGray,
+      0xFFFFB4A2 => l10n.colorCoral,
+      0xFFA8DADC => l10n.colorCyan,
+      0xFFB9E4C9 => l10n.colorMint,
+      0xFFD4B8E8 => l10n.colorLavender,
+      0xFFFFD6A5 => l10n.colorPeach,
+      _ => l10n.penColor,
+    };
   }
 
   Future<void> _pickWidth() async {
@@ -377,6 +466,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   min: 0.5,
                   max: 32,
                   divisions: 63,
+                  semanticFormatterCallback: (next) => '${next.toStringAsFixed(1)} pt',
                   onChanged: (next) => setDialogState(() => value = next),
                 ),
               ],
@@ -407,7 +497,7 @@ class _EditorScreenState extends State<EditorScreen> {
       color: controller.activeColor,
       title: highlighter ? l10n.pressureCurveTitleHighlighter : l10n.pressureCurveTitlePen,
     );
-    if (result == null) return;
+    if (result == null || !mounted || controller.isDisposed) return;
     await _runGuarded(() => controller.setPressureCurve(highlighter, result));
   }
 
@@ -417,7 +507,7 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _insertText() async {
     final l10n = context.l10n;
     final markdown = await showMarkdownEditor(context, initial: '', title: l10n.textEditorAddTitle);
-    if (markdown == null || markdown.trim().isEmpty) return;
+    if (markdown == null || markdown.trim().isEmpty || !mounted || controller.isDisposed) return;
     controller.addTextBox(
       markdown,
       center: _insertionCenter,
@@ -433,50 +523,75 @@ class _EditorScreenState extends State<EditorScreen> {
       initial: existing?.markdown ?? '',
       title: existing == null ? l10n.bodyEditorAddTitle : l10n.bodyEditorEditTitle,
     );
-    if (markdown == null) return;
+    if (markdown == null || !mounted || controller.isDisposed) return;
     controller.addBodyText(markdown);
   }
 
   Future<void> _insertImage() async {
-    const typeGroup = XTypeGroup(label: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp']);
-    final file = await openFile(acceptedTypeGroups: [typeGroup]);
-    if (file == null || !mounted) return;
-    await _runGuarded(() async {
-      final asset = await controller.repository.addAssetFromFile(
-        controller.documentId,
-        file.path,
-        kind: 'image',
+    PickedFile? picked;
+    try {
+      picked = await pickFileForImport(
+        mimeTypes: const ['image/png', 'image/jpeg', 'image/webp'],
+        extensions: const ['png', 'jpg', 'jpeg', 'webp'],
       );
-      final image = await controller.assetCache.load(asset.id);
-      if (!mounted) return;
-      if (image == null) {
-        _showErrorSnack(MeowoException('image_unavailable', context.l10n.imageUnavailable));
-        return;
-      }
-      controller.addImageElement(
-        assetId: asset.id,
-        aspectRatio: image.width / image.height,
-        center: _insertionCenter,
-        infinite: controller.kind == DocumentKind.infinite,
-      );
-    });
+      if (picked == null || !mounted) return;
+      final file = picked;
+      await _runGuarded(() async {
+        final asset = await controller.addAssetFromFile(
+          file.path,
+          kind: 'image',
+          name: file.name,
+          mime: file.mime,
+        );
+        if (asset == null || !mounted || controller.isDisposed) return;
+        final image = await controller.assetCache.load(asset.id);
+        if (!mounted || controller.isDisposed) return;
+        if (image == null) {
+          _showErrorSnackText(context.l10n.imageUnavailable);
+          return;
+        }
+        controller.addImageElement(
+          assetId: asset.id,
+          aspectRatio: image.width / image.height,
+          center: _insertionCenter,
+          infinite: controller.kind == DocumentKind.infinite,
+        );
+      });
+    } catch (error) {
+      _showErrorSnack(error);
+    } finally {
+      final file = picked;
+      if (file != null) await discardPickedFile(file);
+    }
   }
 
-  Future<void> _insertAttachment() async {
-    final file = await openFile();
-    if (file == null || !mounted) return;
-    await _runGuarded(() async {
-      final asset = await controller.repository.addAssetFromFile(
-        controller.documentId,
-        file.path,
-        kind: 'attachment',
-      );
-      controller.addAttachmentElement(
-        asset: asset,
-        center: _insertionCenter,
-        infinite: controller.kind == DocumentKind.infinite,
-      );
-    });
+  Future<void> _insertAttachment({bool propagateErrors = false}) async {
+    Future<void> run() async {
+      final picked = await pickFileForImport();
+      if (picked == null || !mounted) return;
+      try {
+        final asset = await controller.addAssetFromFile(
+          picked.path,
+          kind: 'attachment',
+          name: picked.name,
+          mime: picked.mime,
+        );
+        if (asset == null || !mounted || controller.isDisposed) return;
+        controller.addAttachmentElement(
+          asset: asset,
+          center: _insertionCenter,
+          infinite: controller.kind == DocumentKind.infinite,
+        );
+      } finally {
+        await discardPickedFile(picked);
+      }
+    }
+
+    if (propagateErrors) {
+      await run();
+    } else {
+      await _runGuarded(run);
+    }
   }
 
   Future<void> _openAttachments() async {
@@ -486,7 +601,7 @@ class _EditorScreenState extends State<EditorScreen> {
       showDragHandle: true,
       builder: (sheetContext) => AttachmentsSheet(
         controller: controller,
-        onAdd: _insertAttachment,
+        onAdd: () => _insertAttachment(propagateErrors: true),
       ),
     );
   }
@@ -501,19 +616,19 @@ class _EditorScreenState extends State<EditorScreen> {
         initial: element.markdown,
         title: l10n.textEditorEditTitle,
       );
-      if (markdown == null) return;
+      if (markdown == null || !mounted || controller.isDisposed) return;
       controller.editTextElement(element.id, markdown);
       return;
     }
     if (element is ImageElement) {
       final image = await controller.assetCache.load(element.assetId);
-      if (!mounted) return;
+      if (!mounted || controller.isDisposed) return;
       if (image == null) {
-        _showErrorSnack(MeowoException('image_unavailable', context.l10n.imageUnavailable));
+        _showErrorSnackText(context.l10n.imageUnavailable);
         return;
       }
       final result = await showImageEditorDialog(context, image: image, element: element);
-      if (result == null) return;
+      if (result == null || !mounted || controller.isDisposed) return;
       controller.updateImageElement(
         element.id,
         cropLeft: result.crop.left,
@@ -580,7 +695,7 @@ class _EditorScreenState extends State<EditorScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || controller.isDisposed) return;
     controller.deleteCurrentPage();
   }
 
@@ -622,9 +737,42 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<bool> _ensureSaved() async {
     final saved = await controller.flush();
     if (!saved && mounted) {
-      _showErrorSnack(MeowoException('save_failed', context.l10n.saveFailedBody));
+      _showErrorSnackText(context.l10n.saveFailedBody);
     }
     return saved;
+  }
+
+  Future<ExportDestination?> _chooseExportDestination({
+    required String suggestedName,
+    required String mime,
+  }) async {
+    try {
+      return await chooseExportDestination(suggestedName: suggestedName, mime: mime);
+    } catch (error) {
+      _showErrorSnack(error);
+      return null;
+    }
+  }
+
+  Future<void> _writePngDestination(ExportDestination destination, List<int> bytes) async {
+    if (destination.usesSaf) {
+      await File(destination.filePath).writeAsBytes(bytes, flush: true);
+      return;
+    }
+    final temp = File(
+      '${destination.filePath}.meowo-tmp-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(destination.filePath);
+    } catch (_) {
+      try {
+        if (await temp.exists()) await temp.delete();
+      } catch (_) {
+        // Best-effort cleanup of the temporary export file.
+      }
+      rethrow;
+    }
   }
 
   Future<bool> _confirmOverwriteIfNeeded(String path, {required bool exists}) async {
@@ -647,94 +795,126 @@ class _EditorScreenState extends State<EditorScreen> {
     return result == true;
   }
 
-  Future<void> _exportMeowo() async {
+  Future<void> _runExport(Future<void> Function() action) async {
+    if (_exportBusy || controller.isDisposed) return;
+    _exportBusy = true;
+    try {
+      await action();
+    } finally {
+      _exportBusy = false;
+    }
+  }
+
+  Future<void> _exportMeowo() => _runExport(_exportMeowoImpl);
+
+  Future<void> _exportMeowoImpl() async {
     if (!await _ensureSaved()) return;
     if (!mounted) return;
     final l10n = context.l10n;
-    final title = sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled);
-    final destination = await chooseExportDestination(
+    final title = truncateUtf8(
+      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
+      200,
+    );
+    final destination = await _chooseExportDestination(
       suggestedName: '$title.meowo',
       mime: 'application/octet-stream',
     );
-    if (destination == null || !mounted) return;
-    if (destination.exists &&
-        !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
-      return;
-    }
-    await _runGuarded(() async {
-      try {
+    if (destination == null) return;
+    var committed = false;
+    try {
+      if (!mounted) return;
+      if (destination.exists &&
+          !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
+        return;
+      }
+      await _runGuarded(() async {
         await widget.workspace.exportDocument(
           controller.documentId,
           destination.filePath,
           overwrite: destination.exists,
         );
         await commitExportDestination(destination);
+        committed = true;
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.exportMeowoSuccess(destination.userVisiblePath))),
         );
-      } catch (_) {
-        await discardExportDestination(destination);
-        rethrow;
-      }
-    });
+      });
+    } finally {
+      if (!committed) await discardExportDestination(destination);
+    }
   }
 
-  Future<void> _exportPng() async {
+  Future<void> _exportPng() => _runExport(_exportPngImpl);
+
+  Future<void> _exportPngImpl() async {
     if (!await _ensureSaved()) return;
     if (!mounted) return;
     final l10n = context.l10n;
     final page = controller.page;
     if (page == null) return;
+    final meta = controller.meta;
+    final vector = controller.currentVector;
     final infinite = controller.kind == DocumentKind.infinite;
-    final title = sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled);
-    final destination = await chooseExportDestination(
+    final title = truncateUtf8(
+      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
+      200,
+    );
+    final destination = await _chooseExportDestination(
       suggestedName: infinite ? '$title-canvas.png' : '$title-page-${controller.pageIndex + 1}.png',
       mime: 'image/png',
     );
-    if (destination == null || !mounted) return;
-    if (destination.exists &&
-        !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
-      return;
-    }
-    await _runGuarded(() async {
-      try {
-        final images = await controller.loadImagesForPage(page);
-        final bytes = infinite
-            ? await renderInfiniteRegionPng(
-                document: controller.meta,
-                page: page,
-                images: images,
-                region: infiniteContentBounds(page),
-                pixelRatio: 2,
-              )
-            : await renderPagedPagePng(
-                document: controller.meta,
-                page: page,
-                images: images,
-                vector: controller.currentVector,
-                pixelRatio: 2,
-              );
-        await File(destination.filePath).writeAsBytes(bytes, flush: true);
-        await commitExportDestination(destination);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(infinite ? l10n.exportPngInfinite : l10n.exportPngPage)),
-        );
-      } catch (_) {
-        await discardExportDestination(destination);
-        rethrow;
+    if (destination == null) return;
+    var committed = false;
+    try {
+      if (!mounted) return;
+      if (destination.exists &&
+          !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
+        return;
       }
-    });
+      await _runGuarded(() async {
+        final lease = await controller.loadImagesLeaseForPage(page);
+        try {
+          final bytes = infinite
+              ? await renderInfiniteRegionPng(
+                  document: meta,
+                  page: page,
+                  images: lease.images,
+                  region: infiniteContentBounds(page),
+                  pixelRatio: 2,
+                )
+              : await renderPagedPagePng(
+                  document: meta,
+                  page: page,
+                  images: lease.images,
+                  vector: vector,
+                  pixelRatio: 2,
+                );
+          await _writePngDestination(destination, bytes);
+          await commitExportDestination(destination);
+          committed = true;
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(infinite ? l10n.exportPngInfinite : l10n.exportPngPage)),
+          );
+        } finally {
+          lease.release();
+        }
+      });
+    } finally {
+      if (!committed) await discardExportDestination(destination);
+    }
   }
 
-  Future<void> _exportPdf() async {
+  Future<void> _exportPdf() => _runExport(_exportPdfImpl);
+
+  Future<void> _exportPdfImpl() async {
     if (!await _ensureSaved()) return;
     if (!mounted) return;
     final l10n = context.l10n;
     final pages = List<PageSummary>.of(controller.pages);
     if (pages.isEmpty) {
-      _showErrorSnack(MeowoException('no_pages', l10n.exportRangeNoExportPages));
+      _showErrorSnackText(l10n.exportRangeNoExportPages);
       return;
     }
     List<int>? indexes;
@@ -746,120 +926,139 @@ class _EditorScreenState extends State<EditorScreen> {
       indexes = await _choosePdfRange(pages.length, controller.pageIndex);
       if (indexes == null || !mounted) return;
     }
-    final destination = await chooseExportDestination(
+    final stem = truncateUtf8(
+      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
+      200,
+    );
+    final destination = await _chooseExportDestination(
       suggestedName: annotatedPdfFileName(
-        controller.meta.title,
+        stem,
         DateTime.now(),
         fallback: l10n.untitled,
       ),
       mime: 'application/pdf',
     );
-    if (destination == null || !mounted) return;
-    if (destination.exists &&
-        !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
-      return;
-    }
-    if (!mounted) return;
-    final exists = destination.exists;
-
-    var sourceBytes = 0;
-    final book = controller.meta.book;
-    if (book != null) {
-      try {
-        sourceBytes = controller.repository.assetInfo(controller.documentId, book.assetId).size;
-      } catch (_) {
-        sourceBytes = 0;
-      }
-    }
-    final estimate = estimatePdfExport(
-      document: controller.meta,
-      pages: pages,
-      pageIndexes: indexes,
-      sourceBytes: sourceBytes,
-    );
-    if (estimate.warns) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(l10n.pdfExportEstimateTitle),
-          content: Text(
-            l10n.pdfExportEstimateBody(
-              formatBytes(estimate.estimatedBytes),
-              _formatDuration(l10n, estimate.estimatedSeconds),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(l10n.pdfExportContinue),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
-    }
-
-    final job = PdfExportJob(
-      repository: controller.repository,
-      documentId: controller.documentId,
-      meta: controller.meta,
-      pages: pages,
-      pageIndexes: indexes,
-      targetPath: destination.filePath,
-      overwrite: exists,
-      assetCache: controller.assetCache,
-    );
-    final contextReady = Completer<BuildContext>();
-    final dialogFuture = showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        if (!contextReady.isCompleted) contextReady.complete(dialogContext);
-        return _PdfProgressDialog(job: job);
-      },
-    );
-    final dialogContext = await contextReady.future;
-    PdfExportResult? result;
-    Object? error;
+    if (destination == null) return;
+    var committed = false;
     try {
-      result = await job.run();
-    } catch (caught) {
-      error = caught;
-    }
-    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-    await dialogFuture;
-    job.dispose();
-    if (error != null || result == null || result.cancelled) {
-      await discardExportDestination(destination);
-    }
-    if (!mounted) return;
-    if (error != null) {
-      _showErrorSnack(
-        MeowoException('pdf_export_failed', l10n.exportPdfFailed(describeError(l10n, error))),
-      );
-      return;
-    }
-    if (result == null || result.cancelled) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.exportCancelled)));
-      return;
-    }
-    try {
-      await commitExportDestination(destination);
-    } catch (commitError) {
       if (!mounted) return;
-      _showErrorSnack(
-        MeowoException(
-          'pdf_export_failed',
-          l10n.exportPdfFailed(describeError(l10n, commitError)),
-        ),
+      if (destination.exists &&
+          !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
+        return;
+      }
+      if (!mounted) return;
+      final exists = destination.exists;
+
+      var sourceBytes = 0;
+      final book = controller.meta.book;
+      if (book != null) {
+        try {
+          sourceBytes = controller.repository.assetInfo(controller.documentId, book.assetId).size;
+        } catch (_) {
+          sourceBytes = 0;
+        }
+      }
+      final estimate = estimatePdfExport(
+        document: controller.meta,
+        pages: pages,
+        pageIndexes: indexes,
+        sourceBytes: sourceBytes,
       );
-      return;
+      if (estimate.warns) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(l10n.pdfExportEstimateTitle),
+            content: Text(
+              l10n.pdfExportEstimateBody(
+                formatBytes(estimate.estimatedBytes),
+                _formatDuration(l10n, estimate.estimatedSeconds),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(l10n.pdfExportContinue),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
+      final job = PdfExportJob(
+        repository: controller.repository,
+        documentId: controller.documentId,
+        meta: controller.meta,
+        pages: pages,
+        pageIndexes: indexes,
+        targetPath: destination.filePath,
+        overwrite: exists,
+        assetCache: controller.assetCache,
+      );
+      final contextReady = Completer<BuildContext>();
+      final dialogFuture = showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          if (!contextReady.isCompleted) contextReady.complete(dialogContext);
+          return _PdfProgressDialog(job: job);
+        },
+      );
+      final dialogContext = await contextReady.future;
+      PdfExportResult? result;
+      Object? error;
+      try {
+        result = await job.run();
+      } catch (caught) {
+        error = caught;
+      }
+      if (error != null || result == null || result.cancelled) {
+        if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+        await dialogFuture;
+        job.dispose();
+        if (!mounted) return;
+        if (error != null) {
+          _showErrorSnackText(l10n.exportPdfFailed(describeError(l10n, error)));
+          return;
+        }
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(l10n.exportCancelled)));
+        return;
+      }
+      // Keep the progress dialog up while the Android SAF copy completes so
+      // editing and repeated exports stay blocked until the file is committed.
+      if (dialogContext.mounted) {
+        job.progress.value = PdfExportProgress(
+          phase: 'saving',
+          completed: job.progress.value.completed,
+          total: job.progress.value.total,
+        );
+      }
+      try {
+        await commitExportDestination(destination);
+        committed = true;
+      } catch (commitError) {
+        if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+        await dialogFuture;
+        job.dispose();
+        if (!mounted) return;
+        _showErrorSnackText(l10n.exportPdfFailed(describeError(l10n, commitError)));
+        return;
+      }
+      if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+      await dialogFuture;
+      job.dispose();
+      if (!mounted) return;
+      await _showPdfReport(result, destination.userVisiblePath);
+    } finally {
+      if (!committed) await discardExportDestination(destination);
     }
-    if (!mounted) return;
-    await _showPdfReport(result, destination.userVisiblePath);
   }
 
   String _formatDuration(AppLocalizations l10n, double seconds) {
@@ -907,7 +1106,8 @@ class _EditorScreenState extends State<EditorScreen> {
               if (result.warnings.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(l10n.exportWarningsTitle(result.warnings.length)),
-                for (final warning in result.warnings) Text('• $warning'),
+                for (final warning in result.warnings)
+                  Text('• ${localizedPdfWarning(l10n, warning)}'),
               ],
             ],
           ),
@@ -922,25 +1122,6 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  static const List<Color> _penPalette = [
-    Color(0xFF2B2A27),
-    Color(0xFFB3261E),
-    Color(0xFFB4692A),
-    Color(0xFF2E6B4F),
-    Color(0xFF275D8C),
-    Color(0xFF6B4C9A),
-    Color(0xFFD8A21B),
-    Color(0xFF767676),
-  ];
-
-  static const List<Color> _highlighterPalette = [
-    Color(0xFFF4D35E),
-    Color(0xFFFFB4A2),
-    Color(0xFFA8DADC),
-    Color(0xFFB9E4C9),
-    Color(0xFFD4B8E8),
-    Color(0xFFFFD6A5),
-  ];
 }
 
 class _PdfProgressDialog extends StatelessWidget {
@@ -950,7 +1131,9 @@ class _PdfProgressDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
       title: Text(l10n.exportPdfProgressTitle),
       content: ValueListenableBuilder<PdfExportProgress>(
         valueListenable: job.progress,
@@ -984,13 +1167,17 @@ class _PdfProgressDialog extends StatelessWidget {
           valueListenable: job.progress,
           builder: (context, progress, _) {
             final cancelling = progress.phase == 'cancelling';
+            final locked = cancelling ||
+                progress.phase == 'saving' ||
+                progress.phase == 'done';
             return TextButton(
-              onPressed: cancelling ? null : () => job.requestCancel(),
+              onPressed: locked ? null : () => job.requestCancel(),
               child: Text(cancelling ? l10n.exportCancelling : l10n.exportCancel),
             );
           },
         ),
       ],
+      ),
     );
   }
 }
@@ -1118,6 +1305,13 @@ class _PdfRangeDialogState extends State<_PdfRangeDialog> {
               Navigator.pop(context, _resolve());
             } on PageRangeFormatException catch (caught) {
               setState(() => _error = caught);
+            } on FormatException {
+              setState(
+                () => _error = PageRangeFormatException(
+                  'token',
+                  token: _rangeController.text.trim(),
+                ),
+              );
             }
           },
           child: Text(l10n.exportButton),

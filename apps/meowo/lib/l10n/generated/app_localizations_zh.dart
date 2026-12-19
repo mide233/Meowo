@@ -565,7 +565,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pageLimit => '书页文档最多 500 页。';
 
   @override
-  String get bookSourceImmutable => '书籍源页不能修改、删除或重排。';
+  String get bookSourceImmutable => '书籍源页的结构只读：可以在源页上批注，但不能修改、删除或重排源页。';
 
   @override
   String get notePageLabel => '笔记';
@@ -574,7 +574,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourcePageLabel => '源页';
 
   @override
-  String get bookSourceHint => '源页只读，可插入笔记页书写。';
+  String get bookSourceHint => '源页正文与结构只读；可直接在源页批注（手写、高亮、元素），插入笔记页可编辑正文。';
 
   @override
   String get infiniteCanvasLabel => '无极画布';
@@ -961,4 +961,138 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pageTextOverflowHint => '文本超出文本框';
+
+  @override
+  String get errorFileNotFound => '找不到文件。';
+
+  @override
+  String get errorStorage => '存储操作失败。';
+
+  @override
+  String get errorInvalidRequest => '请求参数无效。';
+
+  @override
+  String get errorPageLoadFailed => '无法加载此页面。';
+
+  @override
+  String get errorFolderNotFound => '找不到文件夹。';
+
+  @override
+  String get errorTargetDirectoryMissing => '目标文件夹不存在。';
+
+  @override
+  String get errorWorkspaceUnavailable => '资料库不可用。';
+
+  @override
+  String get errorAssetNotFound => '找不到附件资源。';
+
+  @override
+  String get errorImportInProgress => '已有导入任务正在进行。';
+
+  @override
+  String get errorPdfExportFailed => 'PDF 导出失败。';
+
+  @override
+  String get layerHide => '隐藏图层';
+
+  @override
+  String get layerShow => '显示图层';
+
+  @override
+  String get layerLock => '锁定图层';
+
+  @override
+  String get layerUnlock => '解锁图层';
+
+  @override
+  String get importFile => '导入';
+
+  @override
+  String get colorBlack => '黑色';
+
+  @override
+  String get colorRed => '红色';
+
+  @override
+  String get colorOrange => '橙色';
+
+  @override
+  String get colorGreen => '绿色';
+
+  @override
+  String get colorBlue => '蓝色';
+
+  @override
+  String get colorPurple => '紫色';
+
+  @override
+  String get colorYellow => '黄色';
+
+  @override
+  String get colorGray => '灰色';
+
+  @override
+  String get colorCoral => '珊瑚色';
+
+  @override
+  String get colorCyan => '青色';
+
+  @override
+  String get colorMint => '薄荷绿';
+
+  @override
+  String get colorLavender => '薰衣草紫';
+
+  @override
+  String get colorPeach => '蜜桃色';
+
+  @override
+  String get titleRequired => '标题不能为空。';
+
+  @override
+  String get folderNameRequired => '请输入文件夹名称。';
+
+  @override
+  String exportWarningMissingOverlay(Object page) {
+    return '第 $page 页缺少渲染叠加层图片';
+  }
+
+  @override
+  String exportWarningOverlayEmbedFailed(Object detail, Object page) {
+    return '第 $page 页文字/图片叠加层无法嵌入（$detail）';
+  }
+
+  @override
+  String exportWarningBitmapEmbedFailed(Object detail, Object page) {
+    return '第 $page 页 PNG 回退位图无法嵌入（$detail）';
+  }
+
+  @override
+  String exportWarningMissingBitmap(Object page) {
+    return '第 $page 页缺少 PNG 回退位图';
+  }
+
+  @override
+  String get canvasLabel => '绘图画布';
+
+  @override
+  String get oneDocument => '1 个文档';
+
+  @override
+  String get onePage => '1 页';
+
+  @override
+  String get errorFilePickFailed => '无法选择文件。';
+
+  @override
+  String get errorSafBusy => '另一个保存对话框已打开，请先完成或取消。';
+
+  @override
+  String get errorExportCreateFailed => '无法创建导出文件。';
+
+  @override
+  String get errorExportCopyFailed => '无法将导出文件复制到所选位置。';
+
+  @override
+  String get errorExportCopyCancelled => '复制导出文件时已取消。';
 }

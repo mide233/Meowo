@@ -36,6 +36,21 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    packaging {
+        jniLibs {
+            // The app is arm64-only. Transitive JNI packages ship libdartjni.so
+            // for several ABIs; keep only the arm64 slice so PackageManager
+            // does not advertise unsupported ABIs.
+            excludes += setOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+                "lib/mips/**",
+                "lib/mips64/**",
+            )
+        }
+    }
 }
 
 kotlin {

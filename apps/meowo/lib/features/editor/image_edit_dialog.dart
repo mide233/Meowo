@@ -178,20 +178,33 @@ class _CropSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        SizedBox(width: 52, child: Text(label, style: const TextStyle(fontSize: 12))),
+        SizedBox(
+          width: 64,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
         Expanded(
-          child: Slider(
-            value: value.clamp(0.0, 1.0),
-            min: 0,
-            max: 1,
-            onChanged: onChanged,
+          child: Semantics(
+            label: label,
+            child: Slider(
+              value: value.clamp(0.0, 1.0),
+              min: 0,
+              max: 1,
+              semanticFormatterCallback: (next) => '${(next * 100).round()}%',
+              onChanged: onChanged,
+            ),
           ),
         ),
         SizedBox(
-          width: 36,
+          width: 52,
           child: Text(
             '${(value * 100).round()}%',
             textAlign: TextAlign.right,
+            maxLines: 1,
             style: const TextStyle(fontSize: 12),
           ),
         ),
@@ -217,12 +230,30 @@ class _PreviewPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final aspect = crop.width * image.width / (crop.height * image.height);
-    var width = size.width * 0.86;
-    var height = width / aspect;
-    if (height > size.height * 0.86) {
-      height = size.height * 0.86;
-      width = height * aspect;
+    final sourceAspect = crop.width * image.width / (crop.height * image.height);
+    final normalizedRotation = normalizeImageRotation(rotation);
+    final rotated = normalizedRotation == 90 || normalizedRotation == 270;
+    final maxWidth = size.width * 0.86;
+    final maxHeight = size.height * 0.86;
+    double width;
+    double height;
+    if (!rotated) {
+      width = maxWidth;
+      height = width / sourceAspect;
+      if (height > maxHeight) {
+        height = maxHeight;
+        width = height * sourceAspect;
+      }
+    } else {
+      // paintImageElementContent draws into a width x height target and then
+      // rotates it around the center, so the visual box becomes height x width.
+      // Solve for a destination whose rotated box fits inside maxWidth/maxHeight.
+      height = maxWidth;
+      width = height * sourceAspect;
+      if (width > maxHeight) {
+        width = maxHeight;
+        height = width / sourceAspect;
+      }
     }
     final destination = Rect.fromCenter(center: size.center(Offset.zero), width: width, height: height);
     paintImageElementContent(

@@ -20,10 +20,28 @@ class MeowoRepository {
   final MeowoCore core;
   final String libraryRoot;
 
+  bool? _readOnly;
+
+  /// Whether the workspace handle was opened read-only because another
+  /// instance holds the library lock.
+  bool get readOnly => _readOnly ??= workspaceInfo().readOnly;
+
+  static const Set<String> _workerWriteOps = {
+    'add_asset_file',
+    'import_book',
+    'import_markdown',
+  };
+
   Map<String, dynamic> _call(String op, [Map<String, dynamic>? args]) =>
       core.call(op, args);
 
   Future<Map<String, dynamic>> _worker(String op, Map<String, dynamic> args) async {
+    if (_workerWriteOps.contains(op) && readOnly) {
+      throw MeowoException(
+        'workspace_read_only',
+        'The library is open read-only in another instance',
+      );
+    }
     final root = libraryRoot;
     final outcome = await Isolate.run(() async {
       MeowoCore? worker;

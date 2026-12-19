@@ -128,8 +128,16 @@ List<int> parsePageRange(String input, int pageCount) {
     if (match == null) {
       throw PageRangeFormatException('token', token: token);
     }
-    final start = int.parse(match.group(1)!);
-    final end = int.parse(match.group(2) ?? match.group(1)!);
+    int parsePart(String value) {
+      try {
+        return int.parse(value);
+      } on FormatException {
+        throw PageRangeFormatException('token', token: token);
+      }
+    }
+
+    final start = parsePart(match.group(1)!);
+    final end = parsePart(match.group(2) ?? match.group(1)!);
     if (start < 1 || end < 1) throw const PageRangeFormatException('start_at_one');
     if (start > end) throw PageRangeFormatException('start_end', token: token);
     if (end > pageCount) {

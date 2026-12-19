@@ -86,8 +86,8 @@ class EditorTopBar extends StatelessWidget {
     final compact = MediaQuery.sizeOf(context).width < 620;
     return Material(
       color: scheme.surface,
-      child: SizedBox(
-        height: 54,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 54),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
@@ -98,27 +98,35 @@ class EditorTopBar extends StatelessWidget {
                 icon: const Icon(Icons.arrow_back),
               ),
               Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: controller.readOnly ? null : actions.onRename,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            controller.meta.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium,
+                child: Semantics(
+                  button: !controller.readOnly,
+                  enabled: !controller.readOnly,
+                  label: controller.meta.title,
+                  hint: controller.readOnly ? null : l10n.renameDocument,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: controller.readOnly ? null : actions.onRename,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ExcludeSemantics(
+                              child: Text(
+                                controller.meta.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                            ),
                           ),
-                        ),
-                        if (controller.readOnly)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: Icon(Icons.lock_outline, size: 15, color: scheme.outline),
-                          ),
-                      ],
+                          if (controller.readOnly)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Icon(Icons.lock_outline, size: 15, color: scheme.outline),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -247,8 +255,8 @@ class SelectionBar extends StatelessWidget {
     return Material(
       key: const ValueKey('selection-bar'),
       color: scheme.secondaryContainer,
-      child: SizedBox(
-        height: 46,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 46),
         child: Row(
           children: [
             const SizedBox(width: 12),
@@ -343,8 +351,8 @@ class EditorBottomBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Divider(height: 1),
-            SizedBox(
-              height: 40,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
               child: Builder(
                 builder: (context) {
                   final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
@@ -398,18 +406,22 @@ class EditorBottomBar extends StatelessWidget {
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: TextButton(
-                              key: const ValueKey('page-count-button'),
-                              onPressed: actions.onOpenPagePicker,
-                              style: TextButton.styleFrom(
-                                minimumSize: Size.zero,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: Text(
-                                l10n.pageIndicator(controller.pageIndex + 1, controller.pages.length),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                            child: Tooltip(
+                              message: l10n.pageOverview,
+                              child: TextButton(
+                                key: const ValueKey('page-count-button'),
+                                onPressed: actions.onOpenPagePicker,
+                                style: TextButton.styleFrom(
+                                  minimumSize: Size.zero,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  l10n.pageIndicator(controller.pageIndex + 1, controller.pages.length),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  softWrap: false,
+                                ),
                               ),
                             ),
                           ),
@@ -422,7 +434,7 @@ class EditorBottomBar extends StatelessWidget {
                               : null,
                         ),
                         PopupMenuButton<String>(
-                          tooltip: l10n.pageOverview,
+                          tooltip: l10n.more,
                           icon: const Icon(Icons.more_horiz, size: 20),
                           padding: EdgeInsets.zero,
                           onSelected: (value) {
@@ -482,11 +494,11 @@ class EditorBottomBar extends StatelessWidget {
                 },
               ),
             ),
-            SizedBox(
-              height: 58,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 58),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Row(
                   children: [
                     _ToolButton(
@@ -581,30 +593,26 @@ class EditorBottomBar extends StatelessWidget {
                           }
                         },
                         itemBuilder: (context) => [
-                          PopupMenuItem(
+                          CheckedPopupMenuItem(
                             value: 'pixel',
-                            child: Text(
-                              '${controller.eraserMode == EraserMode.pixel ? '✓ ' : ''}${l10n.eraserPixel}',
-                            ),
+                            checked: controller.eraserMode == EraserMode.pixel,
+                            child: Text(l10n.eraserPixel),
                           ),
-                          PopupMenuItem(
+                          CheckedPopupMenuItem(
                             value: 'stroke',
-                            child: Text(
-                              '${controller.eraserMode == EraserMode.stroke ? '✓ ' : ''}${l10n.eraserStroke}',
-                            ),
+                            checked: controller.eraserMode == EraserMode.stroke,
+                            child: Text(l10n.eraserStroke),
                           ),
                           const PopupMenuDivider(),
-                          PopupMenuItem(
+                          CheckedPopupMenuItem(
                             value: 'layer',
-                            child: Text(
-                              '${!controller.eraseAllLayers ? '✓ ' : ''}${l10n.eraserScopeLayer}',
-                            ),
+                            checked: !controller.eraseAllLayers,
+                            child: Text(l10n.eraserScopeLayer),
                           ),
-                          PopupMenuItem(
+                          CheckedPopupMenuItem(
                             value: 'all',
-                            child: Text(
-                              '${controller.eraseAllLayers ? '✓ ' : ''}${l10n.eraserScopeAll}',
-                            ),
+                            checked: controller.eraseAllLayers,
+                            child: Text(l10n.eraserScopeAll),
                           ),
                         ],
                       ),
@@ -721,23 +729,30 @@ class _ToolButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: label,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: Material(
-          color: selected ? scheme.secondaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: selected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Material(
+            color: selected ? scheme.secondaryContainer : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
-            onTap: enabled ? onTap : null,
-            child: SizedBox(
-              width: 44,
-              height: 42,
-              child: Icon(
-                icon,
-                size: 21,
-                color: enabled ? null : scheme.onSurface.withValues(alpha: 0.32),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: enabled ? onTap : null,
+              child: SizedBox(
+                width: 44,
+                height: 48,
+                child: Icon(
+                  icon,
+                  size: 21,
+                  color: enabled ? null : scheme.onSurface.withValues(alpha: 0.32),
+                ),
               ),
             ),
           ),
@@ -755,13 +770,15 @@ class _ZoomLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<double>(
       valueListenable: notifier,
-      builder: (context, zoom, _) => SizedBox(
-        width: 46,
+      builder: (context, zoom, _) => ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 46, maxWidth: 96),
         child: Text(
           '${(zoom * 100).round()}%',
           key: const ValueKey('zoom-percentage'),
           textAlign: TextAlign.right,
           maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 11,
             color: Theme.of(context).colorScheme.onSurfaceVariant,

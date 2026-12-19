@@ -123,14 +123,17 @@ void paintStrokeElement(
   required List<Offset> curve,
 }) {
   if (points.isEmpty || opacity <= 0 || width <= 0) return;
+  // Use plain source-over compositing for highlighters as well. Per-segment
+  // BlendMode.multiply paths caused severe rasterizer stalls/ghosting on
+  // Android GLES/Impeller; a translucent source-over stroke keeps highlighting
+  // readable across platforms.
   final paint = Paint()
     ..color = highlighter
-        ? color.withValues(alpha: (0.32 * opacity).clamp(0.0, 1.0))
+        ? color.withValues(alpha: (0.38 * opacity).clamp(0.0, 1.0))
         : color.withValues(alpha: opacity.clamp(0.0, 1.0))
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round
-    ..blendMode = highlighter ? BlendMode.multiply : BlendMode.srcOver;
+    ..strokeJoin = StrokeJoin.round;
   if (points.length == 1) {
     final raw = pressures.isNotEmpty ? pressures.first : 1.0;
     final pressure = applyPressureCurve(raw, curve);

@@ -127,6 +127,7 @@ class EditorController extends ChangeNotifier {
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
   bool get hasSelection => _selectedIds.isNotEmpty;
+  bool get isDisposed => _disposed;
   Set<String> get selectedIds => UnmodifiableSetView(_selectedIds);
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
@@ -164,7 +165,7 @@ class EditorController extends ChangeNotifier {
     for (final id in _selectedIds) {
       final element = page.elementById(id);
       if (element == null) continue;
-      final bounds = element.bounds;
+      final bounds = element.visualBounds;
       result = result == null ? bounds : result.expandToInclude(bounds);
     }
     return result;
@@ -203,6 +204,7 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> initialize() async {
+    if (_disposed) return;
     _loading = true;
     _loadError = null;
     try {
@@ -222,9 +224,15 @@ class EditorController extends ChangeNotifier {
     _pageCache.remove(page.id);
     _pageCache[page.id] = page;
     while (_pageCache.length > _maxCachedPages) {
-      final firstKey = _pageCache.keys.first;
-      if (firstKey == _page?.id) break;
-      _pageCache.remove(firstKey);
+      String? victim;
+      for (final key in _pageCache.keys) {
+        if (key != _page?.id) {
+          victim = key;
+          break;
+        }
+      }
+      if (victim == null) break;
+      _pageCache.remove(victim);
     }
     return page;
   }
@@ -246,8 +254,9 @@ class EditorController extends ChangeNotifier {
   }
 
   void _setPageModelFromSource(int index) {
-    _pageIndex = index;
     final model = _pageModelFor(_pages[index]);
+    _commitLiveGestures();
+    _pageIndex = index;
     _page = model;
     final previousActive = _activeLayerId;
     if (previousActive == null || model.layerById(previousActive) == null) {
@@ -259,11 +268,21 @@ class EditorController extends ChangeNotifier {
     _schedulePageResources(model);
   }
 
-  void _schedulePageResources(PageModel page) {
+  void _schedulePageResources(PageModel page, {bool includeVector = true}) {
     final ids = _assetIdsFor(page);
     assetCache.retain(ids);
     unawaited(assetCache.loadMany(ids));
-    unawaited(_loadVectorFor(page));
+    if (includeVector) unawaited(_loadVectorFor(page));
+  }
+
+  void _commitLiveGestures() {
+    if (_disposed) return;
+    if (_eraseBeforePage != null) {
+      eraseEnd();
+    }
+    if (_transformBeforePage != null) {
+      endSelectionTransform();
+    }
   }
 
   Set<String> _assetIdsFor(PageModel page) {
@@ -291,6 +310,7 @@ class EditorController extends ChangeNotifier {
         sourceIndex >= 0 &&
         sourceIndex < book.pageCount;
     if (!eligible) {
+      _vectorGeneration++;
       _vectors.retain(const {});
       return;
     }
@@ -310,11 +330,11 @@ class EditorController extends ChangeNotifier {
         return;
       }
       final loaded = await _vectors.load(key, svg);
-      if (_disposed || generation != _vectorGeneration) return;
+      if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
       if (loaded == null) _vectors.markUnavailable(key);
       _notify();
     } catch (_) {
-      if (!_disposed && generation == _vectorGeneration) {
+      if (!_disposed && generation == _vectorGeneration && _page?.id == key) {
         _vectors.markUnavailable(key);
         _notify();
       }
@@ -322,7 +342,8 @@ class EditorController extends ChangeNotifier {
   }
 
   Future<void> goToPage(int index) async {
-    if (index < 0 || index >= _pages.length || index == _pageIndex) return;
+    if (_disposed || index < 0 || index >= _pages.length || index == _pageIndex) return;
+    _commitLiveGestures();
     final saved = await flush();
     if (!saved || _disposed) return;
     try {
@@ -342,21 +363,31 @@ class EditorController extends ChangeNotifier {
   Future<Map<String, ui.Image>> loadImagesForPage(PageModel page) =>
       assetCache.loadMany(_assetIdsFor(page));
 
+  /// Like [loadImagesForPage] but keeps the images pinned until the caller
+  /// releases the returned lease. Callers that render asynchronously (PNG/PDF
+  /// export) should prefer this API and release in `finally`.
+  Future<AssetImageLease> loadImagesLeaseForPage(PageModel page) =>
+      assetCache.loadManyLease(_assetIdsFor(page));
+
   Future<Uint8List?> thumbnailFor(PageSummary summary) {
     return _thumbnails.load(summary.id, () async {
       final model = _pageModelFor(summary);
-      final images = await assetCache.loadMany(_assetIdsFor(model));
-      if (_disposed) return null;
-      final longest = model.width > model.height ? model.width : model.height;
-      final ratio = (220 / (longest <= 0 ? 1 : longest)).clamp(0.02, 0.6).toDouble();
-      return renderPagedPagePng(
-        document: _meta,
-        page: model,
-        images: images,
-        pixelRatio: ratio,
-        maxDimension: 320,
-        maxPixels: 200000,
-      );
+      final lease = await assetCache.loadManyLease(_assetIdsFor(model));
+      try {
+        if (_disposed) return null;
+        final longest = model.width > model.height ? model.width : model.height;
+        final ratio = (220 / (longest <= 0 ? 1 : longest)).clamp(0.02, 0.6).toDouble();
+        return await renderPagedPagePng(
+          document: _meta,
+          page: model,
+          images: lease.images,
+          pixelRatio: ratio,
+          maxDimension: 320,
+          maxPixels: 200000,
+        );
+      } finally {
+        lease.release();
+      }
     });
   }
 
@@ -365,6 +396,7 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   bool _requireWritable() {
+    if (_disposed) return false;
     if (readOnly) {
       _notice('workspace_read_only');
       return false;
@@ -373,7 +405,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void _scheduleSave() {
-    if (readOnly || _pending.isEmpty) return;
+    if (_disposed || readOnly || _pending.isEmpty) return;
     _saveGeneration++;
     final generation = _saveGeneration;
     _saveTimer?.cancel();
@@ -391,6 +423,7 @@ class EditorController extends ChangeNotifier {
   }
 
   bool _saveNow() {
+    if (_disposed) return false;
     _saveTimer?.cancel();
     _saveTimer = null;
     if (_pending.isEmpty) {
@@ -433,12 +466,16 @@ class EditorController extends ChangeNotifier {
   /// Commits pending edits immediately. Returns false when saving failed and
   /// the caller should not navigate away or close the document.
   Future<bool> flush() async {
+    if (_disposed) return false;
+    _commitLiveGestures();
     _saveTimer?.cancel();
     _saveTimer = null;
     return _saveNow();
   }
 
   void retrySave() {
+    if (_disposed) return;
+    _commitLiveGestures();
     _saveNow();
   }
 
@@ -458,6 +495,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void undo() {
+    if (_disposed) return;
+    _commitLiveGestures();
     if (_undoStack.isEmpty) return;
     final entry = _undoStack.removeLast();
     _undoBytes -= entry.weight;
@@ -467,6 +506,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void redo() {
+    if (_disposed) return;
+    _commitLiveGestures();
     if (_redoStack.isEmpty) return;
     final entry = _redoStack.removeLast();
     entry.redo();
@@ -511,6 +552,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void _applyPageChange(PageModel after, {required String label}) {
+    if (_disposed) return;
+    _commitLiveGestures();
     final current = _page;
     if (current == null || current.id != after.id) return;
     final before = _normalizedIndex(current, _pageIndex);
@@ -536,11 +579,17 @@ class EditorController extends ChangeNotifier {
     _pruneSelection();
     _pending.absorb(batch);
     _thumbnails.clear();
+    final beforeAssets = _assetIdsFor(before);
+    final afterAssets = _assetIdsFor(normalizedAfter);
+    if (!setEquals(beforeAssets, afterAssets)) {
+      _schedulePageResources(normalizedAfter, includeVector: false);
+    }
     _scheduleSave();
     _notify();
   }
 
   void _finishLivePageChange(PageModel before, {required String label}) {
+    if (_disposed) return;
     final afterRaw = _page;
     if (afterRaw == null || before.id != afterRaw.id) return;
     final beforePage = _normalizedIndex(before, _pageIndex);
@@ -566,6 +615,7 @@ class EditorController extends ChangeNotifier {
 
   /// Applies a history restore without pushing another history entry.
   void _restorePageModel(PageModel target, PageModel other) {
+    if (_disposed) return;
     _cachePage(target);
     _updateSummaryForPage(target);
     _pending.absorb(diffPage(other, target));
@@ -584,11 +634,12 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void setTool(EditorTool tool) {
-    if (_tool == tool) return;
+    if (_disposed || _tool == tool) return;
     if (readOnly && tool != EditorTool.select && tool != EditorTool.hand) {
       _notice('workspace_read_only');
       return;
     }
+    _commitLiveGestures();
     _tool = tool;
     if (tool != EditorTool.select) _selectedIds.clear();
     _resetTransformState();
@@ -596,6 +647,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void setActiveColor(ui.Color color) {
+    if (_disposed) return;
     if (_tool == EditorTool.highlighter) {
       _highlighterColor = color;
     } else {
@@ -605,6 +657,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void setActiveWidth(double width) {
+    if (_disposed) return;
     final clamped = width.clamp(0.5, 64.0).toDouble();
     if (_tool == EditorTool.highlighter) {
       _highlighterWidth = clamped;
@@ -615,16 +668,19 @@ class EditorController extends ChangeNotifier {
   }
 
   void setEraserMode(EraserMode mode) {
+    if (_disposed) return;
     _eraserMode = mode;
     _notify();
   }
 
   void setEraseAllLayers(bool value) {
+    if (_disposed) return;
     _eraseAllLayers = value;
     _notify();
   }
 
   void setLassoRectangle(bool value) {
+    if (_disposed) return;
     _lassoRectangle = value;
     _notify();
   }
@@ -688,7 +744,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void eraseBegin() {
-    if (readOnly) return;
+    if (_disposed || readOnly) return;
+    if (_eraseBeforePage != null) eraseEnd();
     _eraseBeforePage = _page;
     _eraseChanged = false;
     _eraseNotified = false;
@@ -749,6 +806,12 @@ class EditorController extends ChangeNotifier {
   }
 
   void eraseEnd() {
+    if (_disposed) {
+      _eraseBeforePage = null;
+      _eraseChanged = false;
+      _eraseNotified = false;
+      return;
+    }
     final before = _eraseBeforePage;
     _eraseBeforePage = null;
     if (before != null && _eraseChanged) {
@@ -763,6 +826,8 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void clearSelection() {
+    if (_disposed) return;
+    if (_transformBeforePage != null) endSelectionTransform();
     if (_selectedIds.isEmpty && _transformBeforePage == null) return;
     _selectedIds.clear();
     _resetTransformState();
@@ -770,12 +835,13 @@ class EditorController extends ChangeNotifier {
   }
 
   bool selectAt(ui.Offset point) {
+    if (_disposed) return false;
     final page = _page;
     if (page == null) return false;
     for (final layer in page.layers.reversed) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements.reversed) {
-        if (element.bounds.inflate(4).contains(point)) {
+        if (element.visualBounds.inflate(4).contains(point)) {
           _selectedIds
             ..clear()
             ..add(element.id);
@@ -793,6 +859,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void selectByPolygon(List<ui.Offset> polygon, bool rectangle) {
+    if (_disposed) return;
     final page = _page;
     if (page == null || polygon.length < 3) return;
     final bounds = boundsOfPoints(polygon);
@@ -800,7 +867,7 @@ class EditorController extends ChangeNotifier {
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
-        final rect = element.bounds;
+        final rect = element.visualBounds;
         final hit = rectangle
             ? rect.overlaps(bounds)
             : rectIntersectsPolygon(rect, polygon);
@@ -815,7 +882,8 @@ class EditorController extends ChangeNotifier {
   }
 
   void beginSelectionTransform() {
-    if (readOnly) return;
+    if (_disposed || readOnly) return;
+    if (_transformBeforePage != null) endSelectionTransform();
     final page = _page;
     if (page == null || _selectedIds.isEmpty) return;
     _transformBeforePage = page;
@@ -829,7 +897,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void updateSelectionTranslation(ui.Offset totalDelta) {
-    if (readOnly) return;
+    if (_disposed || readOnly) return;
     final before = _transformBeforePage;
     final originals = _transformOriginals;
     if (before == null || originals.isEmpty) return;
@@ -843,7 +911,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void updateSelectionScale(ui.Rect bounds) {
-    if (readOnly) return;
+    if (_disposed || readOnly) return;
     final before = _transformBeforePage;
     final originals = _transformOriginals;
     final start = _transformStartBounds;
@@ -861,7 +929,7 @@ class EditorController extends ChangeNotifier {
   void endSelectionTransform() {
     final before = _transformBeforePage;
     _resetTransformState();
-    if (before == null) return;
+    if (_disposed || before == null) return;
     _finishLivePageChange(before, label: 'transform');
   }
 
@@ -1199,6 +1267,34 @@ class EditorController extends ChangeNotifier {
     _applyPageChange(after, label: label);
   }
 
+  /// Guarded asset upload entry point for editor UI callers. Returns null when
+  /// the controller is read-only/disposed or the upload finished after dispose
+  /// (in which case the created asset is removed again when unreferenced).
+  Future<AssetInfo?> addAssetFromFile(
+    String sourcePath, {
+    String kind = 'attachment',
+    String? name,
+    String? mime,
+  }) async {
+    if (!_requireWritable()) return null;
+    final asset = await repository.addAssetFromFile(
+      documentId,
+      sourcePath,
+      kind: kind,
+      name: name,
+      mime: mime,
+    );
+    if (_disposed) {
+      try {
+        repository.deleteAsset(documentId, asset.id);
+      } catch (_) {
+        // Best effort cleanup; the document may already be gone.
+      }
+      return null;
+    }
+    return asset;
+  }
+
   Future<void> openAttachment(AttachmentElement element) =>
       openAsset(element.assetId, element.name, mime: element.mime);
 
@@ -1219,6 +1315,7 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void selectLayer(String id) {
+    if (_disposed) return;
     final page = _page;
     if (page == null || page.layerById(id) == null) return;
     _activeLayerId = id;
@@ -1333,6 +1430,7 @@ class EditorController extends ChangeNotifier {
     final trimmed = title.trim();
     if (trimmed.isEmpty) return;
     final result = repository.renameDocument(documentId, trimmed);
+    if (_disposed) return;
     _meta = _meta.copyWith(title: result.title, updatedAt: result.updatedAt);
     onDocumentChanged?.call(_meta);
     _notify();
@@ -1354,6 +1452,7 @@ class EditorController extends ChangeNotifier {
   /// Keeps an open editor in sync when metadata is renamed elsewhere (for
   /// example from the library card menu).
   void applyExternalMeta({required String title, int? updatedAt}) {
+    if (_disposed) return;
     _meta = _meta.copyWith(title: title, updatedAt: updatedAt ?? _meta.updatedAt);
     _notify();
   }
@@ -1376,6 +1475,8 @@ class EditorController extends ChangeNotifier {
     required String label,
     required int weight,
   }) {
+    if (_disposed) return;
+    _commitLiveGestures();
     _pages
       ..clear()
       ..addAll(afterPages);
@@ -1491,7 +1592,13 @@ class EditorController extends ChangeNotifier {
     final afterList = List<PageSummary>.from(_pages)..insert(insertIndex, newPage.summary);
     final afterPages = _reindex(afterList);
     final forward = pageStructureBatch(order: afterPages, upsertPages: [newPage]);
-    final backward = pageStructureBatch(order: beforePages, deletePages: [newPage.id]);
+    final backward = pageStructureBatch(
+      order: beforePages,
+      deletePages: [newPage.id],
+      deletePageLayers: {
+        newPage.id: [for (final layer in newPage.layers) layer.id],
+      },
+    );
     _applyStructure(
       beforePages: beforePages,
       afterPages: afterPages,
@@ -1517,7 +1624,7 @@ class EditorController extends ChangeNotifier {
       _notice('book_source_immutable');
       return false;
     }
-    if (_pages.length >= 500) {
+    if (!_meta.isBook && _pages.length >= 500) {
       _notice('page_limit');
       return false;
     }
@@ -1552,7 +1659,13 @@ class EditorController extends ChangeNotifier {
     final afterList = List<PageSummary>.from(_pages)..insert(insertIndex, newPage.summary);
     final afterPages = _reindex(afterList);
     final forward = pageStructureBatch(order: afterPages, upsertPages: [newPage]);
-    final backward = pageStructureBatch(order: beforePages, deletePages: [newPage.id]);
+    final backward = pageStructureBatch(
+      order: beforePages,
+      deletePages: [newPage.id],
+      deletePageLayers: {
+        newPage.id: [for (final layer in newPage.layers) layer.id],
+      },
+    );
     _applyStructure(
       beforePages: beforePages,
       afterPages: afterPages,
@@ -1602,9 +1715,21 @@ class EditorController extends ChangeNotifier {
     final remaining = List<PageSummary>.from(_pages)..removeAt(_pageIndex);
     final afterPages = _reindex(remaining);
     final neighborIndex = _pageIndex.clamp(0, afterPages.length - 1).toInt();
-    final neighborModel = _pageModelFor(afterPages[neighborIndex]);
+    final PageModel neighborModel;
+    try {
+      neighborModel = _pageModelFor(afterPages[neighborIndex]);
+    } catch (_) {
+      _notice('page_load_failed');
+      return false;
+    }
     final neighborActive = neighborModel.layers.isEmpty ? null : neighborModel.layers.first.id;
-    final forward = pageStructureBatch(order: afterPages, deletePages: [page.id]);
+    final forward = pageStructureBatch(
+      order: afterPages,
+      deletePages: [page.id],
+      deletePageLayers: {
+        page.id: [for (final layer in page.layers) layer.id],
+      },
+    );
     final backward = pageStructureBatch(order: beforePages, upsertPages: [page]);
     _applyStructure(
       beforePages: beforePages,
@@ -1643,9 +1768,12 @@ class EditorController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _saveTimer?.cancel();
+    _saveTimer = null;
     _maxSaveTimer?.cancel();
+    _maxSaveTimer = null;
     assetCache.removeListener(_onAssetCacheChanged);
     assetCache.dispose();
     _vectors.dispose();

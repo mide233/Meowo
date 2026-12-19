@@ -1,44 +1,139 @@
 package app.meowo
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /// Small platform bridge for files that must leave the app sandbox:
 /// - Storage Access Framework "create document" for exports (PDF/PNG/.meowo)
-/// - copy a produced temp file into the user-chosen content URI
+/// - copy a produced temp file into the user-chosen content URI (background thread)
+/// - delete a SAF document when an export is cancelled/fails
+/// - Storage Access Framework "open document" for imports/attachments, streamed to cache
 /// - open an extracted attachment through a FileProvider content URI
 class MainActivity : FlutterActivity() {
-    private val channelName = "app.meowo/files"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor: ExecutorService = Executors.newCachedThreadPool()
+    private val activeCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val cancelledCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     private var pendingCreateResult: MethodChannel.Result? = null
+    private var pendingOpenResult: MethodChannel.Result? = null
+    private val pendingAsyncResults: MutableSet<MethodChannel.Result> = mutableSetOf()
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        return (application as MeowoApplication).getOrCreateFlutterEngine()
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    override fun shouldRestoreAndSaveState(): Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "createDocument" -> createDocument(call.argument("name"), call.argument("mime"), result)
-                    "copyFileToUri" -> copyFileToUri(call.argument("uri"), call.argument("path"), result)
-                    "openFile" -> openFile(call.argument("path"), call.argument("mime"), result)
+                    "createDocument" -> createDocument(
+                        call.argument<String>("name"),
+                        call.argument<String>("mime"),
+                        result,
+                    )
+                    "openDocument" -> openDocument(
+                        call.argument<List<*>>("mimeTypes")?.mapNotNull { it as? String },
+                        call.argument<List<*>>("extensions")?.mapNotNull { it as? String },
+                        result,
+                    )
+                    "copyFileToUri" -> copyFileToUri(
+                        call.argument<String>("uri"),
+                        call.argument<String>("path"),
+                        result,
+                    )
+                    "deleteDocument" -> deleteDocument(call.argument<String>("uri"), result)
+                    "cancelCopy" -> cancelCopy(call.argument<String>("uri"), result)
+                    "openFile" -> openFile(
+                        call.argument<String>("path"),
+                        call.argument<String>("mime"),
+                        result,
+                    )
                     else -> result.notImplemented()
                 }
             }
     }
 
+    override fun onDestroy() {
+        val create = pendingCreateResult
+        pendingCreateResult = null
+        if (create != null) {
+            try {
+                create.error("activity_destroyed", "Activity was destroyed before the picker returned.", null)
+            } catch (_: Exception) {
+            }
+        }
+        val open = pendingOpenResult
+        pendingOpenResult = null
+        if (open != null) {
+            try {
+                open.error("activity_destroyed", "Activity was destroyed before the document was ready.", null)
+            } catch (_: Exception) {
+            }
+        }
+        // With the Application-owned FlutterEngine the Dart isolate survives
+        // Activity destruction, so background callers must receive a terminal
+        // result instead of a dropped callback that would leave their Future
+        // pending forever.
+        val async = pendingAsyncResults.toList()
+        pendingAsyncResults.clear()
+        for (pending in async) {
+            try {
+                pending.error(
+                    "activity_destroyed",
+                    "Activity was destroyed before the operation completed.",
+                    null,
+                )
+            } catch (_: Exception) {
+            }
+        }
+        activeCopyUris.clear()
+        cancelledCopyUris.clear()
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
     private fun createDocument(name: String?, mime: String?, result: MethodChannel.Result) {
-        if (pendingCreateResult != null) {
-            result.error("busy", "Another save dialog is already open.", null)
+        if (pendingCreateResult != null || pendingOpenResult != null) {
+            result.error("busy", "Another file picker is already open.", null)
+            return
+        }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = mime ?: "application/octet-stream"
-            putExtra(Intent.EXTRA_TITLE, name ?: "export")
+            type = normalizeMime(mime)
+            putExtra(Intent.EXTRA_TITLE, name?.trim()?.takeIf { it.isNotEmpty() } ?: "export")
         }
         pendingCreateResult = result
         try {
@@ -49,29 +144,166 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun openDocument(
+        mimeTypes: List<String>?,
+        extensions: List<String>?,
+        result: MethodChannel.Result,
+    ) {
+        if (pendingCreateResult != null || pendingOpenResult != null) {
+            result.error("busy", "Another file picker is already open.", null)
+            return
+        }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
+        val intent = buildOpenDocumentIntent(mimeTypes, extensions)
+        pendingOpenResult = result
+        try {
+            startActivityForResult(intent, REQUEST_OPEN_DOCUMENT)
+        } catch (error: Exception) {
+            pendingOpenResult = null
+            result.error("open_failed", error.message, null)
+        }
+    }
+
+    private fun buildOpenDocumentIntent(
+        mimeTypes: List<String>?,
+        extensions: List<String>?,
+    ): Intent {
+        val mimes = LinkedHashSet<String>()
+        mimeTypes?.forEach { raw ->
+            val cleaned = raw.substringBefore(';').trim().lowercase()
+            if (cleaned.isNotEmpty()) mimes.add(cleaned)
+        }
+        extensions?.forEach { raw ->
+            val ext = raw.trim().trimStart('.').lowercase()
+            if (ext.isNotEmpty()) {
+                mimeForExtension(ext)?.let { mimes.add(it) }
+            }
+        }
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            when {
+                mimes.isEmpty() -> type = "*/*"
+                mimes.size == 1 -> type = mimes.first()
+                else -> {
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
+                }
+            }
+        }
+    }
+
     private fun copyFileToUri(uriText: String?, path: String?, result: MethodChannel.Result) {
         if (uriText.isNullOrEmpty() || path.isNullOrEmpty()) {
             result.error("invalid_argument", "Missing uri or path.", null)
             return
         }
+        val uri = Uri.parse(uriText)
+        pendingAsyncResults.add(result)
+        activeCopyUris.add(uriText)
         try {
-            val uri = Uri.parse(uriText)
-            val output = contentResolver.openOutputStream(uri, "wt")
-                ?: throw IllegalStateException("Unable to open destination.")
-            output.use { out ->
-                FileInputStream(File(path)).use { input ->
-                    val buffer = ByteArray(1024 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        out.write(buffer, 0, read)
+            ioExecutor.execute {
+                var cancelled = false
+                try {
+                    val source = File(path)
+                    if (!source.isFile || !source.canRead()) {
+                        throw IOException("Source file is not readable.")
                     }
+                    val output = contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IOException("Unable to open destination.")
+                    output.use { out ->
+                        FileInputStream(source).use { input ->
+                            val buffer = ByteArray(1024 * 1024)
+                            while (true) {
+                                if (Thread.currentThread().isInterrupted || cancelledCopyUris.contains(uriText)) {
+                                    cancelled = true
+                                    throw IOException("Copy cancelled.")
+                                }
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                out.write(buffer, 0, read)
+                            }
+                            out.flush()
+                        }
+                    }
+                    val displayName = queryDocumentDisplayName(uri)
+                    mainHandler.post {
+                        if (!pendingAsyncResults.remove(result)) {
+                            // Activity was destroyed while copying; remove the
+                            // unclaimed target instead of leaving a file behind.
+                            deleteDocumentBlocking(uri)
+                            return@post
+                        }
+                        try {
+                            result.success(hashMapOf<String, Any?>("displayName" to displayName))
+                        } catch (_: Exception) {
+                            deleteDocumentBlocking(uri)
+                        }
+                    }
+                } catch (error: Exception) {
+                    deleteDocumentBlocking(uri)
+                    val code = if (cancelled) "cancelled" else "copy_failed"
+                    val message = error.message ?: "Unable to copy file."
+                    mainHandler.post {
+                        if (!pendingAsyncResults.remove(result)) return@post
+                        try {
+                            result.error(code, message, null)
+                        } catch (_: Exception) {
+                        }
+                    }
+                } finally {
+                    activeCopyUris.remove(uriText)
+                    cancelledCopyUris.remove(uriText)
                 }
             }
-            result.success(true)
-        } catch (error: Exception) {
-            result.error("copy_failed", error.message, null)
+        } catch (_: RejectedExecutionException) {
+            activeCopyUris.remove(uriText)
+            cancelledCopyUris.remove(uriText)
+            finishAsyncResult(result) {
+                result.error("copy_failed", "Activity is no longer available.", null)
+            }
         }
+    }
+
+    private fun deleteDocument(uriText: String?, result: MethodChannel.Result) {
+        if (uriText.isNullOrEmpty()) {
+            result.error("invalid_argument", "Missing uri.", null)
+            return
+        }
+        val uri = Uri.parse(uriText)
+        pendingAsyncResults.add(result)
+        try {
+            ioExecutor.execute {
+                val deleted = deleteDocumentBlocking(uri)
+                finishAsyncResult(result) { result.success(deleted) }
+            }
+        } catch (_: RejectedExecutionException) {
+            finishAsyncResult(result) { result.success(false) }
+        }
+    }
+
+    private fun deleteDocumentBlocking(uri: Uri): Boolean {
+        try {
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                if (DocumentsContract.deleteDocument(contentResolver, uri)) return true
+            }
+        } catch (_: Exception) {
+        }
+        return try {
+            contentResolver.delete(uri, null, null) > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cancelCopy(uriText: String?, result: MethodChannel.Result) {
+        if (!uriText.isNullOrBlank() && activeCopyUris.contains(uriText)) {
+            cancelledCopyUris.add(uriText)
+        }
+        result.success(true)
     }
 
     private fun openFile(path: String?, mime: String?, result: MethodChannel.Result) {
@@ -79,38 +311,488 @@ class MainActivity : FlutterActivity() {
             result.error("invalid_argument", "Missing file path.", null)
             return
         }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
+        val source = File(path)
+        if (!source.isFile) {
+            result.error("file_not_found", "Attachment file is not readable.", null)
+            return
+        }
+        val canonicalSource = try {
+            source.canonicalFile
+        } catch (error: Exception) {
+            result.error("open_failed", error.message ?: "Invalid attachment path.", null)
+            return
+        }
+        val cacheOpenRoot = try {
+            File(cacheDir, OPEN_DIR_NAME).canonicalFile
+        } catch (error: Exception) {
+            result.error("open_failed", error.message ?: "Unable to resolve cache directory.", null)
+            return
+        }
+        val resolvedMime = normalizeOpenMime(mime, canonicalSource.name)
+
+        // Preferred path: the Dart side already extracted under cacheDir/meowo-open.
+        if (isInside(canonicalSource, cacheOpenRoot)) {
+            launchViewChooser(canonicalSource, resolvedMime, null, result)
+            return
+        }
+
+        // Compatibility path: Dart's Directory.systemTemp currently maps to code_cache.
+        // Stage app-private temp files into cacheDir/meowo-open in the background so the
+        // minimized FileProvider root can share them.
+        if (!isAppPrivate(canonicalSource)) {
+            result.error("invalid_argument", "Source file is outside app-private storage.", null)
+            return
+        }
+        pendingAsyncResults.add(result)
         try {
-            val file = File(path)
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                this,
-                "${applicationContext.packageName}.fileprovider",
-                file,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mime ?: "application/octet-stream")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ioExecutor.execute {
+                var stagedDir: File? = null
+                try {
+                    if (!cacheOpenRoot.exists() && !cacheOpenRoot.mkdirs() && !cacheOpenRoot.isDirectory) {
+                        throw IOException("Unable to create attachment cache directory.")
+                    }
+                    val dir = File(cacheOpenRoot, "staged-${UUID.randomUUID()}")
+                    if (!dir.mkdirs()) throw IOException("Unable to create attachment cache directory.")
+                    stagedDir = dir
+                    val dest = File(dir, sanitizeFileName(canonicalSource.name, resolvedMime))
+                    if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+                        throw IOException("Invalid attachment file name.")
+                    }
+                    copyFileStream(canonicalSource, dest)
+                    mainHandler.post {
+                        if (!pendingAsyncResults.remove(result)) {
+                            dir.deleteRecursively()
+                            return@post
+                        }
+                        if (isDestroyed || isFinishing) {
+                            dir.deleteRecursively()
+                            try {
+                                result.error("activity_destroyed", "Activity is no longer available.", null)
+                            } catch (_: Exception) {
+                            }
+                            return@post
+                        }
+                        launchViewChooser(dest, resolvedMime, dir, result)
+                    }
+                } catch (error: Exception) {
+                    stagedDir?.deleteRecursively()
+                    val message = error.message ?: "Unable to prepare attachment."
+                    finishAsyncResult(result) {
+                        result.error("open_failed", message, null)
+                    }
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            finishAsyncResult(result) {
+                result.error("open_failed", "Activity is no longer available.", null)
+            }
+        }
+    }
+
+    private fun launchViewChooser(
+        file: File,
+        mime: String,
+        cleanupDirOnFailure: File?,
+        result: MethodChannel.Result,
+    ) {
+        val uri = try {
+            FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, file)
+        } catch (error: Exception) {
+            cleanupDirOnFailure?.deleteRecursively()
+            result.error("open_failed", error.message ?: "Unable to share attachment.", null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime.ifBlank { "application/octet-stream" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setClipData(ClipData.newRawUri(file.name, uri))
+        }
+        var hasHandler = false
+        try {
+            val resolved = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            hasHandler = resolved.isNotEmpty()
+        } catch (_: Exception) {
+        }
+        if (!hasHandler) {
+            // Package visibility can hide query results on some devices; attempt the
+            // implicit launch so a truly missing handler is reported as no_handler.
+            try {
+                startActivity(intent)
+                result.success(true)
+            } catch (_: ActivityNotFoundException) {
+                cleanupDirOnFailure?.deleteRecursively()
+                result.error("no_handler", "No application can open this file.", null)
+            } catch (error: Exception) {
+                cleanupDirOnFailure?.deleteRecursively()
+                result.error("open_failed", error.message ?: "Unable to open attachment.", null)
+            }
+            return
+        }
+        try {
             startActivity(Intent.createChooser(intent, file.name))
             result.success(true)
+        } catch (_: ActivityNotFoundException) {
+            cleanupDirOnFailure?.deleteRecursively()
+            result.error("no_handler", "No application can open this file.", null)
         } catch (error: Exception) {
-            result.error("open_failed", error.message, null)
+            cleanupDirOnFailure?.deleteRecursively()
+            result.error("open_failed", error.message ?: "Unable to open attachment.", null)
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CREATE_DOCUMENT) return
-        val pending = pendingCreateResult ?: return
-        pendingCreateResult = null
-        if (resultCode == Activity.RESULT_OK) {
-            pending.success(data?.data?.toString())
+        when (requestCode) {
+            REQUEST_CREATE_DOCUMENT -> {
+                val pending = pendingCreateResult ?: return
+                pendingCreateResult = null
+                if (resultCode != Activity.RESULT_OK) {
+                    pending.success(null)
+                    return
+                }
+                val uri = data?.data
+                if (uri == null) {
+                    pending.error("create_failed", "No document URI was returned.", null)
+                } else {
+                    val displayName = queryDocumentDisplayName(uri)
+                    pending.success(
+                        hashMapOf<String, Any?>(
+                            "uri" to uri.toString(),
+                            "displayName" to displayName,
+                        ),
+                    )
+                }
+            }
+            REQUEST_OPEN_DOCUMENT -> {
+                val pending = pendingOpenResult ?: return
+                if (resultCode != Activity.RESULT_OK) {
+                    pendingOpenResult = null
+                    pending.success(null)
+                    return
+                }
+                val uri = data?.data
+                if (uri == null) {
+                    pendingOpenResult = null
+                    pending.error("open_failed", "No document URI was returned.", null)
+                    return
+                }
+                copySelectedDocumentToCache(uri, pending)
+            }
+        }
+    }
+
+    private fun copySelectedDocumentToCache(uri: Uri, pending: MethodChannel.Result) {
+        try {
+            ioExecutor.execute {
+                var outputDir: File? = null
+                try {
+                    val metadata = resolvePickedDocumentMetadata(uri)
+                    val pickedRoot = File(cacheDir, PICKED_ROOT_NAME)
+                    if (!pickedRoot.exists() && !pickedRoot.mkdirs() && !pickedRoot.isDirectory) {
+                        throw IOException("Unable to create import cache directory.")
+                    }
+                    val dir = File(pickedRoot, "meowo-picked-${UUID.randomUUID()}")
+                    if (!dir.mkdirs()) throw IOException("Unable to create import cache directory.")
+                    outputDir = dir
+                    val outputFile = File(dir, metadata.name)
+                    if (!outputFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+                        throw IOException("Invalid picked file name.")
+                    }
+                    var copied = 0L
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw IOException("The selected provider returned no stream.")
+                    input.use { stream ->
+                        FileOutputStream(outputFile).use { out ->
+                            val buffer = ByteArray(1024 * 1024)
+                            while (true) {
+                                if (Thread.currentThread().isInterrupted) {
+                                    throw IOException("Cancelled.")
+                                }
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                out.write(buffer, 0, read)
+                                copied += read
+                            }
+                            out.flush()
+                        }
+                    }
+                    val response = hashMapOf<String, Any?>(
+                        "path" to outputFile.absolutePath,
+                        "name" to metadata.name,
+                        "mime" to metadata.mime,
+                        "size" to copied,
+                    )
+                    mainHandler.post {
+                        if (pendingOpenResult !== pending) {
+                            dir.deleteRecursively()
+                            return@post
+                        }
+                        pendingOpenResult = null
+                        if (isDestroyed || isFinishing) {
+                            dir.deleteRecursively()
+                            try {
+                                pending.error("activity_destroyed", "Activity is no longer available.", null)
+                            } catch (_: Exception) {
+                            }
+                            return@post
+                        }
+                        try {
+                            pending.success(response)
+                        } catch (_: Exception) {
+                            dir.deleteRecursively()
+                        }
+                    }
+                } catch (error: Exception) {
+                    outputDir?.deleteRecursively()
+                    val message = error.message ?: "Unable to copy the selected document."
+                    mainHandler.post {
+                        if (pendingOpenResult !== pending) return@post
+                        pendingOpenResult = null
+                        if (isDestroyed || isFinishing) {
+                            try {
+                                pending.error(
+                                    "activity_destroyed",
+                                    "Activity is no longer available.",
+                                    null,
+                                )
+                            } catch (_: Exception) {
+                            }
+                            return@post
+                        }
+                        try {
+                            pending.error("read_failed", message, null)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            pendingOpenResult = null
+            try {
+                pending.error("activity_destroyed", "Activity is no longer available.", null)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private data class PickedDocumentInfo(val name: String, val mime: String)
+
+    private fun queryDocumentDisplayName(uri: Uri): String? {
+        var result: String? = null
+        try {
+            val cursor = contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )
+            cursor?.use { c ->
+                if (c.moveToFirst()) {
+                    val index = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0 && !c.isNull(index)) {
+                        result = c.getString(index)?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    private fun resolvePickedDocumentMetadata(uri: Uri): PickedDocumentInfo {
+        val displayName = queryDocumentDisplayName(uri)
+        val rawMime = try {
+            contentResolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        }
+        val mime = resolvePickedMime(rawMime, displayName)
+        val rawCandidate = displayName?.trim()?.takeIf { it.isNotEmpty() }
+        val candidate = when {
+            rawCandidate == null -> {
+                val ext = extensionForMime(mime)
+                if (ext.isNotEmpty()) "document.$ext" else "document"
+            }
+            !rawCandidate.contains('.') -> {
+                val ext = extensionForMime(mime)
+                if (ext.isNotEmpty()) "$rawCandidate.$ext" else rawCandidate
+            }
+            else -> rawCandidate
+        }
+        return PickedDocumentInfo(sanitizeFileName(candidate, mime), mime)
+    }
+
+    private fun resolvePickedMime(rawMime: String?, displayName: String?): String {
+        val normalized = rawMime?.substringBefore(';')?.trim()?.lowercase()
+        if (!normalized.isNullOrEmpty() && normalized != "application/octet-stream") {
+            return normalized
+        }
+        val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        val guessed = if (ext.isNotEmpty()) mimeForExtension(ext) else null
+        return guessed ?: normalized?.takeIf { it.isNotEmpty() } ?: "application/octet-stream"
+    }
+
+    private fun normalizeMime(mime: String?): String {
+        val cleaned = mime?.substringBefore(';')?.trim()?.lowercase()
+        return if (cleaned.isNullOrEmpty()) "application/octet-stream" else cleaned
+    }
+
+    private fun normalizeOpenMime(mime: String?, fileName: String): String {
+        val cleaned = normalizeMime(mime)
+        if (cleaned != "application/octet-stream") return cleaned
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return if (ext.isNotEmpty()) mimeForExtension(ext) ?: cleaned else cleaned
+    }
+
+    private fun mimeForExtension(extension: String): String? {
+        EXTENSION_MIME_TYPES[extension]?.let { return it }
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+    }
+
+    private fun extensionForMime(mime: String): String {
+        MIME_EXTENSIONS[mime]?.let { return it }
+        return MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: ""
+    }
+
+    private fun sanitizeFileName(rawName: String?, mime: String): String {
+        val base = (rawName ?: "").trim().ifEmpty { "document" }
+        val replaced = buildString(base.length) {
+            for (ch in base) {
+                if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' ||
+                    ch == '<' || ch == '>' || ch == '|' || ch.code < 0x20 || ch.code == 0x7F
+                ) {
+                    append('_')
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        var name = replaced.trim().trimEnd('.', ' ')
+        if (name.isEmpty() || name == "." || name == "..") name = "document"
+        val dot = name.lastIndexOf('.')
+        var stem = if (dot > 0) name.substring(0, dot) else name
+        var ext = if (dot > 0) name.substring(dot) else ""
+        if (ext.toByteArray(Charsets.UTF_8).size > 32 || ext.contains(' ')) {
+            if (dot > 0) {
+                stem = name
+                ext = ""
+            }
+        }
+        if (ext.isEmpty()) {
+            val inferred = extensionForMime(mime)
+            if (inferred.isNotEmpty()) ext = ".$inferred"
+        }
+        val extBytes = ext.toByteArray(Charsets.UTF_8).size
+        val maxStemBytes = (200 - extBytes).coerceAtLeast(1)
+        stem = truncateUtf8(stem, maxStemBytes).trim().trimEnd('.', ' ')
+        if (stem.isEmpty() || stem == "." || stem == "..") stem = "document"
+        return stem + ext
+    }
+
+    private fun truncateUtf8(value: String, maxBytes: Int): String {
+        val builder = StringBuilder()
+        var used = 0
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            val part = String(Character.toChars(codePoint))
+            val bytes = part.toByteArray(Charsets.UTF_8).size
+            if (used + bytes > maxBytes) break
+            builder.appendCodePoint(codePoint)
+            used += bytes
+            index += charCount
+        }
+        return builder.toString()
+    }
+
+    private fun copyFileStream(source: File, dest: File) {
+        FileInputStream(source).use { input ->
+            FileOutputStream(dest).use { out ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw IOException("Cancelled.")
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    out.write(buffer, 0, read)
+                }
+                out.flush()
+            }
+        }
+    }
+
+    private fun isInside(child: File, root: File): Boolean {
+        val rootPath = root.canonicalPath.trimEnd(File.separatorChar)
+        val childPath = child.canonicalPath
+        return childPath == rootPath || childPath.startsWith(rootPath + File.separator)
+    }
+
+    private fun isAppPrivate(file: File): Boolean {
+        return try {
+            isInside(file, cacheDir) || isInside(file, filesDir) || isInside(file, codeCacheDir)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun finishAsyncResult(result: MethodChannel.Result, action: () -> Unit) {
+        val run = Runnable {
+            if (pendingAsyncResults.remove(result)) {
+                try {
+                    action()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            run.run()
         } else {
-            pending.success(null)
+            mainHandler.post(run)
         }
     }
 
     companion object {
+        private const val CHANNEL_NAME = "app.meowo/files"
+        private const val FILE_PROVIDER_AUTHORITY = "app.meowo.fileprovider"
+        private const val OPEN_DIR_NAME = "meowo-open"
+        private const val PICKED_ROOT_NAME = "meowo-picked"
         private const val REQUEST_CREATE_DOCUMENT = 4201
+        private const val REQUEST_OPEN_DOCUMENT = 4202
+
+        private val EXTENSION_MIME_TYPES = mapOf(
+            "pdf" to "application/pdf",
+            "epub" to "application/epub+zip",
+            "md" to "text/markdown",
+            "markdown" to "text/markdown",
+            "txt" to "text/plain",
+            "png" to "image/png",
+            "jpg" to "image/jpeg",
+            "jpeg" to "image/jpeg",
+            "webp" to "image/webp",
+            "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "zip" to "application/zip",
+            "csv" to "text/csv",
+            "html" to "text/html",
+        )
+
+        private val MIME_EXTENSIONS = mapOf(
+            "application/pdf" to "pdf",
+            "application/epub+zip" to "epub",
+            "text/markdown" to "md",
+            "text/plain" to "txt",
+            "image/png" to "png",
+            "image/jpeg" to "jpg",
+            "image/webp" to "webp",
+        )
     }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../l10n/l10n.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
@@ -20,12 +21,17 @@ const Offset kInfiniteOriginScreen = Offset(64, 64);
 const Rect kInfiniteCanvasBounds = Rect.fromLTRB(-100000, -100000, 100000, 100000);
 const Rect kInfiniteEmptyExportBounds = Rect.fromLTWH(0, 0, 1000, 700);
 
+double pagedPageMargin(Size viewport) {
+  final minSide = math.min(viewport.width, viewport.height);
+  return (minSide * 0.06).clamp(4.0, kPagedPageMargin).toDouble();
+}
+
 double pagedFitScale(Size viewport, Size pageSize) {
+  final margin = pagedPageMargin(viewport);
+  final availableWidth = math.max(1.0, viewport.width - margin * 2);
+  final availableHeight = math.max(1.0, viewport.height - margin * 2);
   return math
-      .min(
-        (viewport.width - kPagedPageMargin * 2) / pageSize.width,
-        (viewport.height - kPagedPageMargin * 2) / pageSize.height,
-      )
+      .min(availableWidth / pageSize.width, availableHeight / pageSize.height)
       .clamp(0.05, 4.0)
       .toDouble();
 }
@@ -64,6 +70,8 @@ class CanvasViewState extends State<CanvasView> {
   bool _drawingHighlighter = false;
   Color _drawingColor = const Color(0xFF2B2A27);
   double _drawingWidth = 2.5;
+  int? _toolPointer;
+  PointerDeviceKind? _toolKind;
 
   bool _selecting = false;
   String _selectGesture = '';
@@ -128,6 +136,18 @@ class CanvasViewState extends State<CanvasView> {
   /// Absolute world-to-screen scale currently in use.
   double get currentScale => _lastScale;
 
+  /// Pans the view by a screen-space delta (used by keyboard navigation).
+  void panByScreen(Offset delta) {
+    if (_viewportSize.isEmpty) return;
+    _panBy(delta);
+  }
+
+  /// Zooms around the viewport center by [factor] (used by keyboard shortcuts).
+  void zoomBy(double factor) {
+    if (_viewportSize.isEmpty || _lastScale <= 0) return;
+    _zoomAt(_viewportSize.center(Offset.zero), factor);
+  }
+
   @override
   void didUpdateWidget(covariant CanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -190,6 +210,8 @@ class CanvasViewState extends State<CanvasView> {
     _drawing = false;
     _erasing = false;
     _selecting = false;
+    _toolPointer = null;
+    _toolKind = null;
     _points.clear();
     _pressures.clear();
     _lasso.clear();
@@ -270,6 +292,13 @@ class CanvasViewState extends State<CanvasView> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+        final previousViewport = _viewportSize;
+        final previousPageSize = _pageSize;
+        final previousOffset = _offset;
+        final previousLastScale = _lastScale;
+        final hadValidViewport = !previousViewport.isEmpty;
+        final viewportChanged = previousViewport != viewport;
+        final pageSizeChanged = previousPageSize != pageSize;
         _viewportSize = viewport;
         _pageSize = pageSize;
         if (_isInfinite) {
@@ -284,6 +313,11 @@ class CanvasViewState extends State<CanvasView> {
             }
             _needsFit = false;
             _fittedPageId = page.id;
+          } else if (hadValidViewport && viewportChanged && previousLastScale > 0) {
+            final centerWorld =
+                (previousViewport.center(Offset.zero) - previousOffset) / previousLastScale;
+            final nextScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
+            _offset = viewport.center(Offset.zero) - centerWorld * nextScale;
           }
           _lastScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
           _zoom = _lastScale;
@@ -295,6 +329,36 @@ class CanvasViewState extends State<CanvasView> {
             _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
             _needsFit = false;
             _fittedPageId = page.id;
+          } else if (hadValidViewport &&
+              (viewportChanged || pageSizeChanged) &&
+              previousLastScale > 0) {
+            if (_zoom <= 1.01) {
+              _zoom = 1.0;
+              _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
+            } else {
+              final nextScale = _fitScale * _zoom;
+              final centerPage =
+                  (previousViewport.center(Offset.zero) - previousOffset) / previousLastScale;
+              var nextOffset = viewport.center(Offset.zero) - centerPage * nextScale;
+              final pageWidth = pageSize.width * nextScale;
+              final pageHeight = pageSize.height * nextScale;
+              final viewCenter = viewport.center(Offset.zero);
+              if (pageWidth <= viewport.width) {
+                nextOffset = Offset((viewport.width - pageWidth) / 2, nextOffset.dy);
+              } else {
+                final dx =
+                    nextOffset.dx.clamp(viewCenter.dx - pageWidth, viewCenter.dx).toDouble();
+                nextOffset = Offset(dx, nextOffset.dy);
+              }
+              if (pageHeight <= viewport.height) {
+                nextOffset = Offset(nextOffset.dx, (viewport.height - pageHeight) / 2);
+              } else {
+                final dy =
+                    nextOffset.dy.clamp(viewCenter.dy - pageHeight, viewCenter.dy).toDouble();
+                nextOffset = Offset(nextOffset.dx, dy);
+              }
+              _offset = nextOffset;
+            }
           }
           _lastScale = _fitScale * _zoom;
         }
@@ -326,33 +390,37 @@ class CanvasViewState extends State<CanvasView> {
           child: ClipRect(
             child: MouseRegion(
               cursor: cursor,
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerSignal: _onPointerSignal,
-                onPointerDown: _onDown,
-                onPointerMove: _onMove,
-                onPointerUp: _onUp,
-                onPointerCancel: (event) => _cancelPointer(event.pointer),
-                child: CustomPaint(
-                  key: const ValueKey('meowo-canvas'),
-                  size: viewport,
-                  painter: _CanvasPainter(
-                    document: document,
-                    page: page,
-                    isInfinite: _isInfinite,
-                    offset: _offset,
-                    scale: _lastScale,
-                    swipeDx: _swipeDx,
-                    staticPicture: picture,
-                    inProgressPoints: List.of(_points),
-                    inProgressPressures: List.of(_pressures),
-                    inProgressColor: _drawingColor,
-                    inProgressWidth: _drawingWidth,
-                    inProgressHighlighter: _drawingHighlighter,
-                    selectionBounds: controller.selectionBounds,
-                    lassoPoints: List.of(_lasso),
-                    lassoRectangle: controller.lassoRectangle,
-                    brushes: document.brushes,
+              child: Semantics(
+                container: true,
+                label: context.l10n.canvasLabel,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerSignal: _onPointerSignal,
+                  onPointerDown: _onDown,
+                  onPointerMove: _onMove,
+                  onPointerUp: _onUp,
+                  onPointerCancel: (event) => _cancelPointer(event.pointer),
+                  child: CustomPaint(
+                    key: const ValueKey('meowo-canvas'),
+                    size: viewport,
+                    painter: _CanvasPainter(
+                      document: document,
+                      page: page,
+                      isInfinite: _isInfinite,
+                      offset: _offset,
+                      scale: _lastScale,
+                      swipeDx: _swipeDx,
+                      staticPicture: picture,
+                      inProgressPoints: List.of(_points),
+                      inProgressPressures: List.of(_pressures),
+                      inProgressColor: _drawingColor,
+                      inProgressWidth: _drawingWidth,
+                      inProgressHighlighter: _drawingHighlighter,
+                      selectionBounds: controller.selectionBounds,
+                      lassoPoints: List.of(_lasso),
+                      lassoRectangle: controller.lassoRectangle,
+                      brushes: document.brushes,
+                    ),
                   ),
                 ),
               ),
@@ -529,6 +597,8 @@ class CanvasViewState extends State<CanvasView> {
       _middlePan = false;
       _middleLast = null;
     }
+    _toolPointer = null;
+    _toolKind = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -536,10 +606,16 @@ class CanvasViewState extends State<CanvasView> {
   // ---------------------------------------------------------------------------
 
   void _onDown(PointerDownEvent event) {
+    Focus.maybeOf(context)?.requestFocus();
     if (event.kind == PointerDeviceKind.touch) {
+      // Do not let a palm/finger contact interrupt an active stylus or mouse
+      // gesture on the same canvas.
+      if (_toolPointer != null && _toolKind != PointerDeviceKind.touch) {
+        return;
+      }
       _touches[event.pointer] = event.localPosition;
       if (_touches.length >= 2) {
-        _startViewGesture();
+        if (!_viewGesture) _startViewGesture();
         return;
       }
     }
@@ -548,6 +624,10 @@ class CanvasViewState extends State<CanvasView> {
       _cancelActiveGesture();
       _middlePan = true;
       _middleLast = event.localPosition;
+      return;
+    }
+    if (event.kind == PointerDeviceKind.mouse &&
+        (event.buttons & kPrimaryButton) == 0) {
       return;
     }
     if (controller.tool == EditorTool.hand) {
@@ -569,9 +649,13 @@ class CanvasViewState extends State<CanvasView> {
     final point = _toPage(event.localPosition);
     switch (controller.tool) {
       case EditorTool.select:
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
         _pointerSelectDown(point);
       case EditorTool.eraser:
         if (!controller.requestDrawingAllowed()) return;
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
         _erasing = true;
         _eraseLast = point;
         controller.eraseBegin();
@@ -579,6 +663,8 @@ class CanvasViewState extends State<CanvasView> {
       case EditorTool.pen:
       case EditorTool.highlighter:
         if (!controller.requestDrawingAllowed()) return;
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
         setState(() {
           _drawing = true;
           _drawingHighlighter = controller.tool == EditorTool.highlighter;
@@ -607,6 +693,9 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _onMove(PointerMoveEvent event) {
+    if (_touches.containsKey(event.pointer)) {
+      _touches[event.pointer] = event.localPosition;
+    }
     if (_middlePan) {
       final last = _middleLast;
       if (last != null) _panBy(event.localPosition - last);
@@ -615,7 +704,6 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (_viewGesture) {
       if (_touches.containsKey(event.pointer)) {
-        _touches[event.pointer] = event.localPosition;
         _updateViewGesture();
       }
       return;
@@ -652,16 +740,17 @@ class CanvasViewState extends State<CanvasView> {
     final point = _toPage(event.localPosition);
     switch (controller.tool) {
       case EditorTool.select:
+        if (event.pointer != _toolPointer) return;
         _pointerSelectMove(point);
       case EditorTool.eraser:
-        if (!_erasing) return;
+        if (!_erasing || event.pointer != _toolPointer) return;
         if (_eraseLast == null || (point - _eraseLast!).distance > 2 / _lastScale) {
           _eraseLast = point;
           controller.eraseAt(point);
         }
       case EditorTool.pen:
       case EditorTool.highlighter:
-        if (!_drawing) return;
+        if (!_drawing || event.pointer != _toolPointer) return;
         setState(() {
           _points.add(point);
           _pressures.add(_pressureOf(event));
@@ -680,8 +769,10 @@ class CanvasViewState extends State<CanvasView> {
     _touches.remove(event.pointer);
     if (_viewGesture) {
       if (_touches.length < 2) {
+        // Keep any remaining touch tracked so a subsequent second finger can
+        // start a fresh pinch instead of being treated as a single-finger tool
+        // gesture.
         _viewGesture = false;
-        _touches.clear();
       }
       return;
     }
@@ -700,8 +791,14 @@ class CanvasViewState extends State<CanvasView> {
     final point = _toPage(event.localPosition);
     switch (controller.tool) {
       case EditorTool.select:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
         _pointerSelectUp(point);
       case EditorTool.eraser:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
         if (_erasing) {
           _erasing = false;
           _eraseLast = null;
@@ -709,6 +806,9 @@ class CanvasViewState extends State<CanvasView> {
         }
       case EditorTool.pen:
       case EditorTool.highlighter:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
         if (!_drawing) return;
         final points = List<Offset>.from(_points);
         final pressures = List<double>.from(_pressures);
@@ -728,6 +828,8 @@ class CanvasViewState extends State<CanvasView> {
 
   void _finishSwipe(Offset pageDelta, Duration timeStamp) {
     final dx = _swipeDx;
+    final cutoff = timeStamp - const Duration(milliseconds: 120);
+    _swipeSamples.removeWhere((sample) => sample.time < cutoff);
     final velocity = _swipeVelocity();
     setState(() {
       _swiping = false;
@@ -773,7 +875,6 @@ class CanvasViewState extends State<CanvasView> {
     if (_viewGesture) {
       if (_touches.length < 2) {
         _viewGesture = false;
-        _touches.clear();
       }
       return;
     }
@@ -782,6 +883,9 @@ class CanvasViewState extends State<CanvasView> {
       _panLast = null;
       return;
     }
+    if (_toolPointer != null && pointer != _toolPointer) return;
+    _toolPointer = null;
+    _toolKind = null;
     if (_erasing) {
       _erasing = false;
       _eraseLast = null;

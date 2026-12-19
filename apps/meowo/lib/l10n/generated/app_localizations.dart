@@ -281,7 +281,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteFolderBody.
   ///
   /// In en, this message translates to:
-  /// **'Documents in this folder move to Unclassified; child folders move to the top level.'**
+  /// **'Documents in this folder move to Unclassified; child folders move to the folder above.'**
   String get deleteFolderBody;
 
   /// No description provided for @folderDepthLimit.
@@ -1163,7 +1163,7 @@ abstract class AppLocalizations {
   /// No description provided for @bookSourceImmutable.
   ///
   /// In en, this message translates to:
-  /// **'Source pages of a book cannot be changed or reordered.'**
+  /// **'Source pages are read-only for structure: you can annotate on them, but cannot edit, delete, or reorder source pages.'**
   String get bookSourceImmutable;
 
   /// No description provided for @notePageLabel.
@@ -1181,7 +1181,7 @@ abstract class AppLocalizations {
   /// No description provided for @bookSourceHint.
   ///
   /// In en, this message translates to:
-  /// **'Source pages are read-only; insert note pages to write.'**
+  /// **'Source page content and structure are read-only. You can annotate directly on source pages (ink, highlights, elements); insert note pages to edit page text.'**
   String get bookSourceHint;
 
   /// No description provided for @infiniteCanvasLabel.
@@ -1867,6 +1867,258 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Text overflows this box'**
   String get pageTextOverflowHint;
+
+  /// No description provided for @errorFileNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'File not found.'**
+  String get errorFileNotFound;
+
+  /// No description provided for @errorStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage operation failed.'**
+  String get errorStorage;
+
+  /// No description provided for @errorInvalidRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'The request is invalid.'**
+  String get errorInvalidRequest;
+
+  /// No description provided for @errorPageLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to load this page.'**
+  String get errorPageLoadFailed;
+
+  /// No description provided for @errorFolderNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder not found.'**
+  String get errorFolderNotFound;
+
+  /// No description provided for @errorTargetDirectoryMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The destination folder does not exist.'**
+  String get errorTargetDirectoryMissing;
+
+  /// No description provided for @errorWorkspaceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The library is not available.'**
+  String get errorWorkspaceUnavailable;
+
+  /// No description provided for @errorAssetNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Attachment not found.'**
+  String get errorAssetNotFound;
+
+  /// No description provided for @errorImportInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Another import is already running.'**
+  String get errorImportInProgress;
+
+  /// No description provided for @errorPdfExportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF export failed.'**
+  String get errorPdfExportFailed;
+
+  /// No description provided for @layerHide.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide layer'**
+  String get layerHide;
+
+  /// No description provided for @layerShow.
+  ///
+  /// In en, this message translates to:
+  /// **'Show layer'**
+  String get layerShow;
+
+  /// No description provided for @layerLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock layer'**
+  String get layerLock;
+
+  /// No description provided for @layerUnlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock layer'**
+  String get layerUnlock;
+
+  /// No description provided for @importFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Import'**
+  String get importFile;
+
+  /// No description provided for @colorBlack.
+  ///
+  /// In en, this message translates to:
+  /// **'Black'**
+  String get colorBlack;
+
+  /// No description provided for @colorRed.
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get colorRed;
+
+  /// No description provided for @colorOrange.
+  ///
+  /// In en, this message translates to:
+  /// **'Orange'**
+  String get colorOrange;
+
+  /// No description provided for @colorGreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Green'**
+  String get colorGreen;
+
+  /// No description provided for @colorBlue.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue'**
+  String get colorBlue;
+
+  /// No description provided for @colorPurple.
+  ///
+  /// In en, this message translates to:
+  /// **'Purple'**
+  String get colorPurple;
+
+  /// No description provided for @colorYellow.
+  ///
+  /// In en, this message translates to:
+  /// **'Yellow'**
+  String get colorYellow;
+
+  /// No description provided for @colorGray.
+  ///
+  /// In en, this message translates to:
+  /// **'Gray'**
+  String get colorGray;
+
+  /// No description provided for @colorCoral.
+  ///
+  /// In en, this message translates to:
+  /// **'Coral'**
+  String get colorCoral;
+
+  /// No description provided for @colorCyan.
+  ///
+  /// In en, this message translates to:
+  /// **'Cyan'**
+  String get colorCyan;
+
+  /// No description provided for @colorMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mint'**
+  String get colorMint;
+
+  /// No description provided for @colorLavender.
+  ///
+  /// In en, this message translates to:
+  /// **'Lavender'**
+  String get colorLavender;
+
+  /// No description provided for @colorPeach.
+  ///
+  /// In en, this message translates to:
+  /// **'Peach'**
+  String get colorPeach;
+
+  /// No description provided for @titleRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Title cannot be empty.'**
+  String get titleRequired;
+
+  /// No description provided for @folderNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a folder name.'**
+  String get folderNameRequired;
+
+  /// No description provided for @exportWarningMissingOverlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} has no rendered overlay image'**
+  String exportWarningMissingOverlay(Object page);
+
+  /// No description provided for @exportWarningOverlayEmbedFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page}: text/image overlay could not be embedded ({detail})'**
+  String exportWarningOverlayEmbedFailed(Object detail, Object page);
+
+  /// No description provided for @exportWarningBitmapEmbedFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page}: PNG fallback image could not be embedded ({detail})'**
+  String exportWarningBitmapEmbedFailed(Object detail, Object page);
+
+  /// No description provided for @exportWarningMissingBitmap.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} is missing its PNG fallback image'**
+  String exportWarningMissingBitmap(Object page);
+
+  /// No description provided for @canvasLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Drawing canvas'**
+  String get canvasLabel;
+
+  /// No description provided for @oneDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'1 document'**
+  String get oneDocument;
+
+  /// No description provided for @onePage.
+  ///
+  /// In en, this message translates to:
+  /// **'1 page'**
+  String get onePage;
+
+  /// No description provided for @errorFilePickFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to pick a file.'**
+  String get errorFilePickFailed;
+
+  /// No description provided for @errorSafBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Another save dialog is already open. Finish or cancel it first.'**
+  String get errorSafBusy;
+
+  /// No description provided for @errorExportCreateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to create the export file.'**
+  String get errorExportCreateFailed;
+
+  /// No description provided for @errorExportCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to copy the exported file to the chosen location.'**
+  String get errorExportCopyFailed;
+
+  /// No description provided for @errorExportCopyCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Export was cancelled while copying.'**
+  String get errorExportCopyCancelled;
 }
 
 class _AppLocalizationsDelegate

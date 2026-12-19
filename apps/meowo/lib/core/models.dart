@@ -43,6 +43,11 @@ String colorToHex(Color color) {
   return '#${rgb.toRadixString(16).padLeft(6, '0')}';
 }
 
+int _normalizeRotation(int degrees) {
+  final turns = (degrees / 90).round();
+  return (((turns % 4) + 4) % 4) * 90;
+}
+
 enum DocumentKind {
   paged,
   infinite,
@@ -451,15 +456,38 @@ class StrokePoint {
 
   List<double> toJson() => [offset.dx, offset.dy, pressure];
 
-  factory StrokePoint.fromJson(dynamic raw) {
-    if (raw is List && raw.length >= 2 && raw[0] is num && raw[1] is num) {
-      return StrokePoint(
-        Offset((raw[0] as num).toDouble(), (raw[1] as num).toDouble()),
-        raw.length > 2 && raw[2] is num ? (raw[2] as num).toDouble() : 1,
-      );
+  static StrokePoint? tryParse(dynamic raw) {
+    if (raw is! List || raw.length < 2 || raw[0] is! num || raw[1] is! num) {
+      return null;
     }
-    return const StrokePoint(Offset.zero);
+    final dx = (raw[0] as num).toDouble();
+    final dy = (raw[1] as num).toDouble();
+    if (!dx.isFinite || !dy.isFinite) return null;
+    final rawPressure = raw.length > 2 && raw[2] is num
+        ? (raw[2] as num).toDouble()
+        : 1.0;
+    return StrokePoint(
+      Offset(dx, dy),
+      rawPressure.isFinite ? rawPressure : 1.0,
+    );
   }
+
+  factory StrokePoint.fromJson(dynamic raw) {
+    final point = tryParse(raw);
+    if (point == null) {
+      throw const FormatException('Invalid stroke point');
+    }
+    return point;
+  }
+}
+
+List<StrokePoint> _parseStrokePoints(dynamic raw) {
+  final points = <StrokePoint>[];
+  for (final item in asList(raw)) {
+    final point = StrokePoint.tryParse(item);
+    if (point != null) points.add(point);
+  }
+  return points;
 }
 
 sealed class CanvasElement {
@@ -471,11 +499,14 @@ sealed class CanvasElement {
   Map<String, dynamic> toJson();
 
   Rect get bounds;
+
+  /// Visible bounds after element transforms (e.g. image rotation).
+  Rect get visualBounds => bounds;
   Offset get position;
   CanvasElement translated(Offset delta);
   CanvasElement scaled(Rect from, Rect to);
 
-  static CanvasElement fromJson(Map<String, dynamic> json) {
+  static CanvasElement? tryFromJson(Map<String, dynamic> json) {
     final id = readString(json['id']);
     switch (readString(json['type'])) {
       case 'stroke':
@@ -487,9 +518,27 @@ sealed class CanvasElement {
       case 'attachment':
         return AttachmentElement.fromJson(json, id: id);
       default:
-        throw FormatException('Unknown element type: ${json['type']}');
+        return null;
     }
   }
+
+  static CanvasElement fromJson(Map<String, dynamic> json) {
+    final element = tryFromJson(json);
+    if (element == null) {
+      throw FormatException('Unknown element type: ${json['type']}');
+    }
+    return element;
+  }
+}
+
+List<CanvasElement> _parseElements(dynamic raw) {
+  final elements = <CanvasElement>[];
+  for (final item in asList(raw)) {
+    if (item is! Map) continue;
+    final element = CanvasElement.tryFromJson(asMap(item));
+    if (element != null) elements.add(element);
+  }
+  return elements;
 }
 
 class StrokeElement extends CanvasElement {
@@ -548,7 +597,7 @@ class StrokeElement extends CanvasElement {
     width: readDouble(json['width'], 2),
     opacity: readDouble(json['opacity'], 1),
     highlighter: readBool(json['highlighter']),
-    points: [for (final raw in asList(json['points'])) StrokePoint.fromJson(raw)],
+    points: _parseStrokePoints(json['points']),
   );
 
   StrokeElement copyWith({
@@ -747,6 +796,15 @@ class ImageElement extends CanvasElement {
   Rect get bounds => Rect.fromLTWH(x, y, w, h);
 
   @override
+  Rect get visualBounds {
+    final normalized = _normalizeRotation(rotation);
+    if (normalized == 90 || normalized == 270) {
+      return Rect.fromCenter(center: bounds.center, width: h, height: w);
+    }
+    return bounds;
+  }
+
+  @override
   Offset get position => Offset(x, y);
 
   @override
@@ -824,11 +882,21 @@ class ImageElement extends CanvasElement {
     if (from.width <= 0 || from.height <= 0) return this;
     final sx = to.width / from.width;
     final sy = to.height / from.height;
+    final visual = visualBounds;
+    final center = Offset(
+      to.left + (visual.center.dx - from.left) * sx,
+      to.top + (visual.center.dy - from.top) * sy,
+    );
+    final rotated = _normalizeRotation(rotation);
+    final newVisualWidth = visual.width * sx;
+    final newVisualHeight = visual.height * sy;
+    final newW = (rotated == 90 || rotated == 270) ? newVisualHeight : newVisualWidth;
+    final newH = (rotated == 90 || rotated == 270) ? newVisualWidth : newVisualHeight;
     return copyWith(
-      x: to.left + (x - from.left) * sx,
-      y: to.top + (y - from.top) * sy,
-      w: w * sx,
-      h: h * sy,
+      x: center.dx - newW / 2,
+      y: center.dy - newH / 2,
+      w: newW,
+      h: newH,
     );
   }
 }
@@ -962,10 +1030,7 @@ class PageLayer {
     visible: readBool(json['visible'], true),
     locked: readBool(json['locked']),
     opacity: readDouble(json['opacity'], 1),
-    elements: [
-      for (final raw in asList(json['elements']))
-        if (raw is Map) CanvasElement.fromJson(asMap(raw)),
-    ],
+    elements: _parseElements(json['elements']),
   );
 
   Map<String, dynamic> toLayerJson() => {

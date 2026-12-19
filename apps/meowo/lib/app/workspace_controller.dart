@@ -50,6 +50,7 @@ class WorkspaceController extends ChangeNotifier {
   int importTotal = 0;
   String importPhase = 'reading';
   Timer? _importPollTimer;
+  int _importGeneration = 0;
 
   bool _disposed = false;
 
@@ -434,6 +435,7 @@ class WorkspaceController extends ChangeNotifier {
     importCompleted = 0;
     importTotal = 0;
     error = null;
+    final generation = ++_importGeneration;
     _notify();
 
     final progressDir = Directory('$libraryRoot${Platform.pathSeparator}.import');
@@ -446,13 +448,16 @@ class WorkspaceController extends ChangeNotifier {
     }
     _importPollTimer?.cancel();
     _importPollTimer = Timer.periodic(const Duration(milliseconds: 180), (_) async {
+      if (_disposed || generation != _importGeneration) return;
       try {
         final file = File(progressPath);
         if (!await file.exists()) return;
+        if (_disposed || generation != _importGeneration) return;
         final text = await file.readAsString();
-        if (text.isEmpty) return;
+        if (text.isEmpty || _disposed || generation != _importGeneration) return;
         final data = jsonDecode(text);
         if (data is! Map) return;
+        if (_disposed || generation != _importGeneration) return;
         final total = (data['total'] as num?)?.toInt() ?? 0;
         final completed = (data['completed'] as num?)?.toInt() ?? 0;
         importTotal = total;
@@ -479,6 +484,7 @@ class WorkspaceController extends ChangeNotifier {
       await openDocument(result.id);
       return result;
     } finally {
+      _importGeneration++;
       _importPollTimer?.cancel();
       _importPollTimer = null;
       try {
@@ -497,6 +503,7 @@ class WorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _importGeneration++;
     _importPollTimer?.cancel();
     for (final tab in _tabs) {
       // Best-effort synchronous flush of any debounced edit before teardown.

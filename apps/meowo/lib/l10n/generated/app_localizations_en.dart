@@ -101,7 +101,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deleteFolderBody =>
-      'Documents in this folder move to Unclassified; child folders move to the top level.';
+      'Documents in this folder move to Unclassified; child folders move to the folder above.';
 
   @override
   String get folderDepthLimit => 'Folders can be nested up to three levels.';
@@ -573,7 +573,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bookSourceImmutable =>
-      'Source pages of a book cannot be changed or reordered.';
+      'Source pages are read-only for structure: you can annotate on them, but cannot edit, delete, or reorder source pages.';
 
   @override
   String get notePageLabel => 'Note';
@@ -583,7 +583,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bookSourceHint =>
-      'Source pages are read-only; insert note pages to write.';
+      'Source page content and structure are read-only. You can annotate directly on source pages (ink, highlights, elements); insert note pages to edit page text.';
 
   @override
   String get infiniteCanvasLabel => 'Infinite canvas';
@@ -982,4 +982,141 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pageTextOverflowHint => 'Text overflows this box';
+
+  @override
+  String get errorFileNotFound => 'File not found.';
+
+  @override
+  String get errorStorage => 'Storage operation failed.';
+
+  @override
+  String get errorInvalidRequest => 'The request is invalid.';
+
+  @override
+  String get errorPageLoadFailed => 'Unable to load this page.';
+
+  @override
+  String get errorFolderNotFound => 'Folder not found.';
+
+  @override
+  String get errorTargetDirectoryMissing =>
+      'The destination folder does not exist.';
+
+  @override
+  String get errorWorkspaceUnavailable => 'The library is not available.';
+
+  @override
+  String get errorAssetNotFound => 'Attachment not found.';
+
+  @override
+  String get errorImportInProgress => 'Another import is already running.';
+
+  @override
+  String get errorPdfExportFailed => 'PDF export failed.';
+
+  @override
+  String get layerHide => 'Hide layer';
+
+  @override
+  String get layerShow => 'Show layer';
+
+  @override
+  String get layerLock => 'Lock layer';
+
+  @override
+  String get layerUnlock => 'Unlock layer';
+
+  @override
+  String get importFile => 'Import';
+
+  @override
+  String get colorBlack => 'Black';
+
+  @override
+  String get colorRed => 'Red';
+
+  @override
+  String get colorOrange => 'Orange';
+
+  @override
+  String get colorGreen => 'Green';
+
+  @override
+  String get colorBlue => 'Blue';
+
+  @override
+  String get colorPurple => 'Purple';
+
+  @override
+  String get colorYellow => 'Yellow';
+
+  @override
+  String get colorGray => 'Gray';
+
+  @override
+  String get colorCoral => 'Coral';
+
+  @override
+  String get colorCyan => 'Cyan';
+
+  @override
+  String get colorMint => 'Mint';
+
+  @override
+  String get colorLavender => 'Lavender';
+
+  @override
+  String get colorPeach => 'Peach';
+
+  @override
+  String get titleRequired => 'Title cannot be empty.';
+
+  @override
+  String get folderNameRequired => 'Enter a folder name.';
+
+  @override
+  String exportWarningMissingOverlay(Object page) {
+    return 'Page $page has no rendered overlay image';
+  }
+
+  @override
+  String exportWarningOverlayEmbedFailed(Object detail, Object page) {
+    return 'Page $page: text/image overlay could not be embedded ($detail)';
+  }
+
+  @override
+  String exportWarningBitmapEmbedFailed(Object detail, Object page) {
+    return 'Page $page: PNG fallback image could not be embedded ($detail)';
+  }
+
+  @override
+  String exportWarningMissingBitmap(Object page) {
+    return 'Page $page is missing its PNG fallback image';
+  }
+
+  @override
+  String get canvasLabel => 'Drawing canvas';
+
+  @override
+  String get oneDocument => '1 document';
+
+  @override
+  String get onePage => '1 page';
+
+  @override
+  String get errorFilePickFailed => 'Unable to pick a file.';
+
+  @override
+  String get errorSafBusy =>
+      'Another save dialog is already open. Finish or cancel it first.';
+
+  @override
+  String get errorExportCreateFailed => 'Unable to create the export file.';
+
+  @override
+  String get errorExportCopyFailed =>
+      'Unable to copy the exported file to the chosen location.';
+
+  @override
+  String get errorExportCopyCancelled => 'Export was cancelled while copying.';
 }

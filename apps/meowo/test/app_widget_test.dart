@@ -40,7 +40,7 @@ void main() {
     expect(find.text(l10n.pageIndicator(1, 1)), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.byTooltip(l10n.backToLibrary));
+    await tester.tap(find.byTooltip(l10n.backToLibrary).first);
     await tester.pumpAndSettle();
     expect(find.text('First Note'), findsWidgets);
     expect(harness.workspace.documents, hasLength(1));
@@ -59,7 +59,7 @@ void main() {
     expect(find.byKey(const ValueKey('meowo-canvas')), findsOneWidget);
 
     final l10n = l10nOf(tester);
-    await tester.tap(find.byTooltip(l10n.backToLibrary));
+    await tester.tap(find.byTooltip(l10n.backToLibrary).first);
     await tester.pumpAndSettle();
     expect(find.text('Phone Note'), findsWidgets);
     expect(tester.takeException(), isNull);

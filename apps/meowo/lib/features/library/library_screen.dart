@@ -1,16 +1,18 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../data/export_models.dart';
+import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
+import '../../ui/text_limits.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.workspace});
@@ -28,6 +30,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final Set<String> _selected = {};
 
   WorkspaceController get workspace => widget.workspace;
+
+  @override
+  void initState() {
+    super.initState();
+    _search.text = workspace.query;
+  }
 
   @override
   void dispose() {
@@ -75,22 +83,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _showErrorSnack(Object error) {
     if (!mounted) return;
     final l10n = context.l10n;
-    final text = describeError(l10n, error);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          backgroundColor: Theme.of(context).colorScheme.errorContainer,
-        ),
-      );
+    showErrorSnackBar(context, describeError(l10n, error));
   }
 
   Future<void> _guard(Future<void> Function() action) async {
+    await _tryAction(action);
+  }
+
+  Future<bool> _tryAction(Future<void> Function() action) async {
     try {
       await action();
+      return true;
     } catch (error) {
       _showErrorSnack(error);
+      return false;
     }
   }
 
@@ -125,9 +131,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final wide = width >= 900;
         final content = Stack(
           children: [
-            AbsorbPointer(
-              absorbing: workspace.importing,
-              child: wide ? _wideLayout(context) : _narrowLayout(context),
+            ExcludeFocus(
+              excluding: workspace.importing,
+              child: AbsorbPointer(
+                absorbing: workspace.importing,
+                child: wide ? _wideLayout(context) : _narrowLayout(context),
+              ),
             ),
             if (workspace.importing) _ImportOverlay(workspace: workspace),
           ],
@@ -202,7 +211,125 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return _buildMain(context, wide: false);
   }
 
+  Widget _buildReadOnlyBanner(BuildContext context, AppLocalizations l10n, ColorScheme scheme) {
+    return Material(
+      color: scheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.lock_outline, size: 16, color: scheme.onTertiaryContainer),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.readOnlySessionBody,
+                style: TextStyle(fontSize: 12, color: scheme.onTertiaryContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrashAction(BuildContext context, {required bool wide}) {
+    final l10n = context.l10n;
+    if (workspace.filter != LibraryFilter.trash ||
+        _selecting ||
+        workspace.readOnly ||
+        workspace.documents.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 0),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => _guard(_emptyTrash),
+          icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+          label: Text(l10n.emptyTrash),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectionSection(BuildContext context, {required bool wide}) {
+    if (!_selecting) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 8, wide ? 28 : 14, 0),
+      child: _selectionBar(context),
+    );
+  }
+
+  Widget _buildErrorBanner(BuildContext context, {required bool wide}) {
+    if (workspace.error == null) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 10, wide ? 28 : 14, 0),
+      child: Material(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.errorGeneric,
+                  style: TextStyle(color: scheme.onErrorContainer),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _guard(workspace.refresh),
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyStateContent(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final searching = workspace.query.trim().isNotEmpty;
+    final trash = workspace.filter == LibraryFilter.trash;
+    final title = searching ? l10n.noSearchResults : (trash ? l10n.noTrash : l10n.noDocuments);
+    final body = searching
+        ? l10n.noSearchResultsBody
+        : (trash ? l10n.noTrashBody : l10n.noDocumentsBody);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          trash ? Icons.delete_outline : Icons.auto_stories_outlined,
+          size: 60,
+          color: scheme.outline,
+        ),
+        const SizedBox(height: 14),
+        Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+        const SizedBox(height: 6),
+        Text(
+          body,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+        if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => _createDialog(DocumentKind.paged),
+            icon: const Icon(Icons.note_add_outlined),
+            label: Text(l10n.newPaged),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildMain(BuildContext context, {required bool wide}) {
+    if (!wide) return _buildNarrowMain(context);
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final title = _currentLocationTitle(context);
@@ -210,293 +337,293 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (workspace.readOnly)
-          Material(
-            color: scheme.tertiaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.lock_outline, size: 16, color: scheme.onTertiaryContainer),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.readOnlySessionBody,
-                      style: TextStyle(fontSize: 12, color: scheme.onTertiaryContainer),
+        if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineSmall,
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        if (wide) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 2),
-                      Text(
-                        l10n.docCount(count),
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(width: 250, child: _searchField(context)),
-                const SizedBox(width: 10),
-                _sortButton(context),
-                const SizedBox(width: 6),
-                _selectButton(context),
-                const SizedBox(width: 6),
-                if (!workspace.readOnly) ...[
-                  _newButton(context),
-                  const SizedBox(width: 6),
-                  _importButton(context),
-                ],
-              ],
-            ),
-          ),
-        ] else ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
-            child: Row(
-              children: [
-                const _Logo(size: 34),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    l10n.appTitle,
-                    style: Theme.of(context).textTheme.titleLarge,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                IconButton(
-                  tooltip: l10n.folders,
-                  onPressed: _showLocationSheet,
-                  icon: const Icon(Icons.folder_outlined),
-                ),
-                IconButton(
-                  tooltip: l10n.settings,
-                  onPressed: _showSettings,
-                  icon: const Icon(Icons.settings_outlined),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-            child: _searchField(context),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _FilterChipButton(
-                    label: l10n.allDocuments,
-                    selected: workspace.filter == LibraryFilter.all && workspace.selectedFolderId == null,
-                    onTap: () {
-                      _clearSelection();
-                      unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _FilterChipButton(
-                    label: l10n.favorites,
-                    selected: workspace.filter == LibraryFilter.favorites,
-                    onTap: () {
-                      _clearSelection();
-                      unawaited(_guard(() => workspace.setFilter(LibraryFilter.favorites)));
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _FilterChipButton(
-                    label: l10n.trash,
-                    selected: workspace.filter == LibraryFilter.trash,
-                    onTap: () {
-                      _clearSelection();
-                      unawaited(_guard(() => workspace.setFilter(LibraryFilter.trash)));
-                    },
-                  ),
-                  if (workspace.selectedFolderId != null) ...[
-                    const SizedBox(width: 6),
-                    _FilterChipButton(
-                      label: _folderName(workspace.selectedFolderId!),
-                      selected: true,
-                      onTap: () {
-                        _clearSelection();
-                        unawaited(_guard(() => workspace.setFolder(null)));
-                      },
+                    const SizedBox(height: 2),
+                    Text(
+                      docCountText(l10n, count),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                     ),
                   ],
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${_currentLocationTitle(context)} · ${l10n.docCount(count)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                  ),
                 ),
-                _sortButton(context),
-                _selectButton(context),
-                if (!workspace.readOnly) ...[
-                  const SizedBox(width: 4),
-                  _newButton(context, compact: true),
-                  const SizedBox(width: 4),
-                  _importButton(context, compact: true),
-                ],
+              ),
+              SizedBox(width: 250, child: _searchField(context)),
+              const SizedBox(width: 10),
+              _sortButton(context),
+              const SizedBox(width: 6),
+              _selectButton(context),
+              const SizedBox(width: 6),
+              if (!workspace.readOnly) ...[
+                _newButton(context),
+                const SizedBox(width: 6),
+                _importButton(context),
               ],
-            ),
+            ],
           ),
-        ],
+        ),
         if (workspace.filter == LibraryFilter.trash &&
             !_selecting &&
+            !workspace.readOnly &&
             workspace.documents.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 0),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => _guard(_emptyTrash),
-                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                label: Text(l10n.emptyTrash),
-              ),
-            ),
-          ),
-        if (_selecting)
-          Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 8, wide ? 28 : 14, 0),
-            child: _selectionBar(context),
-          ),
-        if (workspace.error != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 10, wide ? 28 : 14, 0),
-            child: Material(
-              color: scheme.errorContainer,
-              borderRadius: BorderRadius.circular(12),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        workspace.error!,
-                        style: TextStyle(color: scheme.onErrorContainer),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => _guard(workspace.refresh),
-                      child: Text(l10n.retry),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          _buildTrashAction(context, wide: true),
+        if (_selecting) _buildSelectionSection(context, wide: true),
+        if (workspace.error != null) _buildErrorBanner(context, wide: true),
         const SizedBox(height: 8),
-        Expanded(child: _buildList(context, wide: wide)),
+        Expanded(child: _buildList(context, wide: true)),
       ],
     );
   }
 
-  Widget _buildList(BuildContext context, {required bool wide}) {
+  Widget _buildNarrowMain(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final count = workspace.documents.length;
+    final title = _currentLocationTitle(context);
+    final header = <Widget>[
+      if (workspace.readOnly)
+        SliverToBoxAdapter(child: _buildReadOnlyBanner(context, l10n, scheme)),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
+          child: Row(
+            children: [
+              const _Logo(size: 34),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l10n.appTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.folders,
+                onPressed: _showLocationSheet,
+                icon: const Icon(Icons.folder_outlined),
+              ),
+              IconButton(
+                tooltip: l10n.settings,
+                onPressed: _showSettings,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ],
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+          child: _searchField(context),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _FilterChipButton(
+                  label: l10n.allDocuments,
+                  selected: workspace.filter == LibraryFilter.all && workspace.selectedFolderId == null,
+                  onTap: () {
+                    _clearSelection();
+                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
+                  },
+                ),
+                const SizedBox(width: 6),
+                _FilterChipButton(
+                  label: l10n.favorites,
+                  selected: workspace.filter == LibraryFilter.favorites,
+                  onTap: () {
+                    _clearSelection();
+                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.favorites)));
+                  },
+                ),
+                const SizedBox(width: 6),
+                _FilterChipButton(
+                  label: l10n.trash,
+                  selected: workspace.filter == LibraryFilter.trash,
+                  onTap: () {
+                    _clearSelection();
+                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.trash)));
+                  },
+                ),
+                if (workspace.selectedFolderId != null) ...[
+                  const SizedBox(width: 6),
+                  _FilterChipButton(
+                    label: _folderName(workspace.selectedFolderId!),
+                    selected: true,
+                    onTap: () {
+                      _clearSelection();
+                      unawaited(_guard(() => workspace.setFolder(null)));
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$title · ${docCountText(l10n, count)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              _sortButton(context),
+              _selectButton(context),
+              if (!workspace.readOnly) ...[
+                const SizedBox(width: 4),
+                _newButton(context, compact: true),
+                const SizedBox(width: 4),
+                _importButton(context, compact: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(child: _buildTrashAction(context, wide: false)),
+      SliverToBoxAdapter(child: _buildSelectionSection(context, wide: false)),
+      SliverToBoxAdapter(child: _buildErrorBanner(context, wide: false)),
+      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+    ];
+    final docs = workspace.documents;
+    if (workspace.loading && docs.isEmpty) {
+      return CustomScrollView(
+        slivers: [
+          ...header,
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    }
+    if (docs.isEmpty) {
+      return CustomScrollView(
+        slivers: [
+          ...header,
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: _buildEmptyStateContent(context),
+            ),
+          ),
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final delegate = _gridDelegate(
+          context,
+          availableWidth: constraints.maxWidth - 28,
+        );
+        return CustomScrollView(
+          slivers: [
+            ...header,
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+              sliver: SliverGrid(
+                gridDelegate: delegate,
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _buildDocumentCard(context, docs[index]),
+                  childCount: docs.length,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  SliverGridDelegateWithFixedCrossAxisCount _gridDelegate(
+    BuildContext context, {
+    required double availableWidth,
+  }) {
+    final columns = availableWidth >= 1120
+        ? 4
+        : availableWidth >= 840
+        ? 3
+        : availableWidth >= 520
+        ? 2
+        : 1;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
+    final cardExtent = 170.0 + (textScale - 1.0) * 72.0;
+    return SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      mainAxisSpacing: 14,
+      crossAxisSpacing: 14,
+      mainAxisExtent: cardExtent,
+    );
+  }
+
+  Widget _buildDocumentCard(BuildContext context, DocumentSummary document) {
+    return _DocumentCard(
+      document: document,
+      readOnly: workspace.readOnly,
+      selectionMode: _selecting,
+      selected: _selected.contains(document.id),
+      onTap: () {
+        if (_selecting) {
+          _toggleSelection(document.id);
+        } else if (!document.isDeleted) {
+          unawaited(_guard(() => workspace.openDocument(document.id)));
+        }
+      },
+      onLongPress: workspace.readOnly ? null : () => _startSelection(document.id),
+      onToggleSelection: () => _toggleSelection(document.id),
+      onMenu: (value) => _handleDocumentMenu(document, value),
+    );
+  }
+
+  Widget _buildList(BuildContext context, {required bool wide}) {
     if (workspace.loading && workspace.documents.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (workspace.documents.isEmpty) {
-      final searching = workspace.query.trim().isNotEmpty;
-      final trash = workspace.filter == LibraryFilter.trash;
-      final title = searching ? l10n.noSearchResults : (trash ? l10n.noTrash : l10n.noDocuments);
-      final body = searching
-          ? l10n.noSearchResultsBody
-          : (trash ? l10n.noTrashBody : l10n.noDocumentsBody);
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                trash ? Icons.delete_outline : Icons.auto_stories_outlined,
-                size: 60,
-                color: scheme.outline,
-              ),
-              const SizedBox(height: 14),
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 6),
-              Text(
-                body,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-              if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: () => _createDialog(DocumentKind.paged),
-                  icon: const Icon(Icons.note_add_outlined),
-                  label: Text(l10n.newPaged),
-                ),
-              ],
-            ],
-          ),
+          child: _buildEmptyStateContent(context),
         ),
       );
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final available = constraints.maxWidth - (wide ? 56 : 28);
-        final columns = available >= 1120
-            ? 4
-            : available >= 840
-            ? 3
-            : available >= 520
-            ? 2
-            : 1;
         return GridView.builder(
           padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 14,
-            mainAxisExtent: 170,
+          gridDelegate: _gridDelegate(
+            context,
+            availableWidth: constraints.maxWidth - (wide ? 56 : 28),
           ),
           itemCount: workspace.documents.length,
-          itemBuilder: (context, index) {
-            final document = workspace.documents[index];
-            return _DocumentCard(
-              document: document,
-              readOnly: workspace.readOnly,
-              selectionMode: _selecting,
-              selected: _selected.contains(document.id),
-              onTap: () {
-                if (_selecting) {
-                  _toggleSelection(document.id);
-                } else if (!document.isDeleted) {
-                  unawaited(_guard(() => workspace.openDocument(document.id)));
-                }
-              },
-              onLongPress: workspace.readOnly ? null : () => _startSelection(document.id),
-              onToggleSelection: () => _toggleSelection(document.id),
-              onMenu: (value) => _handleDocumentMenu(document, value),
-            );
-          },
+          itemBuilder: (context, index) => _buildDocumentCard(context, workspace.documents[index]),
         );
       },
     );
@@ -638,7 +765,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _importButton(BuildContext context, {bool compact = false}) {
     final l10n = context.l10n;
     return PopupMenuButton<ImportKind>(
-      tooltip: l10n.importPdf,
+      tooltip: l10n.importFile,
       enabled: !workspace.readOnly && !workspace.importing,
       onSelected: (kind) => _guard(() => _pickAndImport(kind)),
       itemBuilder: (context) => [
@@ -960,6 +1087,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: l10n.renameDocument,
           initialValue: doc.title,
           maxLength: 200,
+          maxUtf8Bytes: 500,
+          emptyErrorText: l10n.titleRequired,
+          selectAllOnFocus: true,
         );
         if (result != null && result.trim().isNotEmpty) {
           await _guard(() => workspace.renameDocument(doc.id, result.trim()));
@@ -985,57 +1115,65 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _exportSnapshot(DocumentSummary doc) async {
     final l10n = context.l10n;
-    final title = sanitizeFileTitle(doc.title, fallback: l10n.untitled);
-    final destination = await chooseExportDestination(
-      suggestedName: '$title.meowo',
-      mime: 'application/octet-stream',
+    final title = truncateUtf8(
+      sanitizeFileTitle(doc.title, fallback: l10n.untitled),
+      200,
     );
-    if (destination == null || !mounted) return;
-    final exists = destination.exists;
-    if (exists) {
-      final overwrite = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(l10n.exportOverwriteTitle),
-          content: SelectableText(l10n.exportOverwriteBody(destination.filePath)),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(l10n.replace),
-            ),
-          ],
-        ),
-      );
-      if (overwrite != true) return;
-    }
     await _guard(() async {
+      final destination = await chooseExportDestination(
+        suggestedName: '$title.meowo',
+        mime: 'application/octet-stream',
+      );
+      if (destination == null) return;
+      var committed = false;
       try {
+        if (!mounted) return;
+        final exists = destination.exists;
+        if (exists) {
+          final overwrite = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(l10n.exportOverwriteTitle),
+              content: SelectableText(l10n.exportOverwriteBody(destination.filePath)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text(l10n.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(l10n.replace),
+                ),
+              ],
+            ),
+          );
+          if (overwrite != true) return;
+        }
         await workspace.exportDocument(doc.id, destination.filePath, overwrite: exists);
         await commitExportDestination(destination);
+        committed = true;
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.exportMeowoSuccess(destination.userVisiblePath))),
         );
-      } catch (_) {
-        await discardExportDestination(destination);
-        rethrow;
+      } finally {
+        if (!committed) await discardExportDestination(destination);
       }
     });
   }
 
   Future<void> _bulkFavorite(bool favorite) async {
     final ids = _selectedDocuments.map((doc) => doc.id).toList();
-    await _guard(() => workspace.bulkFavorite(ids, favorite));
-    if (mounted) _clearSelection();
+    final ok = await _tryAction(() => workspace.bulkFavorite(ids, favorite));
+    if (ok && mounted) _clearSelection();
   }
 
   Future<void> _bulkMove() async {
     final folder = await _pickFolderDialog();
-    if (folder == null) return;
+    if (folder == null || !mounted) return;
     final ids = _selectedDocuments.map((doc) => doc.id).toList();
-    await _guard(() => workspace.bulkMove(ids, folder.isEmpty ? null : folder));
-    if (mounted) _clearSelection();
+    final ok = await _tryAction(() => workspace.bulkMove(ids, folder.isEmpty ? null : folder));
+    if (ok && mounted) _clearSelection();
   }
 
   Future<void> _bulkTrash() async {
@@ -1044,14 +1182,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (count == 0) return;
     if (!await _confirm(l10n.moveToTrash, l10n.moveToTrashBody(count))) return;
     final ids = _selectedDocuments.map((doc) => doc.id).toList();
-    await _guard(() => workspace.bulkTrash(ids));
-    if (mounted) _clearSelection();
+    final ok = await _tryAction(() => workspace.bulkTrash(ids));
+    if (ok && mounted) _clearSelection();
   }
 
   Future<void> _bulkRestore() async {
     final ids = _selectedDocuments.map((doc) => doc.id).toList();
-    await _guard(() => workspace.bulkRestore(ids));
-    if (mounted) _clearSelection();
+    final ok = await _tryAction(() => workspace.bulkRestore(ids));
+    if (ok && mounted) _clearSelection();
   }
 
   Future<void> _bulkPurge() async {
@@ -1060,17 +1198,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (count == 0) return;
     if (!await _confirm(l10n.deleteForever, l10n.deleteForeverBody)) return;
     final ids = _selectedDocuments.map((doc) => doc.id).toList();
-    await _guard(() => workspace.bulkPurge(ids));
-    if (mounted) _clearSelection();
+    final ok = await _tryAction(() => workspace.bulkPurge(ids));
+    if (ok && mounted) _clearSelection();
   }
 
   Future<void> _emptyTrash() async {
     final l10n = context.l10n;
-    final count = workspace.documents.length;
-    if (count == 0) return;
-    if (!await _confirm(l10n.emptyTrash, l10n.emptyTrashBody(count))) return;
-    await _guard(workspace.emptyTrash);
-    if (mounted) _clearSelection();
+    // The native empty-trash operation clears every trashed document,
+    // independent of the active search filter. Count the same scope so the
+    // confirmation matches what will actually be deleted.
+    final allTrash = workspace.repository.listDocuments(trash: true);
+    if (allTrash.isEmpty) return;
+    if (!await _confirm(l10n.emptyTrash, l10n.emptyTrashBody(allTrash.length))) return;
+    final ok = await _tryAction(workspace.emptyTrash);
+    if (ok && mounted) _clearSelection();
   }
 
   // ---------------------------------------------------------------------------
@@ -1096,6 +1237,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         paperPreset: spec.preset,
         landscape: spec.landscape,
         background: spec.background,
+        folderId: workspace.selectedFolderId,
       );
     });
   }
@@ -1103,57 +1245,71 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _pickAndImport(ImportKind kind) async {
     if (workspace.readOnly || workspace.importing) return;
     final l10n = context.l10n;
-    final XTypeGroup group = switch (kind) {
-      ImportKind.pdf => const XTypeGroup(label: 'PDF', extensions: ['pdf']),
-      ImportKind.epub => const XTypeGroup(label: 'EPUB', extensions: ['epub']),
-      ImportKind.markdown => const XTypeGroup(label: 'Markdown', extensions: ['md', 'markdown']),
-    };
-    final file = await openFile(acceptedTypeGroups: [group]);
-    if (file == null || !mounted) return;
-    var password = '';
-    if (kind != ImportKind.markdown) {
-      ProbeInfo? probe;
-      while (mounted) {
-        try {
-          probe = await workspace.probeBook(file.path, password: password);
-          break;
-        } on MeowoException catch (error) {
-          if (error.code == 'book_password_required' || error.code == 'book_password_invalid') {
-            final input = await _passwordDialog(
-              error: error.code == 'book_password_invalid' ? l10n.passwordInvalid : null,
-            );
-            if (input == null) return;
-            password = input;
-            continue;
+    PickedFile? picked;
+    try {
+      picked = await pickFileForImport(
+        mimeTypes: switch (kind) {
+          ImportKind.pdf => const ['application/pdf'],
+          ImportKind.epub => const ['application/epub+zip'],
+          ImportKind.markdown => const ['text/markdown', 'text/plain'],
+        },
+        extensions: switch (kind) {
+          ImportKind.pdf => const ['pdf'],
+          ImportKind.epub => const ['epub'],
+          ImportKind.markdown => const ['md', 'markdown'],
+        },
+      );
+      if (picked == null || !mounted) return;
+      final inputPath = picked.path;
+      var password = '';
+      if (kind != ImportKind.markdown) {
+        ProbeInfo? probe;
+        while (mounted) {
+          try {
+            probe = await workspace.probeBook(inputPath, password: password);
+            break;
+          } on MeowoException catch (error) {
+            if (error.code == 'book_password_required' || error.code == 'book_password_invalid') {
+              final input = await _passwordDialog(
+                error: error.code == 'book_password_invalid' ? l10n.passwordInvalid : null,
+              );
+              if (input == null) return;
+              password = input;
+              continue;
+            }
+            rethrow;
           }
-          rethrow;
+        }
+        if (probe == null || !mounted) return;
+        final pageCount = probe.pageCount;
+        if (pageCount > 500) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(l10n.importManyPagesTitle),
+              content: Text(l10n.importManyPagesBody(pageCount)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text(l10n.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(l10n.importContinue),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true || !mounted) return;
         }
       }
-      if (probe == null || !mounted) return;
-      if (probe.pageCount > 500) {
-        final proceed = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(l10n.importManyPagesTitle),
-            content: Text(l10n.importManyPagesBody(probe!.pageCount)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(l10n.cancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(l10n.importContinue),
-              ),
-            ],
-          ),
-        );
-        if (proceed != true || !mounted) return;
-      }
+      await _guard(() async {
+        await workspace.importFile(kind: kind, path: inputPath, password: password);
+      });
+    } finally {
+      final file = picked;
+      if (file != null) await discardPickedFile(file);
     }
-    await _guard(() async {
-      await workspace.importFile(kind: kind, path: file.path, password: password);
-    });
   }
 
   Future<String?> _passwordDialog({String? error}) {
@@ -1282,7 +1438,10 @@ class _LocationList extends StatelessWidget {
       initialValue: existing?.name ?? '',
       labelText: l10n.folderName,
       maxLength: 80,
+      maxUtf8Bytes: 200,
+      emptyErrorText: l10n.folderNameRequired,
       confirmLabel: existing == null ? l10n.create : l10n.save,
+      selectAllOnFocus: existing != null,
     );
     if (result == null || result.trim().isEmpty) return;
     try {
@@ -1294,7 +1453,7 @@ class _LocationList extends StatelessWidget {
     } catch (error) {
       if (!context.mounted) return;
       final message = describeError(context.l10n, error);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      await showMessageDialog(context, message);
     }
   }
 }
@@ -1319,6 +1478,7 @@ class _LocationTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: ListTile(
         dense: true,
+        selected: selected,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         tileColor: selected ? scheme.secondaryContainer : null,
         leading: Icon(icon, size: 20, color: selected ? scheme.onSecondaryContainer : null),
@@ -1454,9 +1614,7 @@ class _FolderTile extends StatelessWidget {
       await workspace.deleteFolder(folder.id);
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(describeError(context.l10n, error))),
-      );
+      await showMessageDialog(context, describeError(context.l10n, error));
     }
   }
 }
@@ -1554,11 +1712,12 @@ class _DocumentCard extends StatelessWidget {
                       top: 6,
                       child: Checkbox(
                         value: selected,
+                        semanticLabel: document.title,
                         onChanged: (_) => onToggleSelection(),
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
-                  if (!selectionMode)
+                  if (!selectionMode && !(deleted && readOnly))
                     Positioned(
                       right: 2,
                       top: 2,
@@ -1593,8 +1752,8 @@ class _DocumentCard extends StatelessWidget {
                     ),
                   if (document.favorite && !selectionMode)
                     Positioned(
-                      right: 30,
-                      top: 8,
+                      left: 12,
+                      top: 12,
                       child: Icon(Icons.star, size: 18, color: scheme.tertiary),
                     ),
                 ],
@@ -1612,17 +1771,15 @@ class _DocumentCard extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Flexible(
-                        child: Text(
-                          '$kindLabel · ${l10n.pageCount(document.pageCount)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                        ),
+                      Text(
+                        '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
+                        style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                       ),
-                      const Spacer(),
                       Text(
                         dateText,
                         style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
@@ -1686,46 +1843,51 @@ class _ImportOverlay extends StatelessWidget {
           color: Colors.black.withValues(alpha: 0.28),
         ),
         Center(
-          child: Card(
-            elevation: 8,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 320),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 30,
-                      height: 30,
-                      child: CircularProgressIndicator(strokeWidth: 3),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      l10n.importingTitle(label),
-                      style: Theme.of(context).textTheme.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(
-                      value: workspace.importProgress,
-                      minHeight: 5,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      workspace.importTotal > 0
-                          ? '$phaseLabel · ${l10n.importPagesProgress(workspace.importCompleted, workspace.importTotal)}'
-                          : '$phaseLabel…',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      l10n.importKeepOpen,
-                      style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+          child: Semantics(
+            container: true,
+            liveRegion: true,
+            child: Card(
+              elevation: 8,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: CircularProgressIndicator(strokeWidth: 3),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        l10n.importingTitle(label),
+                        style: Theme.of(context).textTheme.titleMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(
+                        value: workspace.importProgress,
+                        minHeight: 5,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        workspace.importTotal > 0
+                            ? '$phaseLabel · ${l10n.importPagesProgress(workspace.importCompleted, workspace.importTotal)}'
+                            : '$phaseLabel…',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        l10n.importKeepOpen,
+                        style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1796,57 +1958,57 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
     final l10n = context.l10n;
     final paged = widget.kind == DocumentKind.paged;
     return AlertDialog(
+      scrollable: true,
       title: Text(paged ? l10n.newPagedTitle : l10n.newInfiniteTitle),
       content: SizedBox(
         width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: _title,
-                autofocus: true,
-                maxLength: 200,
-                decoration: InputDecoration(labelText: l10n.titleLabel),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: true,
+              maxLength: 200,
+              inputFormatters: const [Utf8ByteLimitTextInputFormatter(500)],
+              decoration: InputDecoration(labelText: l10n.titleLabel),
+            ),
+            if (paged) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: _preset,
+                decoration: InputDecoration(labelText: l10n.paperPreset),
+                items: [
+                  for (final name in PaperSpec.presetNames)
+                    DropdownMenuItem(value: name, child: Text(name)),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _preset = value);
+                },
               ),
-              if (paged) ...[
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _preset,
-                  decoration: InputDecoration(labelText: l10n.paperPreset),
-                  items: [
-                    for (final name in PaperSpec.presetNames)
-                      DropdownMenuItem(value: name, child: Text(name)),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => _preset = value);
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(l10n.paperLandscape),
-                  value: _landscape,
-                  onChanged: (value) => setState(() => _landscape = value),
-                ),
-                const SizedBox(height: 4),
-                Text(l10n.paperBackground, style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final option in PageBackground.values)
-                      ChoiceChip(
-                        label: Text(_backgroundLabel(l10n, option)),
-                        selected: _background == option,
-                        onSelected: (_) => setState(() => _background = option),
-                      ),
-                  ],
-                ),
-              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.paperLandscape),
+                value: _landscape,
+                onChanged: (value) => setState(() => _landscape = value),
+              ),
+              const SizedBox(height: 4),
+              Text(l10n.paperBackground, style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final option in PageBackground.values)
+                    ChoiceChip(
+                      label: Text(_backgroundLabel(l10n, option)),
+                      selected: _background == option,
+                      onSelected: (_) => setState(() => _background = option),
+                    ),
+                ],
+              ),
             ],
-          ),
+          ],
         ),
       ),
       actions: [

@@ -31,6 +31,7 @@ class SaveBatch {
   final Map<String, ElementWrite> upsertElements = {};
   final Set<String> deleteElements = {};
   final Map<String, List<String>> elementOrder = {};
+  final Map<String, Set<String>> _deletedPageLayers = {};
 
   bool get isEmpty =>
       title == null &&
@@ -59,26 +60,36 @@ class SaveBatch {
     upsertElements.clear();
     deleteElements.clear();
     elementOrder.clear();
+    _deletedPageLayers.clear();
   }
 
   void upsertPage(PageModel page) {
     deletePages.remove(page.id);
+    _deletedPageLayers.remove(page.id);
     upsertPages[page.id] = page;
   }
 
-  void deletePage(String id) {
+  /// Deletes [id] and all pending state for its layers.
+  ///
+  /// [layerIds] must include layers already persisted in the document (they
+  /// are not present in [upsertLayers]); otherwise pending element upserts or
+  /// element orders would survive the cascade delete and make the save fail.
+  void deletePage(String id, {Iterable<String> layerIds = const []}) {
     upsertPages.remove(id);
     deletePages.add(id);
     pageOrder = null;
     layerOrder.remove(id);
-    final layerIds = <String>{
+    final pageLayerIds = <String>{
       for (final entry in upsertLayers.entries)
         if (entry.value.pageId == id) entry.key,
+      ...layerIds,
+      ...?_deletedPageLayers[id],
     };
-    for (final layerId in layerIds) {
+    _deletedPageLayers[id] = pageLayerIds;
+    for (final layerId in pageLayerIds) {
       removeLayerInternal(layerId);
     }
-    deleteLayers.removeAll(layerIds);
+    deleteLayers.removeAll(pageLayerIds);
   }
 
   void upsertLayer(String pageId, PageLayer layer) {
@@ -151,7 +162,10 @@ class SaveBatch {
     if (other.title != null) title = other.title;
     if (other.brushes != null) brushes = other.brushes;
     for (final id in other.deletePages) {
-      deletePage(id);
+      deletePage(
+        id,
+        layerIds: other._deletedPageLayers[id] ?? const <String>[],
+      );
     }
     for (final id in other.deleteLayers) {
       deleteLayer(id);
@@ -328,16 +342,50 @@ SaveBatch diffPage(PageModel before, PageModel after) {
 
 int estimateDiffWeight(PageModel before, PageModel after) {
   var total = 0;
-  final beforeIds = <String>{for (final (_, e) in before.allElements) e.id};
-  final afterIds = <String>{for (final (_, e) in after.allElements) e.id};
-  for (final (_, element) in after.allElements) {
-    if (!beforeIds.contains(element.id)) total += _elementWeight(element);
+  final beforeById = <String, CanvasElement>{
+    for (final (_, element) in before.allElements) element.id: element,
+  };
+  final afterById = <String, CanvasElement>{
+    for (final (_, element) in after.allElements) element.id: element,
+  };
+  for (final entry in afterById.entries) {
+    final old = beforeById[entry.key];
+    if (old == null) {
+      total += _elementWeight(entry.value);
+    } else if (!identical(old, entry.value) &&
+        !_sameJson(old.toJson(), entry.value.toJson())) {
+      total += _elementWeight(old) + _elementWeight(entry.value);
+    }
   }
-  for (final (_, element) in before.allElements) {
-    if (!afterIds.contains(element.id)) total += _elementWeight(element);
+  for (final entry in beforeById.entries) {
+    if (!afterById.containsKey(entry.key)) {
+      total += _elementWeight(entry.value);
+    }
   }
-  if (total == 0 && before.body != after.body) total += 512;
-  if (total == 0 && before.layers.length != after.layers.length) total += 512;
+  if (!identical(before.body, after.body) &&
+      !_sameJson(before.body?.toJson(), after.body?.toJson())) {
+    final beforeText = before.body?.markdown.length ?? 0;
+    final afterText = after.body?.markdown.length ?? 0;
+    total += 512 + (beforeText + afterText) * 2;
+  }
+  final beforeLayers = {for (final layer in before.layers) layer.id: layer};
+  final afterLayers = {for (final layer in after.layers) layer.id: layer};
+  for (final entry in afterLayers.entries) {
+    final old = beforeLayers[entry.key];
+    if (old == null) {
+      total += 512;
+    } else if (!identical(old, entry.value) &&
+        (old.index != entry.value.index ||
+            old.name != entry.value.name ||
+            old.visible != entry.value.visible ||
+            old.locked != entry.value.locked ||
+            old.opacity != entry.value.opacity)) {
+      total += 128 + (old.name.length + entry.value.name.length) * 2;
+    }
+  }
+  for (final id in beforeLayers.keys) {
+    if (!afterLayers.containsKey(id)) total += 512;
+  }
   return total;
 }
 
@@ -354,10 +402,11 @@ SaveBatch pageStructureBatch({
   required List<PageSummary> order,
   Iterable<PageModel> upsertPages = const [],
   Iterable<String> deletePages = const [],
+  Map<String, Iterable<String>> deletePageLayers = const {},
 }) {
   final batch = SaveBatch();
   for (final id in deletePages) {
-    batch.deletePage(id);
+    batch.deletePage(id, layerIds: deletePageLayers[id] ?? const []);
   }
   for (final page in upsertPages) {
     batch.upsertPage(page);

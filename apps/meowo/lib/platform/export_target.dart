@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -13,7 +14,7 @@ const MethodChannel _filesChannel = MethodChannel('app.meowo/files');
 /// Android, SAF only returns a content URI; exports are written to a temporary
 /// file ([filePath]) and copied to [contentUri] when complete.
 class ExportDestination {
-  const ExportDestination({
+  ExportDestination({
     required this.filePath,
     required this.displayName,
     required this.exists,
@@ -21,7 +22,12 @@ class ExportDestination {
   });
 
   final String filePath;
-  final String displayName;
+
+  /// Actual display name reported by the provider/SAF destination.
+  ///
+  /// Updated after create/copy because DocumentsUI disambiguates duplicate
+  /// names (for example `name (1).pdf`). UI callers read [userVisiblePath].
+  String displayName;
   final bool exists;
   final String? contentUri;
 
@@ -30,27 +36,228 @@ class ExportDestination {
   String get userVisiblePath => usesSaf ? displayName : filePath;
 }
 
+/// A file selected for import or asset insertion.
+///
+/// On Android the bytes live in the app cache; call [discardPickedFile] once
+/// the file has been consumed (or on failure).
+class PickedFile {
+  const PickedFile({
+    required this.path,
+    required this.name,
+    required this.mime,
+    this.size,
+  });
+
+  final String path;
+  final String name;
+  final String mime;
+
+  /// Actual copied size when known, otherwise null.
+  final int? size;
+}
+
+/// Picks one document and returns its app-readable path/name/mime/size.
+///
+/// On Android this uses `ACTION_OPEN_DOCUMENT` through the `app.meowo/files`
+/// bridge and streams the selected document to the app cache in a background
+/// thread (never loading it into memory). Returns null when the user cancels.
+/// On desktop it delegates to `file_selector.openFile`.
+Future<PickedFile?> pickFileForImport({
+  List<String>? mimeTypes,
+  List<String>? extensions,
+}) async {
+  if (Platform.isAndroid) {
+    try {
+      final raw = await _filesChannel.invokeMapMethod<String, dynamic>('openDocument', {
+        if (mimeTypes != null && mimeTypes.isNotEmpty) 'mimeTypes': mimeTypes,
+        if (extensions != null && extensions.isNotEmpty) 'extensions': extensions,
+      });
+      if (raw == null) return null;
+      final path = raw['path'];
+      if (path is! String || path.isEmpty) {
+        throw MeowoException('file_pick_failed', 'Invalid file picker response.');
+      }
+      final rawName = raw['name'];
+      final name = rawName is String && rawName.isNotEmpty
+          ? rawName
+          : path.split(Platform.pathSeparator).last;
+      final rawMime = raw['mime'];
+      final mime = rawMime is String && rawMime.isNotEmpty
+          ? rawMime
+          : _mimeTypeFromName(name);
+      final rawSize = raw['size'];
+      final size = rawSize is num ? rawSize.toInt() : null;
+      return PickedFile(path: path, name: name, mime: mime, size: size);
+    } on PlatformException catch (error) {
+      throw MeowoException('file_pick_failed', error.message ?? error.code);
+    } on MissingPluginException catch (error) {
+      throw MeowoException('file_pick_failed', error.toString());
+    }
+  }
+
+  final ext = extensions?.where((value) => value.trim().isNotEmpty).toList() ?? const <String>[];
+  final mts = mimeTypes?.where((value) => value.trim().isNotEmpty).toList() ?? const <String>[];
+  final groups = <XTypeGroup>[
+    if (ext.isNotEmpty || mts.isNotEmpty)
+      XTypeGroup(
+        label: 'Files',
+        extensions: ext.isEmpty ? null : ext,
+        mimeTypes: mts.isEmpty ? null : mts,
+      ),
+  ];
+  final file = await openFile(acceptedTypeGroups: groups);
+  if (file == null) return null;
+  final name = file.name.isNotEmpty ? file.name : file.path.split(Platform.pathSeparator).last;
+  final rawMime = file.mimeType;
+  final mime = (rawMime != null && rawMime.isNotEmpty) ? rawMime : _mimeTypeFromName(name);
+  int? size;
+  try {
+    size = await file.length();
+  } catch (_) {
+    size = null;
+  }
+  return PickedFile(path: file.path, name: name, mime: mime, size: size);
+}
+
+/// Best-effort removal of the Android cache copy returned by [pickFileForImport].
+///
+/// Does nothing on desktop platforms where [PickedFile.path] is the original
+/// user file.
+Future<void> discardPickedFile(PickedFile file) async {
+  if (!Platform.isAndroid) return;
+  try {
+    final picked = File(file.path);
+    final parent = picked.parent;
+    final parentName = parent.path.split(Platform.pathSeparator).last;
+    if (parentName.startsWith('meowo-picked-')) {
+      await parent.delete(recursive: true);
+    } else if (await picked.exists()) {
+      await picked.delete();
+    }
+  } catch (_) {
+    // Cache cleanup is best effort.
+  }
+}
+
+/// Sanitizes and UTF-8-byte-limits a suggested export filename.
+///
+/// Android's ext4/FUSE cache directory and SAF titles reject path separators;
+/// keeping the final component comfortably below 255 UTF-8 bytes also avoids
+/// `ENAMETOOLONG` for long Chinese/emoji titles.
+String sanitizeExportFileName(String suggestedName, {String fallback = 'export'}) {
+  var name = suggestedName.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_').trim();
+  name = name.replaceAll(RegExp(r'[ .]+$'), '');
+  if (name.isEmpty || name == '.' || name == '..') name = fallback;
+  final dot = name.lastIndexOf('.');
+  var stem = dot > 0 ? name.substring(0, dot) : name;
+  var ext = dot > 0 ? name.substring(dot) : '';
+  if (ext.isNotEmpty) {
+    final extBytes = utf8.encode(ext).length;
+    if (extBytes > 32 || ext.contains(' ')) {
+      stem = name;
+      ext = '';
+    }
+  }
+  final extBytes = utf8.encode(ext).length;
+  final maxStemBytes = 200 - extBytes;
+  stem = _truncateUtf8(stem, maxStemBytes < 1 ? 1 : maxStemBytes).trim();
+  stem = stem.replaceAll(RegExp(r'[ .]+$'), '');
+  if (stem.isEmpty || stem == '.' || stem == '..') stem = fallback;
+  return '$stem$ext';
+}
+
+String _truncateUtf8(String value, int maxBytes) {
+  final out = StringBuffer();
+  var used = 0;
+  for (final rune in value.runes) {
+    final bytes = utf8.encode(String.fromCharCode(rune)).length;
+    if (used + bytes > maxBytes) break;
+    out.writeCharCode(rune);
+    used += bytes;
+  }
+  return out.toString();
+}
+
+String _mimeTypeFromName(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot < 0 || dot == name.length - 1) return 'application/octet-stream';
+  final ext = name.substring(dot + 1).toLowerCase();
+  const mimeTypes = <String, String>{
+    'pdf': 'application/pdf',
+    'epub': 'application/epub+zip',
+    'md': 'text/markdown',
+    'markdown': 'text/markdown',
+    'txt': 'text/plain',
+    'png': 'image/png',
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'webp': 'image/webp',
+    'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'zip': 'application/zip',
+    'csv': 'text/csv',
+    'html': 'text/html',
+  };
+  return mimeTypes[ext] ?? 'application/octet-stream';
+}
+
 Future<ExportDestination?> chooseExportDestination({
   required String suggestedName,
   required String mime,
 }) async {
+  final safeName = sanitizeExportFileName(suggestedName);
   if (Platform.isAndroid) {
-    final uri = await _filesChannel.invokeMethod<String>('createDocument', {
-      'name': suggestedName,
-      'mime': mime,
-    });
-    if (uri == null) return null;
-    final safeName = suggestedName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final dir = await Directory.systemTemp.createTemp('meowo-export-');
-    final path = '${dir.path}${Platform.pathSeparator}$safeName';
-    return ExportDestination(
-      filePath: path,
-      displayName: safeName,
-      exists: false,
-      contentUri: uri,
-    );
+    Directory? dir;
+    try {
+      // Create the temp directory first so a storage failure cannot leave an
+      // empty SAF document behind.
+      dir = await Directory.systemTemp.createTemp('meowo-export-');
+      final raw = await _filesChannel.invokeMethod<dynamic>('createDocument', {
+        'name': safeName,
+        'mime': mime,
+      });
+      if (raw == null) {
+        await _deleteDirectory(dir);
+        return null;
+      }
+      String? uri;
+      String? actualName;
+      if (raw is String) {
+        uri = raw;
+      } else if (raw is Map) {
+        final rawUri = raw['uri'];
+        if (rawUri is String) uri = rawUri;
+        final rawName = raw['displayName'];
+        if (rawName is String && rawName.trim().isNotEmpty) {
+          actualName = rawName.trim();
+        }
+      }
+      if (uri == null || uri.isEmpty) {
+        throw MeowoException('export_create_failed', 'Invalid document picker response.');
+      }
+      return ExportDestination(
+        filePath: '${dir.path}${Platform.pathSeparator}$safeName',
+        displayName: actualName ?? safeName,
+        exists: false,
+        contentUri: uri,
+      );
+    } on PlatformException catch (error) {
+      if (dir != null) await _deleteDirectory(dir);
+      throw MeowoException(
+        error.code == 'busy' ? 'saf_busy' : 'export_create_failed',
+        error.message ?? error.code,
+      );
+    } on MissingPluginException catch (error) {
+      if (dir != null) await _deleteDirectory(dir);
+      throw MeowoException('export_create_failed', error.toString());
+    } catch (error) {
+      if (dir != null) await _deleteDirectory(dir);
+      if (error is MeowoException) rethrow;
+      throw MeowoException('export_create_failed', error.toString());
+    }
   }
-  final location = await getSaveLocation(suggestedName: suggestedName);
+  final location = await getSaveLocation(suggestedName: safeName);
   if (location == null) return null;
   final exists = await File(location.path).exists();
   return ExportDestination(
@@ -64,11 +271,37 @@ Future<ExportDestination?> chooseExportDestination({
 /// temporary file. Desktop exports are already at their final path.
 Future<void> commitExportDestination(ExportDestination destination) async {
   if (!destination.usesSaf) return;
+  final uri = destination.contentUri;
+  if (uri == null) return;
   try {
-    await _filesChannel.invokeMethod<void>('copyFileToUri', {
-      'uri': destination.contentUri,
+    final raw = await _filesChannel.invokeMethod<dynamic>('copyFileToUri', {
+      'uri': uri,
       'path': destination.filePath,
     });
+    String? actualName;
+    if (raw is Map) {
+      final rawName = raw['displayName'];
+      if (rawName is String && rawName.trim().isNotEmpty) {
+        actualName = rawName.trim();
+      }
+    } else if (raw is String && raw.trim().isNotEmpty) {
+      actualName = raw.trim();
+    }
+    if (actualName != null) {
+      destination.displayName = actualName;
+    }
+  } on PlatformException catch (error) {
+    await _deleteSafDocument(uri);
+    if (error.code == 'cancelled') {
+      throw MeowoException('export_copy_cancelled', error.message ?? 'Copy cancelled.');
+    }
+    throw MeowoException('export_copy_failed', error.message ?? error.code);
+  } on MissingPluginException catch (error) {
+    await _deleteSafDocument(uri);
+    throw MeowoException('export_copy_failed', error.toString());
+  } catch (error) {
+    await _deleteSafDocument(uri);
+    rethrow;
   } finally {
     await _deleteTemp(destination);
   }
@@ -76,18 +309,57 @@ Future<void> commitExportDestination(ExportDestination destination) async {
 
 Future<void> discardExportDestination(ExportDestination destination) async {
   if (!destination.usesSaf) return;
+  final uri = destination.contentUri;
+  if (uri != null) {
+    await cancelSafCopy(uri);
+  }
   await _deleteTemp(destination);
+  await _deleteSafDocument(uri);
+}
+
+/// Best-effort cancellation of an in-flight SAF copy for [contentUri].
+Future<void> cancelSafCopy(String contentUri) async {
+  try {
+    await _filesChannel.invokeMethod<void>('cancelCopy', {'uri': contentUri});
+  } on PlatformException catch (_) {
+    // Best-effort cancellation.
+  } on MissingPluginException catch (_) {
+    // Best-effort cancellation.
+  }
+}
+
+/// Best-effort deletion of a SAF document previously created for export.
+Future<void> deleteSafDocument(String contentUri) => _deleteSafDocument(contentUri);
+
+Future<void> _deleteSafDocument(String? contentUri) async {
+  if (contentUri == null || contentUri.isEmpty) return;
+  try {
+    await _filesChannel.invokeMethod<bool>('deleteDocument', {'uri': contentUri});
+  } on PlatformException catch (_) {
+    // Best-effort SAF cleanup.
+  } on MissingPluginException catch (_) {
+    // Best-effort SAF cleanup.
+  }
 }
 
 Future<void> _deleteTemp(ExportDestination destination) async {
   try {
     final file = File(destination.filePath);
     final dir = file.parent;
-    if (dir.path.contains('meowo-export-')) {
+    final dirName = dir.path.split(Platform.pathSeparator).last;
+    if (dirName.startsWith('meowo-export-')) {
       await dir.delete(recursive: true);
     } else if (await file.exists()) {
       await file.delete();
     }
+  } catch (_) {
+    // Temporary files are best-effort cleanup.
+  }
+}
+
+Future<void> _deleteDirectory(Directory dir) async {
+  try {
+    await dir.delete(recursive: true);
   } catch (_) {
     // Temporary files are best-effort cleanup.
   }
@@ -99,13 +371,19 @@ Future<void> openFileWithSystem({required String path, required String mime}) as
       await _filesChannel.invokeMethod<void>('openFile', {'path': path, 'mime': mime});
     } on PlatformException catch (error) {
       throw MeowoException('attachment_open_failed', error.message ?? error.code);
+    } on MissingPluginException catch (error) {
+      throw MeowoException('attachment_open_failed', error.toString());
     }
     return;
   }
   if (Platform.isLinux) {
-    final result = await Process.run('xdg-open', [path]);
-    if (result.exitCode != 0) {
-      throw MeowoException('attachment_open_failed', 'xdg-open exited with ${result.exitCode}');
+    try {
+      final result = await Process.run('xdg-open', [path]);
+      if (result.exitCode != 0) {
+        throw MeowoException('attachment_open_failed', 'xdg-open exited with ${result.exitCode}');
+      }
+    } on ProcessException catch (error) {
+      throw MeowoException('attachment_open_failed', error.message);
     }
     return;
   }

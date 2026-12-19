@@ -23,6 +23,8 @@ class StartupErrorApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: MeowoTheme.light(),
+      darkTheme: MeowoTheme.dark(),
+      themeMode: ThemeMode.system,
       home: Scaffold(
         body: Center(
           child: SingleChildScrollView(
@@ -76,10 +78,20 @@ class StartupErrorApp extends StatelessWidget {
                       const SizedBox(height: 10),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: FilledButton.icon(
-                          onPressed: () => Clipboard.setData(ClipboardData(text: details)),
-                          icon: const Icon(Icons.copy, size: 18),
-                          label: Text(zh ? '复制详情' : 'Copy details'),
+                        child: Builder(
+                          builder: (buttonContext) => FilledButton.icon(
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: details));
+                              if (!buttonContext.mounted) return;
+                              ScaffoldMessenger.of(buttonContext)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(content: Text(zh ? '已复制到剪贴板' : 'Copied to clipboard')),
+                                );
+                            },
+                            icon: const Icon(Icons.copy, size: 18),
+                            label: Text(zh ? '复制详情' : 'Copy details'),
+                          ),
                         ),
                       ),
                     ],

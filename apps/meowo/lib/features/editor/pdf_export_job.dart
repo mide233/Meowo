@@ -17,6 +17,10 @@ import 'page_render.dart';
 /// Dart renders only the text/image/attachment overlay for each page (at
 /// about 300 DPI); the native worker rebuilds source pages and ink as vector
 /// paths. Pages are prepared one at a time so memory stays bounded.
+///
+/// UI contract: while [isRunning] is true the host must prevent dismissing
+/// the progress dialog (e.g. `PopScope(canPop: false)`) and block starting a
+/// second export or editing the document. [run] rejects concurrent calls.
 class PdfExportJob {
   PdfExportJob({
     required this.repository,
@@ -42,19 +46,27 @@ class PdfExportJob {
   final ValueNotifier<PdfExportProgress> progress;
 
   bool _cancelRequested = false;
+  bool _running = false;
+  bool _finished = false;
+  bool _disposed = false;
   String? _cancelPath;
   Timer? _progressPoll;
 
   bool get cancelRequested => _cancelRequested;
+  bool get isRunning => _running;
+  bool get isFinished => _finished;
+  bool get isDisposed => _disposed;
 
   Future<void> requestCancel() async {
-    if (_cancelRequested) return;
+    if (_disposed || _finished || _cancelRequested) return;
     _cancelRequested = true;
-    progress.value = PdfExportProgress(
-      phase: 'cancelling',
-      completed: progress.value.completed,
-      total: progress.value.total,
-      pageNumber: progress.value.pageNumber,
+    _setProgress(
+      PdfExportProgress(
+        phase: 'cancelling',
+        completed: progress.value.completed,
+        total: progress.value.total,
+        pageNumber: progress.value.pageNumber,
+      ),
     );
     final path = _cancelPath;
     if (path != null) {
@@ -66,26 +78,44 @@ class PdfExportJob {
     }
   }
 
-  Future<PdfExportResult> run() async {
-    final temp = await Directory.systemTemp.createTemp('meowo-pdf-export-');
-    final overlayDir = temp.path;
-    final progressPath = '${temp.path}/progress.json';
-    final cancelPath = '${temp.path}/cancel.flag';
-    _cancelPath = cancelPath;
-    final total = pageIndexes.length;
-    Rect? infiniteRegion;
+  void _setProgress(PdfExportProgress value) {
+    if (_disposed) return;
+    progress.value = value;
+  }
 
-    PdfExportResult cancelledResult() => PdfExportResult(
-      ok: true,
-      cancelled: true,
-      exportedPages: const [],
-      vectorPages: const [],
-      fallbackPages: const [],
-      warnings: const [],
-      outputBytes: 0,
-    );
+  Future<PdfExportResult> run() async {
+    if (_disposed) {
+      throw StateError('PdfExportJob has been disposed.');
+    }
+    if (_running) {
+      throw StateError('PdfExportJob is already running.');
+    }
+    _running = true;
+    _finished = false;
+    Directory? temp;
+    var resultCancelled = false;
+    PdfExportResult cancelledResult() {
+      resultCancelled = true;
+      return PdfExportResult(
+        ok: true,
+        cancelled: true,
+        exportedPages: const [],
+        vectorPages: const [],
+        fallbackPages: const [],
+        warnings: const [],
+        outputBytes: 0,
+      );
+    }
 
     try {
+      temp = await Directory.systemTemp.createTemp('meowo-pdf-export-');
+      final overlayDir = temp.path;
+      final progressPath = '${temp.path}/progress.json';
+      final cancelPath = '${temp.path}/cancel.flag';
+      _cancelPath = cancelPath;
+      final total = pageIndexes.length;
+      Rect? infiniteRegion;
+
       for (var i = 0; i < pageIndexes.length; i++) {
         if (_cancelRequested) return cancelledResult();
         final pageIndex = pageIndexes[i];
@@ -102,45 +132,57 @@ class PdfExportJob {
                   if (element is ImageElement && element.assetId.isNotEmpty)
                     element.assetId,
           };
-          final images = await assetCache.loadMany(imageIds);
-          if (_cancelRequested) return cancelledResult();
-          final includeBackground = !(meta.isBook && !page.isNotePage);
-          final png = await renderPageOverlayPng(
-            document: meta,
-            page: page,
-            images: images,
-            region: region,
-            includeBackground: includeBackground,
-            dpi: 300,
-          );
-          if (_cancelRequested) return cancelledResult();
-          await File('$overlayDir/overlay-$pageIndex.png').writeAsBytes(png, flush: true);
+          final lease = await assetCache.loadManyLease(imageIds);
+          try {
+            final images = lease.images;
+            if (_cancelRequested) return cancelledResult();
+            final includeBackground = !(meta.isBook && !page.isNotePage);
+            final png = await renderPageOverlayPng(
+              document: meta,
+              page: page,
+              images: images,
+              region: region,
+              includeBackground: includeBackground,
+              dpi: 300,
+            );
+            if (_cancelRequested) return cancelledResult();
+            await File('$overlayDir/overlay-$pageIndex.png').writeAsBytes(png, flush: true);
+          } finally {
+            lease.release();
+          }
         }
-        progress.value = PdfExportProgress(
-          phase: 'preparing',
-          completed: i + 1,
-          total: total,
-          pageNumber: pageIndex + 1,
+        _setProgress(
+          PdfExportProgress(
+            phase: 'preparing',
+            completed: i + 1,
+            total: total,
+            pageNumber: pageIndex + 1,
+          ),
         );
       }
       if (_cancelRequested) return cancelledResult();
 
-      progress.value = PdfExportProgress(
-        phase: 'exporting',
-        completed: 0,
-        total: total,
+      _setProgress(
+        PdfExportProgress(
+          phase: 'exporting',
+          completed: 0,
+          total: total,
+        ),
       );
       _progressPoll = Timer.periodic(const Duration(milliseconds: 150), (_) async {
+        if (_disposed || _finished) return;
         try {
           final file = File(progressPath);
           if (!await file.exists()) return;
+          if (_disposed || _finished) return;
           final text = await file.readAsString();
-          if (text.isEmpty) return;
+          if (text.isEmpty || _disposed || _finished) return;
           final decoded = jsonDecode(text);
+          if (_disposed || _finished) return;
           if (decoded is Map) {
             final parsed = PdfExportProgress.fromJson(decoded.cast<String, dynamic>());
             if (!_cancelRequested || parsed.phase == 'cancelled') {
-              progress.value = parsed;
+              _setProgress(parsed);
             }
           }
         } catch (_) {
@@ -166,32 +208,48 @@ class PdfExportJob {
         overwrite: overwrite,
         region: regionArg,
       );
-      if (!result.cancelled) {
-        progress.value = PdfExportProgress(
-          phase: 'done',
-          completed: total,
-          total: total,
+      if (result.cancelled) {
+        resultCancelled = true;
+      } else {
+        _setProgress(
+          PdfExportProgress(
+            phase: 'done',
+            completed: total,
+            total: total,
+          ),
         );
       }
       return result;
     } finally {
+      _finished = true;
+      _running = false;
       _progressPoll?.cancel();
       _progressPoll = null;
-      progress.value = PdfExportProgress(
-        phase: _cancelRequested ? 'cancelled' : progress.value.phase,
-        completed: progress.value.completed,
-        total: progress.value.total,
-      );
-      try {
-        await temp.delete(recursive: true);
-      } catch (_) {
-        // OS temp cleanup is best effort.
+      _cancelPath = null;
+      if (!_disposed) {
+        final current = progress.value;
+        progress.value = PdfExportProgress(
+          phase: resultCancelled ? 'cancelled' : current.phase,
+          completed: current.completed,
+          total: current.total,
+        );
+      }
+      if (temp != null) {
+        try {
+          await temp.delete(recursive: true);
+        } catch (_) {
+          // OS temp cleanup is best effort.
+        }
       }
     }
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _running = false;
     _progressPoll?.cancel();
+    _progressPoll = null;
     progress.dispose();
   }
 }

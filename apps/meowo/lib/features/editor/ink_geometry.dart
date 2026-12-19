@@ -88,13 +88,28 @@ bool pointInPolygon(Offset point, List<Offset> polygon) {
 double _cross(Offset p, Offset q, Offset r) =>
     (q.dx - p.dx) * (r.dy - p.dy) - (q.dy - p.dy) * (r.dx - p.dx);
 
+bool _approximatelyZero(double value) => value.abs() <= 1e-9;
+
+bool _onSegment(Offset a, Offset b, Offset point) {
+  const epsilon = 1e-9;
+  return point.dx >= math.min(a.dx, b.dx) - epsilon &&
+      point.dx <= math.max(a.dx, b.dx) + epsilon &&
+      point.dy >= math.min(a.dy, b.dy) - epsilon &&
+      point.dy <= math.max(a.dy, b.dy) + epsilon &&
+      _approximatelyZero(_cross(a, b, point));
+}
+
 bool _segmentsIntersect(Offset a, Offset b, Offset c, Offset d) {
   final d1 = _cross(a, b, c);
   final d2 = _cross(a, b, d);
   final d3 = _cross(c, d, a);
   final d4 = _cross(c, d, b);
-  return ((d1 >= 0 && d2 <= 0) || (d1 <= 0 && d2 >= 0)) &&
-      ((d3 >= 0 && d4 <= 0) || (d3 <= 0 && d4 >= 0));
+  if (_approximatelyZero(d1) && _onSegment(a, b, c)) return true;
+  if (_approximatelyZero(d2) && _onSegment(a, b, d)) return true;
+  if (_approximatelyZero(d3) && _onSegment(c, d, a)) return true;
+  if (_approximatelyZero(d4) && _onSegment(c, d, b)) return true;
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+      ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
 
 bool rectIntersectsPolygon(Rect rect, List<Offset> polygon) {
@@ -158,7 +173,6 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
     }
   }
   if (current.isNotEmpty) segments.add(current);
-  if (segments.length > 64) return const <StrokeElement>[];
   return [
     for (final segment in segments)
       StrokeElement(
@@ -221,29 +235,12 @@ Rect infiniteContentBounds(PageModel page, {double padding = 32}) {
   for (final layer in page.layers) {
     if (!layer.visible) continue;
     for (final element in layer.elements) {
-      var bounds = element.bounds;
-      if (element is ImageElement) {
-        final rotation = normalizeImageRotation(element.rotation);
-        if (rotation == 90 || rotation == 270) {
-          final halfDiagonal = math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height) / 2;
-          bounds = Rect.fromCenter(center: bounds.center, width: halfDiagonal * 2, height: halfDiagonal * 2);
-        }
-      }
-      include(bounds);
+      include(visualElementBounds(element));
     }
   }
   if (result == null) return const Rect.fromLTWH(0, 0, 1000, 700);
   return result!.inflate(padding);
 }
 
-/// Conservative visual bounds for rotated images used when fitting/exporting.
-Rect visualElementBounds(CanvasElement element) {
-  if (element is ImageElement) {
-    final rotation = normalizeImageRotation(element.rotation);
-    if (rotation == 90 || rotation == 270) {
-      final diagonal = math.sqrt(element.w * element.w + element.h * element.h) / 2;
-      return Rect.fromCenter(center: element.bounds.center, width: diagonal * 2, height: diagonal * 2);
-    }
-  }
-  return element.bounds;
-}
+/// Visible bounds after element transforms (e.g. 90° rotated images).
+Rect visualElementBounds(CanvasElement element) => element.visualBounds;

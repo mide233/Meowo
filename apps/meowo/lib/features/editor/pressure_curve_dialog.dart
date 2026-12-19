@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
@@ -28,13 +29,61 @@ class _PressureCurveDialog extends StatefulWidget {
 
 class _PressureCurveDialogState extends State<_PressureCurveDialog> {
   late List<Offset> _points = normalizePressureCurve(widget.curve);
+  final FocusNode _chartFocus = FocusNode();
   int _dragging = -1;
+  int _focusedPoint = 1;
+
+  @override
+  void dispose() {
+    _chartFocus.dispose();
+    super.dispose();
+  }
 
   void _reset() {
     setState(() {
       _points = List<Offset>.from(BrushSettings.defaultCurve);
       _dragging = -1;
+      _focusedPoint = 1;
     });
+  }
+
+  void _nudgeFocused(double dy) {
+    if (_points.isEmpty) return;
+    final index = _focusedPoint.clamp(0, _points.length - 1).toInt();
+    setState(() {
+      final next = List<Offset>.from(_points);
+      final point = next[index];
+      next[index] = Offset(point.dx, (point.dy + dy).clamp(0.0, 1.0).toDouble());
+      _points = next;
+    });
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _nudgeFocused(0.05);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _nudgeFocused(-0.05);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      setState(
+        () => _focusedPoint = (_focusedPoint - 1).clamp(0, _points.length - 1).toInt(),
+      );
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      setState(
+        () => _focusedPoint = (_focusedPoint + 1).clamp(0, _points.length - 1).toInt(),
+      );
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _updatePoint(Offset local, Size size) {
@@ -74,47 +123,78 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final focusedIndex = _focusedPoint.clamp(0, _points.length - 1).toInt();
+    final focused = _points[focusedIndex];
+    String strength(double value) => '${(value * 100).round()}%';
+    final valueText = '${focusedIndex + 1}/${_points.length} ${strength(focused.dy)}';
+    final increasedText = '${focusedIndex + 1}/${_points.length} ${strength((focused.dy + 0.05).clamp(0.0, 1.0))}';
+    final decreasedText = '${focusedIndex + 1}/${_points.length} ${strength((focused.dy - 0.05).clamp(0.0, 1.0))}';
     return AlertDialog(
       title: Text(widget.title),
       content: SizedBox(
         width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.pressureCurveBody, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
-            const SizedBox(height: 14),
-            AspectRatio(
-              aspectRatio: 1.7,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final size = Size(constraints.maxWidth, constraints.maxHeight);
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanStart: (details) {
-                      _pickPoint(details.localPosition, size);
-                      if (_dragging >= 0) _updatePoint(details.localPosition, size);
-                    },
-                    onPanUpdate: (details) => _updatePoint(details.localPosition, size),
-                    onPanEnd: (_) => setState(() => _dragging = -1),
-                    onTapDown: (details) {
-                      _pickPoint(details.localPosition, size);
-                      if (_dragging >= 0) _updatePoint(details.localPosition, size);
-                    },
-                    child: CustomPaint(
-                      size: size,
-                      painter: _CurvePainter(points: _points, color: widget.color, scheme: scheme),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.pressureCurveBody, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+              const SizedBox(height: 14),
+              Semantics(
+                container: true,
+                slider: true,
+                label: widget.title,
+                value: valueText,
+                increasedValue: increasedText,
+                decreasedValue: decreasedText,
+                onIncrease: () => _nudgeFocused(0.05),
+                onDecrease: () => _nudgeFocused(-0.05),
+                child: Focus(
+                  focusNode: _chartFocus,
+                  autofocus: true,
+                  onKeyEvent: _handleKey,
+                  child: AspectRatio(
+                    aspectRatio: 1.7,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final size = Size(constraints.maxWidth, constraints.maxHeight);
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: (details) {
+                            _chartFocus.requestFocus();
+                            _pickPoint(details.localPosition, size);
+                            if (_dragging >= 0) {
+                              _focusedPoint = _dragging;
+                              _updatePoint(details.localPosition, size);
+                            }
+                          },
+                          onPanUpdate: (details) => _updatePoint(details.localPosition, size),
+                          onPanEnd: (_) => setState(() => _dragging = -1),
+                          onTapDown: (details) {
+                            _chartFocus.requestFocus();
+                            _pickPoint(details.localPosition, size);
+                            if (_dragging >= 0) {
+                              _focusedPoint = _dragging;
+                              _updatePoint(details.localPosition, size);
+                            }
+                          },
+                          child: CustomPaint(
+                            size: size,
+                            painter: _CurvePainter(points: _points, color: widget.color, scheme: scheme),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(onPressed: _reset, child: Text(l10n.reset)),
-            ),
-          ],
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(onPressed: _reset, child: Text(l10n.reset)),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
