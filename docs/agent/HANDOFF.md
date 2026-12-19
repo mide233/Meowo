@@ -7,10 +7,10 @@
 - 已完成代码提交：
   - `9cb3d9d` `feat(core): add Alpha.11 read-only book reader APIs and progress fields`
   - `5a3b3aa` `feat(app): deliver Alpha.11 reading studio, reader UI and performance upgrades`
-- 文档/Alpha.11 发布打包与最终交接提交：作为上述提交之后的分支 HEAD 后续本地提交（不 push、不发布；未来提交哈希以 `git log` 为准）。
+- 文档/Alpha.11 发布打包提交：`cbea2ad` `release: package 1.0.0-alpha.11 and document reading studio delivery`；最终交接回填提交为上述提交之后的分支 HEAD 本地提交（不 push、不发布；提交哈希以 `git log` 为准）。
 - 交付状态：**已实现、UI 审查关闭、最终门禁/基准/压力/构建/`dist/` 完成并已验证**。独立 UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 修复已集成；`reader_ui_test.dart` 新增 15 个聚焦测试（现 36 个）；最终 `scripts/verify.sh --bench` exit 0、`flutter analyze` No issues found、GTest 83/83（8 套件）、Flutter 218/218（21 文件）、Release 基准与压力已复测；`dist/` 已覆盖为 Alpha.11（旧 Alpha.10 二进制已移除，`dist/SHA256SUMS` 已更新）；Linux/Android release 构建成功，Linux 8 秒冒烟 `exit 124` 无崩溃，Android APK `--verify-only` 静态校验通过（debug 签名，仅内部测试用）。
 - **未验证/限制**：Alpha.11 **未在 Android 模拟器或真实设备运行**；真实 Android 真机未验证（无设备）；Linux 仅冒烟，非完整人工交互验收；不 push、不发布。模拟器当前已停止，AVD/系统镜像/临时目录保留（清理见 `testing.md` §5.2），Alpha.10 x86_64 模拟器历史复测仅适用于 Alpha.10。
-- 唯一留给 main 的占位符：**`<<FINAL_HANDOFF_SESSION>>`**（由 main 填入后续新 OpenCode 会话 ID）。
+- 新 OpenCode 会话状态：曾创建后台会话 **`ses_d71373717ffeGYrLGlkRVwJGKl`**，但用户随后明确要求“不开新窗口，始终保持继续推进，我不让暂停绝对不准停下”，该会话已立即中断；后续在**当前会话**继续推进，无待回填占位符。
 
 ---
 
@@ -137,14 +137,14 @@
 - Linux：`dist/meowo-1.0.0-alpha.11-linux-x64.tar.gz`，**41,905,097 B**，SHA256 **`b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`**；顶层 `meowo-1.0.0-alpha.11-linux-x64/bundle/meowo`；`scripts/build_linux_app.sh` 成功；8 秒冒烟 `exit 124`（正常超时）无崩溃，日志仅 Impeller OpenGLESSDF 后端提示与无害 GTK cursor theme 提示。
 - Android：`dist/meowo-1.0.0-alpha.11-android-arm64.apk`，**32,275,446 B**，SHA256 **`57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`**；包名 `app.meowo`，versionCode 11 / versionName 1.0.0-alpha.11，minSdk 31 / targetSdk 36，仅 `arm64-v8a`；`libapp.so` 7,996,296 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,649,320 B；Android Debug 证书 SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`；`scripts/build_android_apk.sh --verify-only` 静态校验通过（仅静态；debug 签名内部测试）。
 - `dist/SHA256SUMS` 已更新；旧 Alpha.10 tar/apk 已移除。**Alpha.11 未在 Android 模拟器或真实设备运行；Android 真机未验证；Linux 仅冒烟。**
-- 代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 发布打包与最终交接为分支 HEAD 后续本地提交；不 push、不发布。
+- 代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 发布打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交；不 push、不发布。
 
 ---
 
 ## 5. 剩余事项（main）
 
-1. 由 main 启动后续新 OpenCode 会话，并把会话 ID 填入本文件顶部保留的会话 ID 占位符（唯一剩余占位符）；不要替换为编造值。
-2. 文档/Alpha.11 打包与最终交接提交作为分支 HEAD 本地提交（`9cb3d9d`、`5a3b3aa` 之后的 docs/release/handoff 提交），**不 push、不发布**。
+1. 已尝试启动的新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 已按用户“不开新窗口”要求立即中断；后续由当前会话继续推进，无占位符待填。
+2. 文档/Alpha.11 发布打包提交 `cbea2ad` 已完成；最终交接回填提交作为分支 HEAD 本地提交（`9cb3d9d`、`5a3b3aa`、`cbea2ad` 之后），**不 push、不发布**。
 3. 不需要重跑代码门禁/构建/打包，除非主代理又修改了代码或产物；若重跑，更新 `testing.md`/报告/README/AGENTS/HANDOFF 中的实测结果并如实记录。
 4. 模拟器仍处于停止状态（AVD `meowo-audit`、`system-images;android-36;google_apis;x86_64`、`/tmp/opencode/{meowo-emulator,emulator-qa,audit-*}` 与 x86_64 构建产物保留）；需要清理时按 `docs/agent/testing.md` §5.2 手动执行；若需要 Alpha.11 模拟器/真机验证，需另行构建 x86_64 模拟器 APK 或连接真机按 `testing.md` §4（含 Alpha.11 补充清单）验收，未执行项不得标记通过。
 
@@ -164,14 +164,14 @@
 - **阅读范围**：结构化目录/文本层/选择/书内搜索/链接仅未加密矢量 PDF（`vector=="svg"`、`book_source` 0<size≤128 MiB）；EPUB/加密/超大 PDF 走 PNG 并给不可用 `reason`/`vector_unavailable`（不尝试密码）；无 OCR/扫描图文本/批注注释搜索/跨页匹配；外部链接不自动打开；Page Text 仅显示导入存储的 `text_content`（可能为空）。
 - **数据/兼容**：schema v2 不变，无新表/FTS/迁移/持久缓存/sidecar；`reading.*`/`bookmarks.*` 只存 workspace settings，不进 `.meowo` 快照；只读不写；purge best-effort 清理、trash/restore 保留；损坏设置宽容读取（书签跳过非法项）；旧 Alpha 工作区仅归档不迁移。
 - **性能/缓存**：`extract_asset` 仍同步主线程；无持久索引，每次 `search_book_text` 按需扫描源 PDF（受 200 匹配/单页上限/取消保护）；文本层缓存 12 页/图片 48 张 128 MiB/缩略图 32/矢量 3 页；高亮 source-over 仅 Alpha.10 模拟器复测，真机未复测；无覆盖率/fuzz/独立安全审计。
-- **UI 状态**：审查发现已全部关闭并有 15 个新测试；若后续改代码，需重新跑门禁并同步文档。仅本文件顶部的会话 ID 占位符由 main 回填。
+- **UI 状态**：审查发现已全部关闭并有 15 个新测试；若后续改代码，需重新跑门禁并同步文档。本文件顶部已记录新窗口会话创建后按用户要求中断、当前会话继续推进的状态。
 
 ---
 
 ## 8. 新窗口开始清单
 
-1. `git status --short`（应无未提交代码；可能仅有 main 的文档/占位符提交未完成）、`git branch --show-current`（`feat/alpha11-reading-studio`）、`git log --oneline -8`（应看到 `5a3b3aa`、`9cb3d9d`、`bba0a2e` 及其后的文档/发布/交接提交）。
-2. `rg -n 'FINAL_HANDOFF_SESSION' README.md AGENTS.md docs/agent`：应只在 `docs/agent/HANDOFF.md` 顶部剩一个会话 ID 占位符；由 main 填入新会话 ID。
+1. `git status --short`（应无未提交代码；最终交接回填提交后干净）、`git branch --show-current`（`feat/alpha11-reading-studio`）、`git log --oneline -8`（应看到 `cbea2ad`、`5a3b3aa`、`9cb3d9d`、`bba0a2e` 及其后的最终交接提交）。
+2. `rg -n 'FINAL_HANDOFF_SESSION|<<FINAL_' README.md AGENTS.md docs/agent`：应无输出；无待回填占位符。
 3. 阅读 `README.md`、`AGENTS.md`、`docs/agent/HANDOFF.md`（本文件）、`docs/agent/reports/2026-12-19-alpha11-reading-studio.md`、`docs/agent/testing.md` §1–§6。
 4. 除非代码/产物被后续改动，无需重跑 `scripts/verify.sh --bench` 或构建；如需重验按 `testing.md` 命令执行并更新文档。
 5. 不 push、不发布；如需清理模拟器按 `testing.md` §5.2；真实 Android 设备验收按 `testing.md` §4（未执行项保持未验证）。

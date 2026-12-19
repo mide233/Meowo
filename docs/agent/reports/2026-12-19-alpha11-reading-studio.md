@@ -3,8 +3,8 @@
 - 状态：`Delivered + verified on feat/alpha11-reading-studio（UI 审查关闭；最终 verify/bench/stress/build/dist 完成；未 push/未 release；Android 真机与模拟器未运行 Alpha.11）`
 - 分支：`feat/alpha11-reading-studio`（基线 `bba0a2e` Alpha.10）
 - 版本：**`1.0.0-alpha.11+11`**（核心 `1.0.0-alpha.11`）
-- 代码提交：`9cb3d9d`（core/native 阅读只读 API 与进度字段）、`5a3b3aa`（Dart/Flutter Reading Studio、阅读 UI、性能与测试）；文档/发布打包/最终交接为随后分支 HEAD 本地提交，**不 push、不发布**
-- 新 OpenCode 会话 ID 尚未回填（占位符见 HANDOFF.md）；其余最终验证/产物/提交事实均已在本文档及长期文档记录
+- 代码提交：`9cb3d9d`（core/native 阅读只读 API 与进度字段）、`5a3b3aa`（Dart/Flutter Reading Studio、阅读 UI、性能与测试）；文档/Alpha.11 打包提交 `cbea2ad`（最终交接回填提交为分支 HEAD 本地提交），**不 push、不发布**
+- 新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户“不开新窗口”要求立即中断，后续在当前会话继续推进（见 HANDOFF.md）；其余最终验证/产物/提交事实均已在本文档及长期文档记录
 - 目标：把 Meowo 从“可批注书籍画布”升级为阅读/笔记工作台（结构化文本层/选择、书内搜索、目录/链接、阅读模式/续读/书签/页面导航/重排、资料库进度、性能与缓存加固），**保持 schema v2 不变**（无新表/列/FTS/迁移/持久缓存/sidecar）、只读安全、流式 I/O、中英 l10n、真实 FFI/C++ 测试与诚实文档。目标已达成。
 
 ---
@@ -133,11 +133,11 @@
 - 无持久缓存/索引：每次打开/搜索按需提取；每编辑器文本层缓存 12 页、reader info 单次缓存；无 FTS。
 - `extract_asset` 仍同步主线程；高亮 source-over 等 Alpha.10 模拟器结果不替代真机；完整掌拒/压感延迟/SAF 云盘/系统 viewer/长时间稳定性等仍待真实 Android 真机验收。
 - Alpha.11 未在 Android 模拟器或真实设备运行；Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；无正式签名密钥/完整 AGPL 文本/依赖许可证包；不 push、不发布；无覆盖率/fuzz/独立安全审计；Android 真机未验证。
-- 新 OpenCode 会话 ID 由 main 填入 HANDOFF 占位符（其余无未回填项）。
+- 新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断；后续在当前会话继续推进（其余无未回填项）。
 
 ---
 
 ## 5. 后续与交接
 
-- 详见 [HANDOFF.md](../HANDOFF.md)。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包/最终交接作为分支 HEAD 后续本地提交，**不 push、不发布**。
-- main 仅需：启动新 OpenCode 会话并在 HANDOFF 回填会话 ID 占位符；确认 docs/release/handoff 提交；如需可清理模拟器（`testing.md` §5.2，当前停止、资源保留）。真实 Android 设备验收按 `testing.md` §4（未执行项不得标记通过）。
+- 详见 [HANDOFF.md](../HANDOFF.md)。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交，**不 push、不发布**。
+- 后续：在**当前会话**继续推进（不新开窗口）；`cbea2ad` 及最终交接提交已记录；如需可清理模拟器（`testing.md` §5.2，当前停止、资源保留）。真实 Android 设备验收按 `testing.md` §4（未执行项不得标记通过）。

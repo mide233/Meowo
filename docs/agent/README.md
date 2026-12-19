@@ -1,9 +1,9 @@
 # Meowo 文档中心（当前事实来源）
 
-- 当前分支/基线：`feat/alpha11-reading-studio`（基线 `bba0a2e` Alpha.10）；代码提交 `9cb3d9d`（core/native Alpha.11 阅读 API 与进度字段）、`5a3b3aa`（Dart/Flutter Reading Studio、阅读 UI、性能与测试）；文档/Alpha.11 打包与最终交接为分支 HEAD 后续本地提交（不 push、不发布）
+- 当前分支/基线：`feat/alpha11-reading-studio`（基线 `bba0a2e` Alpha.10）；代码提交 `9cb3d9d`（core/native Alpha.11 阅读 API 与进度字段）、`5a3b3aa`（Dart/Flutter Reading Studio、阅读 UI、性能与测试）；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交（不 push、不发布）
 - 当前版本：**`1.0.0-alpha.11+11`**（核心 `1.0.0-alpha.11`）；`dist/` 已覆盖为 Alpha.11 产物，旧 Alpha.10 二进制已移除，`dist/SHA256SUMS` 已更新
 - 覆盖平台：Android arm64-v8a（Android 12+）、Linux x64；Windows 工程未实现
-- 状态：Alpha.11 原生只读阅读 API、Dart 模型/控制器/缓存/性能、阅读模式/文本选择/书内搜索/目录/Page Text/书签/页面重排/资料库进度已全部交付；独立 UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 已修复并集成，`reader_ui_test.dart` 新增 15 个聚焦测试（现 36 个）。最终 `scripts/verify.sh --bench` exit 0（Android bridge 静态校验、C++ Debug + CTest wrapper 1/1 / GTest **83/83、8 套件**、`flutter gen-l10n`、`flutter analyze` No issues found、Flutter **218/218** / 21 文件、脚本 `bash -n`）；Release 基准/压力均复跑 exit 0；Linux/Android release 构建成功且 Android `--verify-only` 静态校验通过。仅新 OpenCode 会话 ID 由 main 回填（占位符见 [HANDOFF.md](HANDOFF.md)）
+- 状态：Alpha.11 原生只读阅读 API、Dart 模型/控制器/缓存/性能、阅读模式/文本选择/书内搜索/目录/Page Text/书签/页面重排/资料库进度已全部交付；独立 UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 已修复并集成，`reader_ui_test.dart` 新增 15 个聚焦测试（现 36 个）。最终 `scripts/verify.sh --bench` exit 0（Android bridge 静态校验、C++ Debug + CTest wrapper 1/1 / GTest **83/83、8 套件**、`flutter gen-l10n`、`flutter analyze` No issues found、Flutter **218/218** / 21 文件、脚本 `bash -n`）；Release 基准/压力均复跑 exit 0；Linux/Android release 构建成功且 Android `--verify-only` 静态校验通过。新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 [HANDOFF.md](HANDOFF.md)）
 - Android/真机限制：**Alpha.11 未在 Android 模拟器或真实设备运行**；真实 Android 设备未验证（无设备）；APK 为 Android Debug 证书签名（内部测试用，不能用于商店）；Linux release 仅 8 秒冒烟（exit 124 正常超时，无崩溃）。模拟器当前已停止；AVD/系统镜像/临时目录保留（清理见 `testing.md` §5.2）；Alpha.10 x86_64 模拟器历史复测仅适用于 Alpha.10
 - 历史基线：Alpha.10 `1.0.0-alpha.10+10`（2026-12-19 并行审计加固后曾覆盖重建；当时 `verify.sh` exit 0：GTest 63/63、analyze 零问题、Flutter 86/86、Android bridge 静态校验通过；详见 [加固报告](reports/2026-12-19-parallel-audit-hardening.md) 与 [Alpha.10 打包/复测报告](reports/2026-12-19-alpha10-packaging-and-emulator-retest.md)；旧 Alpha.10 `dist/` 二进制已被 Alpha.11 替换）
 - 旧版规划、访谈与 Alpha.1–Alpha.8 文档已归档到 `archive/`；原全面重写计划与历史报告作为历史快照保留在 `plans/`、`reports/`；当前执行/验收以本目录当前文档与 Alpha.11 报告为准
@@ -14,7 +14,7 @@
 
 | 顺序 | 文档 | 内容 |
 |---:|---|---|
-| 1 | [HANDOFF.md](HANDOFF.md) | **新窗口入口**：分支/提交、已实现架构与 API 契约、文件地图、最终验证/产物、剩余会话 ID 占位符与模拟器清理 |
+| 1 | [HANDOFF.md](HANDOFF.md) | **交接入口**：分支/提交、已实现架构与 API 契约、文件地图、最终验证/产物、当前会话续推状态与模拟器清理 |
 | 2 | [architecture.md](architecture.md) | 分层、模块职责、并发/只读/发布/保存/缓存/导出/阅读工作台策略、进程与 worker |
 | 3 | [format.md](format.md) | workspace 与 `.meowo` schema v2（Alpha.11 不变）、严格校验、不变量、settings 中 `reading.*`/`bookmarks.*`、原子发布/归档 |
 | 4 | [protocol.md](protocol.md) | C ABI（6 个函数）、严格请求/路径规则、全部核心操作（含 `get_book_reader_info`/`get_book_page_reader_data`/`search_book_text`/`list_settings`/sort `opened`/`annotationCount`/`textContent`）与错误语义 |
@@ -69,5 +69,5 @@ scripts/build_android_apk.sh [--verify-only <apk>]
 - **阅读工作台范围**：结构化文本层/选择/书内搜索/目录/链接仅支持未加密矢量 PDF（`vector=svg`、`book_source` 0<size≤128 MiB）；EPUB、加密 PDF（含 owner-only）、>128 MiB PDF 使用 PNG 页面并返回 `vector_unavailable` 或不可用 `reason`，不尝试密码；**无 OCR**（扫描/图片页无文本层/搜索命中/选择）；不搜索批注/注释/表单、无跨页匹配；external URL 只显示/复制不自动打开。Page Text 显示导入时存储的 `text_content`（≤256 KiB/页，可能为空；含 raster/EPUB 导入提取文本，但不会提供实时文本层/书内搜索/目录）。
 - **数据格式**：`.meowo` 与 workspace schema **仍为 v2**（无新表/列/FTS/迁移/持久缓存/sidecar）；阅读进度与书签存于 workspace `settings` 的 `reading.<docId>`/`bookmarks.<docId>`，不在 `.meowo` 快照中；损坏值宽容处理；只读不写；purge 后 best-effort 清理，trash/restore 保留。旧 Alpha 工作区只自动归档，不做在线迁移；归档保留旧文档但新应用不会列出。
 - **性能/缓存**：页 LRU 16；阅读文本层 LRU 12；缩略图真 LRU 32（按 key 失效）；矢量页缓存有界总 3（active+retired，500 ms grace）；图片 LRU 48/128 MiB、解码并发限 4、lease pin、800 ms 延迟释放、优雅 dispose；`extract_asset` 仍同步执行（不在 worker）。
-- **其他**：Markdown 预览使用 `flutter_markdown` 基础渲染；高亮画布 source-over 已在 Alpha.10 x86_64 模拟器复测通过（真机未复测）；核心部分警告仍为历史兼容字符串，Dart 映射已知模式（含阅读/书签错误码与 `outline_load_failed` 等），未识别回退原因显示“Unknown reason”；阅读 UI 审查修复已集成并有 15 个新测试；未包含完整 AGPL 许可证文本（仅 `LICENSE` 通知），正式发布前需补齐；未做覆盖率/fuzz/独立安全审计；仅新 OpenCode 会话 ID 由 main 回填（占位符见 `HANDOFF.md`）。
+- **其他**：Markdown 预览使用 `flutter_markdown` 基础渲染；高亮画布 source-over 已在 Alpha.10 x86_64 模拟器复测通过（真机未复测）；核心部分警告仍为历史兼容字符串，Dart 映射已知模式（含阅读/书签错误码与 `outline_load_failed` 等），未识别回退原因显示“Unknown reason”；阅读 UI 审查修复已集成并有 15 个新测试；未包含完整 AGPL 许可证文本（仅 `LICENSE` 通知），正式发布前需补齐；未做覆盖率/fuzz/独立安全审计；新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 `HANDOFF.md`）。
 - 详细手工验收清单见 [testing.md](testing.md)；Alpha.11 交付/交接见 [HANDOFF.md](HANDOFF.md) 与 [Alpha.11 报告](reports/2026-12-19-alpha11-reading-studio.md)。

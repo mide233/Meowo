@@ -2,7 +2,7 @@
 
 - 日期：2026-12-19
 - 分支：`feat/alpha11-reading-studio`（基线 `bba0a2e`，Alpha.10）
-- 状态：`Complete / Delivered（Alpha.11 1.0.0-alpha.11+11；代码提交 9cb3d9d、5a3b3aa；UI 审查关闭；最终 verify/bench/stress/build/dist 完成；未 push/未发布；仅新 OpenCode 会话 ID 由 main 回填）`
+- 状态：`Complete / Delivered（Alpha.11 1.0.0-alpha.11+11；代码提交 9cb3d9d、5a3b3aa；UI 审查关闭；最终 verify/bench/stress/build/dist 完成；未 push/未发布；新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进）`
 - 目标：把 Meowo 从“能打开书的批注画布”升级为顶级阅读/笔记工作台：PDF 矢量书支持结构化文本层（选择/复制）、书内搜索、目录与链接、阅读模式/续读/书签/页导航；同时补齐页面重排与关键低延迟快路径。保持 schema v2（不升版本）、只读安全、流式 I/O、中英 l10n、真实 FFI/C++ 测试与可复现验证证据。
 - 本文件同时是并行实现代理之间的**接口冻结契约**。实现时如发现现有代码约定不同，以现有代码风格为准，但 JSON 字段名、行为与限制不得擅自改变；确需修改先记录在实现报告/本文件补充节。
 
@@ -145,18 +145,18 @@ EditorController（`lib/features/editor/editor_controller.dart`；核心读取/�
 
 ## 3. 执行状态与偏差（最终交付记录，2026-12-19；冻结契约 §1–§2 保持原文）
 
-> 本节记录 `feat/alpha11-reading-studio` 的最终执行状态。以上 §1 为冻结契约（原文保留），以下是已落地内容、契约补充/偏差与最终证据；所有验证与产物均已实测记录，仅新 OpenCode 会话 ID 由 main 回填（见 `HANDOFF.md`）。
+> 本节记录 `feat/alpha11-reading-studio` 的最终执行状态。以上 §1 为冻结契约（原文保留），以下是已落地内容、契约补充/偏差与最终证据；所有验证与产物均已实测记录；新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 `HANDOFF.md`）。
 
 ### 3.1 状态摘要
 
-- 状态：**已完成并验证交付**。分支 `feat/alpha11-reading-studio`，基线 `bba0a2e`；版本 **`1.0.0-alpha.11+11`**（核心 `1.0.0-alpha.11`）；代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包与最终交接为随后分支 HEAD 后续本地提交；**不 push、不发布**。`dist/` 已覆盖为 Alpha.11，旧 Alpha.10 二进制已移除。
+- 状态：**已完成并验证交付**。分支 `feat/alpha11-reading-studio`，基线 `bba0a2e`；版本 **`1.0.0-alpha.11+11`**（核心 `1.0.0-alpha.11`）；代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交；**不 push、不发布**。`dist/` 已覆盖为 Alpha.11，旧 Alpha.10 二进制已移除。
 - 最终门禁（`scripts/verify.sh --bench` exit 0）：Android bridge 静态校验与脚本 `bash -n` 通过；C++ Debug 构建成功；CTest wrapper **1/1**；完整 GTest 直接运行 **83/83 用例、8 套件**（新增 `book_reader_test.cpp` 20 + 原 63）；`flutter gen-l10n`；`flutter analyze` **No issues found**；Flutter **218/218 All tests passed**（21 个测试文件；`reader_ui_test.dart` 36 用例，含 UI 审查收尾 15 个新测试）。
 - 独立 UI 审查 `ses_d716b6403ffeliCNKsw6H5jLSO` 全部 P1/P2/P3 已修复并集成（详见 §3.2 §1.3）。
 - Release 基准（`--bench`）：`create_500_pages_ms` 21.51、`open_500_page_doc_ms` 2.96、`load_empty_page_in_500_doc_ms` 0.29、`save_20k_strokes_ms` 528.60、`load_20k_strokes_ms` 177.36、`save_single_element_avg_ms` 5.97、`add_64mib_asset_ms` 124.07、`extract_64mib_asset_ms` 24.21、`rss_after_500_pages_mib` 12.02、`rss_after_20k_strokes_mib` / 峰值 RSS 144.65 MiB（含测试 JSON 夹具）。
 - Release 压力（exit 0）：120 MiB 源 125,830,077 B：导入 454.46 ms、SVG 232.43 ms、导出 224.71 ms / 2 页 / `svg` / `vector_pages=2` / fallback 0 / 输出 3,754 B、峰值 RSS 14.21 MiB；329 MiB 源 344,982,461 B：导入 1,266.36 ms、render_svg 0、导出 7.71 ms / 2 页 / `raster` / `large_source_raster` / `fallback_pages=2` / `vector_pages=0` / 输出 12,697 B、峰值 RSS 14.28 MiB。
 - 产物：Linux `dist/meowo-1.0.0-alpha.11-linux-x64.tar.gz` 41,905,097 B，SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`（顶层 `meowo-1.0.0-alpha.11-linux-x64/bundle/meowo`；`build_linux_app.sh` 成功；8 秒冒烟 exit 124 正常超时无崩溃，仅 Impeller OpenGLESSDF + 无害 GTK cursor theme 日志）；Android `dist/meowo-1.0.0-alpha.11-android-arm64.apk` 32,275,446 B，SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`（包名 `app.meowo`，versionCode 11 / versionName 1.0.0-alpha.11，minSdk 31 / targetSdk 36，仅 `arm64-v8a`；`libapp.so` 7,996,296 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,649,320 B；Android Debug 证书 SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`；`--verify-only` 静态校验通过，仅内部测试）。`dist/SHA256SUMS` 已更新。
 - **未验证范围**：真实 Android 真机未验证；Alpha.11 未在 Android 模拟器或真实设备运行；Linux 仅冒烟（非完整人工验收）；APK debug 签名；不 push/不发布。模拟器已停止，AVD/镜像/临时目录保留（`testing.md §5.2` 可清理）。
-- 剩余：新 OpenCode 会话 ID 由 main 回填（见 `HANDOFF.md`）。
+- 剩余：无占位符；新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，后续在当前会话继续推进（见 `HANDOFF.md`）。
 - 详细记录见 [Alpha.11 报告](../reports/2026-12-19-alpha11-reading-studio.md) 与 [HANDOFF](../HANDOFF.md)。
 
 ### 3.2 按计划项对照与偏差
@@ -193,5 +193,5 @@ EditorController（`lib/features/editor/editor_controller.dart`；核心读取/�
   - `scripts/verify.sh --bench` exit 0：GTest/CTest wrapper 1/1 + GTest 83/83（8 套件）、`flutter analyze` No issues found、`flutter gen-l10n`、Flutter 218/218（21 文件）、Android bridge 静态校验、脚本 `bash -n` 通过；
   - `scripts/stress_large_pdf.sh` exit 0（Release）；基准/压力数值见 §3.1、`testing.md §2` 与本报告 §2；
   - 版本升版 `1.0.0-alpha.11+11`/core `1.0.0-alpha.11`，Linux/Android release 构建与 `--verify-only` 静态校验完成，`dist/` 覆盖为 Alpha.11 并更新 `dist/SHA256SUMS`/`dist/README.md`；旧 Alpha.10 二进制移除；
-  - 本地提交：代码 `9cb3d9d`、`5a3b3aa`，文档/发布打包/最终交接为随后分支 HEAD 本地提交；不 push、不发布；
-  - 真实 Android 真机未验证；Alpha.11 未在模拟器/真机测试；模拟器已停止、AVD/镜像/临时目录保留；新 OpenCode 会话 ID 由 main 回填（见 `HANDOFF.md`）。
+  - 本地提交：代码 `9cb3d9d`、`5a3b3aa`，文档/Alpha.11 打包提交 `cbea2ad`，最终交接回填提交为分支 HEAD 本地提交；不 push、不发布；
+  - 真实 Android 真机未验证；Alpha.11 未在模拟器/真机测试；模拟器已停止、AVD/镜像/临时目录保留；新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 `HANDOFF.md`）。

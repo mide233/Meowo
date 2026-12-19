@@ -21,7 +21,7 @@
 - **正确性优先**：用户数据不可静默丢失；保存失败必须保留待保存数据并阻止离开/关闭；不伪造“已保存”。删除文档文件失败必须保留 catalog/文件；严格校验 schema/字段/路径/UTF-8，不把非法输入静默降级。
 - **原子发布与只读**：用户文件输出/快照/提取/PDF 目标先写临时文件并用 `publish_temp_file` 发布（`overwrite=false` 不覆盖；overwrite 仅替换普通文件；目录/符号链接/特殊文件拒绝且不触碰）。只读工作区/目录用只读连接 + `query_only`，仅在无 `-wal/-shm` 时 immutable 回退；`acquire_lock=false` worker 不创建/归档/清理。
 - **用户文件永远走文件路径/流式 I/O**：不要把大资产、PDF 源文件、页面 PNG 读成 `std::string`、base64 或整块 SQLite bind。核心提供 `add_asset_file` / `extract_asset`，1 MiB 分块，`zeroblob` + `sqlite3_blob_*`；图片用文件流式解码（`ImmutableBuffer.fromFilePath`），不整文件 `readAsBytes`。
-- **文档不回退**：现有 `.meowo`/workspace schema v2 不兼容旧 Alpha；旧工作区自动归档，不要偷偷改归档语义。Alpha.11 仍为 schema v2（无新表/列/FTS/迁移/持久缓存/sidecar）；`reading.<docId>`/`bookmarks.<docId>` 仅存 workspace settings，不在 `.meowo` 快照。保持文档与源码/测试同步（一次变更更新架构/格式/协议/测试/报告）；Alpha.11 最终验证/基准/构建/产物已记录，仅新 OpenCode 会话 ID 由 main 回填（见 `docs/agent/HANDOFF.md`），不得编造。
+- **文档不回退**：现有 `.meowo`/workspace schema v2 不兼容旧 Alpha；旧工作区自动归档，不要偷偷改归档语义。Alpha.11 仍为 schema v2（无新表/列/FTS/迁移/持久缓存/sidecar）；`reading.<docId>`/`bookmarks.<docId>` 仅存 workspace settings，不在 `.meowo` 快照。保持文档与源码/测试同步（一次变更更新架构/格式/协议/测试/报告）；Alpha.11 最终验证/基准/构建/产物已记录，新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户“不开新窗口”要求立即中断，后续在当前会话继续推进（见 `docs/agent/HANDOFF.md`），不得编造。
 - **不改生成文件**：`apps/meowo/lib/l10n/generated/` 由 `flutter gen-l10n` 从 ARB 生成；所有新 UI 文案同时加到 `app_en.arb` 与 `app_zh.arb`（键/占位符一致）。
 - **不夸大验证**：Android 无真机时只能声称“构建 + 静态校验通过”，不能声称真机或模拟器功能已验证；Alpha.11 未在 Android 模拟器/真实设备运行，Linux 仅 8 秒冒烟；APK 为 debug 签名仅内部测试；未 push、未发布。
 - **不 push、不发布**：除非负责人明确要求；发布签名密钥不在仓库/Agent 手中。
@@ -64,7 +64,7 @@ ANDROID_HOME=... JAVA_HOME=... scripts/build_android_apk.sh [--verify-only <apk>
 - C++：`packages/meowo_core/native/tests/*_test.cpp`（GTest，Alpha.11 最终 **83/83 用例、8 套件**：workspace 18/document_store 7/asset_store 6/book_import 11/book_export 11/mupdf_import 3/mupdf_export 7/**book_reader 20**；`ctest` wrapper **1/1** 通过），`helpers.*` 提供 PDF/加密/PNG 夹具与像素检查；不提交大 fixture。
 - Dart：`apps/meowo/test/`（21 个测试文件，最终 **218/218 All tests passed**）：`models_test`、`core_integration_test`（真实 FFI）、`editor_controller_test`、`workspace_controller_test`、`pdf_export_job_test`、`app_widget_test`（真实核心 Widget 测试）、`l10n_test`，`audit_*`（6 文件），Alpha.11 新增 `reader_models_test`（17）、`reader_controller_test`（25）、`reader_integration_test`（12）、`reader_ui_test`（**36**，含 UI 审查收尾 15 个聚焦测试）、`performance_foundation_test`（29）、`workspace_library_test`（8）、`library_ui_progress_test`（4）。
 - 手工/真机清单与模拟器环境：`docs/agent/testing.md`（当前模拟器已停止，仅保留 AVD/镜像/临时目录；Alpha.10 x86_64 关键项复测通过，未复测项见 testing.md §5.3；**Alpha.11 未在模拟器/真机运行**；清理命令见 §5.2）。
-- 当前状态：Alpha.11 `1.0.0-alpha.11+11`（核心 `1.0.0-alpha.11`）已完成并验证：`scripts/verify.sh --bench` exit 0、Release 基准与压力已复测、UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 已修复并集成、Linux/Android release 构建成功且 `dist/` 已覆盖为 Alpha.11（旧 Alpha.10 已移除）、`dist/SHA256SUMS` 已更新。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包与最终交接为分支 HEAD 后续本地提交；**未 push、未发布**。仅新 OpenCode 会话 ID 由 main 回填（见 `docs/agent/HANDOFF.md`）。
+- 当前状态：Alpha.11 `1.0.0-alpha.11+11`（核心 `1.0.0-alpha.11`）已完成并验证：`scripts/verify.sh --bench` exit 0、Release 基准与压力已复测、UI 审查（`ses_d716b6403ffeliCNKsw6H5jLSO`）全部 P1/P2/P3 已修复并集成、Linux/Android release 构建成功且 `dist/` 已覆盖为 Alpha.11（旧 Alpha.10 已移除）、`dist/SHA256SUMS` 已更新。代码提交 `9cb3d9d`、`5a3b3aa`；文档/Alpha.11 打包提交 `cbea2ad`；最终交接回填提交为分支 HEAD 本地提交；**未 push、未发布**。新 OpenCode 会话 `ses_d71373717ffeGYrLGlkRVwJGKl` 创建后已按用户要求立即中断，当前会话继续推进（见 `docs/agent/HANDOFF.md`）。
 
 ## 当前已知限制
 
