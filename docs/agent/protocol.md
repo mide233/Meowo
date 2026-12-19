@@ -5,7 +5,7 @@
 ## 1. C ABI（6 个函数）
 
 ```c
-const char* meowo_core_version(void);                 // "1.0.0-alpha.11"，静态字符串
+const char* meowo_core_version(void);                 // "1.0.0-alpha.12"，静态字符串
 uint64_t meowo_workspace_open(const char* root, char** error);
 uint64_t meowo_workspace_open_ex(const char* root, int acquire_lock, char** error);
 void meowo_workspace_close(uint64_t handle);
@@ -13,7 +13,7 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error);
 void meowo_free(char* ptr);
 ```
 
-- `meowo_workspace_open_ex(root, acquire_lock, error)`：`root` 非空、有效 UTF-8；`acquire_lock=1` 时尝试 `.meowo.lock` `flock` 独占锁，拿不到锁（`EWOULDBLOCK`/`EAGAIN`）**不失败**，以只读模式打开（`workspace_info.readOnly=true`）；只读打开在不存在 `-wal/-shm` 旁文件时可用 immutable URI 回退读取只读目录；busy/不可用探测返回 `workspace_unavailable` 而不归档。`acquire_lock=0`（worker）：要求已有资料库目录与 `workspace.sqlite`，**绝不创建或归档**工作区，跳过目录扫描/清理；缺少目录/数据库返回 `workspace_unavailable`，旧/无效格式返回 `workspace_format_unsupported`。
+- `meowo_workspace_open_ex(root, acquire_lock, error)`：`root` 非空、有效 UTF-8；`acquire_lock=1` 时尝试 `.meowo.lock` `flock` 独占锁，拿不到锁（`EWOULDBLOCK`/`EAGAIN`）**不失败**，以只读模式打开（`workspace_info.readOnly=true`）；只读打开在不存在 `-wal/-shm` 旁文件时可用 immutable URI 回退读取只读目录；busy/不可用探测返回 `workspace_unavailable` 而不归档。`acquire_lock=0`（worker）：要求已有资料库目录与 `workspace.sqlite`，**绝不创建或归档**工作区，跳过目录扫描/清理；缺少目录/数据库返回 `workspace_unavailable`，旧/无效格式返回 `workspace_format_unsupported`。**Alpha.12 worker 只读回退**：`acquire_lock=0` 且非 fresh 时，若读写打开得到的连接实际只读（`sqlite3_db_readonly != 0`）或打开/初始化失败属于只读权限/FS 条件（`storage_open_failed`，或 `storage_failed` 且 SQLite 基础码 `READONLY`/`PERM`/`CANTOPEN`），不失败，改为严格只读打开（`readOnly=true`、`query_only`、仅无 `-wal/-shm` 时 immutable 回退）；此后仅只读白名单 op 可用，写操作返回 `workspace_read_only`；worker 不创建目录/数据库、不归档、不执行清理/目录扫描、不获取锁、不写 `-wal/-shm`/sidecar。可写工作区的 worker 行为不变（仍可执行非只读拦截的写 op）。缺失/损坏/忙碌等不属于只读条件的错误保持 `workspace_unavailable`/`workspace_format_unsupported` 且不归档。**残余边界**：只读目录/文件且已有 `-wal/-shm` 旁文件时不能 immutable 打开，可能返回 `workspace_unavailable`（绝不静默丢 WAL 帧）。
 - 失败返回 `0`/`NULL`，`*error` 为 malloc 分配的 UTF-8 JSON（字段经 UTF-8 清理）：`{"code":"stable_code","message":"human fallback"}`，调用方用 `meowo_free` 释放。
 - `meowo_invoke` 请求必须是非空、有效 UTF-8 的 JSON 对象（嵌套深度上限 256）；句柄无效 `invalid_handle`；空指针/空文本/非法 UTF-8/过深/解析失败/非对象请求 `bad_request`；未知操作 `unknown_op`；响应 JSON 序列化失败 `internal_error`。同一句柄上的并发 `meowo_invoke` 由每句柄互斥锁串行化。
 - 错误/响应字符串均为 malloc 分配（OOM 返回 `out_of_memory`），调用方用 `meowo_free` 释放。
@@ -22,7 +22,7 @@ void meowo_free(char* ptr);
 
 - 所有 op 请求为 `{"op":"...", ...}`。所有字段类型严格校验：应有字符串/布尔/整数/数字/对象/数组的字段出现错误类型均返回 `bad_request`（不再静默回退默认值）；用于路径的字段另行校验（见下）。ID 为 1–64 位 `[A-Za-z0-9_-]`（实际使用 UUIDv7）；作为路径/显式校验的 ID（`documentId`/`id`、`pageId`、文件夹查询 `folderId` 等）非法返回 `bad_request`，只用于资源查询的 ID（如 `assetId`/部分 `folderId`）不匹配按对应 `*_not_found` 返回。
 - **路径**：所有路径为有效 UTF-8 且不得含 NUL 字节（否则 `bad_request`）；源/目标按用途要求普通文件/目录；目录参数必须存在且为目录（`export_document`/`export_pdf` 不创建不存在的目标父目录，返回 `target_directory_missing`；`extract_asset` 会创建目标父目录）。相对目标路径按其父目录（空则 `.`）解析。
-- **只读工作区允许的 op**：`workspace_info`, `list_documents`, `search`, `open_document`, `get_page`, `list_folders`, `get_setting`, `list_settings`, `asset_info`, `list_assets`, `extract_asset`, `export_document`, `statistics`, `probe_book`, `render_book_pages_svg`, `export_pdf`, `get_book_reader_info`, `get_book_page_reader_data`, `search_book_text`；其余（含所有写操作与 `import_book`/`import_markdown`/`add_asset_file`/`delete_asset`/`delete_*`/批量写/设置写等）返回 `workspace_read_only`。只读状态下 `open_document` 不更新 `last_opened`。
+- **只读工作区允许的 op**：`workspace_info`, `list_documents`, `search`, `open_document`, `get_page`, `list_folders`, `get_setting`, `list_settings`, `asset_info`, `list_assets`, `extract_asset`, `export_document`, `statistics`, `probe_book`, `render_book_pages_svg`, `export_pdf`, `get_book_reader_info`, `get_book_page_reader_data`, `search_book_text`；其余（含所有写操作与 `import_book`/`import_markdown`/`add_asset_file`/`delete_asset`/`delete_*`/批量写/设置写等）返回 `workspace_read_only`。只读状态下 `open_document` 不更新 `last_opened`。Alpha.12 未新增 op/白名单项；Dart 的 `extractAssetAsync`/`listDocumentsAsync`/`listFoldersAsync` 复用其中 `extract_asset`/`list_documents`/`list_folders`，因此只读工作区也允许（**不加入 Dart `_workerWriteOps`**；`_workerWriteOps` 仍仅 `add_asset_file`/`import_book`/`import_markdown`）。同步 `extractAsset`/`listDocuments`/`listFolders` Dart API 保留。
 - **只读阅读临时文件**：`get_book_reader_info`/`get_book_page_reader_data`/`search_book_text` 在只读工作区可用；它们只读取文档库（只读回退规则不变），把 `book_source` 流式提取到系统临时目录的私有临时目录（不写工作区/文档，不返回路径），结束时含异常/取消由 `TempPath` 清理。
 - **严格文件类型**：源文件为目录/FIFO/设备/不可读、非普通文件返回 `file_unreadable`（源符号链接按普通文件目标检查）；文档/工作区路径为符号链接或非普通文件按对应格式错误拒绝；输出/提取目标若已存在且非普通文件（目录、符号链接、特殊文件），`export_document`/`export_pdf` 返回 `target_exists`（即使 `overwrite=true`），`extract_asset` 返回 `file_write_failed`，均不触碰原目标。
 - **页码范围**：`pageIndexes` 元素必须为 JSON 整数（不接受浮点/字符串/溢出），范围 `0..INT32_MAX` 且小于文档/源页数；重复元素 `bad_request`。
@@ -31,7 +31,7 @@ void meowo_free(char* ptr);
 
 `bad_request`、`unknown_op`、`invalid_handle`、`workspace_open_failed`、`workspace_read_only`、`workspace_format_unsupported`、`workspace_unavailable`、`workspace_archive_failed`、`storage_failed`、`storage_open_failed`、`storage_export_failed`、`document_not_found`、`page_not_found`、`invalid_document_format`、`legacy_document_format`、`unsupported_document_version`、`invalid_order`、`page_limit`、`invalid_structure`、`layer_limit`、`book_source_immutable`、`folder_not_found`、`folder_depth_limit`、`asset_not_found`、`asset_invalid`、`asset_too_large`、`asset_protected`、`asset_in_use`、`asset_corrupt`、`asset_read_failed`、`asset_write_failed`、`file_not_found`、`file_unreadable`、`file_too_large`、`file_write_failed`、`target_exists`、`target_directory_missing`、`book_open_failed`、`book_password_required`、`book_password_invalid`、`book_import_failed`、`not_a_book`、`vector_unavailable`、`source_unavailable`、`source_open_failed`、`outline_load_failed`、`text_layer_too_large`、`page_reader_failed`、`pdf_export_failed`、`no_pages`、`out_of_memory`、`internal_error`。
 
-> 注：`source_open_failed`/`source_unavailable` 同时也是部分导出回退原因；阅读操作直接以对应稳定错误码抛出。Dart 侧书签操作错误码（`bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`/`workspace_read_only`/`storage_failed`/`page_not_found`）由 `EditorController` 返回，不是原生 op 错误。`outline_load_failed`/`text_layer_too_large`/`page_reader_failed`/`source_open_failed`/`source_unavailable` 的 Dart 文案映射已实现于 `l10n/error_text.dart`（`outline_load_failed` → `errorOutlineLoadFailed`，`source_open_failed` 同时用于 fallback）并由测试覆盖，详见 `ux.md`。
+> 注：`source_open_failed`/`source_unavailable` 同时也是部分导出回退原因；阅读操作直接以对应稳定错误码抛出。Dart 侧书签操作错误码（`bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`/`workspace_read_only`/`storage_failed`/`page_not_found`）由 `EditorController` 返回，不是原生 op 错误。`outline_load_failed`/`text_layer_too_large`/`page_reader_failed`/`source_open_failed`/`source_unavailable` 的 Dart 文案映射已实现于 `l10n/error_text.dart`（`outline_load_failed` → `errorOutlineLoadFailed`，`source_open_failed` 同时用于 fallback）并由测试覆盖，详见 `ux.md`。Alpha.12 控制器通知码 `body_no_book_source`（infinite/book 源页禁止正文样式）、`book_source_immutable`（book 源页背景等不可改）、`layer_locked`/`layer_hidden`/`workspace_read_only` 沿用既有通知机制，不是新的原生 op 错误码。
 
 ## 3. 工作区与资料库
 
@@ -79,7 +79,7 @@ Dart `PageSummary.annotationCount` 在内存模型上由当前元素数计算并
 | `extract_asset` | `{documentId, assetId, targetPath}` | `{path, size, mime}`（流式写入目标临时文件后覆盖普通目标；目标目录/符号链接/特殊文件 `file_write_failed`；BLOB 大小不一致 `asset_corrupt` 且不改已有目标、清理临时文件） |
 | `delete_asset` | `{documentId, assetId}` | `{id, deleted}`；内部资产 `asset_protected`；被引用 `asset_in_use`（写事务内原子引用扫描） |
 
-`add_asset_file` 与 `extract_asset` 均不通过 JSON/base64 传输文件内容。引用扫描包含页正文、元素 `assetId`/Markdown `meowo://asset/<id>` 链接、页 `source_asset_id` 与 `book_json.assetId`。
+`add_asset_file` 与 `extract_asset` 均不通过 JSON/base64 传输文件内容。引用扫描包含页正文、元素 `assetId`/Markdown `meowo://asset/<id>` 链接、页 `source_asset_id` 与 `book_json.assetId`。Alpha.12 Dart `extractAssetAsync` 通过只读 worker 执行同一 `extract_asset`（只读工作区允许；不把 op 加入 `_workerWriteOps`），返回同一 `{path,size,mime}`；错误（缺失/目录/符号链接/只读等）按原生 `MeowoException` 传播。原生 `asset_corrupt` 提取正/负路径（损坏元数据/BLOB 大小不一致时保留已有目标、清理临时文件）由原生 `asset_store_test` 覆盖；Dart 异步集成测试覆盖缺失资产、目录/符号链接目标、只读提取，未单独构造损坏 BLOB。
 
 ## 5. 书籍 / Markdown
 
@@ -131,15 +131,16 @@ Dart `PageSummary.annotationCount` 在内存模型上由当前元素数计算并
 
 ## 6. 后台 worker 约定
 
-Dart 慢操作（`import_book`, `import_markdown`, `probe_book`, `render_book_pages_svg`, `export_pdf`, `add_asset_file`, `export_document`, `get_book_reader_info`, `get_book_page_reader_data`, `search_book_text`, `list_settings`）在 `Isolate.run` 中：
+Dart 慢操作（`import_book`, `import_markdown`, `probe_book`, `render_book_pages_svg`, `export_pdf`, `add_asset_file`, `export_document`, `extract_asset`（Alpha.12 `extractAssetAsync`）, `list_documents`/`list_folders`（Alpha.12 `listDocumentsAsync`/`listFoldersAsync`）, `get_book_reader_info`, `get_book_page_reader_data`, `search_book_text`, `list_settings`）在 `Isolate.run` 中：
 ```
 MeowoCore.open(root, acquireLock: false) → call(op, args) → close()
 ```
-返回值必须是可跨 isolate 传输的普通 Map/List/primitive；错误包装为 `{ok:false, code, message}` 后主线程抛出 `MeowoException`。worker 打开工作区时要求目录与 `workspace.sqlite` 已存在，**不创建/归档**，跳过 `reconcile_catalog` 与 `cleanup_import_artifacts`；不参与 UI 生命周期。Dart `MeowoRepository` 对只读句柄上的 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）直接抛 `workspace_read_only`。UI 侧导入期间通过 180 ms 轮询进度文件显示进度（带 generation 防过期回调）。
+返回值必须是可跨 isolate 传输的普通 Map/List/primitive；错误包装为 `{ok:false, code, message}` 后主线程抛出 `MeowoException`。worker 打开工作区时要求目录与 `workspace.sqlite` 已存在，**不创建/归档**，跳过 `reconcile_catalog` 与 `cleanup_import_artifacts`；不参与 UI 生命周期。**Alpha.12**：worker 打开遇只读权限/FS 条件会回退严格只读连接（见 §1），此时 `workspace_info.readOnly=true` 且写/非白名单 op 返回 `workspace_read_only`；可写 worker 不变。Dart `MeowoRepository` 对只读句柄上的 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）直接抛 `workspace_read_only`；`extract_asset`/`list_documents`/`list_folders`/`list_settings`/阅读只读 op 不在 `_workerWriteOps`，只读仓库允许其 worker 执行（同步 API 保留）。`listDocumentsAsync`/`listFoldersAsync` 对响应做严格解析（`items` 非列表/条目非对象 → `bad_core`），`extractAssetAsync` 严格解析 `path/size/mime`；`WorkspaceController` 以 latest-wins generation/旧结果保留/错误保留驱动异步目录刷新（见 `architecture.md`）。UI 侧导入期间通过 180 ms 轮询进度文件显示进度（带 generation 防过期回调）。
 
 ## 7. 进度文件与临时文件
 
 - 进度文件是最佳努力且非事务性：导入 `rendering` 阶段核心直接截断写，导入 `saving/done` 与 PDF 导出进度使用临时文件替换（`.tmp`/唯一后缀）；读取端忽略解析失败，进度失败不影响主操作。
 - 导入源资产大小在写入前检查；页面 PNG 逐页提交到隐藏临时文档（`.import-<id>.meowo`）；Markdown 导入使用 `.create-<id>.meowo`；发布使用 `publish_temp_file(..., overwrite=false)`。进程崩溃残留的 `documents/.*` 与 `.import/` 在下次可写工作区启动时清理，worker/只读不清理。
 - 导出临时目标（`<target>.tmp-<id>`）、源 PDF 临时提取、SVG 渲染临时文件、PDF 导出临时目录、阅读器源 PDF 临时目录（`meowo-reader-<id>/`，含 `source.pdf`）使用唯一后缀/系统临时目录，在结束、取消或异常路径清理；目标发布失败不删除已有目标（临时文件由 `TempPath` 清理）。
+- Alpha.12 附件/资产打开（Dart `EditorController.openAsset`/`openAttachment`）在系统临时目录创建每次唯一的 `meowo-open/<documentId>/<uuid>/<safeName>` 子目录并异步提取（避免同名覆盖与外部 viewer 读取竞态）；`safeName` 替换路径非法字符并 trim，空/`.`/`..` 回退 `asset`。当前没有 `meowo-open` 自动清理策略（Phase 2 backlog），旧副本可能累积。
 - 阅读器临时目录的 0700/文件 0600 权限为 best-effort（`chmod` 失败不中止）；只用于本次只读提取，不缓存、不写回资产/文档/工作区，退出后不保留。

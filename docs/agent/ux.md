@@ -26,6 +26,7 @@
 - 导入：系统文件选择（Android 走 SAF `openDocument`，MainActivity 后台 1 MiB 流式复制到 app 缓存，不整文件进内存）→ PDF/EPUB 先探测（>500 页确认、密码输入重试）→ 全屏进度遮罩（阶段 + 页进度）→ 完成后自动打开；取消/失败清理缓存副本并 SnackBar 本地化错误。
 - 重命名/导出/移动/回收站在卡片菜单；所有破坏性操作确认；导出 `.meowo`/PDF 在桌面覆盖前确认，Android SAF 使用实际 `DISPLAY_NAME`（重名时显示 `name (1).pdf` 等 provider 返回文件名）。
 - 只读模式（第二实例）：顶部横幅说明；隐藏新建/导入/多选/清空回收站；卡片菜单只保留打开/导出（回收站卡片隐藏菜单）；设置仍可查看/临时切换语言主题（不持久化）。
+- Alpha.12 异步目录加载：空资料库首次加载显示 spinner；已有卡片时刷新/搜索/筛选/切换文件夹/排序期间保留旧卡片（不闪空、不显示空载 spinner），最新请求胜出且旧请求结果/错误被丢弃；加载失败保留旧卡片并显示错误，后续成功刷新恢复；返回资料库首帧阅读进度仍在已知数据上同步（既有逻辑）。
 - 旧工作区归档提示：启动后 SnackBar 显示归档路径。
 - 错误 SnackBar 对比度与空状态文案遵循主题；搜索框在从编辑器返回资料库后保持同步。
 
@@ -44,14 +45,24 @@
 ### 底部工具栏
 - 第一行（页面/视图，最小 40 px，高度随文字缩放）：上一页、页码按钮（Tooltip“页面总览”，打开页面总览网格）、下一页、更多（插入页/复制当前页/删除当前页/适应页面）、缩放百分比（最小宽 46，文本省略）；宽屏（宽度≥520 且非紧凑）额外显示“适应页面”按钮与书籍源页提示；无限画布行：标签、回到原点、适应内容。
 - 第二行（最小 58 px，横向滚动工具条）：
-  - 工具：笔、荧光笔、橡皮、选择、**文本选择（`textSelect`，icon `text_fields`，与元素选择区分；只读可用）**、移动；只读时禁用绘制/擦除工具（文本选择/选择/手型仍可用）。
+  - 工具：笔、荧光笔、橡皮、选择、**文本选择（`textSelect`，icon `text_fields`，与元素选择区分；只读可用）**、移动、**形状（Alpha.12，`toolShape`，只读禁用）**；只读时禁用绘制/擦除/形状工具（文本选择/选择/手型仍可用）。
+  - 形状工具激活时在横向工具栏显示：形状类型菜单（key `shape-kind-menu`，tooltip `shapeKind`，选项 `shape-line/arrow/rectangle/ellipse` 对应 `shapeLine`/`shapeArrow`/`shapeRectangle`/`shapeEllipse`，当前项选中）、颜色按钮（复用笔调色板 + `penColor` tooltip/语义，显示当前笔色）、宽度按钮（`strokeWidth` tooltip，显示 `X pt`）；隐藏压力曲线按钮；默认笔/荧光笔仍只有唯一 `' pt'` 文本。360 px/200% 可横向滚动不溢出；只读隐藏/禁用形状子控件并显示禁用态。
+  - 选择工具簇：矩形/自由套索切换；Alpha.12 新增 `selection-additive`（`additiveSelection`，`isSelected`/toggled 语义）与 `select-all`（`selectAll`，仅选择工具时显示；只读仍可用）按钮。
+  - 选择栏：Alpha.12 单选 `TextElement` 时显示 `selection-text-style`（tooltip `textStyle`，只读禁用）；`selection-arrange` 菜单（tooltip `arrangeSelection`，横向滚动条内）含 6 个对齐项（`selection-arrange-alignLeft`/`alignHorizontalCenter`/`alignRight`/`alignTop`/`alignVerticalCenter`/`alignBottom`，选中数 ≥2 且非只读才可用）、2 个分布项（`distributeHorizontal`/`distributeVertical`，≥3 且非只读）、置顶/置底（`bringToFront`/`sendToBack`，≥1 且非只读）；禁用项仍显示并带禁用语义；`selectedCount` 位于可横向滚动区域，360 px/200% 不溢出；保留 `selection-edit`/copy/paste/delete/clearSelection 等既有唯一 tooltip/key。
   - 笔/荧光笔：当前颜色圆点（打开调色板，带本地化色名与选中语义）、粗细（pt 按钮打开滑杆对话框）、压感曲线（曲线编辑器）。
   - 橡皮：设置菜单（像素擦除/整笔擦除；仅当前图层/所有可见图层），使用 `CheckedPopupMenuItem` 勾选。
   - 选择：矩形选择/自由套索切换。
-  - 插入菜单：文本框、图片、附件、页面正文（无极画布/书籍源页禁用正文）。
-- 选择上下文条：已选数量、编辑（单文本/图片）、打开附件、复制、粘贴、删除、选择模式切换、清除选择；只读禁用编辑/粘贴/删除。
+  - 插入菜单：文本框、图片、附件、页面正文（无极画布/书籍源页禁用正文）；Alpha.12 增加 `insert-body-style`（`bodyTextStyle`，仅非只读、非 infinite、非 book 源页且当前页有正文时启用），点击先打开文本样式对话框再 `updateBodyStyle`（保留 Markdown）；`selection-edit` 原 Markdown 编辑不变。
+- 选择上下文条：已选数量、编辑（单文本/图片）、打开附件、复制、粘贴、删除、选择模式切换、清除选择；只读禁用编辑/粘贴/删除；Alpha.12 加文本样式与排列菜单（见上）。
 - 图层侧栏/底部弹层：标题 + 新建图层（只读禁用）；列表自上而下（高层在前）：显隐（Tooltip 区分隐藏/显示）、锁定（锁定/解锁）、名称（点击选中）、菜单（重命名/上移/下移/删除；只读完全隐藏菜单）；活动层下方显示透明度滑杆（拖动结束提交一次，语义百分比）。页面总览：响应式 2–4 列缩略图网格（真 LRU 32 缩略图缓存，按 key 失效/epoch 作废在途结果），有书源页信息按钮弹对话框；页数使用单复数。
-- 页面导航器（`PagePickerSheet`，Alpha.11 增强）：底部弹层打开当前页并滚动定位（`ValueKey(pageId)` 瓦片、打开后滚动到当前页）；顶部标题/关闭/书籍信息、页数、作者-标题行；输入页码跳转（仅数字、校验 1..总页数，内联本地化错误）；过滤 chips `All` / `Notes` / `Annotated` / `Bookmarked`（空过滤本地化）；瓦片显示缩略图/页码/笔记页标识/批注数/书签标记与语义标签（`pageTileSemantic` 显式 ARB 占位符元数据 + `annotationCountText` 单复数）。拖拽重排：长按拖拽（仅 `canReorderPage` 为真时启用，只读禁用；书内仅笔记页可拖、源页不可移动，普通 paged 可重排所有页），`DragTarget` 落到瓦片/末尾落点（`page-drop-end`）并带边缘自动滚动；调用 `reorderPage`，失败显示本地化错误。每页菜单/操作含插入笔记页、复制（源页禁止）、删除（页面导航器内删除先弹确认对话框，确认按钮 key `page-delete-confirm`；执行前重新校验页身份/索引/导航/保存状态失败本地化错误）、切换书签/编辑标签。插入笔记页对话框：背景选择（`blank`/`ruled`/`grid`/`dotted`，chips key `insert-bg-<name>`，默认书籍 blank/普通页继承纸张背景）+ 位置 `After current` / `At end`（到末尾时先导航到最后一页再插入，`addPageAfterCurrent(background:)`）；插入/重排/删除失败显示错误。`book` 源页禁止复制/删除；500 页上限仅适用于非 `book` 文档（`paged`）；`book` 可继续插入笔记页。
+- 页面导航器（`PagePickerSheet`，Alpha.11 增强）：底部弹层打开当前页并滚动定位（`ValueKey(pageId)` 瓦片、打开后滚动到当前页）；顶部标题/关闭/书籍信息、页数、作者-标题行；输入页码跳转（仅数字、校验 1..总页数，内联本地化错误）；过滤 chips `All` / `Notes` / `Annotated` / `Bookmarked`（空过滤本地化）；瓦片显示缩略图/页码/笔记页标识/批注数/书签标记与语义标签（`pageTileSemantic` 显式 ARB 参数元数据 + `annotationCountText` 单复数）。拖拽重排：长按拖拽（仅 `canReorderPage` 为真时启用，只读禁用；书内仅笔记页可拖、源页不可移动，普通 paged 可重排所有页），`DragTarget` 落到瓦片/末尾落点（`page-drop-end`）并带边缘自动滚动；调用 `reorderPage`，失败显示本地化错误。每页菜单/操作含插入笔记页、复制（源页禁止）、删除（页面导航器内删除先弹确认对话框，确认按钮 key `page-delete-confirm`；执行前重新校验页身份/索引/导航/保存状态失败本地化错误）、切换书签/编辑标签。插入笔记页对话框：背景选择（`blank`/`ruled`/`grid`/`dotted`，chips key `insert-bg-<name>`，默认书籍 blank/普通页继承纸张背景）+ 位置 `After current` / `At end`（到末尾时先导航到最后一页再插入，`addPageAfterCurrent(background:)`）；插入/重排/删除失败显示错误。`book` 源页禁止复制/删除；500 页上限仅适用于非 `book` 文档（`paged`）；`book` 可继续插入笔记页。
+- **Alpha.12 形状/样式/多选/背景交互**：
+  - **形状工具**：选择形状类型后拖拽绘制直线/箭头/矩形/椭圆；拖动时在画布 live 预览折线（压力 1.0、非高亮、使用笔色/笔宽，即使之前激活的是荧光笔）；抬起提交一个普通 `StrokeElement`（保存/撤销/重做/PNG/PDF 导出与普通笔迹一致），不做填充/端点/手柄/顶点编辑。拖拽过小/非有限取消不写；右键/额外触点/pinch/切工具/取消/切页清空预览（切页按发起页 `PageModel` identity 复核，不向旧页提交；最小拖拽长度随缩放自适应为 `max(2.0, 4.0/scale)`）；形状工具激活时使用 `penColor`/`penWidth`（不随高亮颜色/宽度）；book 源页可批注形状；只读/锁定/隐藏层拒绝；无新元素 kind/schema。
+  - **多选/全选/排列**：选择工具下开启 `selection-additive` 或按住 Shift/Ctrl/Meta 时，点击命中切换该元素成员（未命中保留已有选择），拖动套索/矩形为并集（只保留已有并加入命中，永不移除；空白套索保留，不启动移动/角柄缩放）；关闭 additive 保持原有点选/移动/缩放/套索行为。`select-all` 选择当前页所有可见未锁定图层元素（只读允许）。排列菜单：对齐 6 向按选中元素 `visualBounds` 联合边界（≥2）、水平/垂直等间隙分布（≥3，保持两端不变，重叠时为负间隙均匀分布）、置顶/置底仅在各自所属图层内重排并保持相对顺序（仅 `elementOrder` 变化，单次历史/撤销）；写操作只读禁用/控制器拒写并提示 `workspace_read_only`；保留选中元素。
+  - **文本样式**：单选文本元素经 `selection-text-style` 打开 `text-style-dialog`（AlertDialog `scrollable`，360×800@200% 与横屏可滚动）：字号滑杆 8..72（`fontSize`，`X pt`，不 autofocus）、行高 1.0..3.0、透明度 0..1 百分比滑杆（`textOpacity`，20 档，0% 可往返）、色板圆形 48 px（`text-style-color-<hex>`，本地化色名/选中语义）、对齐按钮（`text-style-align-left/center/right`，tooltip `textAlignLeft/Center/Right`）、Markdown 预览与溢出提示 `pageTextOverflowHint`（key `text-style-overflow-hint`）、Cancel/Apply（`text-style-apply`）。Apply 前复核 mounted/未销毁/非只读/页面与元素身份，再调 `updateTextElementStyle`（控制器字号 clamp 4..200、行高 1..3、透明度 0..1，保留 Markdown，修复损坏几何），Cancel 不写；只读按钮禁用。
+  - **正文样式**：Insert 菜单 `insert-body-style`（`bodyTextStyle`）打开同一对话框并传标题 `bodyTextStyle`，Apply 前复核页面/body 身份与可写条件，再调 `updateBodyStyle`；infinite/book 源页/无正文/只读禁用或拒绝（`body_no_book_source`），保留 Markdown/几何。
+  - **页面背景**：paged/book 底部 More 菜单 `page-more-background`（`pageBackground`，仅非只读且非 book 源页启用）、infinite 页导航行 `page-background-button`（tooltip `pageBackground`，只读禁用）、页面导航器每页菜单 `background`（书内笔记页可用、源页禁用）；对话框 `page-background-dialog`（AlertDialog `scrollable`，4 个 `page-bg-blank/ruled/grid/dotted` ChoiceChip 复用 `bg*` 文案，Cancel/Apply `page-background-apply`）；Apply 前复核页面/可写状态再调 `setPageBackground`，同值不写；book 源页拒绝并提示 `book_source_immutable`；页面导航器内修改背景会刷新对应缩略图；不改变 `insert-bg-*` 既有插入笔记页背景行为。
+  - **异步打开附件**：附件打开经 `openAsset`/`openAttachment` 异步提取到唯一 `meowo-open/<docId>/<uuid>/<safeName>` 后交给系统；繁忙守卫与销毁防护保留，只读可用；失败本地化。
 - **阅读模式布局与手势（书籍默认）**：
   - 全屏画布 + 轻量 overlay：顶部 `reader-top-bar`（back、标题+只读锁、搜索、目录、当前页书签 toggle（只读禁用）、更多菜单：Page Text/Overview/Bookmarks/Select text/Hand/Annotate|Tools）；底部 `reader-bottom-bar`（上一页、`Page X of Y` + 进度条（点击打开页面导航）、下一页、Annotate|Tools）；中央点击切换 chrome 显隐；隐藏 chrome 以 `ExcludeFocus` + `IgnorePointer` + `ExcludeSemantics` + 透明度 0 实现（退出键盘遍历、不能误触/被辅助技术读取）；底栏上方在有文本选择时显示 `text-selection-bar`。切换 tab/控制器时缩放重置（不泄漏到另一文档）；分页平移/缩放 clamp 页面不离开视口。
   - 手型点击当前页链接区域：内部链接跳到对应 0-based 源页（经非笔记页映射）；外部链接不自动打开，弹安全对话框显示 URL（可选中）与 Copy（无 `url_launcher` 依赖）；仅 fit 缩放时点击左右边缘区域翻页（左右各约 18% 宽、clamp 64–120 px），中间点击切换 chrome；链接命中优先于边缘翻页且仅 `readerMode && book` 的可见区域生效；缩放状态下手型点击仍可切换 chrome/激活链接。
@@ -68,13 +79,14 @@
   - **书签（`BookmarksSheet`）**：列表显示页面位置/源页或笔记页标签/自定义标签；点击跳转并关闭；Edit label 对话框（autofocus、最多 40 字符/120 UTF-8 字节、空白规范为空、非法显示本地化错误）；删除；只读隐藏/禁用编辑与删除；空态说明；上限 40 条与 `bookmark_limit_reached` 本地化。
 - **阅读工具入口**：编辑顶栏更多菜单（书籍）：Search in book / Contents / Page text / Overview / Bookmarks / Bookmark toggle / Reading mode / 导出项；阅读模式顶栏直接提供搜索/目录/书签/更多；底栏 Annotate 返回编辑模式（只读显示 Tools）。顶栏书签 toggle 失败显示本地化错误 SnackBar，成功显示 Bookmark added/removed。
 - 画布输入补充：`EditorTool.textSelect` 激活时鼠标指针为 text cursor，文本选择手势独立于元素选择套索；`CanvasViewState.dispose` 在控制器未销毁时安全清除文本选择。
-- 无障碍/焦点：阅读模式隐藏 chrome 使用 `ExcludeFocus(excluding: !visible)` + `ExcludeSemantics` + `IgnorePointer` + 透明度 0（隐藏时退出键盘遍历、不可聚焦/不误触/不被辅助技术读取）；画布使用显式 `_canvasFocusNode` 并在 dispose 释放；Space 仅在画布聚焦时翻页，导航键忽略按住重复且不覆盖已聚焦按钮；按钮 tooltip/语义、sheet 滚动与 200%/360 px 适配；`pageTileSemantic` 提供显式 ARB 占位符元数据。UI 审查 `ses_d716b6403ffeliCNKsw6H5jLSO` 的全部 P1/P2/P3 已修复并由新增 15 个聚焦测试覆盖（`reader_ui_test.dart` 36 用例）。
+- 无障碍/焦点：阅读模式隐藏 chrome 使用 `ExcludeFocus(excluding: !visible)` + `ExcludeSemantics` + `IgnorePointer` + 透明度 0（隐藏时退出键盘遍历、不可聚焦/不误触/不被辅助技术读取）；画布使用显式 `_canvasFocusNode` 并在 dispose 释放；Space 仅在画布聚焦时翻页，导航键忽略按住重复且不覆盖已聚焦按钮；按钮 tooltip/语义、sheet 滚动与 200%/360 px 适配；`pageTileSemantic` 提供显式 ARB 参数元数据。UI 审查 `ses_d716b6403ffeliCNKsw6H5jLSO` 的全部 P1/P2/P3 已修复并由新增 15 个聚焦测试覆盖（`reader_ui_test.dart` 36 用例）。
 
 ### 画布输入
 | 输入 | 行为 |
 |---|---|
 | 笔/高亮/橡皮工具 + 笔或鼠标左键 | 绘制/擦除（笔压 0.05–1.0；鼠标按 1.0）；实时预览；右键/非主键忽略。高亮画布使用普通 source-over（0.38 alpha，避免 Android Impeller multiply 卡顿） |
-| 选择工具点击元素 | 选中并显示边框 + 四角手柄（按图片旋转后的视觉边界）；拖动选框移动；拖角缩放；空白拖动套索/矩形（由开关决定）；空白点击清除选择 |
+| 形状工具 + 笔或鼠标左键拖动 | live 预览折线（线/箭头/矩形/椭圆），抬起提交一个普通 `StrokeElement`（笔色/笔宽、压力 1.0、非高亮）；过小/非有限取消；右键/额外触点/pinch/切工具/取消/切页取消（切页按发起页 identity，最小拖拽长度随缩放 `max(2.0, 4.0/scale)`）；不改既有绘制/高亮/橡皮/选择手势 |
+| 选择工具点击元素 | 选中并显示边框 + 四角手柄（按图片旋转后的视觉边界）；拖动选框移动；拖角缩放；空白拖动套索/矩形（由开关决定）；空白点击清除选择；Alpha.12 additive（开关或 Shift/Ctrl/Meta）点击切换成员、拖动套索并集、不启动移动/缩放 |
 | 移动工具 | 单指/左键拖动平移；分页 fit 缩放下水平拖动翻页（阈值 25% 宽度或 72 px，或 ≥700 px/s 且 ≥40 px 甩动）；不存在上下页时回弹/取消 |
 | 鼠标滚轮 | 以指针为中心缩放（分页 1–8 倍，最小为 fit；无限 0.1–8 倍；分页缩小时向中心缓拉） |
 | 中键拖动 | 平移（所有工具） |
@@ -95,6 +107,8 @@
 
 - 文本输入：支持空值内联校验、UTF-8 字节限制（标题 500 字节/200 字符；文件夹 200 字节/80 字符）、聚焦全选；错误 SnackBar 采用匹配前景色。
 - 文本框/页面正文/编辑文本：Markdown 源码 + 预览；宽屏并排，窄屏分段切换；宽屏与窄屏预览随输入实时刷新；应用即提交。
+- Alpha.12 文本/正文样式对话框（`text_style_dialog.dart`，`showTextStyleDialog`/`TextStyleSpec`）：滚动 `AlertDialog`（`text-style-dialog`）、字号 8..72、行高 1..3、透明度 0..1 百分比滑杆（20 档）、颜色圆形色板 48 px（语义 button/selected/color name）、对齐 3 项、Markdown 预览与溢出提示（`pageTextOverflowHint`）、Cancel/Apply；360@200% 与横屏可滚动；用于单选文本（`selection-text-style`）与 Insert 菜单正文样式（`insert-body-style`，标题 `bodyTextStyle`）；保留 `selection-edit` 原 Markdown 编辑；调用方 await 后复核页面/元素或 body 身份与可写状态。
+- Alpha.12 页面背景对话框（`study_dialogs.dart`，`showPageBackgroundDialog`）：`page-background-dialog` 滚动 AlertDialog + `Wrap` 4 个 ChoiceChip（`page-bg-blank/ruled/grid/dotted`，复用 `bg*` 文案）+ Cancel/Apply（`page-background-apply`）；用于底部 More 菜单、infinite 按钮与页面导航瓦片菜单；不改变插入笔记页对话框 `insert-bg-*`。
 - 图片编辑：裁剪四边滑杆（最小 5% 可见区）+ 左/右旋转 90° + 水平/垂直翻转 + 重置；旋转后预览按视觉宽高比适配；应用后非破坏性保存参数。
 - 压感曲线：可滚动（横屏不溢出）；拖动控制点（0..1 归一化，端点 x 固定）或键盘方向键选择控制点/上下调节 ±5%，实时预览，重置/应用；带语义 slider 标签/增减动作。
 - PDF 导出：页面范围（全部/当前页/自定义如 `1-3, 5`，溢出/空项/倒序/越界内联本地化）、覆盖确认、大文件/耗时软提示（>200 MB 或 >120 s 估算）、进度对话框（阶段/页数/取消、`PopScope` 禁止误关闭）、结果报告（保存位置、实际页码、PNG 回退原因/细节、警告按兼容模式本地化）。
@@ -103,9 +117,9 @@
 
 ## 5. 本地化与无障碍基础
 
-- `flutter_localizations` + ARB（`lib/l10n/app_en.arb` 双语模板、`app_zh.arb` 中文；键与占位符集合一致）；`flutter gen-l10n` 生成 `lib/l10n/generated/`（不手改生成目录）。UI 文案、已知核心/平台错误码（含 `source_open_failed`/`source_unavailable`/`text_layer_too_large`/`page_reader_failed`/`outline_load_failed` 与书签码 `bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`、`workspace_read_only`/`storage_failed` 等）、常见回退/不可用原因（含 `source_open_failed` fallback）、已知核心导出警告兼容模式、颜色名、单复数（`count_text.dart` 的 `pageCountText`/`searchMatchCountText`/`annotationCountText` 等，ARB `oneSearchMatch`/`oneAnnotation`）、对话框按钮均本地化；未知错误保留原始详情，未知警告/回退原因原样显示或显示“Unknown reason”。Alpha.11 新增阅读模式/搜索/目录/Page Text/书签/页面导航/资料库进度文案键；`pageTileSemantic` 含显式占位符元数据；最终验证通过（`flutter analyze` 无问题，Flutter 218/218 通过）。
+- `flutter_localizations` + ARB（`lib/l10n/app_en.arb` 双语模板、`app_zh.arb` 中文；键与消息参数集合一致）；`flutter gen-l10n` 生成 `lib/l10n/generated/`（不手改生成目录）。UI 文案、已知核心/平台错误码（含 `source_open_failed`/`source_unavailable`/`text_layer_too_large`/`page_reader_failed`/`outline_load_failed` 与书签码 `bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`、`workspace_read_only`/`storage_failed` 等）、常见回退/不可用原因（含 `source_open_failed` fallback）、已知核心导出警告兼容模式、颜色名、单复数（`count_text.dart` 的 `pageCountText`/`searchMatchCountText`/`annotationCountText` 等，ARB `oneSearchMatch`/`oneAnnotation`）、对话框按钮均本地化；未知错误保留原始详情，未知警告/回退原因原样显示或显示“Unknown reason”。Alpha.11 新增阅读模式/搜索/目录/Page Text/书签/页面导航/资料库进度文案键；`pageTileSemantic` 含显式参数元数据；最终验证通过（`flutter analyze` 无问题，Flutter 218/218 通过）——**该最终数字为 Alpha.11 历史**。**Alpha.12 新增键**：`toolShape, shapeKind, shapeLine, shapeArrow, shapeRectangle, shapeEllipse, textStyle, bodyTextStyle, fontSize, lineHeight, textColor, textOpacity, textAlignLeft, textAlignCenter, textAlignRight, additiveSelection, arrangeSelection, alignLeft, alignHorizontalCenter, alignRight, alignTop, alignVerticalCenter, alignBottom, distributeHorizontally, distributeVertically, bringToFront, sendToBack, pageBackground`（en/zh 同步，`flutter gen-l10n` 生成；Alpha.12 最终 `flutter analyze` 无问题，Flutter **278/278**、23 个测试文件通过）。
 - 启动错误页在本地化加载前按系统语言选择中/英中文案，显示错误与堆栈详情、复制按钮与复制成功提示。
-- 所有图标按钮带 Tooltip/Semantics 标签；颜色选择/图层显隐/锁定/透明度/滑块/画布/标签/页面 tile 提供语义标签与选中状态；错误 SnackBar 满足对比度；支持系统文字缩放至 200%（资料库/编辑器/对话框可滚动、卡片高度增长、文本省略/Flexible；手机 360 px 与横屏有回归测试）。
+- 所有图标按钮带 Tooltip/Semantics 标签；颜色选择/图层显隐/锁定/透明度/滑块/画布/标签/页面 tile 提供语义标签与选中状态；错误 SnackBar 满足对比度；支持系统文字缩放至 200%（资料库/编辑器/对话框可滚动、卡片高度增长、文本省略/Flexible；手机 360 px 与横屏有回归测试）。Alpha.12 新增形状按钮/类型菜单/颜色/宽度、选择 additive/全选/排列菜单、文本样式对话框（滑杆/色板/对齐）、页面背景入口/对话框均提供 Tooltip + Semantics（label/enabled/selected/toggled），禁用不隐藏；`selection-additive` 带 toggled/selected；`selectedCount` 移入可滚动区避免 360/200% 溢出；不增加 Reader chrome 图标、只读 LayersPanel 无 `PopupMenuButton`；新增 ARB 键有 l10n 一致性断言。
 - 可访问性仅做基础语义/布局保障，未声称通过完整屏幕阅读器/键盘审计；无完整 TalkBack 真机验收。
 
 ## 6. Android 文件桥与进程
@@ -122,8 +136,8 @@ MethodChannel `app.meowo/files`（`MainActivity.kt`，后台 `ExecutorService`�
 
 - 阅读工作台结构化能力（目录、实时文本层选择、书内搜索、链接显示）仅适用于未加密矢量 PDF 且源 ≤128 MiB；EPUB/加密/超大 PDF 使用 PNG 页面，搜索/目录显示不可用原因，不提供 OCR 或扫描图文本；Page Text 仅显示导入时存储的提取文本（可能为空）。无批注/注释搜索、无跨页匹配、外部链接仅显示/复制不自动打开。
 - 书页源页不可重排；页面导航器仅可移动书内笔记页（源页顺序固定），`infinite` 不支持分页/重排/书内搜索。
-- 尚未实现书籍源文件替换、双页/连续滚动、选区内旋转/翻转/对齐/编组等高级编辑。
+- 尚未实现书籍源文件替换、双页/连续滚动、选区编组/整体旋转/翻转/裁剪框、形状填充/线端样式/顶点编辑等高级编辑（Alpha.12 已实现多选对齐/分布/层内 z-order，无跨层移动/跨页多选）。
 - Markdown 预览为 `flutter_markdown` 基础渲染，不含 LaTeX/代码高亮等完整能力。
 - 桌面系统级文件拖放/剪贴板文件粘贴未接入；图片/附件通过文件选择器添加。
 - 无全屏/专注模式；动画仅页面过渡与标准 Material 动效。
-- 高亮笔 Impeller 卡顿修复（source-over）已在 Alpha.10 x86_64 模拟器复测通过，真机未复测；基础掌拒仅活动笔/鼠标期间忽略 touch，不是完整掌拒；`extract_asset` 仍同步可能卡顿；核心警告仅已知模式本地化；Alpha.11 阅读模式/chrome/点击翻页、书内搜索与高亮跳转、嵌套目录、文本选择复制到系统剪贴板、书签标签/过滤、Page Text、内部/外部链接安全弹窗、Pages 导航/过滤/插入笔记页（Ruled + 文档末尾）/复制/删除确认取消、阅读进度恢复、最近打开排序与同进程重开已在 x86_64 审计模拟器实测通过（临时 x86_64 审计 APK，非真机/非 `dist` arm64；证据 `testing.md` §5.4）；拖拽重排手势、200%/横屏人工回归、真实 Android 设备与压感/延迟未验证；两模拟器均停止。
+- Alpha.12 形状/样式/多选/背景、异步资产提取与异步目录加载**未在模拟器或真实 Android 设备验证**；真实 Android 设备未验证（无设备）；`openAsset` 唯一临时目录无自动清理；`extract_asset` 同步 API 保留（UI 提取已异步）；body 样式不支持 book 源页/infinite；形状为折线（无填充/端点/手柄/顶点编辑），最小拖拽长度随缩放自适应且切页按页面身份取消；文本样式控制器字号 4..200/UI 8..72，透明度 0..1；async 目录 widget 测试使用 `SyncCatalogRepository` 同步读取（生产 path 为 worker）。**历史**：Alpha.10 x86_64 模拟器高亮 source-over 复测、Alpha.11 x86_64 审计模拟器阅读工作台 E2E（`testing.md` §5.4）仅历史，不覆盖 Alpha.12；基础掌拒仅活动笔/鼠标忽略 touch；核心警告仅已知模式本地化。
