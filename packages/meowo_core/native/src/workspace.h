@@ -89,6 +89,7 @@ class Workspace {
   json rename_folder(const json& request);
   json delete_folder(const json& request);
   json get_setting(const json& request);
+  json list_settings(const json& request);
   json set_setting(const json& request);
   json statistics();
 
@@ -106,6 +107,9 @@ class Workspace {
   json import_markdown(const json& request);
   json render_book_pages_svg(const json& request);
   json export_pdf(const json& request);
+  json get_book_reader_info(const json& request);
+  json get_book_page_reader_data(const json& request);
+  json search_book_text(const json& request);
 
   friend struct BookOpsAccess;
 };

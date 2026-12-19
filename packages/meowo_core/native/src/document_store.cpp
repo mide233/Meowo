@@ -20,6 +20,7 @@ namespace {
 constexpr int kMaxPagedPages = 500;
 constexpr int kMaxLayersPerPage = 5;
 constexpr double kMaxPageDimensionPt = 20000.0;
+constexpr size_t kMaxPageTextContentBytes = 256ull * 1024ull;
 
 const char* kDocumentSchema = R"SQL(
 CREATE TABLE document (
@@ -123,7 +124,74 @@ void validate_page_payload(const json& page) {
   if (page.contains("textContent") && !page["textContent"].is_string()) {
     throw CoreError("bad_request", "textContent must be a string");
   }
+  if (page.contains("textContent")) {
+    const std::string& text =
+        page["textContent"].get_ref<const std::string&>();
+    if (!is_valid_utf8(text)) {
+      throw CoreError("bad_request", "textContent must be valid UTF-8");
+    }
+    if (text.size() > kMaxPageTextContentBytes) {
+      throw CoreError("bad_request", "textContent exceeds 256 KiB");
+    }
+  }
   int64_field(page, "index", 0, 0, std::numeric_limits<int>::max());
+}
+
+void validate_book_payload(const json& book) {
+  if (!book.is_object()) {
+    throw CoreError("invalid_document_format", "book_json must be an object");
+  }
+  const auto check_string = [&](const char* key) {
+    if (!book.contains(key)) return;
+    const json& value = book.at(key);
+    if (!value.is_string()) {
+      throw CoreError("invalid_document_format",
+                      std::string("book_json field must be a string: ") + key);
+    }
+    if (!is_valid_utf8(value.get_ref<const std::string&>())) {
+      throw CoreError("invalid_document_format",
+                      std::string("book_json field is not valid UTF-8: ") + key);
+    }
+  };
+  for (const char* key : {"format", "mime", "assetId", "title", "author",
+                          "vector", "vectorFallbackReason"}) {
+    check_string(key);
+  }
+  if (book.contains("format")) {
+    const std::string& format = book.at("format").get_ref<const std::string&>();
+    if (format != "pdf" && format != "epub") {
+      throw CoreError("invalid_document_format", "book_json format is invalid");
+    }
+  }
+  if (book.contains("vector")) {
+    const std::string& vector = book.at("vector").get_ref<const std::string&>();
+    if (vector != "svg" && vector != "raster") {
+      throw CoreError("invalid_document_format", "book_json vector is invalid");
+    }
+  }
+  if (!book.contains("encrypted") || !book.at("encrypted").is_boolean()) {
+    throw CoreError("invalid_document_format",
+                    "book_json encrypted must be a boolean");
+  }
+  if (book.contains("pageCount")) {
+    const json& value = book.at("pageCount");
+    if (!value.is_number_integer()) {
+      throw CoreError("invalid_document_format", "book_json pageCount must be an integer");
+    }
+    int64_t page_count = 0;
+    if (value.is_number_unsigned()) {
+      const uint64_t raw = value.get<uint64_t>();
+      if (raw > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+        throw CoreError("invalid_document_format", "book_json pageCount is out of range");
+      }
+      page_count = static_cast<int64_t>(raw);
+    } else {
+      page_count = value.get<int64_t>();
+    }
+    if (page_count < 0 || page_count > std::numeric_limits<int>::max()) {
+      throw CoreError("invalid_document_format", "book_json pageCount is out of range");
+    }
+  }
 }
 
 void validate_element_payload(const json& data) {
@@ -715,6 +783,7 @@ void validate_document_db(Database& db, const fs::path& path) {
         if (!book.is_object()) {
           throw CoreError("invalid_document_format", "book_json must be an object");
         }
+        validate_book_payload(book);
       }
       const json brushes = parse_json_strict(meta.column_text(4), "brushes_json");
       if (!brushes.is_object()) {
@@ -859,6 +928,7 @@ json load_document_meta(Database& db) {
     if (!book.is_object()) {
       throw CoreError("invalid_document_format", "book_json must be an object");
     }
+    validate_book_payload(book);
     meta["book"] = book;
   }
   const json brushes = parse_json_strict(stmt.column_text(7), "brushes_json");
@@ -872,9 +942,12 @@ json load_document_meta(Database& db) {
 json load_pages(Database& db) {
   Statement stmt(
       db.get(),
-      "SELECT id, page_index, width, height, background, is_note_page, source_index, "
-      "source_asset_id, (body_json IS NOT NULL AND body_json != '') "
-      "FROM pages ORDER BY page_index, id;");
+      "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+      "p.is_note_page, p.source_index, p.source_asset_id, "
+      "(p.body_json IS NOT NULL AND p.body_json != ''), "
+      "COALESCE((SELECT COUNT(*) FROM elements e JOIN layers l ON l.id = e.layer_id "
+      "WHERE l.page_id = p.id), 0) "
+      "FROM pages p ORDER BY p.page_index, p.id;");
   json pages = json::array();
   while (stmt.step_row()) {
     json page{{"id", stmt.column_text(0)},
@@ -885,7 +958,8 @@ json load_pages(Database& db) {
               {"isNotePage", stmt.column_int(5) != 0},
               {"sourceIndex", stmt.is_null(6) ? json(nullptr) : json(stmt.column_int(6))},
               {"sourceAssetId", stmt.is_null(7) ? json(nullptr) : json(stmt.column_text(7))},
-              {"hasBody", stmt.column_int(8) != 0}};
+              {"hasBody", stmt.column_int(8) != 0},
+              {"annotationCount", stmt.column_int64(9)}};
     pages.push_back(std::move(page));
   }
   return pages;
@@ -909,7 +983,7 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
   Statement page_stmt(
       db.get(),
       "SELECT id, page_index, width, height, background, is_note_page, source_index, "
-      "source_asset_id, body_json FROM pages WHERE id=?;");
+      "source_asset_id, body_json, text_content FROM pages WHERE id=?;");
   page_stmt.bind_text(1, resolved_id);
   if (!page_stmt.step_row()) throw CoreError("page_not_found", "Page not found");
   json body = nullptr;
@@ -919,6 +993,9 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
       throw CoreError("invalid_document_format", "Page body must be an object");
     }
   }
+  constexpr size_t kMaxPageTextBytes = kMaxPageTextContentBytes;
+  const std::string text_content =
+      truncate_utf8(sanitize_utf8(page_stmt.column_text(9)), kMaxPageTextBytes);
   json page{{"id", page_stmt.column_text(0)},
             {"index", page_stmt.column_int(1)},
             {"width", page_stmt.column_double(2)},
@@ -927,7 +1004,8 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
             {"isNotePage", page_stmt.column_int(5) != 0},
             {"sourceIndex", page_stmt.is_null(6) ? json(nullptr) : json(page_stmt.column_int(6))},
             {"sourceAssetId", page_stmt.is_null(7) ? json(nullptr) : json(page_stmt.column_text(7))},
-            {"body", std::move(body)}};
+            {"body", std::move(body)},
+            {"textContent", text_content}};
 
   json layers = json::array();
   Statement layer_stmt(

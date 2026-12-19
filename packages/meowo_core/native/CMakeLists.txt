@@ -70,7 +70,8 @@ if(MEOWO_WITH_MUPDF)
     endif()
   endforeach()
 
-  target_sources(meowo_core PRIVATE src/mupdf_import.cpp src/mupdf_export.cpp)
+  target_sources(meowo_core PRIVATE src/mupdf_import.cpp src/mupdf_export.cpp
+                                      src/mupdf_reader.cpp)
   target_include_directories(meowo_core PRIVATE "${MEOWO_MUPDF_ROOT}/include")
   target_compile_definitions(meowo_core PRIVATE MEOWO_HAS_MUPDF=1)
   if(ANDROID)
@@ -99,6 +100,7 @@ if(NOT ANDROID)
     tests/book_export_test.cpp
     tests/mupdf_import_test.cpp
     tests/mupdf_export_test.cpp
+    tests/book_reader_test.cpp
   )
   target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE

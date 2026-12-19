@@ -5,13 +5,18 @@
 #include "document_store.h"
 #include "mupdf_export.h"
 #include "mupdf_import.h"
+#include "mupdf_reader.h"
+
+#include <sys/stat.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <system_error>
@@ -286,6 +291,251 @@ std::vector<int> parse_page_indexes(const json& request, int page_count) {
   return indexes;
 }
 
+constexpr size_t kMaxReaderPageJsonBytes = 4ull * 1024ull * 1024ull;
+constexpr size_t kMaxReaderPageCount = 8;
+constexpr size_t kMaxReaderReasonBytes = 128;
+constexpr size_t kMaxSearchQueryBytes = 1024;
+
+int safe_book_page_count(const json& book) {
+  if (!book.is_object() || !book.contains("pageCount")) return 0;
+  const json& value = book.at("pageCount");
+  if (!value.is_number_integer()) return 0;
+  int64_t raw = 0;
+  if (value.is_number_unsigned()) {
+    const uint64_t unsigned_value = value.get<uint64_t>();
+    if (unsigned_value > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+      return 0;
+    }
+    raw = static_cast<int64_t>(unsigned_value);
+  } else {
+    raw = value.get<int64_t>();
+  }
+  if (raw < 0 || raw > std::numeric_limits<int>::max()) return 0;
+  return static_cast<int>(raw);
+}
+
+bool safe_book_bool(const json& book, const char* key) {
+  if (!book.is_object() || !book.contains(key)) return false;
+  const json& value = book.at(key);
+  return value.is_boolean() && value.get<bool>();
+}
+
+std::string sanitize_reason(const std::string& raw) {
+  return truncate_utf8(sanitize_utf8(raw), kMaxReaderReasonBytes);
+}
+
+struct ReaderBookInfo {
+  int pageCount = 0;
+  std::string format;
+  std::string assetId;
+  std::string fallbackReason;
+  bool isPdf = false;
+  bool encrypted = false;
+  bool vectorSvg = false;
+  bool qualified = false;
+  std::string unavailableReason;
+};
+
+ReaderBookInfo prepare_reader_book(Database& doc, const json& book) {
+  ReaderBookInfo info;
+  info.pageCount = safe_book_page_count(book);
+  info.format = sanitize_utf8(json_string(book, "format"));
+  info.assetId = json_string(book, "assetId");
+  info.fallbackReason = sanitize_reason(json_string(book, "vectorFallbackReason"));
+  info.isPdf = info.format == "pdf";
+  info.encrypted = safe_book_bool(book, "encrypted");
+  info.vectorSvg = json_string(book, "vector", "raster") == "svg";
+
+  if (!info.isPdf) {
+    info.unavailableReason = !info.fallbackReason.empty()
+                                 ? info.fallbackReason
+                                 : (info.format.empty() ? "source_unavailable"
+                                                        : "epub_fixed_page");
+    return info;
+  }
+  if (info.encrypted) {
+    info.unavailableReason = !info.fallbackReason.empty() ? info.fallbackReason
+                                                           : "encrypted_pdf";
+    return info;
+  }
+  if (!info.vectorSvg) {
+    if (!info.fallbackReason.empty()) {
+      info.unavailableReason = info.fallbackReason;
+      return info;
+    }
+    int64_t size = 0;
+    bool have_size = false;
+    if (!info.assetId.empty()) {
+      try {
+        size = get_asset_size(doc, info.assetId);
+        have_size = true;
+      } catch (const CoreError&) {
+        have_size = false;
+      }
+    }
+    if (!have_size || size <= 0) {
+      info.unavailableReason = "source_unavailable";
+    } else if (static_cast<uint64_t>(size) >
+               static_cast<uint64_t>(kMaxVectorSourceBytes)) {
+      info.unavailableReason = "large_source_raster";
+    } else {
+      info.unavailableReason = "source_unavailable";
+    }
+    return info;
+  }
+  if (info.assetId.empty()) {
+    info.unavailableReason =
+        !info.fallbackReason.empty() ? info.fallbackReason : "source_unavailable";
+    return info;
+  }
+  int64_t size = 0;
+  bool have_size = false;
+  try {
+    size = get_asset_size(doc, info.assetId);
+    have_size = true;
+  } catch (const CoreError&) {
+    have_size = false;
+  }
+  if (!have_size || size <= 0) {
+    info.unavailableReason =
+        !info.fallbackReason.empty() ? info.fallbackReason : "source_unavailable";
+    return info;
+  }
+  if (static_cast<uint64_t>(size) >
+      static_cast<uint64_t>(kMaxVectorSourceBytes)) {
+    info.unavailableReason =
+        !info.fallbackReason.empty() ? info.fallbackReason : "large_source_raster";
+    return info;
+  }
+  info.qualified = true;
+  info.unavailableReason.clear();
+  return info;
+}
+
+bool extract_reader_source(Database& doc, const std::string& asset_id,
+                           TempPath& cleanup, std::string& path_out) {
+  try {
+    const fs::path dir =
+        fs::temp_directory_path() / ("meowo-reader-" + new_id());
+    if (::mkdir(dir.c_str(), S_IRWXU) != 0) return false;
+    cleanup.set(dir);
+    (void)::chmod(dir.c_str(), S_IRWXU);
+    const fs::path target = dir / "source.pdf";
+    extract_asset_to_file(doc, asset_id, target);
+    (void)::chmod(target.c_str(), S_IRUSR | S_IWUSR);
+    path_out = target.string();
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+json outline_entries_to_json(const std::vector<MuPdfOutlineEntry>& entries) {
+  json items = json::array();
+  for (const auto& entry : entries) {
+    items.push_back(json{
+        {"title", sanitize_utf8(entry.title)},
+        {"pageIndex", entry.pageIndex >= 0 ? json(entry.pageIndex) : json(nullptr)},
+        {"uri", sanitize_utf8(entry.uri)},
+        {"children", outline_entries_to_json(entry.children)},
+    });
+  }
+  return items;
+}
+
+json reader_page_to_json(const MuPdfPageReaderData& page) {
+  json lines = json::array();
+  for (const auto& line : page.lines) {
+    json chars = json::array();
+    for (const auto& ch : line.chars) {
+      json quad = json::array();
+      for (double value : ch.quad) quad.push_back(value);
+      chars.push_back(json{{"c", ch.c}, {"quad", std::move(quad)}});
+    }
+    json bbox = json::array();
+    for (double value : line.bbox) bbox.push_back(value);
+    lines.push_back(json{{"text", line.text},
+                         {"bbox", std::move(bbox)},
+                         {"fontSize", line.fontSize},
+                         {"chars", std::move(chars)}});
+  }
+  json links = json::array();
+  for (const auto& link : page.links) {
+    json rect = json::array();
+    for (double value : link.rect) rect.push_back(value);
+    links.push_back(json{
+        {"rect", std::move(rect)},
+        {"uri", sanitize_utf8(link.uri)},
+        {"pageIndex", link.pageIndex >= 0 ? json(link.pageIndex) : json(nullptr)},
+        {"external", link.external},
+    });
+  }
+  return json{{"index", page.index},
+              {"width", page.width},
+              {"height", page.height},
+              {"lines", std::move(lines)},
+              {"links", std::move(links)}};
+}
+
+bool is_query_space_or_control(uint32_t cp) {
+  if (cp <= 0x20u || (cp >= 0x7Fu && cp <= 0x9Fu)) return true;
+  if (cp == 0xA0u || cp == 0x1680u) return true;
+  if (cp >= 0x2000u && cp <= 0x200Au) return true;
+  if (cp == 0x2028u || cp == 0x2029u || cp == 0x202Fu || cp == 0x205Fu) {
+    return true;
+  }
+  return cp == 0x3000u;
+}
+
+bool query_has_text_scalar(const std::string& value) {
+  size_t i = 0;
+  while (i < value.size()) {
+    const unsigned char lead = static_cast<unsigned char>(value[i]);
+    uint32_t cp = 0xFFFDu;
+    size_t length = 1;
+    if (lead < 0x80u) {
+      cp = lead;
+    } else if ((lead & 0xE0u) == 0xC0u && i + 1 < value.size()) {
+      length = 2;
+      cp = ((lead & 0x1Fu) << 6) |
+           (static_cast<unsigned char>(value[i + 1]) & 0x3Fu);
+    } else if ((lead & 0xF0u) == 0xE0u && i + 2 < value.size()) {
+      length = 3;
+      cp = ((lead & 0x0Fu) << 12) |
+           ((static_cast<unsigned char>(value[i + 1]) & 0x3Fu) << 6) |
+           (static_cast<unsigned char>(value[i + 2]) & 0x3Fu);
+    } else if ((lead & 0xF8u) == 0xF0u && i + 3 < value.size()) {
+      length = 4;
+      cp = ((lead & 0x07u) << 18) |
+           ((static_cast<unsigned char>(value[i + 1]) & 0x3Fu) << 12) |
+           ((static_cast<unsigned char>(value[i + 2]) & 0x3Fu) << 6) |
+           (static_cast<unsigned char>(value[i + 3]) & 0x3Fu);
+    }
+    i += length;
+    if (!is_query_space_or_control(cp)) return true;
+  }
+  return false;
+}
+
+void validate_search_query(const std::string& raw, std::string& query) {
+  if (has_nul_byte(raw)) {
+    throw CoreError("bad_request", "Search query contains a NUL byte");
+  }
+  if (!is_valid_utf8(raw)) {
+    throw CoreError("bad_request", "Search query is not valid UTF-8");
+  }
+  query = trim(raw);
+  if (query.empty()) {
+    throw CoreError("bad_request", "Search query must not be empty");
+  }
+  if (query.size() > kMaxSearchQueryBytes) {
+    throw CoreError("bad_request", "Search query is too long");
+  }
+  if (!query_has_text_scalar(query)) {
+    throw CoreError("bad_request", "Search query must contain a visible character");
+  }
+}
+
 }  // namespace
 
 json Workspace::probe_book(const json& request) {
@@ -452,7 +702,7 @@ json Workspace::import_book(const json& request) {
       const std::string layer_id = new_id();
       std::string text;
       if (auto content = read_small_text_file(render_dir / text_name, kMaxPageSearchBytes)) {
-        text = std::move(*content);
+        text = truncate_utf8(sanitize_utf8(*content), kMaxPageSearchBytes);
       }
       Transaction tx(doc);
       insert_page_row(
@@ -863,6 +1113,199 @@ json Workspace::export_pdf(const json& request) {
               {"fallbackPages", fallbacks},
               {"warnings", warnings},
               {"outputBytes", result.outputBytes}};
+}
+
+json Workspace::get_book_reader_info(const json& request) {
+  const std::string document_id = require_string_field(request, "documentId");
+  Database doc = open_document_db(document_path(document_id), true);
+  const json meta = load_document_meta(doc);
+  if (json_string(meta, "kind") != "book" || !meta.contains("book") ||
+      !meta["book"].is_object()) {
+    throw CoreError("not_a_book", "Document is not a book");
+  }
+  const ReaderBookInfo info = prepare_reader_book(doc, meta["book"]);
+  const auto unavailable = [&](const std::string& reason) {
+    return json{{"available", false},
+                {"reason", reason},
+                {"pageCount", info.pageCount},
+                {"outline", json::array()}};
+  };
+  if (!info.qualified) return unavailable(info.unavailableReason);
+
+  TempPath cleanup;
+  std::string source_path;
+  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+    return unavailable("source_unavailable");
+  }
+  const MuPdfReaderInfoResult result =
+      read_pdf_reader_info(source_path, info.pageCount);
+  if (!result.opened) {
+    return unavailable(result.encrypted ? "encrypted_pdf" : "source_open_failed");
+  }
+  if (result.encrypted) return unavailable("encrypted_pdf");
+  if (result.outline_failed) {
+    throw CoreError("outline_load_failed", "Unable to load book outline");
+  }
+  return json{{"available", true},
+              {"reason", ""},
+              {"pageCount", info.pageCount},
+              {"outline", outline_entries_to_json(result.outline)}};
+}
+
+json Workspace::get_book_page_reader_data(const json& request) {
+  const std::string document_id = require_string_field(request, "documentId");
+  Database doc = open_document_db(document_path(document_id), true);
+  const json meta = load_document_meta(doc);
+  if (json_string(meta, "kind") != "book" || !meta.contains("book") ||
+      !meta["book"].is_object()) {
+    throw CoreError("not_a_book", "Document is not a book");
+  }
+  const ReaderBookInfo info = prepare_reader_book(doc, meta["book"]);
+  if (!info.qualified) {
+    throw CoreError("vector_unavailable", "Vector reader is not available for this book");
+  }
+  if (!request.contains("pageIndexes") || !request["pageIndexes"].is_array()) {
+    throw CoreError("bad_request", "pageIndexes must be an array");
+  }
+  const json& raw_indexes = request["pageIndexes"];
+  if (raw_indexes.empty() || raw_indexes.size() > kMaxReaderPageCount) {
+    throw CoreError("bad_request", "Request between 1 and 8 pages");
+  }
+  std::vector<int> indexes;
+  std::set<int> seen;
+  for (const auto& item : raw_indexes) {
+    const int index = strict_page_index(item, info.pageCount);
+    if (!seen.insert(index).second) {
+      throw CoreError("bad_request", "pageIndexes contains duplicate pages");
+    }
+    indexes.push_back(index);
+  }
+
+  TempPath cleanup;
+  std::string source_path;
+  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+    throw CoreError("source_unavailable", "Book source is unavailable");
+  }
+  const MuPdfPageReaderBatch batch =
+      read_pdf_reader_pages(source_path, indexes, info.pageCount);
+  if (batch.status == MuPdfReaderOpenStatus::kEncrypted) {
+    throw CoreError("vector_unavailable", "Book source is encrypted");
+  }
+  if (batch.status != MuPdfReaderOpenStatus::kOk) {
+    throw CoreError("source_open_failed", "Unable to open book source");
+  }
+
+  std::map<int, size_t> order;
+  for (size_t i = 0; i < indexes.size(); ++i) order[indexes[i]] = i;
+  struct FailureEntry {
+    size_t order = 0;
+    int index = 0;
+    std::string error;
+  };
+  std::vector<FailureEntry> failure_entries;
+  for (const auto& failure : batch.failures) {
+    FailureEntry entry;
+    entry.index = failure.index;
+    const auto found = order.find(failure.index);
+    entry.order = found == order.end() ? indexes.size() : found->second;
+    entry.error = failure.error;
+    failure_entries.push_back(std::move(entry));
+  }
+
+  json pages = json::array();
+  for (const auto& page : batch.pages) {
+    json page_json = reader_page_to_json(page);
+    if (page_json.dump().size() > kMaxReaderPageJsonBytes) {
+      FailureEntry entry;
+      entry.index = page.index;
+      const auto found = order.find(page.index);
+      entry.order = found == order.end() ? indexes.size() : found->second;
+      entry.error = "text_layer_too_large";
+      failure_entries.push_back(std::move(entry));
+      continue;
+    }
+    pages.push_back(std::move(page_json));
+  }
+  std::sort(failure_entries.begin(), failure_entries.end(),
+            [](const FailureEntry& a, const FailureEntry& b) {
+              if (a.order != b.order) return a.order < b.order;
+              return a.index < b.index;
+            });
+  json failures = json::array();
+  for (const auto& failure : failure_entries) {
+    failures.push_back(json{{"index", failure.index},
+                            {"error", sanitize_utf8(failure.error)}});
+  }
+  return json{{"pages", std::move(pages)}, {"failures", std::move(failures)}};
+}
+
+json Workspace::search_book_text(const json& request) {
+  const std::string document_id = require_string_field(request, "documentId");
+  const std::string raw_query = require_string_field(request, "query", true);
+  std::string query;
+  validate_search_query(raw_query, query);
+  const std::string cancel_path =
+      optional_path_field(request, "cancelPath").value_or("");
+
+  Database doc = open_document_db(document_path(document_id), true);
+  const json meta = load_document_meta(doc);
+  if (json_string(meta, "kind") != "book" || !meta.contains("book") ||
+      !meta["book"].is_object()) {
+    throw CoreError("not_a_book", "Document is not a book");
+  }
+  const ReaderBookInfo info = prepare_reader_book(doc, meta["book"]);
+  if (!info.qualified) {
+    throw CoreError("vector_unavailable", "Vector reader is not available for this book");
+  }
+  const auto cancelled_response = [&]() {
+    return json{{"cancelled", true},
+                {"query", query},
+                {"matches", json::array()},
+                {"truncated", false}};
+  };
+  if (export_cancel_requested(cancel_path)) return cancelled_response();
+
+  TempPath cleanup;
+  std::string source_path;
+  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+    throw CoreError("source_unavailable", "Book source is unavailable");
+  }
+  if (export_cancel_requested(cancel_path)) return cancelled_response();
+  const MuPdfBookSearchResult result =
+      search_pdf_book_text(source_path, query, info.pageCount, cancel_path);
+  if (result.cancelled || export_cancel_requested(cancel_path)) {
+    return cancelled_response();
+  }
+  if (result.status == MuPdfReaderOpenStatus::kEncrypted) {
+    throw CoreError("vector_unavailable", "Book source is encrypted");
+  }
+  if (result.status != MuPdfReaderOpenStatus::kOk) {
+    throw CoreError("source_open_failed", "Unable to open book source");
+  }
+  if (!result.failure_code.empty()) {
+    throw CoreError(result.failure_code,
+                    result.failure_code == "text_layer_too_large"
+                        ? "Book text layer is too large"
+                        : "Unable to read book page text");
+  }
+  if (result.failed) {
+    throw CoreError("internal_error", "Unable to build search results");
+  }
+  json matches = json::array();
+  for (const auto& match : result.matches) {
+    json quads = json::array();
+    for (const auto& quad : match.quads) {
+      json entry = json::array();
+      for (double value : quad.v) entry.push_back(value);
+      quads.push_back(std::move(entry));
+    }
+    matches.push_back(json{{"index", match.pageIndex},
+                           {"snippet", sanitize_utf8(match.snippet)},
+                           {"quads", std::move(quads)}});
+  }
+  return json{{"query", query},
+              {"matches", std::move(matches)},
+              {"truncated", result.truncated}};
 }
 
 }  // namespace meowo

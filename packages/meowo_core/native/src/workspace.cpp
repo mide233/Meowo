@@ -700,9 +700,10 @@ json Workspace::invoke(const json& request) {
 
   static const std::unordered_set<std::string> kAllowedWhenReadOnly = {
       "workspace_info", "list_documents", "search", "open_document", "get_page",
-      "list_folders",  "get_setting",    "asset_info", "list_assets",
-      "extract_asset", "export_document", "statistics", "probe_book",
-      "render_book_pages_svg", "export_pdf",
+      "list_folders",  "get_setting",    "list_settings", "asset_info",
+      "list_assets",   "extract_asset",  "export_document", "statistics",
+      "probe_book",    "render_book_pages_svg", "export_pdf",
+      "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -730,6 +731,7 @@ json Workspace::invoke(const json& request) {
   if (op == "rename_folder") return rename_folder(request);
   if (op == "delete_folder") return delete_folder(request);
   if (op == "get_setting") return get_setting(request);
+  if (op == "list_settings") return list_settings(request);
   if (op == "set_setting") return set_setting(request);
   if (op == "statistics") return statistics();
   if (op == "add_asset_file") return add_asset_file(request);
@@ -743,6 +745,9 @@ json Workspace::invoke(const json& request) {
   if (op == "import_markdown") return import_markdown(request);
   if (op == "render_book_pages_svg") return render_book_pages_svg(request);
   if (op == "export_pdf") return export_pdf(request);
+  if (op == "get_book_reader_info") return get_book_reader_info(request);
+  if (op == "get_book_page_reader_data") return get_book_page_reader_data(request);
+  if (op == "search_book_text") return search_book_text(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
@@ -763,7 +768,9 @@ json Workspace::list_documents(const json& request) {
     sql += " AND folder_id=?";
   }
   if (!query.empty()) sql += " AND (title LIKE ? ESCAPE '\\' OR search_text LIKE ? ESCAPE '\\')";
-  if (sort == "created") {
+  if (sort == "opened") {
+    sql += " ORDER BY last_opened DESC, id DESC;";
+  } else if (sort == "created") {
     sql += " ORDER BY created_at DESC, id DESC;";
   } else if (sort == "title") {
     sql += " ORDER BY title COLLATE NOCASE ASC, id ASC;";
@@ -1236,6 +1243,44 @@ json Workspace::get_setting(const json& request) {
   stmt.bind_text(1, key);
   if (!stmt.step_row()) return json{{"key", key}, {"value", nullptr}};
   return json{{"key", key}, {"value", stmt.column_text(0)}};
+}
+
+json Workspace::list_settings(const json& request) {
+  const std::string prefix = optional_string_field(request, "prefix").value_or("");
+  if (!prefix.empty()) {
+    if (prefix.size() > 64) throw CoreError("bad_request", "Setting prefix is too long");
+    if (!valid_setting_key(prefix)) {
+      throw CoreError("bad_request", "Invalid setting prefix");
+    }
+  }
+  const int64_t offset = optional_int64_field(request, "offset").value_or(0);
+  if (offset < 0 || offset > std::numeric_limits<int>::max()) {
+    throw CoreError("bad_request", "Setting offset is out of range");
+  }
+  const std::string sql =
+      prefix.empty()
+          ? "SELECT key, value FROM settings ORDER BY key ASC LIMIT 501 OFFSET ?;"
+          : "SELECT key, value FROM settings WHERE substr(key, 1, ?) = ? "
+            "ORDER BY key ASC LIMIT 501 OFFSET ?;";
+  Statement stmt(db_->get(), sql.c_str());
+  if (!prefix.empty()) {
+    stmt.bind_int64(1, static_cast<int64_t>(prefix.size()));
+    stmt.bind_text(2, prefix);
+    stmt.bind_int64(3, offset);
+  } else {
+    stmt.bind_int64(1, offset);
+  }
+  json items = json::array();
+  bool truncated = false;
+  while (stmt.step_row()) {
+    if (items.size() >= 500) {
+      truncated = true;
+      break;
+    }
+    items.push_back(json{{"key", stmt.column_text(0)},
+                         {"value", stmt.column_text(1)}});
+  }
+  return json{{"items", items}, {"truncated", truncated}};
 }
 
 json Workspace::set_setting(const json& request) {
