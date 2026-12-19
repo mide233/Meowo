@@ -1,24 +1,24 @@
 # 2026-12-19 · 全面重写交付报告（Alpha.9）
 
-- 状态：`Delivered（Alpha.9 基线历史快照；并行审计加固后 Alpha.10 已打包并覆盖重建 dist，修复与打包已本地提交，不 push；修复后 x86_64 模拟器关键项复测通过（高亮/返回重开/附件/SAF 实际名，见 Alpha.10 打包/复测报告与 `testing.md` §5.3）；真实 Android 设备未验证）`
-- 版本：`1.0.0-alpha.9+9`
+- 状态：`Delivered（Alpha.9 基线历史快照；后续 Alpha.10 审计加固历史记录；当前 dist 已由 Alpha.11 覆盖）`
+- 版本：`1.0.0-alpha.9+9`（历史；当前 Alpha.11 为 `1.0.0-alpha.11+11`）
 - 负责人决策（2026-12-18）：全面重写 + Android/Linux + 仅保证新格式 + 最大技术自由度 + 完全重设计 UI + 自动门禁/基准/真机清单 + 分阶段提交 + 新 Alpha 包（不 push）
-- 结论（Alpha.9 交付时）：核心、应用、界面、格式与文档已全面重写；交付时 C++ 32 项、Flutter 47 项测试与静态分析全部通过；Linux 压力/冒烟通过；Android arm64 APK 成功构建并静态校验；真机场景仍需按清单人工验收。交付后审计修复的最终 `scripts/verify.sh`（含最新 Linux `openFileWithSystem` `ProcessException` 包装修复）、基准、压力与 Alpha.10 Linux/Android 构建均已通过（§8）；`dist/` 已由 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建，旧 Alpha.9 二进制已移除。
+- 结论（Alpha.9 交付时）：核心、应用、界面、格式与文档已全面重写；交付时 C++ 32 项、Flutter 47 项测试与静态分析全部通过；Linux 压力/冒烟通过；Android arm64 APK 成功构建并静态校验；真机场景仍需按清单人工验收。交付后审计修复的最终 `scripts/verify.sh`（含最新 Linux `openFileWithSystem` `ProcessException` 包装修复）、基准、压力与 Alpha.10 Linux/Android 构建当时均已通过（§8）；当时 `dist/` 由 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建，旧 Alpha.9 二进制已移除；**该 Alpha.10 产物现已被 Alpha.11 覆盖并移除**（见 `reports/2026-12-19-alpha11-reading-studio.md`）。
 
 ---
 
-## 1. 交付物（Alpha.9 历史快照；当前 `dist/` 已由 Alpha.10 覆盖）
+## 1. 交付物（Alpha.9 历史快照；当时 `dist/` 由 Alpha.10 覆盖，现已被 Alpha.11 取代）
 
 | 产物 | 路径 | 大小 | SHA256 |
 |---|---|---:|---|
 | Linux x64 包 | `dist/meowo-1.0.0-alpha.9-linux-x64.tar.gz` | 41,588,565 B | `cfe675b554cac404e305f2c7558d6070e2eba0c893006152f9a1bf8523ccfb24` |
 | Android arm64 APK | `dist/meowo-1.0.0-alpha.9-android-arm64.apk` | 31,833,967 B | `856a8d8f026dcbcb77fafb709ab1e741dc40d1d1f22f94111c713b681ce84783` |
 
-> 以上两文件是 2026-12-19 交付时（审计修复前）的构建历史快照，已从 `dist/` 移除；当前 `dist/` 为并行审计加固后的 Alpha.10 产物（见 §8 与 `dist/README.md`）。
+> 以上两文件是 2026-12-19 交付时（审计修复前）的构建历史快照，已从 `dist/` 移除；当时 `dist/` 后续由并行审计加固后的 Alpha.10 产物覆盖，**现已被 Alpha.11 覆盖**（见 §8、`reports/2026-12-19-alpha11-reading-studio.md` 与 `dist/README.md`）。
 
 APK 静态信息（旧 dist 包实测；当前源码打包/校验见 §8）：
 - package `app.meowo`，versionCode `9`，versionName `1.0.0-alpha.9`，minSdk 31，targetSdk 36
-- `lib/arm64-v8a/`：`libapp.so` 7,537,544 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,472,960 B、`libdartjni.so` 131,248 B；**旧包同时还包含 `lib/armeabi-v7a/libdartjni.so` 与 `lib/x86_64/libdartjni.so`**，因此“唯一 ABI=仅 arm64-v8a”只对主运行库成立，APK 内含非 arm64 条目。审计后 `build.gradle.kts` 已排除其他 ABI；Alpha.10 `app-release.apk` 已通过新版静态校验并覆盖 `dist/`（§8）。
+- `lib/arm64-v8a/`：`libapp.so` 7,537,544 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,472,960 B、`libdartjni.so` 131,248 B；**旧包同时还包含 `lib/armeabi-v7a/libdartjni.so` 与 `lib/x86_64/libdartjni.so`**，因此“唯一 ABI=仅 arm64-v8a”只对主运行库成立，APK 内含非 arm64 条目。审计后 `build.gradle.kts` 已排除其他 ABI；当时 Alpha.10 `app-release.apk` 已通过新版静态校验并覆盖 `dist/`（§8，历史；现 dist 为 Alpha.11）。
 - 签名：Android Debug 证书（`CN=Android Debug`，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`；旧 dist 包实测记录）
 - Linux bundle 静态链接 MuPDF；8 秒冒烟启动 `exit 124`（正常超时），日志仅 Impeller/光标主题提示，无崩溃。
 
@@ -112,7 +112,7 @@ APK 静态信息（旧 dist 包实测；当前源码打包/校验见 §8）：
 ### 4.4 构建
 
 - Linux release：`scripts/build_linux_app.sh` 构建成功；当前源码 bundle `apps/meowo/build/linux/x64/release/bundle/meowo`，8 秒冒烟 `exit 124`（正常超时），无崩溃。
-- Android release：Alpha.10 已打包为 `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，versionCode 10 / versionName 1.0.0-alpha.10，静态校验 arm64-v8a / 精确 so 集合，debug 签名）；旧 Alpha.9 记录与哈希见 §1 历史快照。
+- Android release：当时 Alpha.10 已打包为 `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，versionCode 10 / versionName 1.0.0-alpha.10，静态校验 arm64-v8a / 精确 so 集合，debug 签名；**历史，已从 dist 移除**）；旧 Alpha.9 记录与哈希见 §1 历史快照；当前 dist 为 Alpha.11。
 - 未 push；未发布 GitHub Release；无正式签名。
 
 ---
@@ -125,7 +125,7 @@ APK 静态信息（旧 dist 包实测；当前源码打包/校验见 §8）：
 d78ab65 docs: document rewrite architecture, verification and alpha.9 packaging
 ```
 
-以上为 Alpha.9 交付时已有提交记录；交付后并行审计修复与 Alpha.10 打包已分阶段本地提交，不 push（提交记录见 `git log`）。
+以上为 Alpha.9 交付时已有提交记录；交付后并行审计修复与 Alpha.10 打包当时已分阶段本地提交，不 push（提交记录见 `git log`）；后续 Alpha.11 代码/文档/发布提交见 `reports/2026-12-19-alpha11-reading-studio.md` 与 `HANDOFF.md`。
 
 ---
 
@@ -156,17 +156,17 @@ d78ab65 docs: document rewrite architecture, verification and alpha.9 packaging
 
 ---
 
-## 8. 交付后并行审计修复与 Alpha.10 当前状态
+## 8. 交付后并行审计修复与 Alpha.10 历史状态（后续 Alpha.11 已取代）
 
-> 详见 `docs/agent/reports/2026-12-19-parallel-audit-hardening.md` 与 `docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`；本节纠正上文已过时的当前状态，同时保留 §1 历史产物与交付时快照。
+> 详见 `docs/agent/reports/2026-12-19-parallel-audit-hardening.md` 与 `docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`；本节纠正上文已过时的当时状态，同时保留 §1 历史产物与交付时快照。**历史说明**：Alpha.10 产物当时已覆盖 `dist/`，但现已被 Alpha.11 `1.0.0-alpha.11+11` 覆盖并从 `dist/` 移除；Alpha.10 的历史门禁/产物/模拟器记录完整保留在历史报告中，当前状态见 `reports/2026-12-19-alpha11-reading-studio.md` 与 `HANDOFF.md`。
 
 - **Alpha.10 版本**：`apps/meowo/pubspec.yaml` `1.0.0-alpha.10+10`；核心 `kCoreVersion = "1.0.0-alpha.10"`。
 - **当前源码验证（最终）**：`scripts/verify.sh` 退出码 0（CTest **63/63**、`flutter analyze` 零问题、`flutter test` **86/86**、`python3 scripts/check_android_bridge.py` 通过、全部脚本 `bash -n` 通过，含最新 Linux `openFileWithSystem` 的 `ProcessException` 包装修复）。
 - **审计修复后基准与压力**：`scripts/bench.sh`（Release）create 500 pages 20.27 ms、open 500 2.45 ms、load empty 0.37 ms、save 20k 502.74 ms、load 20k 179.44 ms、save single 5.41 ms、add 64 MiB 130.43 ms、extract 64 MiB 25.84 ms、peak RSS 144.54 MiB；`stress_large_pdf.sh` 120 MiB import 430.41 ms / export 2 vector pages 226.49 ms / peak RSS 16.10 MiB；329 MiB import 1216.71 ms / 2 PNG fallback export 8.82 ms / peak RSS 16.27 MiB。
-- **Alpha.10 打包（2026-12-19，覆盖重建 `dist/`）**：
+- **Alpha.10 打包（2026-12-19，当时覆盖重建 `dist/`；历史，现已被 Alpha.11 替换并移除）**：
   - Linux x64：`dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`，41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`；解压 `meowo-1.0.0-alpha.10-linux-x64/bundle/meowo` 8 秒冒烟 `exit 124`（正常超时）无崩溃。
   - Android arm64 APK：`dist/meowo-1.0.0-alpha.10-android-arm64.apk`，31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`；versionCode `10` / versionName `1.0.0-alpha.10`，仅 `arm64-v8a`（`libapp.so` 7,668,616 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,555,720 B），debug 签名，`--verify-only` 静态校验通过。
   - 旧 Alpha.9 二进制已从 `dist/` 移除；`dist/SHA256SUMS`、`dist/README.md` 已更新。
-- **本地提交**：并行审计修复与 Alpha.10 打包已分阶段本地提交（不 push；提交记录见 `git log`）；未发布、无正式签名。
+- **本地提交**：并行审计修复与 Alpha.10 打包当时已分阶段本地提交（不 push；提交记录见 `git log`）；未发布、无正式签名。后续 Alpha.11 见当前报告。
 - **模拟器 E2E**：2026-12-19 先用审计前 x86_64 基线 APK 跑 E2E，随后用由 Alpha.10 源码构建的临时 x86_64 审计 APK 复测：高亮笔绘制/保存/跨重开与 force-stop 持久化无卡顿、返回退出同进程重开可写、附件 SAF 添加与 FileProvider chooser 打开、SAF 同名导出落盘 `(1)` 且 `.meowo` SnackBar 显示实际 `Untitled note (1).meowo` 均通过；200%/横屏布局、源页 PDF 批注导出回归、PDF 重名报告 UI、完整 SAF 取消/云盘/系统 viewer、压感/延迟/完整掌拒未在修复后模拟器复测；模拟器已停止（无残留进程），AVD/镜像/临时目录保留；证据 `/tmp/opencode/meowo-emulator/alpha10-shots/`（01..25）。真实 Android 设备（arm64、压感、延迟、SAF 云盘、系统 viewer、长时间稳定性）仍未验证。
 - **仍未实现/限制**：完整掌拒（仅基础活动笔/touch 隔离）、阅读器内 PDF 文本层/选择/书内搜索、`extract_asset` 主线程同步、PageThumbnailCache FIFO 32、核心历史兼容警告字符串、Windows、正式签名、AGPL 完整文本、覆盖率门禁/fuzz/独立安全审计；高亮 source-over 与 Android 生命周期/SAF 修复已在 Alpha.10 x86_64 模拟器复测通过，仍需真机/Impeller 确认。

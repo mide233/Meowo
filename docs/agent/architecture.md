@@ -13,14 +13,14 @@
 Flutter UI（features/、ui/、app/）
         │  Intent → controller
 Controller / WorkspaceController / EditorController
-        │  强类型模型（core/models.dart）
+        │  强类型模型（core/models.dart、core/reader_models.dart、core/reading_preferences.dart）
 Repository（data/repository.dart）+ SaveBatch（data/save_batch.dart）
         │  Map/List/JSON（协议边界）
 MeowoCore（core/meowo_core.dart） —— C ABI + ffi
         │  JSON 控制消息；资产/导出使用文件路径与进度文件
 C++23 核心（packages/meowo_core/native）
   core.cpp → workspace.* → document_store.* / asset_store.* / book_ops.cpp
-                              └───────────────┴─ mupdf_import.cpp / mupdf_export.cpp
+                              └───────────────┴─ mupdf_import.cpp / mupdf_export.cpp / mupdf_reader.cpp
         │
 SQLite（workspace.sqlite、documents/<id>.meowo） + MuPDF 1.26.3 静态库
 ```
@@ -35,12 +35,13 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 | `src/common/error.h` | `CoreError(code, message)`；错误 JSON 字段经 `sanitize_utf8` 清理 |
 | `src/common/sqlite.*` | `Database`/`Statement`/`Transaction` RAII；WAL/busy timeout；`open_readonly` 与无旁文件时的 immutable URI 回退；SQLite 瞬时/损坏错误分类；表列与主键校验 |
 | `src/common/util.*` | 时间、UUIDv7、安全 ID、UTF-8 校验/清理/按码点截断、NUL 检测、严格请求字段读取器、普通文件/目录校验、`publish_temp_file` 原子发布、`TempPath` |
-| `src/workspace.*` | 工作区单例锁/只读打开、三态探测、旧格式归档及回滚、`invoke_mutex_` 串行、目录同步、文件夹/回收站/设置/搜索、资产与导出 op 入口 |
-| `src/document_store.*` | 文档 schema v2 完整校验（列/主键/恰一行/JSON 元数据）、严格页/元素 payload 校验、UTF-8 标题截断、实体批次 `save_document`、不变量校验、快照导出 |
+| `src/workspace.*` | 工作区单例锁/只读打开、三态探测、旧格式归档及回滚、`invoke_mutex_` 串行、目录同步、文件夹/回收站/设置（含 `list_settings` 前缀/offset 分页）/`sort:"opened"`/搜索、资产与导出 op 入口；只读白名单含阅读工作台只读 op |
+| `src/document_store.*` | 文档 schema v2 完整校验（列/主键/恰一行/JSON 元数据、严格 `book_json` 校验）、严格页/元素 payload 校验（含 `textContent` 类型/UTF-8/≤256 KiB 保存规则）、UTF-8 标题截断、实体批次 `save_document`、不变量校验、`annotationCount`/`textContent` 读取、快照导出 |
 | `src/asset_store.*` | 流式 BLOB 写入/提取（1 MiB 分块）、512 MiB 上限、普通文件校验、事务内引用扫描、受保护资产与原子删除检查、资产列表 |
-| `src/book_ops.cpp` | `probe_book`/`import_book`/`import_markdown`/`render_book_pages_svg`/`export_pdf` 编排、PDF/EPUB 内容识别、进度文件、取消检查点、叠加层/目标校验与发布 |
+| `src/book_ops.cpp` | `probe_book`/`import_book`/`import_markdown`/`render_book_pages_svg`/`export_pdf` 编排、PDF/EPUB 内容识别、进度文件、取消检查点、叠加层/目标校验与发布；阅读只读 op（`get_book_reader_info`/`get_book_page_reader_data`/`search_book_text`）资格判断、临时源提取与 JSON 输出限制 |
 | `src/mupdf_import.cpp` | MuPDF 打开/密码与 owner-only 加密探测、96 DPI PNG+文本、动态 64 KiB UTF-8 安全元数据、按路径 SVG 渲染（内联字体 glyph `<use>`，24 MiB/页、48 MiB/批） |
 | `src/mupdf_export.cpp` | 统一 PDF 导出：源页 `fz_run_page` 含注释/表单外观并压平去文字层；页面框/旋转/裁剪/UserUnit/Group 复制；矢量笔迹路径（高亮 PDF 仍 0.32 透明度 + Multiply）；叠加层校验/嵌入；取消轮询；临时目标输出 |
+| `src/mupdf_reader.*` | 只读 MuPDF 阅读工作台：outline（节点/深度/字段上限与环检测、0-based 内部目标解析）、结构化文本行/字符 quads/链接（display 点坐标、不二次变换、字符/链接/JSON 上限与逐页失败）、`fz_search_stext_page_cb` 书内搜索（snippet/quads/200 匹配截断、单页上限、协作取消、临时文件清理）；绝不尝试密码或写持久缓存 |
 
 ### 3.1 工作区打开、锁与只读
 
@@ -51,14 +52,15 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 - **只读目录/WAL 回退**：`Database::open_readonly` 先以 `SQLITE_OPEN_READONLY` 打开；若失败且 `-wal`/`-shm` 均不存在，才尝试 `file:<percent-encoded-abs>?mode=ro&immutable=1` URI 回退读取（避免只读目录/WAL 初始化失败），**只要存在旁文件就绝不 immutable 打开**，以免静默丢失已提交 WAL 帧。
 - **三态探测 `probe_workspace_db`**：`kValid`（application_id/user_version/完整表列与主键有效）、`kInvalidFormat`（版本/结构不匹配或 SQLite `CORRUPT/NOTADB/MISMATCH`）、`kUnavailable`（busy/locked、权限、I/O 等瞬时/不可用错误）。`kUnavailable` 一律返回 `workspace_unavailable`，不归档；只有确认旧/无效且可写持有锁时才归档。
 - **旧工作区归档**：移动到根目录 `legacy-archive-<毫秒时间戳>/`（必要时加后缀），条目包括 `workspace.sqlite`、`-wal`、`-shm`、`-journal`、`documents/`、`.import/`；每个 rename 追踪并登记，任一失败逆序回滚已移动条目、删除空归档目录并返回 `workspace_archive_failed`；无条目时删除空归档目录且不记录 `legacyBackup`。
-- **只读第二实例**：`workspace_info.readOnly=true`；白名单 op 见 `protocol.md §2`。`open_document` 在只读写句柄下不更新 `last_opened`。
+- **只读第二实例**：`workspace_info.readOnly=true`；白名单 op 见 `protocol.md §2`（Alpha.11 增 `list_settings`、`get_book_reader_info`、`get_book_page_reader_data`、`search_book_text`）。`open_document` 在只读写句柄下不更新 `last_opened`。阅读 op 允许只读；源 PDF 临时提取只在系统临时目录，不写工作区/文档。
 - **worker（`acquire_lock=false`，`take_lock=false`）**：必须已有资料库目录和 `workspace.sqlite`，绝不创建目录/数据库、不归档旧格式、不执行 `reconcile_catalog`/`cleanup_import_artifacts`；缺失目录/数据库返回 `workspace_unavailable`，旧/无效格式返回 `workspace_format_unsupported`。
 
 ### 3.2 严格 schema、字段与路径
 
 - **工作区 schema**：校验 `folders/documents/settings` 所有必需列与主键；目录接口校验全部请求字段 JSON 类型（字符串/布尔/整数/数字/路径）。ID 为 1–64 位 `[A-Za-z0-9_-]`；需要路径或显式校验的 ID（document id、pageId、folderId 查询等）非法返回 `bad_request`，资源查询型 ID 不匹配按对应 `*_not_found` 处理。
 - **路径**：`require_path_field`/`optional_path_field` 拒绝含 NUL 字节或非法 UTF-8 的路径（`bad_request`）；目录/文件参数按来源区分普通文件、目录、符号链接与特殊文件（FIFO/设备），非法输入返回 `file_unreadable`/`file_not_found`/`file_write_failed`/`target_exists` 等稳定码。
-- **文档 schema**：`validate_document_db` 校验 `document/pages/layers/elements/assets` 全部必需列与主键、`application_id`、`user_version`、`document` 表恰好一行、`kind` 枚举、文档标题有效 UTF-8、`paper_json/book_json/brushes_json` 严格 JSON 对象；读取页面/图元时严格解析 `body_json`/`data_json` 并核对行 `id`/`kind` 与 JSON 字段一致。损坏/非法格式为 `invalid_document_format`，只读/WAL busy/IO 错误保留为存储错误或 `workspace_unavailable` 供重试。
+- **文档 schema**：`validate_document_db` 校验 `document/pages/layers/elements/assets` 全部必需列与主键、`application_id`、`user_version`、`document` 表恰好一行、`kind` 枚举、文档标题有效 UTF-8、`paper_json/book_json/brushes_json` 严格 JSON 对象（`book_json` 校验字符串字段 UTF-8/枚举、`encrypted` 必填 bool、`pageCount` 整数范围）；读取页面/图元时严格解析 `body_json`/`data_json` 并核对行 `id`/`kind` 与 JSON 字段一致。损坏/非法格式为 `invalid_document_format`，只读/WAL busy/IO 错误保留为存储错误或 `workspace_unavailable` 供重试。
+- **阅读相关字段**：`save_document` upsertPages 若显式带 `textContent` 必须为有效 UTF-8 字符串且 ≤256 KiB（否则 `bad_request` 整批回滚），省略则保留已有值；`get_page` 读取时对 `text_content` UTF-8 清理并截断至 256 KiB 防御；`open_document` 页摘要 `annotationCount` 由 DB 汇总所有图层元素数（无元素 0）。Alpha.11 不改变 schema v2。
 - **标题**：trim 后为空回退 `Untitled`；最长 **500 UTF-8 字节**，按完整 Unicode 码点截断，绝不切断多字节字符。Dart 输入框同步 200 字符与 500 字节输入格式化（文件夹名 80 字符/200 字节）。
 - **页尺寸/索引/元素**：宽高 >0 且 ≤20000 pt；页/层/元素 `index` 为非负整数（pageIndex 请求严格 JSON 整数且范围 0..INT32_MAX/页数内）；opacity 0..1 且有限；元素数值字段有限，`points` 为 2–3 个有限数值的数组；类型/背景枚举严格校验。
 - **源页语义**：`book` 源页（`is_note_page=0`）的宽高、背景、`source_index`、`source_asset_id`、`is_note_page`、`body_json`、`text_content` 均不可修改，源页不可增删/重排；**允许在源页图层上增删改批注元素**（手写、高亮、文本、图片、附件）。笔记页可编辑；非 `book` 文档不允许笔记页；`book` 新页必须是笔记页。500 页上限仅适用于 `paged` 文档（`book` 不设 500 页上限，Dart 复制页限制也已对齐）。
@@ -77,7 +79,8 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 ### 3.4 线程/并发与 SQLite
 
 - 同一个 `Workspace` 句柄的 `meowo_invoke` 由 `invoke_mutex_` 串行；句柄表本身由 `g_handles_mutex` 保护，`core.cpp` 以 `shared_ptr` 持有工作区避免 close/invoke 竞态。
-- 主 UI 句柄负责本地快操作（保存通常数毫秒）。慢操作（导入、导出快照/PDF、SVG 渲染、添加资产）在 `Isolate.run` 中打开独立短生命周期句柄（`acquireLock=false`），只做单一 op；Dart `MeowoRepository` 在只读工作区下直接拦截 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）返回 `workspace_read_only`。
+- 主 UI 句柄负责本地快操作（保存通常数毫秒）。慢操作（导入、导出快照/PDF、SVG 渲染、添加资产、阅读器 info/页文本/书内搜索、settings 分页）在 `Isolate.run` 中打开独立短生命周期句柄（`acquireLock=false`），只做单一 op；Dart `MeowoRepository` 在只读工作区下直接拦截 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）返回 `workspace_read_only`；阅读/`list_settings` 只读 op 在只读工作区允许运行。
+- 阅读 op 的源 PDF 临时目录（`meowo-reader-<id>/`）在系统临时目录，经 `extract_asset_to_file` 流式提取（1 MiB 分块），目录/文件权限 0700/0600 best-effort；`TempPath` 在成功/异常/取消路径清理。不缓存、不写文档/工作区/旁文件。
 - SQLite `WAL` 支持 worker 与 UI 通过独立连接并发读写，写事务由 SQLite 串行化；只读连接设 `query_only=ON`，不写 WAL；繁忙/锁失败按 `workspace_unavailable`/`storage_open_failed` 等返回。
 - 文档临时文件 `journal_mode=DELETE`（或结束后 checkpoint 并切 `DELETE`）保证单文件自包含后再发布；正常写作连接打开时切回 `WAL` + `synchronous=FULL`。
 - Android 侧 `MainActivity` 以独立 `ExecutorService` 后台线程执行 SAF 文件复制/打开 staging，Activity 销毁时对未完成异步结果发送 `activity_destroyed` 并清理临时文件。
@@ -87,10 +90,12 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 ### 4.1 核心绑定与数据层
 
 - `core/meowo_core.dart`：`DynamicLibrary` 解析（Android `libmeowo_core.so`，桌面优先 `MEOWO_CORE_LIB`，再查 bundle/build 路径）；调用 `meowo_invoke` 并解析错误 JSON 为 `MeowoException(code, message)`；缺失库为 `core_library_missing`，非法响应为 `bad_core`。
-- `core/models.dart`：`DocumentMeta`、`PaperSpec`、`BrushSettings`、`BookInfo`、`PageSummary`、`PageModel`、`PageLayer`、`BodyText`、`CanvasElement` sealed（`StrokeElement`/`TextElement`/`ImageElement`/`AttachmentElement`）、资产/文件夹/工作区/探测结果；不可变 `copyWith`。解析容错：无效点/未知元素类型/缺失字段按规则跳过或抛 `FormatException`，图片旋转使用 `visualBounds` 参与命中/包围盒/缩放。
+- `core/models.dart`：`DocumentMeta`、`PaperSpec`、`BrushSettings`、`BookInfo`、`PageSummary`（含 `annotationCount`，默认 0/读取时非负防御）、`PageModel`（含只读 `textContent`，`toPageWriteJson` 不回传；`annotationCount` 由内存图层元素计数）、`PageLayer`、`BodyText`、`CanvasElement` sealed（`StrokeElement`/`TextElement`/`ImageElement`/`AttachmentElement`）、资产/文件夹/工作区/探测结果；不可变 `copyWith`。解析容错：无效点/未知元素类型/缺失字段按规则跳过或抛 `FormatException`，图片旋转使用 `visualBounds` 参与命中/包围盒/缩放。
+- `core/reader_models.dart`（由 `models.dart` 导出）：`TextQuad`（ul/ur/ll/lr，`bounds`/`center`/`contains`/`distanceTo`，含退化/旋转 quad 几何）、`PageTextChar`、`PageTextLine`、`BookLink`、`BookOutlineNode`、`BookReaderInfo`、`BookPageReaderData`、`BookPageFailure`/`BookPageReaderBatch`、`BookSearchMatch`/`BookSearchResult`/`BookSearchStatus`、`BookmarkEntry`；严格 JSON 解析（缺字段/错误类型/非有限数/重复索引/超 5000 节点或深度 32 抛出；可选字段默认值；不可变列表）。
+- `core/reading_preferences.dart`：`reading.<docId>` 与 `bookmarks.<docId>` 编解码常量/辅助；`ReadingPosition` JSON v1 ≤128 字节，损坏/超限返回 null；`normalizeBookmarkLabel` trim 后 ≤40 Unicode 标量且 ≤120 UTF-8 字节；`decodeBookmarks` 对坏 JSON/超限/非法条目宽容跳过、去重、最多 40 条；`encodeBookmarks` 强制 40 条/4096 字节/唯一 pageId/label 规范，失败返回 null。
 - `core/ids.dart`：Dart 侧 UUIDv7。
-- `data/repository.dart`：类型化仓库；快操同步；`_worker` 用 `Isolate.run`，错误包装为普通 Map 返回主线程抛 `MeowoException`；缓存 `readOnly` 并在 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）前拦截。
-- `data/save_batch.dart`：`SaveBatch` 合并增删改/顺序；`diffPage(before, after)` 最小实体批次；`deletePage(pageId, layerIds:)`/`pageStructureBatch(deletePageLayers:)` 清理已持久层上的待写元素与顺序；`estimateDiffWeight` 计入原地修改元素、正文与图层属性变化。
+- `data/repository.dart`：类型化仓库；快操同步；`_worker` 用 `Isolate.run`，错误包装为普通 Map 返回主线程抛 `MeowoException`；缓存 `readOnly` 并在 worker 写操作（`add_asset_file`/`import_book`/`import_markdown`）前拦截。Alpha.11 新增异步 worker 包装 `getBookReaderInfo`、`getBookPageReaderData`（空页列表直接返回空批次）、`searchBookText`、`listSettings`（`collectListSettingsPages` 自动按 `offset` 聚合所有页，严格校验每页 items/类型/重复 key/截断空页/offset 前进/INT32 上限/最多 1000 页，失败抛 `bad_core`；原生单页上限 500，故 >500 设置能完整读取）；只读工作区允许这些读取。`getPage`/`openDocument` 解析 `textContent`/`annotationCount`。
+- `data/save_batch.dart`：`SaveBatch` 合并增删改/顺序；`diffPage(before, after)` 优先对象 identity 同一页/同一元素 fast path、正文结构化字段比较（不重复 JSON encode）生成最小实体批次；`deletePage(pageId, layerIds:)`/`pageStructureBatch(deletePageLayers:)` 清理已持久层上的待写元素与顺序；`estimateDiffWeight` 计入原地修改元素、正文与图层属性变化，identity 相同返回 0。
 - `data/export_models.dart`：导出结果/进度/估算、页码范围解析与错误码、文件名/大小/格式化；大数字页码防溢出。
 - `platform/export_target.dart`：Linux 用 `file_selector`；Android 通过 MethodChannel `app.meowo/files` 提供线程后台操作：
   - `createDocument(name,mime)` → SAF `ACTION_CREATE_DOCUMENT`，返回 `{uri, displayName}` 或取消 null；Dart 用临时目录写本地临时文件，完成后 `copyFileToUri` 后台 1 MiB 流式复制，成功后更新实际 `displayName`；取消/失败调用 `cancelCopy` + `deleteDocument` 并删除本地临时目录。
@@ -100,23 +105,30 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 
 ### 4.2 状态管理
 
-- `app/workspace_controller.dart`（`ChangeNotifier`）：资料库筛选/文件夹/搜索/排序、文档列表、打开的编辑器 tab、语言/主题设置（只读时仅临时切换不持久化）、导入进度轮询（180 ms 读进度文件，带 generation 防过期回调）、导入/导出/文件夹/批量操作、只读模式、`PopScope` 返回/退出 flush 拦截。
+- `app/workspace_controller.dart`（`ChangeNotifier`）：资料库筛选/文件夹/搜索/排序（`updated/opened/created/title`）、文档列表、打开的编辑器 tab、语言/主题设置（只读时仅临时切换不持久化）、导入进度轮询（180 ms 读进度文件，带 generation 防过期回调）、导入/导出/文件夹/批量操作、只读模式、`PopScope` 返回/退出 flush 拦截；Alpha.11 在启动/刷新时通过 `repository.listSettings(prefix: "reading.")`（worker 分页）加载/防御解码所有阅读进度（跳过 malformed/已永久删除 ID，带 generation 防陈旧结果；返回资料库时先同步当前已知文档再后台对账，首帧不显示陈旧进度）；`readingPositionFor(id)` 供资料库卡片；永久 purge 成功后 best-effort 删除 `reading.<id>`/`bookmarks.<id>`（失败不导致 purge 失败，递增 generation 阻止陈旧设置加载复活），trash/restore 不删设置。
 - `features/editor/editor_controller.dart`：单文档编辑器状态：
   - 懒加载当前页；`_pageCache` 是 LRU，最多 16 个 `PageModel`（总是淘汰最旧非当前页）；资源加载交给 `AssetImageCache`/`BookVectorCache`。
-  - 工具：pen / highlighter / eraser（像素切分或整笔）/ select（点选、框选、套索、移动、角柄缩放、复制粘贴删除）/ hand（平移、翻页滑动）。
-  - 历史：`_HistoryEntry` 保存变更前后页模型引用与闭包；上限 100 步或 48 MiB（权重覆盖增删/修改元素、正文、图层属性）；结构操作/页面编辑/擦除手势/变换均可撤销重做。
+  - 工具：pen / highlighter / eraser（像素切分或整笔）/ select（点选、框选、套索、移动、角柄缩放、复制粘贴删除）/ **textSelect**（书籍文本选择：按字符 quad 命中、单词/跨行/反向拖动、复制按行 `\n` 拼接、手柄/高亮由 live overlay 绘制；只读可用，不写 `PageModel`/历史/保存/导出）/ hand（平移、翻页滑动）。切工具/翻页/退出阅读模式/dispose 清除文本选择。
+  - **阅读模式与续读**：book 文档 `initialize` 默认 `readerMode=true` 且工具为 hand（非 book 保持原行为）；从 `reading.<docId>` 恢复位置（先 pageId、再有效 pageIndex、否则 0；不阻塞阅读/损坏忽略）；页面成功导航或结构变更后若可写则 best-effort 写回（写失败不影响阅读/保存；只读不写）；`setReaderMode(bool)`。
+  - **阅读资源**：`loadReaderInfo({refresh})` 懒加载 `getBookReaderInfo`（in-flight 去重/缓存/generation/dispose 防护；公开 `readerInfo`/`readerInfoLoading`/`readerInfoError`，只读允许）；当前源页文本层+链接经 `getBookPageReaderData` 按当前页 ±1 批量预取，bounded LRU 12 页（总是保护当前源页、按 source index 记录失败不重复重试、generation/已销毁丢弃过期结果）；`vector_unavailable` 静默标记不可用并清缓存/选择；笔记页不做源文本读取；源页↔文档页通过非笔记页 `sourceIndex` 动态映射（笔记页会移动页号）；`goToSourcePage`/`goToBookLink` 导航成功且加载页后 true，flush 失败/越界 false 不破坏保存状态；公开 `currentTextLines`/`currentBookLinks`/`textLayerLoading`/`currentTextLayerError`。
+  - **书内搜索**：`searchInBook(query)` trim/空清空、generation 防过期、dispose 不通知，只读允许；`clearBookSearch`；搜索由 UI 250 ms debounce/Enter 触发（controller 立即发请求）；公开 `bookSearchQuery`/`bookSearchStatus`/`bookSearchResult`/`bookSearchError`/`activeSearchMatchIndex`/`currentPageSearchMatches`；`goToSearchMatch(index)`/`nextSearchMatch(forward)` 按非笔记源页映射导航并维护 active；保存失败/页面加载失败返回 false 保持状态；搜索高亮仅 live overlay。
+  - **书签**：初始化/`reloadBookmarks` 从 `bookmarks.<docId>` 加载并防御解码（损坏→空、过滤不存在 pageId/重复）；`bookmarks`/`isPageBookmarked`/`isCurrentPageBookmarked`；`toggleBookmark`/`setBookmarkLabel`/`removeBookmark` 同步写设置，成功返回 null，失败返回稳定错误码（`bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`/`workspace_read_only`/`storage_failed`/`page_not_found`）且不改变内存状态；空白 label 规范化为 `''`；只读可读禁写；删除页/结构变更/重排清理孤儿书签并 best-effort 写回（失败不破坏页面操作），撤销/重做按位置恢复并再次清理。
+  - **页面重排**：`canReorderPage(index)`（可写、非 infinite、≥2 页、索引有效；book 仅笔记页可移）；`reorderPage(from,to)` 生成最小 `pageOrder` `SaveBatch`（含 `_pending` 合并/保存调度/undo-redo），按 pageId 保持当前页/活动图层（无效时回退首层）/选择，book 防御性校验源页 ID 子序列相对顺序且源页固定；不因重排清空按 pageId 键控的缩略图；失败/只读/disposed 返回 false。
+  - 历史：`_HistoryEntry` 保存变更前后页模型引用与闭包；上限 100 步或 48 MiB（权重覆盖增删/修改元素、正文、图层属性）；结构操作/页面编辑/擦除手势/变换/重排均可撤销重做。
   - 持久化：650 ms debounce + 3 s 最大延迟；`_applyPageChange`/实时手势经 `diffPage` 进入 `_pending`；`_saveNow` 替换 accumulator 后调用仓库；失败恢复 pending、`SaveStatus.failed`、`notice('save_failed')`；切换页/标签/返回/导出/生命周期/退出前 `flush()`；导航前先提交未结束的擦除/选择变换；`goToPage` 加载失败保持原页；`dispose` 后拒绝所有变更/flush，异步资产插入在销毁后回滚删除。
-- `features/editor/asset_cache.dart`：`AssetImageCache` 将资产提取到临时文件，使用 `ImmutableBuffer.fromFilePath` + `ImageDescriptor` 从文件流式解码（不整文件 `readAsBytes`）；单图像素上限 `128 MiB/4 ≈ 33.5M` 像素，超大图按比例降采样；LRU 上限 48 张 / 128 MiB；淘汰延迟 800 ms 释放；`pins`/`AssetImageLease` 保护正在渲染/导出的图像不被淘汰；隐藏图层资源不加载，图层显示后重新 retain/load。
-- `features/editor/book_vector.dart`：SVG 解析为 `ui.Picture`；仅保留当前页（desired），旧页延迟释放并在返回时恢复 recently retired；解析失败标记不可用保留 PNG 回退。
-- `features/editor/page_thumbnail_cache.dart`：串行渲染缩略图，32 项**FIFO**（非严格 LRU）并带 epoch 使 `clear()` 作废在途结果；任务异常不缓存。
+  - 快路径/一致性：`_pruneSelection` 空选择 early return；`_assetIdsFor` 按页对象 identity 缓存可见资源 ID；实时擦除增量维护 `PageSummary.annotationCount`（并与页模型/undo/redo 同步）；`_updateSummaryForPage` 同步 `hasBody`/`annotationCount`。
+- `features/editor/asset_cache.dart`：`AssetImageCache` 将资产提取到临时文件，使用 `ImmutableBuffer.fromFilePath` + `ImageDescriptor` 从文件流式解码（不整文件 `readAsBytes`）；单图像素上限 `128 MiB/4 ≈ 33.5M` 像素，超大图按比例降采样；LRU 上限 48 张 / 128 MiB，解码并发限 4（`_AsyncLimiter`）；desired 集合/过期加载在提取或解码前丢弃，pins/`AssetImageLease` 保护正在渲染/导出的图像（lease 释放后恢复淘汰，pinned 不淘汰）；延迟 800 ms 释放退化帧（retired 恢复取消计时器）；dispose 立即解决未完成 future、延迟清理临时目录且不通知已销毁监听；真实失败缓存、陈旧失败不污染重试；隐藏图层资源不加载，图层显示后重新 retain/load。
+- `features/editor/book_vector.dart`：SVG 解析为 `ui.Picture`，`BookVectorPage` 带 disposed 防护；`BookVectorCache` 有界 LRU，硬上限默认 3（active `_pages` + retired `_retired` 合计）、同 key 去重、retire grace 500 ms（避免翻页过渡期释放正在绘制的 Picture）、最近页 retired 可恢复、当前/desired 页保留、过期/销毁结果丢弃、解析返回 null 标 unavailable、真实失败不污染重试；解析失败保留 PNG 回退。
+- `features/editor/page_thumbnail_cache.dart`：串行/按 key 去重渲染缩略图，默认 32 项**真 LRU**（命中/peek 更新 recency）；按 key generation + 全局 epoch 使 `invalidate`/`invalidatePage`/`invalidateKeys`/`clear` 作废在途结果（陈旧完成返回 null、不缓存）；任务异常不缓存；`clear` 保留历史行为把已启动任务结果返回原调用方但不缓存。
 
 ### 4.3 画布与渲染
 
-- `canvas_view.dart`：原始 `Listener` 手势（鼠标/触控/笔）；双指缩放平移、滚轮缩放、中键平移、手型平移/翻页滑动阈值、选择变换、套索、绘制/擦除实时预览。页面/世界变换与无限画布范围约束；视口 resize/旋转时保持缩放中心并重新居中（短横屏自适应边距）；`CanvasViewState` 暴露 `worldToScreen`、`pagePixelRect`、`panByScreen`、`zoomBy` 供测试、键盘与导出使用。
-- 输入隔离：活动非触摸指针（stylus/invertedStylus/mouse）期间忽略 touch 指针（基础掌拒隔离，不是完整掌拒）；鼠标右键/非主键忽略；双指 pinch 正确取消当前笔画/擦除/选择手势并在剩余一指抬起后保持跟踪；canvas 请求焦点，键盘方向键平移 40 px、`+/-` 缩放、`0` 适应页面。
+- `canvas_view.dart`：原始 `Listener` 手势（鼠标/触控/笔）；双指缩放平移、滚轮缩放、中键平移、手型平移/翻页滑动阈值、选择变换、套索、绘制/擦除实时预览、文本选择（`textSelect` 工具：点按/拖动/反向跨行、字符 quad 命中与手柄）以及阅读器链接点击/边缘翻页/中央切换 chrome。页面/世界变换与无限画布范围约束；视口 resize/旋转时保持缩放中心并重新居中（短横屏自适应边距）；`CanvasViewState` 暴露 `worldToScreen`、`pagePixelRect`、`panByScreen`、`zoomBy` 供测试、键盘与导出使用。
+- **阅读模式输入**：hand 工具点击先命中当前页 `BookLink`（内部链接跳源页、外部链接交 UI 显示安全 URL 复制对话框，不自动打开）；非无限且 fit 缩放下点击左右边缘（视口宽 18% clamp 64–120 px）翻页；中间点击调用 `onReaderChromeToggle`；阅读模式跨页保留 `_zoom`（分页缩放 1–8×，翻页仍保持缩放）；`Ctrl/Cmd+滚轮` 以指针为中心缩放；普通滚轮/触控板在 fit 页按 24 px 累积 + 280 ms 节流翻页，缩放/无限画布里平移；键盘 `PageUp/PageDown` 翻页、阅读模式 `Space/Shift+Space` 翻页、`+/-/0` 缩放/适应、`Ctrl/Cmd+F` 书内搜索、`T` 文本选择、`H` 手型、`Esc` 清选择/搜索/显示隐藏 chrome。
+- 输入隔离：活动非触摸指针（stylus/invertedStylus/mouse）期间忽略 touch 指针（基础掌拒隔离，不是完整掌拒）；鼠标右键/非主键忽略；双指 pinch 正确取消当前笔画/擦除/选择/文本选择手势并在剩余一指抬起后保持跟踪；canvas 请求焦点，键盘方向键平移 40 px、`+/-` 缩放、`0` 适应页面。
 - 高亮笔：画布/PNG/缩略图 `page_painter.dart` 使用普通 `source-over`（alpha `0.38 × opacity`），不再使用 `BlendMode.multiply`，避免 Android Impeller/GLES 光栅线程卡死；PDF 导出中高亮仍以路径 + 0.32×opacity + PDF Multiply 绘制（真机未确认视觉差异）。
-- `page_painter.dart`：画布、缩略图、PNG 与 PDF 叠加层共用排版：纸张/横线/方格/点阵、Markdown 纯文本、图片裁剪/旋转/翻转、附件卡片、压力曲线、书页背景（SVG 或 PNG）。
-- 静态画面缓存：`CanvasViewState._pictureFor` 以 `(document, page, vector, 图片对象标识列表)` 为 key 录制整页/无限画布 `ui.Picture`；实时笔迹/选择框/套索在上层叠加。
+- `page_painter.dart`：画布、缩略图、PNG 与 PDF 叠加层共用排版：纸张/横线/方格/点阵、Markdown 纯文本、图片裁剪/旋转/翻转、附件卡片、压力曲线、书页背景（SVG 或 PNG）。Alpha.11 将 Markdown 正则提升为顶层常量，`paintStroke` 直接遍历 `StrokePoint`（不每笔构造临时点/压力列表、默认曲线复用常量）；绘制像素输出测试保持不变。
+- 静态画面缓存：`CanvasViewState._pictureFor` 以 `_StaticSceneKey`（`DocumentKind`、paper 身份、brushes 身份、`PageModel` 身份、`BookVectorPage` 身份、图片资产 token 列表）录制整页/无限画布 `ui.Picture`；**忽略 `DocumentMeta` identity/标题/`updatedAt`**，因此重命名/保存时间变化不重录；实时笔迹/选择框/套索、文本选择 quads/手柄、搜索高亮与链接覆盖层只在 `_CanvasPainter` live overlay 绘制，绝不进入静态 Picture、`PageModel` 或导出；`shouldRepaint` 按上述引用/列表相等精确比较。UI 审查收尾加固：切换 tab/控制器重置缩放不泄漏到另一文档；分页平移/缩放 clamp 页面不离开视口；反向与点词选择手柄拖动修复；缩放状态下手型点击仍可切换 chrome/激活链接；书内链接命中仅 `readerMode && book` 的可见区域。
 - `page_render.dart`：`renderPagedPagePng`、`renderInfiniteRegionPng`、`renderPageOverlayPng`（PDF 叠加层约 300 DPI；单页 ≤8192 边 / ≤32 MP）；`pageNeedsOverlay` 判断源页是否含栅格内容；`region` 支持无限画布裁剪导出；导出使用 `loadImagesLeaseForPage`/`loadManyLease` 并 `finally release`。
 
 ### 4.4 PDF 导出管线（统一）
@@ -142,6 +154,7 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
   - 元数据标题/作者/格式动态读取（≤64 KiB/字段，UTF-8 安全复制，不截断多字节字符）；
   - MuPDF 逐页渲染 96 DPI PNG（最长边 ≤5000 px）与提取文本（≤256 KiB/页，UTF-8 安全截断作为搜索文本）；页面宽高取 `fz_bound_page` 显示边界（含裁剪/旋转）；保存为 `book_page` 资产；
   - 矢量模式仅用于 ≤128 MiB、未加密、源为 PDF 的文件；EPUB/加密/超阈值分别记录 `epub_fixed_page`/`encrypted_pdf`/`large_source_raster`；
+  - 导入时各页（含 raster/EPUB 回退）提取文本 ≤256 KiB 写入 `pages.text_content`（UTF-8 安全截断），用于资料库目录搜索与 Page Text 展示；阅读器结构化文本层/书内搜索/outline 仍是独立的按需只读能力且仅支持未加密矢量 PDF（见 `protocol.md §5.1`）。
   - 临时文档 `.import-<id>.meowo`（journal DELETE）逐页事务提交，进度 `rendering→saving→done`；完成后 `publish_temp_file(..., overwrite=false)`，失败清理 `.import/` 渲染目录和临时文档；
   - 返回后主线程刷新目录并打开文档。
 - `import_markdown`：读取普通 UTF-8 文件 ≤8 MiB（非法 UTF-8/目录/FIFO -> `file_unreadable`；超限 `file_too_large`），写入临时文档 `.create-<id>.meowo`（1 页，支持可选 `paper`，默认 A4），发布后同步 catalog；`progressPath` 目前被接受但不写进度。
@@ -152,19 +165,22 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 | 资源 | 策略 |
 |---|---|
 | PDF/EPUB 源文件 | 文件路径 + 1 MiB 分块 `zeroblob`/`sqlite3_blob_write`；提取用 `extract_asset_to_file` 到临时文件（不整文件字符串/base64） |
-| 页面模型 | 仅加载当前页；控制器 LRU 16 页（淘汰非当前最旧页） |
-| 图片资产 | 提取到临时文件后 `ImmutableBuffer.fromFilePath` + `ImageDescriptor` 流式解码；单图上限 ~33.5M 像素；LRU 48 张/128 MiB，pin/lease 保护，延迟 800 ms 释放 |
-| 矢量页 SVG | 仅当前页缓存 + recently retired 恢复；加载/解析异步，失败保留 PNG 回退 |
-| 缩略图 | 串行渲染，32 项 FIFO，`clear`/epoch 作废在途结果 |
+| 页面模型 | 仅加载当前页；控制器 LRU 16 页（淘汰非当前最旧页）；`annotationCount`/资源 ID 按模型身份缓存 |
+| 阅读文本层/链接 | 仅对矢量书源页按需批量加载，每批当前源页 ±1，bounded LRU 12 页（保护当前源页），generation 丢弃过期结果；失败页记录不反复重试；不持久化、无 sidecar、无全本缓存 |
+| Reader info / outline | 每编辑器惰性加载一次（可在途去重/refresh 替换），节点/深度/字段有界；过期回调丢弃；不落盘 |
+| 书内搜索 | 每次查询由原生 MuPDF 逐页临时提取结构化文本搜索（单页字符/行/字节上限），最多 200 命中；无 FTS/索引落盘；取消文件协作检查 |
+| 图片资产 | 提取到临时文件后 `ImmutableBuffer.fromFilePath` + `ImageDescriptor` 流式解码；单图上限 ~33.5M 像素；LRU 48 张/128 MiB，解码并发限 4，stale 加载丢弃，pin/lease 保护，延迟 800 ms 释放/优雅 dispose |
+| 矢量页 SVG | 有界 LRU 总 3 页（active+retired），retired grace 500 ms 内可恢复；加载/解析异步，失败保留 PNG 回退 |
+| 缩略图 | 按 key 去重串行渲染，32 项真 LRU；per-key generation + epoch 失效在途结果 |
 | 撤销历史 | 不可变模型共享未变元素；保存变更页前后引用；100 步/48 MiB（含原地修改/正文/图层权重） |
-| 保存 | 实体级增量 batch；不重写整篇文档 JSON；单条笔迹/文本保存通常数毫秒 |
+| 保存 | 实体级增量 batch（identity/正文比较快路径、每笔不重建临时列表/正则提升）；不重写整篇文档 JSON；单条笔迹/文本保存通常数毫秒 |
 | PDF 导出 | 逐页渲染叠加层与写入；MuPDF 不把整本源 PDF 读入内存；源 PDF 临时文件；目标同目录临时文件 |
-| 搜索 | 每文档 `search_text` 缓存于 workspace catalog，汇总标题、书标题/作者、正文与 `text_content`（PDF/EPUB 提取文本）、文本元素 Markdown、附件名、非书籍内部资产名（上限 8 MiB）；LIKE 子串匹配（非 FTS5） |
+| 搜索（资料库） | 每文档 `search_text` 缓存于 workspace catalog，汇总标题、书标题/作者、正文与 `text_content`（PDF/EPUB 提取文本）、文本元素 Markdown、附件名、非书籍内部资产名（上限 8 MiB）；LIKE 子串匹配（非 FTS5）；排序支持 Recently opened（`last_opened DESC, id DESC`） |
 
 ## 6. 错误与恢复
 
 - C++ 抛出 `CoreError(code, message)`；C ABI 转成 JSON `{"code","message"}` 写入 `char** error`（malloc，Dart `meowo_free`）。错误字段经 UTF-8 清理；请求非法 UTF-8/空请求/JSON 过深/解析失败为 `bad_request`；非预期异常为 `internal_error`；响应序列化失败为 `internal_error`。
-- Dart `MeowoException(code,message)`；`l10n/error_text.dart` 映射已知核心/平台错误码，未知 `MeowoException` 保留原始 `message`；`fallbackReasonText` 映射常见 PNG 回退原因，未知显示 `fallbackUnknown`/“Unknown reason”；`localizedPdfWarning` 对核心历史警告字符串做兼容模式本地化，未知原样显示。
+- Dart `MeowoException(code,message)`；`l10n/error_text.dart` 映射已知核心/平台错误码（含阅读器 `source_open_failed`/`source_unavailable`/`text_layer_too_large`/`page_reader_failed`/`outline_load_failed`、书签 `bookmark_limit_reached`/`invalid_bookmark_label`/`bookmark_not_found`、`workspace_read_only`/`storage_failed` 等）；`fallbackReasonText` 也映射 `source_open_failed`，未知显示 `fallbackUnknown`/“Unknown reason”；`localizedPdfWarning` 对核心历史警告字符串做兼容模式本地化，未知原样显示。阅读/搜索结果/批注数单复数由 `l10n/count_text.dart` 的 `searchMatchCountText`/`annotationCountText` 等辅助统一处理。UI 审查收尾（`ses_d716b6403ffeliCNKsw6H5jLSO`）修复已集成并有 15 个新测试；最终验证/测试见 `testing.md`。
 - UI 操作统一 `showErrorSnackBar`（`errorContainer` 背景 + `onErrorContainer` 文字）或底部弹层内错误对话框；编辑器通知（图层锁定/隐藏、层数/页数上下限、源页不可改/正文禁用、只读、保存失败、页面加载失败）通过 `EditorController.notice` + `EditorScreen` 本地化展示。
 - 保存失败：不清空 pending、不切页/关闭/导出；状态栏显示错误并可点击重试；`PopScope` 返回/退出先 flush，失败阻止离开并提示。
 - 应用生命周期：Android `paused/hidden` 自动 flush 当前 tab；退出请求先 flush，失败取消退出（桌面平台）。Android 进程级 `MeowoApplication` 复用单一 FlutterEngine/Dart isolate/核心句柄，Activity 销毁重建不产生第二个工作区句柄，真实第二进程仍由 flock 判定只读。
@@ -172,7 +188,8 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 
 ## 7. 扩展指南
 
-- 新增核心操作：在 `Workspace` 声明/分发 → 实现于 `workspace.cpp`/`book_ops.cpp` → 更新 `protocol.md` → 增加 C++ 测试 → Dart `MeowoRepository` 类型化封装 →（如涉及 UI）controller/widget test。
+- 新增核心操作：在 `Workspace` 声明/分发 → 实现于 `workspace.cpp`/`book_ops.cpp`（阅读提取细节放 `mupdf_reader.*`）→ 只读 op 更新白名单 → 更新 `protocol.md` → 增加 C++ 测试 → Dart `MeowoRepository` 类型化封装（慢/重提取放 worker）→（如涉及 UI）controller/widget test。
+- 只读阅读扩展原则：不改变 schema v2、不新增持久缓存/sidecar/索引；源文件流式提取到临时目录并清理；所有返回值/字段有上限且 UTF-8 安全；display 坐标不二次变换；不尝试密码、不自动执行外部动作、不把 OCR 当作可用能力。
 - 新增元素类型：`models.dart` sealed 分支 + `page_painter.dart` 绘制 + `diffPage` 自动覆盖 → C++ `validate_element_payload`/`collect_strokes`/overlay 逻辑（如需要）→ 协议/格式文档。
 - 新增 UI 文案：同时加入 `app_en.arb` 与 `app_zh.arb`，运行 `flutter gen-l10n`，提交生成代码；错误码/警告若新增，同步 `error_text.dart` 与测试。
 - 数据库/协议改动：更新 `format.md`/`protocol.md`、版本常量（当前 v2）与迁移/归档策略、回归 fixture；破坏性格式变化必须新库迁移/归档，不得就地破坏旧文件。
@@ -180,8 +197,9 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 ## 8. 已知限制（架构相关）
 
 - 无 Windows 工程/Windows Ink。
-- 无阅读器内 PDF 文本层/选择/书内搜索/大纲/链接/OCR；源 PDF 页提取文本仅进入资料库 `search_text`。
-- `extract_asset` 仍在主线程同步执行；大附件提取可能阻塞 UI（后续可移入 worker）。
-- `PageThumbnailCache` 为 FIFO 32 项而非严格 LRU；`AssetImageCache` 已流式解码但解码后的 `ui.Image` 仍占原生/GPU 内存。
-- C++ 导出警告保留历史字符串，UI 只兼容映射已知模式；`source_open_failed` 等未映射回退原因显示 unknown。
-- 高亮笔 source-over、返回退出同进程重开/force-stop 持久化、附件 FileProvider 打开与 SAF 实际文件名已在 **Alpha.10 x86_64 模拟器**复测通过；200%/横屏、源页 PDF 回归及真实 Android 真机仍未验证（基础掌拒仍仅活动笔/鼠标隔离 touch）。
+- 阅读器结构化文本层/选择/书内搜索/outline/内部链接仅支持未加密矢量 PDF 且源 ≤128 MiB（`vector=svg`、`book_source` 有效）；EPUB、加密 PDF、>128 MiB PDF 返回明确不可用 `reason` 或 `vector_unavailable`，只用 PNG 页面。**无 OCR**（扫描/图片页无文本层、无搜索命中、无选择；Page Text 只展示导入时存储的 `text_content`，可能为空），不搜索批注元素/注释/表单；无跨页搜索命中。
+- 阅读位置/书签存于工作区 `settings`（`reading.<docId>`/`bookmarks.<docId>`），不在 `.meowo` 快照中；损坏/非法值宽容忽略（书签跳过非法项），只读会话不写；`schema v2` 无新表/FTS/持久缓存。
+- `extract_asset` 仍在主线程同步执行；大附件提取可能阻塞 UI（后续可移入 worker）；阅读器源 PDF 临时提取走 worker 并在结束时清理。
+- `AssetImageCache` 已流式解码但解码后的 `ui.Image` 仍占原生/GPU 内存；并发解码限 4/stale 丢弃/lease 保护不能消除大图内存本身。
+- C++ 导出警告保留历史字符串，UI 只兼容映射已知模式；未知回退原因显示 unknown。
+- 高亮笔 source-over、返回退出同进程重开/force-stop 持久化、附件 FileProvider 打开与 SAF 实际文件名已在 **Alpha.10 x86_64 模拟器**复测通过；**Alpha.11 未在 Android 模拟器或真机验证**（UI 审查 15 个新测试与 218/218 Flutter 测试仅属自动验证；Linux 仅 8 秒冒烟）；200%/横屏与源页 PDF 真机回归、Alpha.11 阅读工作台真机手势/延迟/无障碍仍未验证（基础掌拒仍仅活动笔/鼠标隔离 touch）。

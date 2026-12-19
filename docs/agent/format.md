@@ -3,6 +3,8 @@
 本文件定义 `workspace.sqlite` 与 `.meowo` 文档数据库 v2。两者均为 SQLite 3；不兼容 Alpha.8 及更早的 JSON payload 格式。
 
 > 通用 PRAGMA 标识：`application_id = 0x4D454F57`（"MEOW"），文档 `user_version = 2`，工作区 `user_version = 2`。
+>
+> **Alpha.11（Reading Studio）不改变 schema**：没有新表/列/索引/FTS/迁移，`user_version` 仍为 2；只增加阅读/书签的 `settings` 键、`open_document` 摘要 `annotationCount`、`get_page` 的 `textContent` 返回与更严格的保存/`book_json` 校验。
 
 ## 1. 工作区 `workspace.sqlite`
 
@@ -38,7 +40,11 @@ CREATE TABLE settings (
 
 - **连接参数**：可写连接 WAL、`synchronous=FULL`、`foreign_keys=ON`、5 s busy timeout；只读连接（第二实例）使用 SQLite 只读打开 + `PRAGMA query_only=ON; PRAGMA foreign_keys=ON;`。若只读目录下普通只读打开失败且**不存在** `-wal`/`-shm` 旁文件，回退 `file:...?...&immutable=1` URI 只读打开（有 WAL/SHM 时不回退，避免读取旧快照）。
 - **打开校验**：校验 `application_id`、`user_version=2` 及 `folders/documents/settings` 全部必需列与主键。忙碌/锁/临时 I/O 错误返回 `workspace_unavailable`，不归档；无效/旧格式才进入归档流程。
-- `settings`：`locale`（`zh`/`en`/空=系统）、`theme`（`light`/`dark`/空=系统）等字符串键值；key 1–64 位 `[A-Za-z0-9_.-]`，value ≤4096 字节。
+- `settings`：key 1–64 位 `[A-Za-z0-9_.-]`，value ≤4096 字节。内置 `locale`（`zh`/`en`/空=系统）、`theme`（`light`/`dark`/空=系统）；Alpha.11 起还使用按文档键控的阅读状态与书签（仅存于工作区 settings，**不包含在 `.meowo` 快照导出中**）：
+  - `reading.<documentId>`：紧凑 JSON `{"v":1,"pageId":"<pageId>","pageIndex":N}`；`pageIndex` 为非负整数，编码后 ≤128 UTF-8 字节。解码损坏/超限/越界/错误版本按无进度处理（打开书籍时依次按 `pageId`、有效 `pageIndex`、回退第 0 页）。
+  - `bookmarks.<documentId>`：紧凑 JSON `{"v":1,"marks":[{"p":"<pageId>","label":"..."}]}`；label trim 后 ≤40 个 Unicode 标量且 ≤120 UTF-8 字节；最多 40 条且整个 value ≤4096 字节。解码损坏/超限/非法条目不崩溃（跳过/空列表，重复 `p` 保留首个）；下一次合法变更才覆盖。
+  - 命名空间由 `reading.`/`bookmarks.` 前缀 + 文档 ID 构成（UUIDv7 下 ≤64 字节）；只读工作区只读取不写入；永久删除（purge 系列）成功后 best-effort 删除这两个键（失败不使 purge 失败），移入回收站/恢复保留设置。
+  - 长度/格式不合法由 `set_setting` 的通用 key/value 校验或 Dart 编解码层拒绝；原生存储层不解析这些 JSON 值。
 - **目录表是可重建索引**：每次可写且取得写锁打开（`take_lock=true`）执行 `reconcile_catalog`，扫描 `documents/*.meowo`，修复/补齐标题、类型、时间、页数、书籍格式、作者、搜索文本；只删除文件确实不存在的陈旧行；文件存在但损坏/暂时不可读时保留现有 catalog 行及其文件夹/收藏/回收站/最近打开字段。导入/保存/改名/资产变更/删除/恢复后也会 `sync_document_catalog`。
 - **旧/无效工作区**：在取得写锁且非只读时，移动到根目录 `legacy-archive-<毫秒时间戳>/`（冲突加 `-1` 等后缀），条目包括 `workspace.sqlite`、`workspace.sqlite-wal`、`workspace.sqlite-shm`、`workspace.sqlite-journal`、`documents/`、`.import/`；每个 rename 记录，任一失败逆序回滚已移动项、删除空归档目录并返回 `workspace_archive_failed`；无条目时删除空归档目录且不写 `legacyBackup`。成功后记录路径到 `workspace_info.legacyBackup` 并新建空库；只读模式或 worker 打开旧库返回 `workspace_format_unsupported`。
 - **回收站**：`deleted_at` 非空；`purge_document`/`bulk_purge_documents`/`empty_trash` 先校验并删除 `documents/<id>.meowo` 及 `-wal/-shm/-journal` 旁文件，删除失败（如无权限）返回 `storage_failed` 且**不删除 catalog 行**，成功后才删除数据库行。
@@ -106,6 +112,7 @@ CREATE TABLE assets (
 - `paper_json`：`{"preset":"A4|A5|B5|Letter|Legal|custom","width":pt,"height":pt,"landscape":bool,"background":"blank|ruled|grid|dotted"}`；自定义纸张请求单位为 mm（50–2000），存储为 pt。横版交换宽高；非法预设/背景返回 `bad_request`。
 - `brushes_json`：`{"pen":{"curve":[[x,y],...]},"highlighter":{"curve":[[x,y],...]}}`；曲线点为 0..1 归一化控制点（至少 2 个；默认 5 点直线）。
 - `book_json`（仅 `kind=book`）：`{"format":"pdf|epub","mime":"application/pdf|application/epub+zip","assetId":"<source asset>","pageCount":N,"title":"","author":"","vector":"svg|raster","vectorFallbackReason":"<reason>","encrypted":bool}`。`vectorFallbackReason` 仅 `vector=raster` 时写入，值可为 `epub_fixed_page`、`encrypted_pdf`、`large_source_raster`；导出期回退原因（`source_stream_failed` 等）不写回文档。
+  - 严格校验（`validate_book_payload`，失败 `invalid_document_format`）：对象；字符串字段 `format/mime/assetId/title/author/vector/vectorFallbackReason` 若出现必须为有效 UTF-8 字符串（`format` 仅 `pdf|epub`，`vector` 仅 `svg|raster`）；`encrypted` **必须存在且为 bool**；`pageCount` 若出现必须为整数且 0..INT32_MAX。
   - 矢量条件：源为 PDF、未加密（含 owner-only 加密检测）、源大小 ≤128 MiB。
 - **文档标题**：trim 后为空回退 `Untitled`；最长 **500 UTF-8 字节**，按完整 Unicode 码点截断（绝不截断多字节字符）。
 
@@ -116,7 +123,7 @@ CREATE TABLE assets (
 - `is_note_page`：`book` 中 0=源页，1=可编辑笔记页；普通 `paged`/`infinite` 文档**不允许**存在笔记页（`invalid_structure`）。
 - `source_index`/`source_asset_id`：书源页对应的 0 基源 PDF 页索引与非负整数范围，及页面 PNG 资产 ID（`book_page`）；类型/范围严格校验。
 - `body_json`：页面正文（可空）：`{"type":"text","layoutMode":"body","markdown":"...","fontSize":16,"lineHeight":1.5,"color":"#222222","align":"left|center|right","opacity":1,"x":48,"y":48,"w":...,"h":...}`；非空必须为 JSON 对象。
-- `text_content`：仅导入时写入的书页提取文本（≤256 KiB/页，UTF-8 安全截断，用于搜索）；普通页为空；后续更新页时若请求未带 `textContent` 则保留原值，若带必须是字符串。
+- `text_content`：仅导入时写入的书页提取文本（≤256 KiB/页，UTF-8 安全截断，用于搜索与 Page Text 展示；空白/扫描/无文本层可为空；**不是 OCR，也不是阅读器动态文本层**）；普通页为空。保存页时若请求显式带 `textContent`，必须为字符串、有效 UTF-8 且 ≤256 KiB（否则 `bad_request` 且批次回滚）；省略/未带时保留数据库中已有值。`get_page` 返回 `textContent` 时同样按 256 KiB 上限安全截断/清理（含历史异常值防御）；Dart `toPageWriteJson` 不写回该字段。
 - **源页语义**：`book` 源页的宽高、背景、`source_index`、`source_asset_id`、`is_note_page`、`body_json`、`text_content` 均不可修改；源页不可增删/重排；但**允许在源页图层上保存批注元素**（笔迹/文本/图片/附件）。
 - 每页至少 1 层、最多 5 层；`paged` 文档 1–500 页；`infinite` 恰好 1 页；`book` 至少 1 页（不设 500 页上限），源页集合与相对顺序必须保持。
 
@@ -179,5 +186,6 @@ CREATE TABLE assets (
 ## 5. 兼容与迁移
 
 - alpha.9 起仅读写 v2。检测到旧 `.meowo` 在 `open_document_db` 返回 `legacy_document_format`（`user_version=1`）或 `unsupported_document_version`/`invalid_document_format`（`application_id`/结构/行数/JSON 元数据/元素 payload 异常）。
+- Alpha.11 仍为 v2，无 schema 迁移：Alpha.10 工作区可直接打开；`reading.*`/`bookmarks.*` 是普通 settings 行，旧版忽略且不需要迁移；`.meowo` 快照不携带工作区阅读进度/书签。
 - 旧工作区自动归档（见 §1），不修改/删除归档内容；新应用不会列出归档中的文档。
 - 未来 schema 变更规则：递增 `user_version`、创建新库文件/临时库迁移并备份原文件、增加旧 fixture 回归测试；不得就地破坏旧文件。

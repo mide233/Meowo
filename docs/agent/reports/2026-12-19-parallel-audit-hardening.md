@@ -1,6 +1,6 @@
 # 2026-12-19 · 并行审计与加固报告（Alpha.10）
 
-- 状态：`Fixes complete + Alpha.10 packaged + x86_64 模拟器关键项复测通过（修复与 Alpha.10 打包已分阶段本地提交，未 push；最终门禁、基准、压力、Linux/Android 构建与 dist 静态校验通过；高亮/返回重开/附件/SAF 实际名已在 Alpha.10 x86_64 模拟器复测通过，未复测项与真机限制见 testing.md §5.3）`
+- 状态：`Fixes complete + Alpha.10 packaged + x86_64 模拟器关键项复测通过（历史报告：当时修复与 Alpha.10 打包已分阶段本地提交，未 push；当时最终门禁、基准、压力、Linux/Android 构建与 dist 静态校验通过；高亮/返回重开/附件/SAF 实际名已在 Alpha.10 x86_64 模拟器复测通过，未复测项与真机限制见 testing.md §5.3；**后续 Alpha.11 已覆盖 dist 并移除 Alpha.10 产物，当前状态见 Alpha.11 报告与 HANDOFF**）`
 - 日期：2026-12-19
 - 范围：在 Alpha.9 全面重写交付后，按 8 条并行审计线检查源码、测试、文档、打包与 Android 模拟器基线；修复后运行最终自动门禁、基准、压力与当前源码构建，并补充单测/静态校验。
 - 不在本报告范围：正式签名、发布、push、真实 Android 设备验收。
@@ -119,7 +119,7 @@
 
 ## 3. 产物与打包状态
 
-- `dist/` 已按 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建：旧 Alpha.9 二进制已移除，新 `SHA256SUMS`/`dist/README.md` 已同步。
+- `dist/` 当时已按 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建：旧 Alpha.9 二进制已移除，新 `SHA256SUMS`/`dist/README.md` 已同步（**历史记录；现 `dist/` 已被 Alpha.11 `1.0.0-alpha.11+11` 覆盖，Alpha.10 产物已移除**）。
 - Linux x64：`dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`，41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`；解压 `meowo-1.0.0-alpha.10-linux-x64/bundle/meowo`，8 秒冒烟 `exit 124`（正常超时）无崩溃。
 - Android arm64 APK：`dist/meowo-1.0.0-alpha.10-android-arm64.apk`，31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`；versionCode `10` / versionName `1.0.0-alpha.10`，仅 `arm64-v8a`，debug 签名；`--verify-only` 静态校验通过。
 - 本轮未 push、未发布、未改签名；阶段改动已本地提交（提交记录见 `git log`），Alpha.10 打包与模拟器复测记录见 `docs/agent/reports/2026-12-19-alpha10-packaging-and-emulator-retest.md`。

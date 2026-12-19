@@ -1,6 +1,6 @@
-# 2026-12-19 · Alpha.10 打包与模拟器复测报告
+# 2026-12-19 · Alpha.10 打包与模拟器复测报告（历史）
 
-- 状态：`Alpha.10 packaged + x86_64 emulator retest passed（已覆盖重建 dist；Alpha.10 x86_64 模拟器关键项复测通过；未复测项与真机未验证见 §3/§4）`
+- 状态：`Alpha.10 packaged + x86_64 emulator retest passed（历史记录：当时已覆盖重建 dist；Alpha.10 x86_64 模拟器关键项复测通过；未复测项与真机未验证见 §3/§4。Alpha.10 产物现已被 Alpha.11 覆盖并移出 dist，当前状态见 Alpha.11 报告与 HANDOFF）`
 - 版本：`1.0.0-alpha.10+10`（core `1.0.0-alpha.10`）
 - 说明：本报告记录并行审计加固后的版本升级、构建、打包与修复后模拟器复测；细节见 `2026-12-19-parallel-audit-hardening.md` 与 `testing.md`。
 
@@ -13,7 +13,7 @@
 | Linux x64 包 | `dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz` | 41,669,160 B | `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c` |
 | Android arm64 APK | `dist/meowo-1.0.0-alpha.10-android-arm64.apk` | 31,853,354 B | `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e` |
 
-- 旧 Alpha.9 二进制已从 `dist/` 移除；`dist/SHA256SUMS`、`dist/README.md` 已更新。
+- 旧 Alpha.9 二进制已从 `dist/` 移除；当时 `dist/SHA256SUMS`、`dist/README.md` 已更新（**历史；现已被 Alpha.11 覆盖，旧 Alpha.10 二进制已移除**）。
 - APK：package `app.meowo`，versionCode `10`，versionName `1.0.0-alpha.10`，minSdk 31，targetSdk 36；仅 `arm64-v8a`：`libapp.so` 7,668,616 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,555,720 B；Android Debug 证书 SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`。
 - Linux 包解压结构 `meowo-1.0.0-alpha.10-linux-x64/bundle/meowo`；8 秒冒烟 `exit 124`（正常超时），仅 Impeller/光标主题提示，无崩溃。
 - `scripts/build_android_apk.sh` 静态校验通过（`--verify-only` 检查包名/版本/单一 ABI/精确 `.so` 集合/签名）。
