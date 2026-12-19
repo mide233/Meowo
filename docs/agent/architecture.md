@@ -184,4 +184,4 @@ Flutter 不直接打开 SQLite，也不直接调用 MuPDF；`packages/meowo_core
 - `extract_asset` 仍在主线程同步执行；大附件提取可能阻塞 UI（后续可移入 worker）。
 - `PageThumbnailCache` 为 FIFO 32 项而非严格 LRU；`AssetImageCache` 已流式解码但解码后的 `ui.Image` 仍占原生/GPU 内存。
 - C++ 导出警告保留历史字符串，UI 只兼容映射已知模式；`source_open_failed` 等未映射回退原因显示 unknown。
-- 高亮笔 source-over 修改、基础掌拒（仅活动笔/鼠标隔离 touch）与 Android 模拟器 E2E 修复尚未在真机/修复后模拟器验证。
+- 高亮笔 source-over、返回退出同进程重开/force-stop 持久化、附件 FileProvider 打开与 SAF 实际文件名已在 **Alpha.10 x86_64 模拟器**复测通过；200%/横屏、源页 PDF 回归及真实 Android 真机仍未验证（基础掌拒仍仅活动笔/鼠标隔离 touch）。

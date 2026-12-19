@@ -1,6 +1,6 @@
 # 2026-12-19 · 全面重写交付报告（Alpha.9）
 
-- 状态：`Delivered（Alpha.9 基线历史快照；并行审计加固后 Alpha.10 已打包并覆盖重建 dist，修复与打包已本地提交，不 push；修复后模拟器复测见 Alpha.10 打包/复测报告；真实 Android 设备未验证）`
+- 状态：`Delivered（Alpha.9 基线历史快照；并行审计加固后 Alpha.10 已打包并覆盖重建 dist，修复与打包已本地提交，不 push；修复后 x86_64 模拟器关键项复测通过（高亮/返回重开/附件/SAF 实际名，见 Alpha.10 打包/复测报告与 `testing.md` §5.3）；真实 Android 设备未验证）`
 - 版本：`1.0.0-alpha.9+9`
 - 负责人决策（2026-12-18）：全面重写 + Android/Linux + 仅保证新格式 + 最大技术自由度 + 完全重设计 UI + 自动门禁/基准/真机清单 + 分阶段提交 + 新 Alpha 包（不 push）
 - 结论（Alpha.9 交付时）：核心、应用、界面、格式与文档已全面重写；交付时 C++ 32 项、Flutter 47 项测试与静态分析全部通过；Linux 压力/冒烟通过；Android arm64 APK 成功构建并静态校验；真机场景仍需按清单人工验收。交付后审计修复的最终 `scripts/verify.sh`（含最新 Linux `openFileWithSystem` `ProcessException` 包装修复）、基准、压力与 Alpha.10 Linux/Android 构建均已通过（§8）；`dist/` 已由 **Alpha.10（`1.0.0-alpha.10+10`）** 覆盖重建，旧 Alpha.9 二进制已移除。
@@ -65,7 +65,7 @@ APK 静态信息（旧 dist 包实测；当前源码打包/校验见 §8）：
 | 329 MB / 120 MB PDF OOM | 源文件、页面 PNG、附件文件路径流式读写；按路径 MuPDF 探测/渲染；>128 MiB 自动 `raster` 且不提取源 BLOB；图片缓存改为 `ImmutableBuffer.fromFilePath` 流式解码（审计后）；页面/历史/缓存有上限 |
 | 附件/图片内存 | `add_asset_file` worker + 流式写入；`extract_asset` 流式提取（仍同步在主线程，见 §8 限制）；图片文件流式解码 + LRU/lease；无 base64 |
 | 保存与恢复可靠性 | 实体级事务保存；失败保留 pending + 状态栏重试 + 阻止切页/关闭/导出；生命周期 flush/退出拦截；崩溃后已提交批次保留、临时文档原子 no-replace 发布（审计后增强）；第二实例只读；只读目录 immutable 回退（审计后） |
-| 手写/翻页/缩放流畅度 | 静态画面 Picture 缓存 + 实时叠加；懒加载页面；有界撤销（审计后修正字节权重）；滚动/缩略图串行缓存（缩略图 FIFO 32）；翻页滑动/阈值/回弹；高亮改 source-over 修 Impeller 卡死（未复测） |
+| 手写/翻页/缩放流畅度 | 静态画面 Picture 缓存 + 实时叠加；懒加载页面；有界撤销（审计后修正字节权重）；滚动/缩略图串行缓存（缩略图 FIFO 32）；翻页滑动/阈值/回弹；高亮改 source-over 修 Impeller 卡死（Alpha.10 x86_64 模拟器复测通过；真机未验） |
 | PDF/EPUB 批注与导出 | 统一 MuPDF 矢量导出、源页旋转/裁剪方向修复、笔记页、PNG 回退原因/细节、加密 PDF 密码流程、导出进度/取消检查点/原子覆盖/报告、压平可见注释/表单外观、叠加层/目标校验（审计后） |
 | 界面易用性与本地化 | 全新自适应界面、中英全量本地化、统一主题、Tooltip/快捷键（编辑器全局+方向/缩放）、200% 字体/横屏滚动、错误对比度、空状态/错误反馈、只读 UI/进程级 Android 引擎（审计后） |
 | 构建与文档可复现 | 脚本去除个人路径、`build_mupdf.sh`、`verify.sh` + `check_android_bridge.py`、APK 精确静态校验、`bench.sh`、`stress_large_pdf.sh`、根 README/AGENTS、新文档集、旧文档归档、审计报告 |
@@ -168,5 +168,5 @@ d78ab65 docs: document rewrite architecture, verification and alpha.9 packaging
   - Android arm64 APK：`dist/meowo-1.0.0-alpha.10-android-arm64.apk`，31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`；versionCode `10` / versionName `1.0.0-alpha.10`，仅 `arm64-v8a`（`libapp.so` 7,668,616 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,555,720 B），debug 签名，`--verify-only` 静态校验通过。
   - 旧 Alpha.9 二进制已从 `dist/` 移除；`dist/SHA256SUMS`、`dist/README.md` 已更新。
 - **本地提交**：并行审计修复与 Alpha.10 打包已分阶段本地提交（不 push；提交记录见 `git log`）；未发布、无正式签名。
-- **模拟器 E2E**：2026-12-19 临时 x86_64 模拟器基线 E2E 发现的问题已源码修复；Alpha.10 修复后复测结果、限制与清理状态见 `testing.md` §5.3 与 Alpha.10 打包/复测报告。真实 Android 设备（arm64、压感、延迟、SAF 云盘、系统 viewer、长时间稳定性）仍未验证。
-- **仍未实现/限制**：完整掌拒（仅基础活动笔/touch 隔离）、阅读器内 PDF 文本层/选择/书内搜索、`extract_asset` 主线程同步、PageThumbnailCache FIFO 32、核心历史兼容警告字符串、Windows、正式签名、AGPL 完整文本、覆盖率门禁/fuzz/独立安全审计；高亮 source-over 与 Android 生命周期/SAF 修复仍需真机确认。
+- **模拟器 E2E**：2026-12-19 先用审计前 x86_64 基线 APK 跑 E2E，随后用由 Alpha.10 源码构建的临时 x86_64 审计 APK 复测：高亮笔绘制/保存/跨重开与 force-stop 持久化无卡顿、返回退出同进程重开可写、附件 SAF 添加与 FileProvider chooser 打开、SAF 同名导出落盘 `(1)` 且 `.meowo` SnackBar 显示实际 `Untitled note (1).meowo` 均通过；200%/横屏布局、源页 PDF 批注导出回归、PDF 重名报告 UI、完整 SAF 取消/云盘/系统 viewer、压感/延迟/完整掌拒未在修复后模拟器复测；模拟器已停止（无残留进程），AVD/镜像/临时目录保留；证据 `/tmp/opencode/meowo-emulator/alpha10-shots/`（01..25）。真实 Android 设备（arm64、压感、延迟、SAF 云盘、系统 viewer、长时间稳定性）仍未验证。
+- **仍未实现/限制**：完整掌拒（仅基础活动笔/touch 隔离）、阅读器内 PDF 文本层/选择/书内搜索、`extract_asset` 主线程同步、PageThumbnailCache FIFO 32、核心历史兼容警告字符串、Windows、正式签名、AGPL 完整文本、覆盖率门禁/fuzz/独立安全审计；高亮 source-over 与 Android 生命周期/SAF 修复已在 Alpha.10 x86_64 模拟器复测通过，仍需真机/Impeller 确认。

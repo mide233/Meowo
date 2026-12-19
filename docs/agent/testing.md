@@ -160,7 +160,7 @@ Alpha.10 发布产物（2026-12-19，已写入 `dist/`）：
 
 负责人于 2026-12-19 批准在本机部署 Android 模拟器用于并行审计与测试。以下资源均为**临时审计设施**，不属于产品依赖，审计/修复完成后可按本节清理；模拟器结果**不替代真实 Android 设备验收**。
 
-**当前状态（2026-12-19 审计记录）**：模拟器已停止（`adb -s emulator-5554 emu kill` 成功）；AVD 目录、系统镜像与 `/tmp/opencode` 下临时审计目录**仍保留**，可按 §5.2 清理。修复后尚未重新启动模拟器或安装新构建做 E2E 复测。
+**当前状态（2026-12-19 审计记录）**：已用由 Alpha.10 源码构建的 x86_64 临时审计 APK 重新启动保留的 AVD 并按 §5.3 复测关键项；复测后已执行 `adb -s emulator-5554 emu kill` 停止模拟器，确认无 qemu/flutter_tester 残留。AVD 目录、系统镜像与 `/tmp/opencode` 下临时审计目录**仍保留**，可按 §5.2 清理。
 
 ### 5.1 部署内容
 
@@ -172,7 +172,7 @@ Alpha.10 发布产物（2026-12-19，已写入 `dist/`）：
 | AVD 根目录（仓库内 gitignored） | `/home/mide/local_playground/Meowo/.tools/android-avd`（`meowo-audit.ini` + `meowo-audit.avd/`，userdata 约 1.6 GiB） |
 | ADB 设备 / 端口 | `emulator-5554`（console 5554，adb 5555）；1080×2340，440 dpi |
 | 运行方式 | 无窗口、软件 GPU（`-gpu swiftshader`）、4 核 / 4 GiB RAM、`-no-snapshot` |
-| 临时审计 APK（基线旧构建） | `/tmp/opencode/meowo-emulator/meowo-alpha9-emulator-x86_64.apk`（从临时副本 `app-src` 构建的 x86_64 release 审计包；仓库内 dist 的 arm64 APK 在 x86_64 模拟器上因 `libflutter.so` 为 `EM_AARCH64` 无法 dlopen，不是应用缺陷；**该 APK 早于审计修复，不能用于验证修复后行为，需重新构建临时包**） |
+| 临时审计 APK | `/tmp/opencode/meowo-emulator/meowo-alpha9-emulator-x86_64.apk`（历史基线旧构建，不能用于验证修复后行为）；`/tmp/opencode/meowo-emulator/meowo-alpha10-emulator-x86_64.apk`（与 Alpha.10 源码一致，已安装并完成 §5.3 复测；versionCode 10 / versionName 1.0.0-alpha.10；仅本地模拟器验证，不在 `dist/`；x86_64 三库 `libapp.so` 7,930,760 B、`libflutter.so` 13,051,424 B、`libmeowo_core.so` 12,032,944 B） |
 | 日志/截图/PID | `/tmp/opencode/meowo-emulator/`（`emulator.log`、`emulator.pid`、`shots/`）与 `/tmp/opencode/emulator-qa/`（含 `FINDINGS.md` 与截图/日志） |
 | 并行审计临时产物 | `/tmp/opencode/audit-*/`（各审计子任务临时探针） |
 | 额外本地构建产物 | `.tools/mupdf/mupdf-1.26.3-source/build/android-x86_64/obj/local/x86_64/*.a` 与 `/tmp/opencode/meowo-emulator/{core-x86_64,app-src}` |
@@ -214,21 +214,21 @@ pgrep -af qemu-system || true
 
 清理判定：无 `qemu-system-*` 进程、AVD 目录与系统镜像已删除、`/tmp/opencode` 审计临时文件已删除；SDK 中仅保留原有的 `emulator`/`platform-tools`/`build-tools`/`platforms`/`ndk`。若清理系统镜像时提示其他 AVD 正在使用，先确认没有其他 AVD 依赖该镜像。
 
-### 5.3 模拟器 E2E 基线与修复状态（修复后未复测）
+### 5.3 模拟器 E2E 基线与 Alpha.10 x86_64 复测结果
 
-2026-12-19 使用上述基线 APK（x86_64，审计前源码）执行了手工/脚本 E2E，记录于 `/tmp/opencode/emulator-qa/FINDINGS.md`。基线成功覆盖：空资料库、设置语言/主题持久化、画笔/橡皮/撤销重做、图层上限、文本框/正文、页总览/多选、附件添加/引用保护/删除、资料库搜索/收藏/文件夹/批量/回收站、PDF/EPUB/加密 PDF/Markdown 导入（含 PNG 回退报告）、SAF 导出 PNG/PDF/`.meowo`、SAF 取消清理、强杀重开数据恢复、HOME 后台/前台保持可写。基线主要问题与当前源码状态：
+2026-12-19 先用审计前 x86_64 基线 APK 跑 E2E（历史证据 `/tmp/opencode/emulator-qa/FINDINGS.md`），发现高亮笔卡死、附件打开失败、返回重开误只读、200%/横屏布局截断、SAF 重名显示旧名、复数/tooltip/源页提示等问题。修复后使用由 Alpha.10 源码构建的 x86_64 审计 APK `/tmp/opencode/meowo-emulator/meowo-alpha10-emulator-x86_64.apk`（versionCode 10 / versionName 1.0.0-alpha.10）在保留 AVD `meowo-audit` 复测；截图/XML 证据在 `/tmp/opencode/meowo-emulator/alpha10-shots/`（01..25）。
 
-| 基线问题 | 基线证据/原因 | 源码修复与测试 | 修复后模拟器/真机复测 |
-|---|---|---|---|
-| 高亮笔画冻结/重影，重开仍卡死（`raster` 线程 ~100% CPU） | Android Impeller/GLES 对 `BlendMode.multiply` 高亮路径异常 | 画布/PNG 高亮改普通 `source-over`（0.38×透明度）；新增像素单测（`audit_ui_canvas_test`）；PDF 导出仍 Multiply 矢量路径 | **未复测**（需真机/修复后模拟器） |
-| 附件“系统应用打开”失败显示通用错误 | FileProvider 旧路径含 `cache/files`，Dart 提取到 `code_cache`（`Directory.systemTemp`）；错误映射泛化 | MainActivity 仅暴露 `cache/meowo-open`，旧 `code_cache` 后台 staging；检查 viewer 并返回 `no_handler`；Dart 映射本地化；静态校验 | **未复测** |
-| 按返回结束 Activity 后同进程重开误显示只读 | 新 Activity/新版 FlutterEngine 在旧 Dart isolate 仍持有核心句柄时重开第二个句柄 | `MeowoApplication` 进程级 FlutterEngine 复用 + Activity 销毁清理异步结果；静态校验/生命周期测试 | **未复测** |
-| 旋转/resize 后页面偏移/移出屏幕；200% 字体/横屏弹窗与资料库截断；收藏星标与菜单重叠 | 固定布局/未保持缩放中心/固定高度；窄屏非滚动容器 | 画布边距自适应/中心保持；响应式 slivers/滚动/最小高度/单行省略；卡片高度随文字缩放；widget 测试（`audit_ui_canvas/dialog/editor/library_test`） | **未复测** |
-| SAF 重名导出文件显示名不准确（实际 `(1).pdf` 仍显示原名） | 未查询 provider `DISPLAY_NAME` | MainActivity `createDocument` 返回 `uri+displayName`；`copyFileToUri` 后回传实际名并更新 UI；静态/Dart 检查 | **未复测** |
-| 页总览复数文案（“2 documents”）、图层显隐/锁定 tooltip 固定、源页“只读”提示不准确、只读模式仍露出部分编辑入口 | 文案/只读控制遗漏 | 单复数函数、隐藏/显示与锁定/解锁 tooltip、源页提示“结构/内容只读可批注”、只读隐藏图层菜单/附件删除/回收站清空；widget 测试 | **未复测** |
-| 返回/旋转/布局/SAF 等 | 上述之外的无障碍焦点、快捷键在 Tab 后失效 | 快捷键提升整个编辑器+方向/缩放；对话框 200% 可滚动；错误对比度/语义标签；单元/widget 测试 | **未复测** |
+| 基线问题 | 源码修复与自动测试 | Alpha.10 x86_64 模拟器复测 |
+|---|---|---|
+| 高亮笔卡死/重影，重开仍卡死（raster ~100% CPU） | 画布/PNG 高亮改 `source-over`（0.38×透明度）；像素测试 | **通过**：Highlighter 14.0 pt 绘制黄色像素 12,976、bbox (240,1186)-(708,1213)（绘制前 0）；app 0% CPU，无重影/卡死，logcat 无 FATAL/ANR；保存后返回退出、同进程重开及 force-stop 后打开文档，像素与 bbox 完全一致 |
+| 附件“Open with system app”失败/通用错误 | FileProvider 仅 `cache/meowo-open`，旧 cache staging；错误本地化 | **通过**：Export→Attachments→Add attachment 经 SAF 选 `/sdcard/Download/meowo-audit-note.txt`，面板显示 `44 B · Unused`；点击附件行进入 Android 系统 chooser（Chrome/HTML Viewer），无 `Unable to open attachment`/Unexpected error；返回正常；logcat 无错误 |
+| 返回退出后同进程重开误只读 | `MeowoApplication` 进程级 FlutterEngine 复用 | **通过**：资料库返回退出到 launcher 后 PID 3539 仍存活；同进程 monkey 重开无只读横幅，`All · 1 document`、Select/New/Import 可用；force-stop 后新 PID 4086 重开文档仍在且可写 |
+| 旋转/200%/横屏布局与无障碍细节 | 画布自适应/中心保持、滚动/响应式卡片/对话框、语义/快捷键等 + widget 测试 | **未在修复后模拟器复测**（由 widget/unit tests 覆盖；真实设备仍需验收） |
+| SAF 重名实际文件名 | createDocument/copy 查询 `DISPLAY_NAME`；`.meowo` Snackbar/PDF 报告使用 `userVisiblePath` | **通过（文件与实际名 UI）**：PNG 连续导出落盘 `Untitled note-page-1.png` 与 `Untitled note-page-1 (1).png`（各 28,150 B；PNG Snackbar 按设计仅显示 `PNG exported`）；`.meowo` 连续导出落盘 `Untitled note.meowo` 与 `Untitled note (1).meowo`（各 61,440 B），第二次 Snackbar 显示 `Exported to Untitled note (1).meowo`；PDF 重名报告 UI 未单独重跑（代码同用 `userVisiblePath`） |
+| 复数/tooltip/只读入口/源页提示 | l10n/只读/提示修复 + widget 测试 | 未在修复后模拟器逐项复测（widget 测试覆盖；源页 PDF 批注/导出回归未重跑） |
 
-修复后自动化（`scripts/verify.sh` exit 0：CTest 63/63、`flutter analyze` 0、`flutter test` 86/86、Android 静态校验、脚本 `bash -n`）、基准/压力与当前源码 Linux/Android 构建均已通过，但这些 E2E 问题均**尚未在模拟器/真机复测**，不得记为已验证。
+- 复测后模拟器已 `adb -s emulator-5554 emu kill` 停止（日志 `/tmp/opencode/meowo-emulator/kill-alpha10.log`），无 qemu/emulator/flutter_tester 残留；AVD/系统镜像/临时目录保留，按 §5.2 清理。
+- **未复测/未验证**：200% 字体与横屏布局、源页 PDF 批注/导出回归、PDF 重名报告 UI、完整 SAF 取消/云盘/系统 viewer、压感/延迟/完整掌拒；真实 Android arm64 真机未验证。自动门禁通过不替代真机验收。
 
 ## 6. 发布验收门槛
 

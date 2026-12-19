@@ -57,14 +57,14 @@ ANDROID_HOME=... JAVA_HOME=... scripts/build_android_apk.sh [--verify-only <apk>
 
 - C++：`packages/meowo_core/native/tests/*_test.cpp`（GTest；63 用例/7 套件：workspace/document_store/asset_store/book_import/book_export/mupdf_import/mupdf_export），`helpers.*` 提供 PDF/加密/PNG 夹具与像素检查；不提交大 fixture。
 - Dart：`apps/meowo/test/`：`models_test`、`core_integration_test`（真实 FFI）、`editor_controller_test`、`workspace_controller_test`、`pdf_export_job_test`、`app_widget_test`（真实核心 Widget 测试）、`l10n_test`，以及 `audit_dart_fixes_test`、`audit_ui_canvas_test`、`audit_ui_dialog_test`、`audit_ui_editor_test`、`audit_ui_library_test`、`audit_ui_unit_test`（当前共 86 项）。
-- 手工/真机清单与模拟器环境：`docs/agent/testing.md`（当前模拟器已停止，仅保留 AVD/镜像/临时目录；修复后尚未复测）。
+- 手工/真机清单与模拟器环境：`docs/agent/testing.md`（当前模拟器已停止，仅保留 AVD/镜像/临时目录；Alpha.10 x86_64 关键项复测通过，未复测项见 testing.md §5.3）。
 - 当前状态：并行审计加固修复与 Alpha.10 打包已分阶段本地提交（不 push）；最终 `scripts/verify.sh` exit 0（CTest 63/63、`flutter analyze` 零问题、`flutter test` 86/86、Android 文件桥静态校验、脚本 `bash -n`，含最新 Linux `openFileWithSystem` `ProcessException` 修复）；审计修复后 `bench.sh`/`stress_large_pdf.sh` 已复测；Alpha.10 `1.0.0-alpha.10+10` 已覆盖重建 `dist/`（Linux release bundle 8 秒冒烟无崩溃；Android `dist/meowo-1.0.0-alpha.10-android-arm64.apk` 31,853,354 B，versionCode 10 / versionName 1.0.0-alpha.10，静态校验通过）。
 
 ## 当前已知限制
 
 - `dist/` 已覆盖重建为 Alpha.10：`dist/meowo-1.0.0-alpha.10-linux-x64.tar.gz`（41,669,160 B，SHA256 `83b22444119ca1d6fb18400b217491eb887535df0053aa8ac5dd0140e163fa6c`）与 `dist/meowo-1.0.0-alpha.10-android-arm64.apk`（31,853,354 B，SHA256 `e57eb534d309e8a2b052cfb855dc0b6f0a5aab3ea546eaf90ed65d44865b771e`，versionCode 10/versionName 1.0.0-alpha.10，仅 `arm64-v8a`，debug 签名，静态校验通过）；旧 Alpha.9 二进制已移除。后续如更新产物需同步哈希与说明并重跑校验/冒烟。
 - Windows 工程与构建未实现；本轮验收覆盖 Android arm64 与 Linux x64。
-- Android 真机未验证（无设备）；模拟器 E2E 基线问题已源码修复并有单测/静态校验/当前源码构建，但修复后尚未在真机或修复后模拟器复测（模拟器已停止，AVD/镜像/临时目录保留）；基础掌拒仅实现活动笔/鼠标忽略 touch。
+- Android 真机未验证（无设备）；Alpha.10 x86_64 模拟器已复测高亮/返回重开/附件/SAF 实际名（通过），200%/横屏/源页 PDF 等未复测；复测后模拟器已停止，AVD/镜像/临时目录保留；基础掌拒仅实现活动笔/鼠标忽略 touch。
 - 无 OCR、阅读器内 PDF 文本层/选择/书内搜索/大纲/链接；资料库搜索包含导入提取文本；EPUB/加密/超大 PDF 走 PNG 页面。
 - `extract_asset` 仍同步主线程；`PageThumbnailCache` 为 FIFO 32；高亮 source-over 未真机复测；核心部分警告/回退原因仍有兼容/未映射文案。
 - `.meowo` 与 workspace 为 v2，旧 Alpha 数据迁移通过归档保留，不做在线迁移。

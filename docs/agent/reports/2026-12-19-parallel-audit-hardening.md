@@ -1,6 +1,6 @@
 # 2026-12-19 · 并行审计与加固报告（Alpha.10）
 
-- 状态：`Fixes complete + Alpha.10 packaged（并行审计修复与 Alpha.10 打包已分阶段本地提交，未 push；最终门禁、基准、压力、Linux/Android 构建与 dist 静态校验通过；修复后模拟器/真机 E2E 复测见 testing.md §5.3）`
+- 状态：`Fixes complete + Alpha.10 packaged + x86_64 模拟器关键项复测通过（修复与 Alpha.10 打包已分阶段本地提交，未 push；最终门禁、基准、压力、Linux/Android 构建与 dist 静态校验通过；高亮/返回重开/附件/SAF 实际名已在 Alpha.10 x86_64 模拟器复测通过，未复测项与真机限制见 testing.md §5.3）`
 - 日期：2026-12-19
 - 范围：在 Alpha.9 全面重写交付后，按 8 条并行审计线检查源码、测试、文档、打包与 Android 模拟器基线；修复后运行最终自动门禁、基准、压力与当前源码构建，并补充单测/静态校验。
 - 不在本报告范围：正式签名、发布、push、真实 Android 设备验收。
@@ -61,11 +61,11 @@
 
 ### 1.6 文档一致性与本报告
 
-- 同步 `architecture.md / format.md / protocol.md / ux.md / testing.md / decisions.md / README.md / AGENTS.md`：更正 C ABI 实际 6 个函数、源页“正文/结构只读但可批注”、严格字段/路径/错误码、原子发布/overwrite 语义、只读 immutable 回退、PDF 注解/表单外观压平、取消检查点、警告兼容字符串、PageThumbnailCache FIFO、资料库搜索含提取文本但无阅读器内文本层/搜索、文档标题 UTF-8 字节限制、ABI 打包校验、模拟器状态与未复测项。
+- 同步 `architecture.md / format.md / protocol.md / ux.md / testing.md / decisions.md / README.md / AGENTS.md`：更正 C ABI 实际 6 个函数、源页“正文/结构只读但可批注”、严格字段/路径/错误码、原子发布/overwrite 语义、只读 immutable 回退、PDF 注解/表单外观压平、取消检查点、警告兼容字符串、PageThumbnailCache FIFO、资料库搜索含提取文本但无阅读器内文本层/搜索、文档标题 UTF-8 字节限制、ABI 打包校验、Alpha.10 x86_64 模拟器复测状态与未复测项。
 
 ### 1.7 Android 模拟器 E2E 基线（2026-12-19 基线 APK，修复前）
 
-详见 `docs/agent/testing.md` §5.3 与 `/tmp/opencode/emulator-qa/FINDINGS.md`（模拟器基线产物）。主要基线问题均已做源码修复 + 单测/静态校验，但**修复后尚未在模拟器或真机复测**：
+详见 `docs/agent/testing.md` §5.3 与 `/tmp/opencode/emulator-qa/FINDINGS.md`（模拟器基线产物）。主要基线问题均已做源码修复 + 单测/静态校验；**Alpha.10 x86_64 模拟器已复测高亮、返回重开、附件打开与 SAF 实际文件名为通过**（见 `testing.md` §5.3 与 `2026-12-19-alpha10-packaging-and-emulator-retest.md`）；真机未验证，其余未复测项如下：
 
 1. 高亮笔在 Android Impeller/GLES 模拟器触发 raster 线程 100% CPU、画面冻结/重影，重开仍复现 → Flutter 画笔改为 source-over；PDF 导出仍为 Multiply 矢量路径；新增像素单测。
 2. 附件“用系统应用打开”失败并显示通用错误 → FileProvider 收窄到 `cacheDir/meowo-open`、旧路径后台 staging、`no_handler`/`open_failed` 映射与预览文件校验；新增静态校验。
@@ -128,9 +128,9 @@
 
 ## 4. 仍未覆盖 / 已知限制（必须随交付披露）
 
-1. **修复后 E2E 未复测**：当前源码已构建 `apps/meowo/build/app/outputs/flutter-apk/app-release.apk` 并通过静态校验，但未在 Android 真机或重新启动的模拟器安装复测；模拟器已停止，AVD/镜像/临时目录保留。高亮笔 source-over、附件打开、返回重开保持可写、旋转/200% 布局、SAF 实际文件名/取消清理等修复目前只在源码、单测、静态校验与构建层面，需真机/修复后模拟器复测。
+1. **修复后 E2E 范围**：Alpha.10 x86_64 模拟器已复测通过高亮笔绘制/保存/跨同进程重开与 force-stop 持久化无卡顿、返回退出同进程重开保持可写、force-stop 持久化、附件 SAF 添加与 FileProvider 系统 chooser 打开、SAF 同名导出落盘 `(1)` 且 `.meowo` SnackBar 显示实际 `(1)` 名（见 `testing.md` §5.3 与 `2026-12-19-alpha10-packaging-and-emulator-retest.md`）；未在修复后模拟器复测：200%/横屏布局、源页 PDF 批注导出回归、PDF 重名报告 UI、完整 SAF 取消/云盘/系统 viewer、压感/延迟/完整掌拒。真实 Android 设备未验证；复测后模拟器已停止，AVD/镜像/临时目录保留。
 2. **真实 Android 设备未验证**（当前无设备）：压感延迟 P95、掌拒、SAF 云盘/Downloads、系统 viewer、长时间稳定性等仍按 `testing.md` §4 手工清单验收；掌拒目前仅实现“活动笔/鼠标非触摸指针期间忽略 touch 指针”的基础隔离，不是完整掌拒。
-3. **高亮笔**：画布改为 source-over 是源码修复；Android Impeller 下实际观感/性能、PDF 导出与画布颜色差异需真机确认。
+3. **高亮笔**：画布 source-over 已在 Alpha.10 x86_64 模拟器复测通过（无卡顿/重影/高 CPU）；真机 Impeller 下实际观感/性能与 PDF 导出/画布颜色差异仍需真机确认。
 4. **警告/错误本地化**：核心历史兼容警告字符串仍存在（Dart 兼容映射已知英文/中文模式，未知原样显示）；`fallbackReasonText` 未识别的回退原因显示 `Unknown reason`（如部分新 `source_open_failed` 场景），后续应让核心直接发稳定 code。
 5. **`extract_asset` 仍同步执行**：大附件/图片提取仍可能在 UI 线程耗时；`AssetImageCache` 已改为流式解码+lease，但 `extract_asset` 未移入 worker。
 6. **`PageThumbnailCache`**：32 项上限为 FIFO（带 epoch 清理），非严格 LRU；文档已如实说明。
