@@ -102,6 +102,7 @@ void main() {
         sourceIndex: null,
         sourceAssetId: null,
         body: const BodyText(markdown: '# Hello', w: 204, h: 304),
+        textContent: '# Extracted text',
         layers: [
           PageLayer(
             id: 'l1',
@@ -164,6 +165,7 @@ void main() {
         'sourceIndex': null,
         'sourceAssetId': null,
         'body': page.body!.toJson(),
+        'textContent': page.textContent,
         'layers': [
           {
             ...page.layers.first.toLayerJson(),
@@ -180,6 +182,34 @@ void main() {
       expect((restored.layers.single.elements[1] as TextElement).align, TextAlignment.center);
       expect((restored.layers.single.elements[2] as ImageElement).rotation, 90);
       expect((restored.layers.single.elements[3] as AttachmentElement).name, 'file.pdf');
+      expect(restored.textContent, '# Extracted text');
+      expect(restored.copyWith(index: 5).textContent, '# Extracted text');
+      expect(restored.toPageWriteJson().containsKey('textContent'), isFalse);
+      expect(restored.summary.annotationCount, 4);
+      expect(restored.summary.copyWith(index: 1).annotationCount, 4);
+    });
+
+    test('page summary parses annotationCount with a zero default', () {
+      final summary = PageSummary.fromJson({
+        'id': 'p',
+        'index': 0,
+        'width': 100,
+        'height': 200,
+        'background': 'blank',
+        'isNotePage': false,
+        'sourceIndex': null,
+        'sourceAssetId': null,
+        'hasBody': false,
+      });
+      expect(summary.annotationCount, 0);
+      expect(summary.copyWith(annotationCount: 3).annotationCount, 3);
+      final parsed = PageSummary.fromJson({
+        'id': 'p',
+        'index': 0,
+        'annotationCount': 9,
+      });
+      expect(parsed.annotationCount, 9);
+      expect(parsed.copyWith(hasBody: true).annotationCount, 9);
     });
   });
 

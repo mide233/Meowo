@@ -30,6 +30,12 @@ class EditorScreenActions {
     required this.onEditSelection,
     required this.onOpenSelectionAttachment,
     required this.onToggleLassoRectangle,
+    required this.onOpenSearch,
+    required this.onOpenOutline,
+    required this.onOpenPageText,
+    required this.onToggleBookmark,
+    required this.onOpenBookmarks,
+    required this.onEnterReadingMode,
   });
 
   final VoidCallback onBack;
@@ -56,6 +62,12 @@ class EditorScreenActions {
   final VoidCallback onEditSelection;
   final VoidCallback onOpenSelectionAttachment;
   final VoidCallback onToggleLassoRectangle;
+  final VoidCallback onOpenSearch;
+  final VoidCallback onOpenOutline;
+  final VoidCallback onOpenPageText;
+  final VoidCallback onToggleBookmark;
+  final VoidCallback onOpenBookmarks;
+  final VoidCallback onEnterReadingMode;
 }
 
 class EditorTopBar extends StatelessWidget {
@@ -76,6 +88,20 @@ class EditorTopBar extends StatelessWidget {
         actions.onOpenAttachments();
       case 'pressure':
         actions.onPickPressureCurve();
+      case 'search':
+        actions.onOpenSearch();
+      case 'outline':
+        actions.onOpenOutline();
+      case 'pageText':
+        actions.onOpenPageText();
+      case 'bookmark':
+        actions.onToggleBookmark();
+      case 'bookmarks':
+        actions.onOpenBookmarks();
+      case 'overview':
+        actions.onOpenPagePicker();
+      case 'readingMode':
+        actions.onEnterReadingMode();
     }
   }
 
@@ -151,10 +177,28 @@ class EditorTopBar extends StatelessWidget {
                 icon: const Icon(Icons.layers_outlined, size: 21),
               ),
               PopupMenuButton<String>(
-                tooltip: l10n.export,
-                icon: const Icon(Icons.ios_share, size: 21),
+                tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
+                icon: Icon(controller.meta.isBook ? Icons.more_vert : Icons.ios_share, size: 21),
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
+                  if (controller.meta.isBook) ...[
+                    PopupMenuItem(value: 'search', child: Text(l10n.readerSearch)),
+                    PopupMenuItem(value: 'outline', child: Text(l10n.readerOutline)),
+                    PopupMenuItem(value: 'pageText', child: Text(l10n.readerPageText)),
+                    PopupMenuItem(value: 'overview', child: Text(l10n.pageOverview)),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'bookmark',
+                      child: Text(
+                        controller.isCurrentPageBookmarked
+                            ? l10n.readerBookmarkRemove
+                            : l10n.readerBookmarkAdd,
+                      ),
+                    ),
+                    PopupMenuItem(value: 'bookmarks', child: Text(l10n.readerBookmarks)),
+                    PopupMenuItem(value: 'readingMode', child: Text(l10n.readingMode)),
+                    const PopupMenuDivider(),
+                  ],
                   PopupMenuItem(value: 'pdf', child: Text(l10n.exportPdf)),
                   PopupMenuItem(value: 'png', child: Text(l10n.exportPng)),
                   PopupMenuItem(value: 'meowo', child: Text(l10n.exportMeowo)),
@@ -318,6 +362,59 @@ class SelectionBar extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TextSelectionBar extends StatelessWidget {
+  const TextSelectionBar({
+    super.key,
+    required this.controller,
+    required this.onCopy,
+    required this.onClear,
+  });
+
+  final EditorController controller;
+  final VoidCallback onCopy;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final preview = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return Material(
+      key: const ValueKey('text-selection-bar'),
+      color: scheme.secondaryContainer,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 46),
+        child: Row(
+          children: [
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                preview,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              key: const ValueKey('text-selection-copy'),
+              tooltip: l10n.copy,
+              onPressed: controller.selectedText.isEmpty ? null : onCopy,
+              icon: const Icon(Icons.copy_all_outlined, size: 19),
+            ),
+            IconButton(
+              key: const ValueKey('text-selection-clear'),
+              tooltip: l10n.clearSelection,
+              onPressed: onClear,
+              icon: const Icon(Icons.close, size: 19),
             ),
           ],
         ),
@@ -527,6 +624,12 @@ class EditorBottomBar extends StatelessWidget {
                       label: l10n.toolSelect,
                       selected: controller.tool == EditorTool.select,
                       onTap: () => controller.setTool(EditorTool.select),
+                    ),
+                    _ToolButton(
+                      icon: Icons.text_fields,
+                      label: l10n.toolTextSelect,
+                      selected: controller.tool == EditorTool.textSelect,
+                      onTap: () => controller.setTool(EditorTool.textSelect),
                     ),
                     _ToolButton(
                       icon: Icons.pan_tool_outlined,

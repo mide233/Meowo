@@ -47,6 +47,7 @@ class MeowoShell extends StatefulWidget {
 
 class _MeowoShellState extends State<MeowoShell> {
   late final AppLifecycleListener _lifecycle;
+  final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   bool _legacyNoticeScheduled = false;
 
   WorkspaceController get workspace => widget.workspace;
@@ -108,39 +109,48 @@ class _MeowoShellState extends State<MeowoShell> {
       listenable: workspace,
       builder: (context, _) {
         final activeTab = workspace.activeTab;
-        final importing = workspace.importing;
-        return PopScope(
-          canPop: activeTab == null && !importing,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop || importing) return;
-            if (workspace.activeTab != null) {
-              unawaited(_guard(workspace.showLibrary));
-            }
-          },
-          child: Scaffold(
-            body: SafeArea(
-              child: Column(
-                children: [
-                  if (workspace.tabs.isNotEmpty)
-                    _TabsBar(
-                      workspace: workspace,
-                      onShowLibrary: () => _guard(workspace.showLibrary),
-                      onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
-                      onClose: (tab) => _guard(() => workspace.closeTab(tab)),
-                    ),
-                  Expanded(
-                    child: activeTab == null
-                        ? LibraryScreen(workspace: workspace)
-                        : EditorScreen(
-                            key: ValueKey(activeTab.documentId),
-                            controller: activeTab,
-                            workspace: workspace,
-                          ),
+        return ListenableBuilder(
+          listenable: activeTab ?? workspace,
+          builder: (context, _) {
+            final currentTab = workspace.activeTab;
+            final importing = workspace.importing;
+            final hideTabs = currentTab != null && currentTab.readerMode;
+            return PopScope(
+              canPop: currentTab == null && !importing,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop || importing) return;
+                if (currentTab != null) {
+                  if (_editorKey.currentState?.handleBack() ?? false) return;
+                  unawaited(_guard(workspace.showLibrary));
+                }
+              },
+              child: Scaffold(
+                body: SafeArea(
+                  child: Column(
+                    children: [
+                      if (workspace.tabs.isNotEmpty && !hideTabs)
+                        _TabsBar(
+                          key: const ValueKey('meowo-tabs-bar'),
+                          workspace: workspace,
+                          onShowLibrary: () => _guard(workspace.showLibrary),
+                          onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
+                          onClose: (tab) => _guard(() => workspace.closeTab(tab)),
+                        ),
+                      Expanded(
+                        child: currentTab == null
+                            ? LibraryScreen(workspace: workspace)
+                            : EditorScreen(
+                                key: _editorKey,
+                                controller: currentTab,
+                                workspace: workspace,
+                              ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -149,6 +159,7 @@ class _MeowoShellState extends State<MeowoShell> {
 
 class _TabsBar extends StatefulWidget {
   const _TabsBar({
+    super.key,
     required this.workspace,
     required this.onShowLibrary,
     required this.onActivate,

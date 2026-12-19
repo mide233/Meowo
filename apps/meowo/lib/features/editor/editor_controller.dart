@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/errors.dart';
 import '../../core/ids.dart';
 import '../../core/models.dart';
 import '../../data/repository.dart';
@@ -17,7 +19,7 @@ import 'ink_geometry.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
 
-enum EditorTool { pen, highlighter, eraser, select, hand }
+enum EditorTool { pen, highlighter, eraser, select, textSelect, hand }
 
 enum SaveStatus { saved, saving, failed }
 
@@ -29,6 +31,20 @@ class _HistoryEntry {
   final int weight;
   final VoidCallback undo;
   final VoidCallback redo;
+}
+
+class _FlatTextChar {
+  const _FlatTextChar({
+    required this.lineIndex,
+    required this.charIndex,
+    required this.line,
+    required this.char,
+  });
+
+  final int lineIndex;
+  final int charIndex;
+  final PageTextLine line;
+  final PageTextChar char;
 }
 
 /// Per-document editor state: current page, tools, selection, history and
@@ -99,10 +115,50 @@ class EditorController extends ChangeNotifier {
   final LinkedHashMap<String, PageModel> _pageCache = LinkedHashMap();
   static const int _maxCachedPages = 16;
   final PageThumbnailCache _thumbnails = PageThumbnailCache();
+  PageModel? _assetIdsPage;
+  Set<String> _assetIdsCache = const {};
 
   int _vectorGeneration = 0;
   bool _disposed = false;
   final ValueNotifier<String?> notice = ValueNotifier<String?>(null);
+
+  // Reading mode and resources.
+  bool _readerMode = false;
+  BookReaderInfo? _readerInfo;
+  bool _readerInfoLoading = false;
+  String? _readerInfoError;
+  int _readerInfoGeneration = 0;
+  Future<BookReaderInfo?>? _readerInfoInFlight;
+
+  static const int _maxCachedReaderPages = 12;
+  final LinkedHashMap<int, BookPageReaderData> _readerPageCache = LinkedHashMap();
+  final Set<int> _readerDataFailedIndexes = {};
+  final Map<int, String> _readerPageErrors = {};
+  bool _readerDataUnavailable = false;
+  int _readerDataGeneration = 0;
+  String? _readerDataCurrentPageId;
+  Future<void>? _readerDataCurrentFuture;
+  Set<int> _readerDataPendingIndexes = {};
+  bool _textLayerLoading = false;
+
+  // Book text search.
+  BookSearchStatus _bookSearchStatus = BookSearchStatus.idle;
+  String _bookSearchQuery = '';
+  BookSearchResult? _bookSearchResult;
+  String? _bookSearchError;
+  int _activeSearchMatchIndex = -1;
+  int _bookSearchGeneration = 0;
+
+  // Bookmarks.
+  final List<BookmarkEntry> _bookmarks = [];
+
+  // Text selection (pure UI state, never persisted into PageModel/history).
+  int? _textAnchorIndex;
+  int? _textFocusIndex;
+  ui.Offset? _textAnchorPoint;
+  ui.Offset? _textFocusPoint;
+  List<PageTextLine>? _flatTextLines;
+  List<_FlatTextChar> _flatTextChars = const [];
 
   // Getters.
   DocumentMeta get meta => _meta;
@@ -132,6 +188,159 @@ class EditorController extends ChangeNotifier {
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
   BookVectorPage? get currentVector => _page == null ? null : _vectors[_page!.id];
+
+  // Reading mode/resource getters.
+  bool get readerMode => _readerMode;
+  BookReaderInfo? get readerInfo => _readerInfo;
+  bool get readerInfoLoading => _readerInfoLoading;
+  String? get readerInfoError => _readerInfoError;
+
+  int? get currentSourceIndex {
+    final page = _page;
+    if (page == null || !_meta.isBook || page.isNotePage) return null;
+    return page.sourceIndex;
+  }
+
+  List<PageTextLine> get currentTextLines {
+    final sourceIndex = currentSourceIndex;
+    if (sourceIndex == null) return const [];
+    final data = _cachedReaderPage(sourceIndex);
+    return data?.lines ?? const [];
+  }
+
+  List<BookLink> get currentBookLinks {
+    final sourceIndex = currentSourceIndex;
+    if (sourceIndex == null) return const [];
+    final data = _cachedReaderPage(sourceIndex);
+    return data?.links ?? const [];
+  }
+
+  bool get textLayerLoading => _textLayerLoading;
+  String? get currentTextLayerError {
+    final sourceIndex = currentSourceIndex;
+    if (sourceIndex == null) return null;
+    return _readerPageErrors[sourceIndex];
+  }
+
+  // Text selection getters.
+  bool get hasTextSelection {
+    if (_textAnchorIndex == null || _textFocusIndex == null) return false;
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return false;
+    final anchor = _textAnchorIndex!;
+    final focus = _textFocusIndex!;
+    return anchor >= 0 && anchor < flat.length && focus >= 0 && focus < flat.length;
+  }
+
+  String get selectedText {
+    if (_textAnchorIndex == null || _textFocusIndex == null) return '';
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return '';
+    var start = _textAnchorIndex!;
+    var end = _textFocusIndex!;
+    if (start < 0 || end < 0 || start >= flat.length || end >= flat.length) {
+      return '';
+    }
+    if (start > end) {
+      final temp = start;
+      start = end;
+      end = temp;
+    }
+    final lines = currentTextLines;
+    final startChar = flat[start];
+    final endChar = flat[end];
+    final parts = <String>[];
+    for (var lineIndex = startChar.lineIndex; lineIndex <= endChar.lineIndex; lineIndex++) {
+      if (lineIndex < 0 || lineIndex >= lines.length) continue;
+      final lineChars = lines[lineIndex].chars;
+      final from = lineIndex == startChar.lineIndex ? startChar.charIndex : 0;
+      final to = lineIndex == endChar.lineIndex ? endChar.charIndex : lineChars.length - 1;
+      if (from < 0 || to < 0 || from >= lineChars.length || to >= lineChars.length || from > to) {
+        continue;
+      }
+      final buffer = StringBuffer();
+      for (var i = from; i <= to; i++) {
+        buffer.write(lineChars[i].c);
+      }
+      parts.add(buffer.toString());
+    }
+    return parts.join('\n');
+  }
+
+  List<TextQuad> get selectedTextQuads {
+    if (_textAnchorIndex == null || _textFocusIndex == null) return const [];
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return const [];
+    var start = _textAnchorIndex!;
+    var end = _textFocusIndex!;
+    if (start < 0 || end < 0 || start >= flat.length || end >= flat.length) {
+      return const [];
+    }
+    if (start > end) {
+      final temp = start;
+      start = end;
+      end = temp;
+    }
+    return List.unmodifiable([
+      for (var i = start; i <= end; i++) flat[i].char.quad,
+    ]);
+  }
+
+  ui.Offset? get selectionAnchor => hasTextSelection ? _textAnchorPoint : null;
+  ui.Offset? get selectionFocus => hasTextSelection ? _textFocusPoint : null;
+
+  /// Visual/logical start point of the text selection in reading order,
+  /// regardless of drag direction.
+  ui.Offset? get selectionStart {
+    if (!hasTextSelection) return null;
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return null;
+    final anchor = _textAnchorIndex!;
+    final focus = _textFocusIndex!;
+    if (anchor <= focus) {
+      return _textAnchorPoint ?? flat[anchor.clamp(0, flat.length - 1)].char.quad.ll;
+    }
+    return _textFocusPoint ?? flat[focus.clamp(0, flat.length - 1)].char.quad.ll;
+  }
+
+  /// Visual/logical end point of the text selection in reading order,
+  /// regardless of drag direction.
+  ui.Offset? get selectionEnd {
+    if (!hasTextSelection) return null;
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return null;
+    final anchor = _textAnchorIndex!;
+    final focus = _textFocusIndex!;
+    if (anchor <= focus) {
+      return _textFocusPoint ?? flat[focus.clamp(0, flat.length - 1)].char.quad.lr;
+    }
+    return _textAnchorPoint ?? flat[anchor.clamp(0, flat.length - 1)].char.quad.lr;
+  }
+
+  // Search getters.
+  String get bookSearchQuery => _bookSearchQuery;
+  BookSearchStatus get bookSearchStatus => _bookSearchStatus;
+  BookSearchResult? get bookSearchResult => _bookSearchResult;
+  String? get bookSearchError => _bookSearchError;
+  int get activeSearchMatchIndex => _activeSearchMatchIndex;
+
+  List<BookSearchMatch> get currentPageSearchMatches {
+    final result = _bookSearchResult;
+    final sourceIndex = currentSourceIndex;
+    if (result == null || sourceIndex == null) return const [];
+    final matches = [
+      for (final match in result.matches)
+        if (match.pageIndex == sourceIndex) match,
+    ];
+    return matches.isEmpty ? const [] : List.unmodifiable(matches);
+  }
+
+  // Bookmark getters.
+  List<BookmarkEntry> get bookmarks => List.unmodifiable(_bookmarks);
+  bool isPageBookmarked(String pageId) =>
+      _bookmarks.any((entry) => entry.pageId == pageId);
+  bool get isCurrentPageBookmarked =>
+      _page != null && isPageBookmarked(_page!.id);
 
   ui.Color get activeColor =>
       _tool == EditorTool.highlighter ? _highlighterColor : _penColor;
@@ -207,8 +416,17 @@ class EditorController extends ChangeNotifier {
     if (_disposed) return;
     _loading = true;
     _loadError = null;
+    _bookSearchGeneration++;
+    _clearBookSearchFields();
+    _clearTextSelectionState();
+    if (_meta.isBook) {
+      _readerMode = true;
+      _tool = EditorTool.hand;
+    }
+    _loadBookmarksFromStorage();
+    final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
-      _setPageModelFromSource(0);
+      _setPageModelFromSource(startIndex);
       _loading = false;
     } catch (error) {
       _loading = false;
@@ -263,9 +481,11 @@ class EditorController extends ChangeNotifier {
       _activeLayerId = model.layers.isEmpty ? null : model.layers.first.id;
     }
     _selectedIds.clear();
+    _clearTextSelectionState();
     _resetTransformState();
     _resetEraseState();
     _schedulePageResources(model);
+    _scheduleReaderData();
   }
 
   void _schedulePageResources(PageModel page, {bool includeVector = true}) {
@@ -286,6 +506,7 @@ class EditorController extends ChangeNotifier {
   }
 
   Set<String> _assetIdsFor(PageModel page) {
+    if (identical(_assetIdsPage, page)) return _assetIdsCache;
     final ids = <String>{};
     if (page.sourceAssetId != null) ids.add(page.sourceAssetId!);
     for (final layer in page.layers) {
@@ -296,7 +517,9 @@ class EditorController extends ChangeNotifier {
         }
       }
     }
-    return ids;
+    _assetIdsPage = page;
+    _assetIdsCache = Set.unmodifiable(ids);
+    return _assetIdsCache;
   }
 
   Future<void> _loadVectorFor(PageModel page) async {
@@ -341,23 +564,764 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  Future<void> goToPage(int index) async {
-    if (_disposed || index < 0 || index >= _pages.length || index == _pageIndex) return;
+  Future<bool> _navigateToPageIndex(int index) async {
+    if (_disposed || index < 0 || index >= _pages.length) return false;
+    if (index == _pageIndex) return _page != null;
     _commitLiveGestures();
     final saved = await flush();
-    if (!saved || _disposed) return;
+    if (!saved || _disposed) return false;
+    if (index < 0 || index >= _pages.length) return false;
     try {
       _setPageModelFromSource(index);
     } catch (error) {
       _notice('page_load_failed');
+      return false;
+    }
+    _persistReadingPositionBestEffort();
+    _notify();
+    return true;
+  }
+
+  Future<bool> goToPage(int index) => _navigateToPageIndex(index);
+
+  Future<bool> turnPage(int delta) async {
+    if (_meta.isInfinite) return false;
+    return goToPage(_pageIndex + delta);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Book reader resources, search, text selection and bookmarks
+  // ---------------------------------------------------------------------------
+
+  String _errorCode(Object error) =>
+      error is MeowoException ? error.code : error.toString();
+
+  int? _sourceToDocumentIndex(int? sourceIndex) {
+    if (sourceIndex == null) return null;
+    for (var i = 0; i < _pages.length; i++) {
+      final page = _pages[i];
+      if (!page.isNotePage && page.sourceIndex == sourceIndex) return i;
+    }
+    return null;
+  }
+
+  Future<bool> goToSourcePage(int sourceIndex) async {
+    if (_disposed || !_meta.isBook || sourceIndex < 0) return false;
+    final index = _sourceToDocumentIndex(sourceIndex);
+    if (index == null) return false;
+    return _navigateToPageIndex(index);
+  }
+
+  Future<bool> goToBookLink(BookLink link) async {
+    if (_disposed || !_meta.isBook || link.external) return false;
+    final sourceIndex = link.pageIndex;
+    if (sourceIndex == null || sourceIndex < 0) return false;
+    return goToSourcePage(sourceIndex);
+  }
+
+  BookPageReaderData? _cachedReaderPage(int index) {
+    final data = _readerPageCache.remove(index);
+    if (data == null) return null;
+    _readerPageCache[index] = data;
+    return data;
+  }
+
+  void _cacheReaderPage(BookPageReaderData data) {
+    _readerPageCache.remove(data.index);
+    _readerPageCache[data.index] = data;
+    final protected = currentSourceIndex;
+    while (_readerPageCache.length > _maxCachedReaderPages) {
+      int? victim;
+      for (final key in _readerPageCache.keys) {
+        if (key != protected) {
+          victim = key;
+          break;
+        }
+      }
+      if (victim == null) break;
+      _readerPageCache.remove(victim);
+    }
+  }
+
+  void _invalidateReaderData() {
+    _readerDataGeneration++;
+    _readerDataCurrentPageId = _page?.id;
+    _readerDataCurrentFuture = null;
+    _readerDataPendingIndexes = {};
+    _textLayerLoading = false;
+  }
+
+  Future<void> loadCurrentPageReaderData() {
+    if (_disposed) return Future.value();
+    final sourceIndex = currentSourceIndex;
+    if (sourceIndex == null || _readerDataUnavailable) return Future.value();
+    if (_readerPageCache.containsKey(sourceIndex) ||
+        _readerDataFailedIndexes.contains(sourceIndex)) {
+      return Future.value();
+    }
+    final pageId = _page?.id;
+    if (_readerDataCurrentPageId == pageId &&
+        _readerDataCurrentFuture != null &&
+        _readerDataPendingIndexes.contains(sourceIndex)) {
+      return _readerDataCurrentFuture!;
+    }
+    final wasLoading = _textLayerLoading;
+    final future = _scheduleReaderData();
+    if (_textLayerLoading != wasLoading) _notify();
+    return future;
+  }
+
+  Future<void> _scheduleReaderData() {
+    if (_disposed) return Future.value();
+    final page = _page;
+    final sourceIndex = currentSourceIndex;
+    final book = _meta.book;
+    if (page == null ||
+        !_meta.isBook ||
+        book == null ||
+        !book.supportsVector ||
+        sourceIndex == null) {
+      _invalidateReaderData();
+      return Future.value();
+    }
+    if (_readerInfo != null && !_readerInfo!.available) {
+      _readerDataUnavailable = true;
+    }
+    if (_readerDataUnavailable) {
+      _invalidateReaderData();
+      return Future.value();
+    }
+    final currentCached = _readerPageCache.containsKey(sourceIndex);
+    if (currentCached) {
+      // Keep the current source page at the most-recent LRU position so a
+      // neighbor prefetch cannot evict it.
+      _cachedReaderPage(sourceIndex);
+    }
+    if (_readerDataCurrentPageId == page.id &&
+        _readerDataCurrentFuture != null) {
+      final pendingCurrent = _readerDataPendingIndexes.contains(sourceIndex);
+      final failedCurrent = _readerDataFailedIndexes.contains(sourceIndex);
+      if (currentCached || pendingCurrent || failedCurrent) {
+        return _readerDataCurrentFuture!;
+      }
+    }
+    final generation = ++_readerDataGeneration;
+    _readerDataCurrentPageId = page.id;
+    final requested = <int>[];
+    final pageCount = book.pageCount;
+    for (var i = sourceIndex - 1; i <= sourceIndex + 1; i++) {
+      if (i < 0 || i >= pageCount) continue;
+      if (_readerPageCache.containsKey(i) ||
+          _readerDataFailedIndexes.contains(i)) {
+        continue;
+      }
+      requested.add(i);
+    }
+    requested.sort();
+    if (requested.isEmpty) {
+      _textLayerLoading = false;
+      _readerDataPendingIndexes = {};
+      final done = Future<void>.value();
+      _readerDataCurrentFuture = done;
+      return done;
+    }
+    final requestSet = requested.toSet();
+    _readerDataPendingIndexes = Set<int>.of(requestSet);
+    _textLayerLoading =
+        !_readerPageCache.containsKey(sourceIndex) &&
+        requestSet.contains(sourceIndex);
+    late final Future<void> future;
+    future = _loadReaderDataBatch(
+      generation,
+      requested,
+      requestSet,
+    ).whenComplete(() {
+      if (_disposed || generation != _readerDataGeneration) return;
+      if (identical(_readerDataCurrentFuture, future)) {
+        _readerDataPendingIndexes = {};
+        final wasLoading = _textLayerLoading;
+        _textLayerLoading = false;
+        if (wasLoading) _notify();
+      }
+    });
+    _readerDataCurrentFuture = future;
+    return future;
+  }
+
+  Future<void> _loadReaderDataBatch(
+    int generation,
+    List<int> requested,
+    Set<int> requestSet,
+  ) async {
+    try {
+      final batch = await repository.getBookPageReaderData(documentId, requested);
+      if (_disposed || generation != _readerDataGeneration) return;
+      final received = <int>{};
+      for (final pageData in batch.pages) {
+        if (!requestSet.contains(pageData.index)) continue;
+        _readerDataFailedIndexes.remove(pageData.index);
+        _readerPageErrors.remove(pageData.index);
+        _cacheReaderPage(pageData);
+        received.add(pageData.index);
+      }
+      for (final failure in batch.failures) {
+        if (!requestSet.contains(failure.index)) continue;
+        _readerDataFailedIndexes.add(failure.index);
+        _readerPageErrors[failure.index] = failure.error.isEmpty
+            ? 'page_reader_failed'
+            : failure.error;
+        _readerPageCache.remove(failure.index);
+        received.remove(failure.index);
+      }
+      for (final index in requested) {
+        if (received.contains(index) || batch.failureFor(index) != null) continue;
+        _readerDataFailedIndexes.add(index);
+        _readerPageErrors[index] = 'page_reader_failed';
+      }
+    } catch (error) {
+      if (_disposed || generation != _readerDataGeneration) return;
+      if (error is MeowoException && error.code == 'vector_unavailable') {
+        _readerDataUnavailable = true;
+        _readerDataGeneration++;
+        _readerDataCurrentPageId = _page?.id;
+        _readerDataCurrentFuture = null;
+        _readerDataPendingIndexes = {};
+        _readerPageCache.clear();
+        _readerDataFailedIndexes.clear();
+        _readerPageErrors.clear();
+        _textLayerLoading = false;
+        _clearTextSelectionState();
+        _notify();
+      } else {
+        final code = _errorCode(error);
+        for (final index in requested) {
+          _readerDataFailedIndexes.add(index);
+          _readerPageErrors[index] = code;
+        }
+      }
+    }
+  }
+
+  Future<BookReaderInfo?> loadReaderInfo({bool refresh = false}) {
+    if (_disposed) return Future.value(null);
+    if (!_meta.isBook) return Future.value(_readerInfo);
+    if (!refresh) {
+      if (_readerInfo != null) return Future.value(_readerInfo);
+      final inFlight = _readerInfoInFlight;
+      if (inFlight != null) return inFlight;
+    }
+    final generation = ++_readerInfoGeneration;
+    _readerInfoLoading = true;
+    _readerInfoError = null;
+    late final Future<BookReaderInfo?> future;
+    future = _fetchReaderInfo(generation)
+        .then((_) {
+          if (_disposed || generation != _readerInfoGeneration) return null;
+          return _readerInfo;
+        })
+        .whenComplete(() {
+          if (_disposed || generation != _readerInfoGeneration) return;
+          _readerInfoLoading = false;
+          if (identical(_readerInfoInFlight, future)) {
+            _readerInfoInFlight = null;
+          }
+          _notify();
+        });
+    _readerInfoInFlight = future;
+    _notify();
+    return future;
+  }
+
+  Future<void> _fetchReaderInfo(int generation) async {
+    try {
+      final info = await repository.getBookReaderInfo(documentId);
+      if (_disposed || generation != _readerInfoGeneration) return;
+      final wasUnavailable = _readerDataUnavailable;
+      _readerInfo = info;
+      _readerInfoError = null;
+      _readerDataUnavailable = !info.available;
+      if (!info.available) {
+        _readerDataGeneration++;
+        _readerDataCurrentPageId = _page?.id;
+        _readerDataCurrentFuture = null;
+        _readerDataPendingIndexes = {};
+        _readerPageCache.clear();
+        _readerDataFailedIndexes.clear();
+        _readerPageErrors.clear();
+        _textLayerLoading = false;
+        _clearTextSelectionState();
+      } else if (wasUnavailable) {
+        _readerDataGeneration++;
+        _readerDataCurrentPageId = null;
+        _readerDataCurrentFuture = null;
+        _readerDataPendingIndexes = {};
+        _readerPageCache.clear();
+        _readerDataFailedIndexes.clear();
+        _readerPageErrors.clear();
+        _textLayerLoading = false;
+        unawaited(_scheduleReaderData());
+      }
+    } catch (error) {
+      if (_disposed || generation != _readerInfoGeneration) return;
+      _readerInfoError = _errorCode(error);
+    }
+  }
+
+  void _clearBookSearchFields() {
+    _bookSearchQuery = '';
+    _bookSearchStatus = BookSearchStatus.idle;
+    _bookSearchResult = null;
+    _bookSearchError = null;
+    _activeSearchMatchIndex = -1;
+  }
+
+  Future<void> searchInBook(String query) async {
+    if (_disposed) return;
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _bookSearchGeneration++;
+      final hadState =
+          _bookSearchStatus != BookSearchStatus.idle ||
+          _bookSearchQuery.isNotEmpty ||
+          _bookSearchResult != null ||
+          _bookSearchError != null ||
+          _activeSearchMatchIndex != -1;
+      _clearBookSearchFields();
+      if (hadState) _notify();
       return;
     }
+    if (!_meta.isBook) {
+      _bookSearchGeneration++;
+      _bookSearchQuery = trimmed;
+      _bookSearchStatus = BookSearchStatus.error;
+      _bookSearchResult = null;
+      _bookSearchError = 'not_a_book';
+      _activeSearchMatchIndex = -1;
+      _notify();
+      return;
+    }
+    final generation = ++_bookSearchGeneration;
+    _bookSearchQuery = trimmed;
+    _bookSearchStatus = BookSearchStatus.loading;
+    _bookSearchResult = null;
+    _bookSearchError = null;
+    _activeSearchMatchIndex = -1;
+    _notify();
+    try {
+      final result = await repository.searchBookText(documentId, trimmed);
+      if (_disposed || generation != _bookSearchGeneration) return;
+      _bookSearchResult = result;
+      _bookSearchStatus = BookSearchStatus.ready;
+      _bookSearchError = null;
+      _activeSearchMatchIndex = -1;
+      _notify();
+    } catch (error) {
+      if (_disposed || generation != _bookSearchGeneration) return;
+      _bookSearchResult = null;
+      _bookSearchStatus = BookSearchStatus.error;
+      _bookSearchError = _errorCode(error);
+      _activeSearchMatchIndex = -1;
+      _notify();
+    }
+  }
+
+  void clearBookSearch() {
+    if (_disposed) return;
+    _bookSearchGeneration++;
+    final hadState =
+        _bookSearchStatus != BookSearchStatus.idle ||
+        _bookSearchQuery.isNotEmpty ||
+        _bookSearchResult != null ||
+        _bookSearchError != null ||
+        _activeSearchMatchIndex != -1;
+    _clearBookSearchFields();
+    if (hadState) _notify();
+  }
+
+  Future<bool> goToSearchMatch(int index) async {
+    if (_disposed) return false;
+    final result = _bookSearchResult;
+    if (result == null || index < 0 || index >= result.matches.length) {
+      return false;
+    }
+    if (!_meta.isBook) return false;
+    final match = result.matches[index];
+    final documentIndex = _sourceToDocumentIndex(match.pageIndex);
+    if (documentIndex == null) return false;
+    final navigated = await _navigateToPageIndex(documentIndex);
+    if (!navigated || _disposed) return false;
+    _activeSearchMatchIndex = index;
+    _notify();
+    return true;
+  }
+
+  Future<bool> nextSearchMatch({bool forward = true}) async {
+    if (_disposed) return false;
+    final result = _bookSearchResult;
+    if (result == null ||
+        result.matches.isEmpty ||
+        _bookSearchStatus != BookSearchStatus.ready) {
+      return false;
+    }
+    final count = result.matches.length;
+    final current = _activeSearchMatchIndex;
+    final int next;
+    if (current < 0 || current >= count) {
+      next = forward ? 0 : count - 1;
+    } else {
+      next = (current + (forward ? 1 : -1) + count) % count;
+    }
+    return goToSearchMatch(next);
+  }
+
+  List<_FlatTextChar> _flatCharsForCurrentLines() {
+    final lines = currentTextLines;
+    if (identical(_flatTextLines, lines)) return _flatTextChars;
+    final flat = <_FlatTextChar>[];
+    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      final line = lines[lineIndex];
+      for (var charIndex = 0; charIndex < line.chars.length; charIndex++) {
+        flat.add(
+          _FlatTextChar(
+            lineIndex: lineIndex,
+            charIndex: charIndex,
+            line: line,
+            char: line.chars[charIndex],
+          ),
+        );
+      }
+    }
+    _flatTextLines = lines;
+    _flatTextChars = flat;
+    return flat;
+  }
+
+  int? _hitTestTextIndex(ui.Offset pagePoint) {
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return null;
+    int? bestIndex;
+    var bestScore = double.infinity;
+    var bestCenterDistance = double.infinity;
+    for (var i = 0; i < flat.length; i++) {
+      final item = flat[i];
+      final quad = item.char.quad;
+      final tolerance = math.max(6.0, item.line.fontSize * 0.8);
+      final distance = quad.distanceTo(pagePoint);
+      if (distance > tolerance) continue;
+      final centerDistance = (quad.center - pagePoint).distance;
+      final score = distance / tolerance;
+      if (score < bestScore - 1e-9 ||
+          (score <= bestScore + 1e-9 && centerDistance < bestCenterDistance)) {
+        bestIndex = i;
+        bestScore = score;
+        bestCenterDistance = centerDistance;
+      }
+    }
+    return bestIndex;
+  }
+
+  bool _hasTextSelectionState() =>
+      _textAnchorIndex != null && _textFocusIndex != null;
+
+  void _clearTextSelectionState() {
+    _textAnchorIndex = null;
+    _textFocusIndex = null;
+    _textAnchorPoint = null;
+    _textFocusPoint = null;
+  }
+
+  bool beginTextSelection(ui.Offset pagePoint) {
+    if (_disposed) return false;
+    final index = _hitTestTextIndex(pagePoint);
+    if (index == null) {
+      final hadSelection = _hasTextSelectionState();
+      _clearTextSelectionState();
+      if (hadSelection) _notify();
+      return false;
+    }
+    _textAnchorIndex = index;
+    _textFocusIndex = index;
+    _textAnchorPoint = pagePoint;
+    _textFocusPoint = pagePoint;
+    _notify();
+    return true;
+  }
+
+  bool extendTextSelection(ui.Offset pagePoint) {
+    if (_disposed) return false;
+    if (!_hasTextSelectionState()) return beginTextSelection(pagePoint);
+    final index = _hitTestTextIndex(pagePoint);
+    if (index == null) return false;
+    final changed =
+        index != _textFocusIndex || pagePoint != _textFocusPoint;
+    _textFocusIndex = index;
+    _textFocusPoint = pagePoint;
+    if (changed) _notify();
+    return true;
+  }
+
+  bool selectWordAt(ui.Offset pagePoint) {
+    if (_disposed) return false;
+    final flat = _flatCharsForCurrentLines();
+    final index = _hitTestTextIndex(pagePoint);
+    if (index == null) {
+      final hadSelection = _hasTextSelectionState();
+      _clearTextSelectionState();
+      if (hadSelection) _notify();
+      return false;
+    }
+    final hit = flat[index];
+    if (hit.char.c.trim().isEmpty) {
+      _textAnchorIndex = index;
+      _textFocusIndex = index;
+      _textAnchorPoint = hit.char.quad.ll;
+      _textFocusPoint = hit.char.quad.lr;
+    } else {
+      var start = index;
+      var end = index;
+      while (start > 0 &&
+          flat[start - 1].lineIndex == hit.lineIndex &&
+          flat[start - 1].char.c.trim().isNotEmpty) {
+        start--;
+      }
+      while (end + 1 < flat.length &&
+          flat[end + 1].lineIndex == hit.lineIndex &&
+          flat[end + 1].char.c.trim().isNotEmpty) {
+        end++;
+      }
+      _textAnchorIndex = start;
+      _textFocusIndex = end;
+      _textAnchorPoint = flat[start].char.quad.ll;
+      _textFocusPoint = flat[end].char.quad.lr;
+    }
+    _notify();
+    return true;
+  }
+
+  /// Moves the logical start or end handle to [pagePoint] while preserving
+  /// the opposite normalized endpoint. Returns false when [pagePoint] does
+  /// not hit a character on the current page.
+  bool setSelectionHandle({required bool start, required ui.Offset pagePoint}) {
+    if (_disposed || !_hasTextSelectionState()) return false;
+    final index = _hitTestTextIndex(pagePoint);
+    if (index == null) return false;
+    final oldStartIndex = math.min(_textAnchorIndex!, _textFocusIndex!);
+    final oldEndIndex = math.max(_textAnchorIndex!, _textFocusIndex!);
+    final oldStartPoint = selectionStart!;
+    final oldEndPoint = selectionEnd!;
+    if (start) {
+      _textAnchorIndex = index;
+      _textFocusIndex = oldEndIndex;
+      _textAnchorPoint = pagePoint;
+      _textFocusPoint = oldEndPoint;
+    } else {
+      _textAnchorIndex = oldStartIndex;
+      _textFocusIndex = index;
+      _textAnchorPoint = oldStartPoint;
+      _textFocusPoint = pagePoint;
+    }
+    _notify();
+    return true;
+  }
+
+  void clearTextSelection() {
+    if (_disposed) return;
+    if (!_hasTextSelectionState()) return;
+    _clearTextSelectionState();
     _notify();
   }
 
-  Future<void> turnPage(int delta) async {
-    if (_meta.isInfinite) return;
-    await goToPage(_pageIndex + delta);
+  void setReaderMode(bool enabled) {
+    if (_disposed) return;
+    if (_readerMode == enabled) return;
+    _readerMode = enabled;
+    if (!enabled) _clearTextSelectionState();
+    _notify();
+  }
+
+  int _savedReadingStartIndex() {
+    ReadingPosition? saved;
+    try {
+      saved = decodeReadingPosition(
+        repository.getSetting(readingSettingKey(documentId)),
+      );
+    } catch (_) {
+      saved = null;
+    }
+    final position = saved;
+    if (position == null) return 0;
+    final byId = _pages.indexWhere((page) => page.id == position.pageId);
+    if (byId >= 0) return byId;
+    if (position.pageIndex >= 0 && position.pageIndex < _pages.length) {
+      return position.pageIndex;
+    }
+    return 0;
+  }
+
+  void _persistReadingPositionBestEffort() {
+    if (_disposed || readOnly || !_meta.isBook) return;
+    final page = _page;
+    if (page == null) return;
+    final encoded = encodeReadingPosition(
+      ReadingPosition(pageId: page.id, pageIndex: _pageIndex),
+    );
+    if (encoded == null) return;
+    try {
+      repository.setSetting(readingSettingKey(documentId), encoded);
+    } catch (_) {
+      // Reading position persistence is best effort and never affects saving.
+    }
+  }
+
+  void _replaceBookmarksFromDecoded(List<BookmarkEntry> decoded) {
+    final validPageIds = {for (final page in _pages) page.id};
+    final seen = <String>{};
+    _bookmarks.clear();
+    for (final entry in decoded) {
+      if (!validPageIds.contains(entry.pageId)) continue;
+      if (!seen.add(entry.pageId)) continue;
+      _bookmarks.add(entry);
+    }
+  }
+
+  void _loadBookmarksFromStorage() {
+    try {
+      final raw = repository.getSetting(bookmarksSettingKey(documentId));
+      _replaceBookmarksFromDecoded(decodeBookmarks(raw));
+    } catch (_) {
+      _bookmarks.clear();
+    }
+  }
+
+  Future<void> reloadBookmarks() async {
+    if (_disposed) return;
+    final String? raw;
+    try {
+      raw = repository.getSetting(bookmarksSettingKey(documentId));
+    } catch (_) {
+      return;
+    }
+    if (_disposed) return;
+    _replaceBookmarksFromDecoded(decodeBookmarks(raw));
+    _notify();
+  }
+
+  String _bookmarkStorageError(Object error) {
+    if (error is MeowoException) {
+      if (error.code == 'workspace_read_only' ||
+          error.code == 'workspace_unavailable') {
+        return error.code;
+      }
+    }
+    return 'storage_failed';
+  }
+
+  String? _persistBookmarksCandidate(List<BookmarkEntry> next) {
+    if (_disposed) return 'storage_failed';
+    if (readOnly) return 'workspace_read_only';
+    final encoded = encodeBookmarks(next);
+    if (encoded == null) return 'bookmark_limit_reached';
+    try {
+      repository.setSetting(bookmarksSettingKey(documentId), encoded);
+    } catch (error) {
+      return _bookmarkStorageError(error);
+    }
+    _bookmarks
+      ..clear()
+      ..addAll(next);
+    _notify();
+    return null;
+  }
+
+  String? toggleBookmark(String pageId) {
+    if (_disposed) return 'storage_failed';
+    if (readOnly) return 'workspace_read_only';
+    if (!_pages.any((page) => page.id == pageId)) return 'page_not_found';
+    final existingIndex = _bookmarks.indexWhere(
+      (entry) => entry.pageId == pageId,
+    );
+    final next = List<BookmarkEntry>.from(_bookmarks);
+    if (existingIndex >= 0) {
+      next.removeAt(existingIndex);
+    } else {
+      if (next.length >= maxBookmarkCount) return 'bookmark_limit_reached';
+      next.add(BookmarkEntry(pageId: pageId, label: ''));
+    }
+    return _persistBookmarksCandidate(next);
+  }
+
+  String? setBookmarkLabel(String pageId, String label) {
+    if (_disposed) return 'storage_failed';
+    if (readOnly) return 'workspace_read_only';
+    final index = _bookmarks.indexWhere((entry) => entry.pageId == pageId);
+    if (index < 0) return 'bookmark_not_found';
+    final normalized = normalizeBookmarkLabel(label);
+    if (normalized == null) return 'invalid_bookmark_label';
+    if (_bookmarks[index].label == normalized) return null;
+    final next = List<BookmarkEntry>.from(_bookmarks);
+    next[index] = _bookmarks[index].copyWith(label: normalized);
+    return _persistBookmarksCandidate(next);
+  }
+
+  String? removeBookmark(String pageId) {
+    if (_disposed) return 'storage_failed';
+    if (readOnly) return 'workspace_read_only';
+    final index = _bookmarks.indexWhere((entry) => entry.pageId == pageId);
+    if (index < 0) return null;
+    final next = List<BookmarkEntry>.from(_bookmarks)..removeAt(index);
+    return _persistBookmarksCandidate(next);
+  }
+
+  List<({int index, BookmarkEntry entry})> _pruneOrphanBookmarksBestEffort() {
+    if (_disposed) return const [];
+    final validPageIds = {for (final page in _pages) page.id};
+    final removed = <({int index, BookmarkEntry entry})>[];
+    for (var i = 0; i < _bookmarks.length; i++) {
+      final entry = _bookmarks[i];
+      if (!validPageIds.contains(entry.pageId)) {
+        removed.add((index: i, entry: entry));
+      }
+    }
+    if (removed.isEmpty) return const [];
+    _bookmarks.removeWhere((entry) => !validPageIds.contains(entry.pageId));
+    if (!readOnly) {
+      final encoded = encodeBookmarks(_bookmarks);
+      if (encoded != null) {
+        try {
+          repository.setSetting(bookmarksSettingKey(documentId), encoded);
+        } catch (_) {
+          // Bookmark cleanup is best effort and must not break page operations.
+        }
+      }
+    }
+    return removed;
+  }
+
+  void _restorePrunedBookmarks(
+    List<({int index, BookmarkEntry entry})> removed,
+  ) {
+    if (_disposed || removed.isEmpty) return;
+    final validPageIds = {for (final page in _pages) page.id};
+    final ordered = List<({int index, BookmarkEntry entry})>.from(removed)
+      ..sort((a, b) => a.index.compareTo(b.index));
+    var changed = false;
+    for (final item in ordered) {
+      if (!validPageIds.contains(item.entry.pageId)) continue;
+      if (_bookmarks.any((entry) => entry.pageId == item.entry.pageId)) {
+        continue;
+      }
+      final at = item.index.clamp(0, _bookmarks.length).toInt();
+      _bookmarks.insert(at, item.entry);
+      changed = true;
+    }
+    if (!changed || readOnly) return;
+    final encoded = encodeBookmarks(_bookmarks);
+    if (encoded == null) return;
+    try {
+      repository.setSetting(bookmarksSettingKey(documentId), encoded);
+    } catch (_) {
+      // Restoring bookmarks is best effort and must not break undo/redo.
+    }
   }
 
   Future<Map<String, ui.Image>> loadImagesForPage(PageModel page) =>
@@ -529,6 +1493,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void _pruneSelection() {
+    if (_selectedIds.isEmpty) return;
     final page = _page;
     if (page == null) {
       _selectedIds.clear();
@@ -544,11 +1509,29 @@ class EditorController extends ChangeNotifier {
     _selectedIds.removeWhere((id) => !visibleIds.contains(id));
   }
 
-  void _updateSummaryForPage(PageModel page) {
+  int? _summaryAnnotationCountForPage(String pageId) {
+    for (final summary in _pages) {
+      if (summary.id == pageId) return summary.annotationCount;
+    }
+    return null;
+  }
+
+  void _updateSummaryForPage(PageModel page, {int? annotationCount}) {
     final index = _pages.indexWhere((summary) => summary.id == page.id);
     if (index < 0) return;
     final old = _pages[index];
-    _pages[index] = old.copyWith(hasBody: page.body != null);
+    _pages[index] = old.copyWith(
+      hasBody: page.body != null,
+      annotationCount: annotationCount ?? page.annotationCount,
+    );
+  }
+
+  void _syncSummaryAnnotationCount(PageModel page) {
+    final index = _pages.indexWhere((summary) => summary.id == page.id);
+    if (index < 0) return;
+    final actual = page.annotationCount;
+    if (_pages[index].annotationCount == actual) return;
+    _updateSummaryForPage(page, annotationCount: actual);
   }
 
   void _applyPageChange(PageModel after, {required String label}) {
@@ -606,7 +1589,10 @@ class EditorController extends ChangeNotifier {
       ),
     );
     _pending.absorb(batch);
-    _updateSummaryForPage(after);
+    _updateSummaryForPage(
+      after,
+      annotationCount: _summaryAnnotationCountForPage(after.id),
+    );
     _pruneSelection();
     _thumbnails.clear();
     _scheduleSave();
@@ -635,13 +1621,20 @@ class EditorController extends ChangeNotifier {
 
   void setTool(EditorTool tool) {
     if (_disposed || _tool == tool) return;
-    if (readOnly && tool != EditorTool.select && tool != EditorTool.hand) {
+    if (readOnly &&
+        tool != EditorTool.select &&
+        tool != EditorTool.textSelect &&
+        tool != EditorTool.hand) {
       _notice('workspace_read_only');
       return;
     }
     _commitLiveGestures();
     _tool = tool;
     if (tool != EditorTool.select) _selectedIds.clear();
+    if (tool != EditorTool.textSelect) _clearTextSelectionState();
+    if (tool == EditorTool.textSelect) {
+      unawaited(loadCurrentPageReaderData());
+    }
     _resetTransformState();
     _notify();
   }
@@ -746,9 +1739,11 @@ class EditorController extends ChangeNotifier {
   void eraseBegin() {
     if (_disposed || readOnly) return;
     if (_eraseBeforePage != null) eraseEnd();
-    _eraseBeforePage = _page;
+    final page = _page;
+    _eraseBeforePage = page;
     _eraseChanged = false;
     _eraseNotified = false;
+    if (page != null) _syncSummaryAnnotationCount(page);
   }
 
   void eraseAt(ui.Offset point) {
@@ -758,7 +1753,9 @@ class EditorController extends ChangeNotifier {
     if (_eraseBeforePage == null) {
       _eraseBeforePage = page;
       _eraseChanged = false;
+      _syncSummaryAnnotationCount(page);
     }
+    final baseCount = _summaryAnnotationCountForPage(page.id) ?? page.annotationCount;
     final active = activeLayer;
     final candidates = _eraseAllLayers
         ? page.layers.where((layer) => layer.visible && !layer.locked).toList()
@@ -773,12 +1770,14 @@ class EditorController extends ChangeNotifier {
       return;
     }
     var changed = false;
+    var totalDelta = 0;
     final newLayers = <PageLayer>[];
     for (final layer in page.layers) {
       if (!candidates.any((candidate) => candidate.id == layer.id)) {
         newLayers.add(layer);
         continue;
       }
+      final oldLength = layer.elements.length;
       final elements = List<CanvasElement>.from(layer.elements);
       for (var i = elements.length - 1; i >= 0; i--) {
         final element = elements[i];
@@ -794,13 +1793,17 @@ class EditorController extends ChangeNotifier {
           elements.insertAll(i, parts);
         }
       }
+      totalDelta += elements.length - oldLength;
       newLayers.add(layer.copyWith(elements: elements));
     }
     if (!changed) return;
     _eraseChanged = true;
     _page = page.copyWith(layers: newLayers);
     _cachePage(_page!);
-    _updateSummaryForPage(_page!);
+    _updateSummaryForPage(
+      _page!,
+      annotationCount: math.max(0, baseCount + totalDelta),
+    );
     _pruneSelection();
     _notify();
   }
@@ -1486,21 +2489,29 @@ class EditorController extends ChangeNotifier {
     _pageIndex = afterIndex;
     _activeLayerId = afterActiveLayer;
     _selectedIds.clear();
+    _clearTextSelectionState();
     _resetTransformState();
     _resetEraseState();
     _pending.absorb(forwardBatch);
+    var removedByForward = _pruneOrphanBookmarksBestEffort();
     _thumbnails.clear();
     _schedulePageResources(afterPage);
+    _scheduleReaderData();
+    _persistReadingPositionBestEffort();
     _scheduleSave();
+    List<({int index, BookmarkEntry entry})> removedByUndo = const [];
     _pushHistory(
       _HistoryEntry(
         label: label,
         weight: weight,
         undo: () {
+          if (_disposed) return;
           _pages
             ..clear()
             ..addAll(beforePages);
           _pending.absorb(backwardBatch);
+          _restorePrunedBookmarks(removedByForward);
+          removedByUndo = _pruneOrphanBookmarksBestEffort();
           if (_page?.id == afterPage.id ||
               _page == null ||
               !_pages.any((p) => p.id == _page!.id)) {
@@ -1510,21 +2521,27 @@ class EditorController extends ChangeNotifier {
             _pageIndex = beforeIndex;
             _activeLayerId = beforeActiveLayer;
             _selectedIds.clear();
+            _clearTextSelectionState();
             _resetTransformState();
             _schedulePageResources(beforePage);
+            _scheduleReaderData();
           } else {
             final id = _page!.id;
             final idx = _pages.indexWhere((p) => p.id == id);
             if (idx >= 0) _pageIndex = idx;
           }
+          _persistReadingPositionBestEffort();
           _thumbnails.clear();
           _scheduleSave();
         },
         redo: () {
+          if (_disposed) return;
           _pages
             ..clear()
             ..addAll(afterPages);
           _pending.absorb(forwardBatch);
+          _restorePrunedBookmarks(removedByUndo);
+          removedByForward = _pruneOrphanBookmarksBestEffort();
           if (_page?.id == beforePage.id ||
               _page == null ||
               !_pages.any((p) => p.id == _page!.id)) {
@@ -1534,13 +2551,16 @@ class EditorController extends ChangeNotifier {
             _pageIndex = afterIndex;
             _activeLayerId = afterActiveLayer;
             _selectedIds.clear();
+            _clearTextSelectionState();
             _resetTransformState();
             _schedulePageResources(afterPage);
+            _scheduleReaderData();
           } else {
             final id = _page!.id;
             final idx = _pages.indexWhere((p) => p.id == id);
             if (idx >= 0) _pageIndex = idx;
           }
+          _persistReadingPositionBestEffort();
           _thumbnails.clear();
           _scheduleSave();
         },
@@ -1553,26 +2573,120 @@ class EditorController extends ChangeNotifier {
     for (var i = 0; i < pages.length; i++) pages[i].copyWith(index: i),
   ];
 
-  bool addPageAfterCurrent() {
+  bool _sameBookSourceOrder(List<PageSummary> a, List<PageSummary> b) {
+    final before = [for (final page in a) if (!page.isNotePage) page.id];
+    final after = [for (final page in b) if (!page.isNotePage) page.id];
+    if (before.length != after.length) return false;
+    for (var i = 0; i < before.length; i++) {
+      if (before[i] != after[i]) return false;
+    }
+    return true;
+  }
+
+  bool canReorderPage(int index) {
+    if (_disposed || readOnly || _meta.isInfinite) return false;
+    if (_pages.length < 2) return false;
+    if (index < 0 || index >= _pages.length) return false;
+    if (_meta.isBook && !_pages[index].isNotePage) return false;
+    return true;
+  }
+
+  void _applyPagesAfterReorder() {
+    final current = _page;
+    if (current == null) return;
+    final index = _pages.indexWhere((page) => page.id == current.id);
+    if (index < 0) return;
+    final normalized = _normalizedIndex(current, index);
+    _cachePage(normalized);
+    _page = normalized;
+    _pageIndex = index;
+    final active = _activeLayerId;
+    if (active == null || normalized.layerById(active) == null) {
+      _activeLayerId = normalized.layers.isEmpty ? null : normalized.layers.first.id;
+    }
+  }
+
+  void _restoreReorder(List<PageSummary> pages, SaveBatch batch) {
+    if (_disposed) return;
+    _pages
+      ..clear()
+      ..addAll(pages);
+    _pending.absorb(batch);
+    _applyPagesAfterReorder();
+    _pruneSelection();
+    _persistReadingPositionBestEffort();
+    _scheduleSave();
+  }
+
+  bool reorderPage(int from, int to) {
     if (!_requireWritable()) return false;
-    final page = _page;
-    if (page == null || _meta.isInfinite) return false;
+    if (_meta.isInfinite) return false;
+    if (_pages.length < 2) return false;
+    if (from < 0 ||
+        from >= _pages.length ||
+        to < 0 ||
+        to >= _pages.length ||
+        from == to) {
+      return false;
+    }
+    if (_meta.isBook && !_pages[from].isNotePage) return false;
+    _commitLiveGestures();
+    final beforePages = List<PageSummary>.from(_pages);
+    final moving = beforePages[from];
+    final rearranged = List<PageSummary>.from(beforePages);
+    rearranged.removeAt(from);
+    rearranged.insert(to, moving);
+    final afterPages = _reindex(rearranged);
+    if (_meta.isBook && !_sameBookSourceOrder(beforePages, afterPages)) {
+      return false;
+    }
+    final forward = SaveBatch()
+      ..setPageOrder([for (final page in afterPages) page.id]);
+    final backward = SaveBatch()
+      ..setPageOrder([for (final page in beforePages) page.id]);
+    _pages
+      ..clear()
+      ..addAll(afterPages);
+    _applyPagesAfterReorder();
+    _pending.absorb(forward);
+    _pushHistory(
+      _HistoryEntry(
+        label: 'page_reorder',
+        weight: 512 + _pages.length * 16,
+        undo: () => _restoreReorder(beforePages, backward),
+        redo: () => _restoreReorder(afterPages, forward),
+      ),
+    );
+    _persistReadingPositionBestEffort();
+    _scheduleSave();
+    _notify();
+    return true;
+  }
+
+  bool addPageAfterCurrent({PageBackground? background}) {
+    if (!_requireWritable()) return false;
+    if (_page == null || _meta.isInfinite) return false;
     if (!_meta.isBook && _pages.length >= 500) {
       _notice('page_limit');
       return false;
     }
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
     final beforePages = List<PageSummary>.from(_pages);
     final beforeIndex = _pageIndex;
     final beforePage = page;
     final beforeActive = _activeLayerId;
     final insertIndex = _pageIndex + 1;
     final layerId = IdGenerator.next();
+    final pageBackground =
+        background ?? (_meta.isBook ? PageBackground.blank : _meta.paper.background);
     final newPage = PageModel(
       id: IdGenerator.next(),
       index: insertIndex,
       width: page.width,
       height: page.height,
-      background: _meta.isBook ? PageBackground.blank : _meta.paper.background,
+      background: pageBackground,
       isNotePage: _meta.isBook,
       sourceIndex: null,
       sourceAssetId: null,
@@ -1618,9 +2732,9 @@ class EditorController extends ChangeNotifier {
 
   bool duplicateCurrentPage() {
     if (!_requireWritable()) return false;
-    final page = _page;
-    if (page == null || _meta.isInfinite) return false;
-    if (_meta.isBook && !page.isNotePage) {
+    final current = _page;
+    if (current == null || _meta.isInfinite) return false;
+    if (_meta.isBook && !current.isNotePage) {
       _notice('book_source_immutable');
       return false;
     }
@@ -1628,6 +2742,9 @@ class EditorController extends ChangeNotifier {
       _notice('page_limit');
       return false;
     }
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
     final beforePages = List<PageSummary>.from(_pages);
     final beforeIndex = _pageIndex;
     final beforePage = page;
@@ -1643,6 +2760,7 @@ class EditorController extends ChangeNotifier {
       sourceIndex: null,
       sourceAssetId: null,
       body: page.body,
+      textContent: page.textContent,
       layers: [
         for (final layer in page.layers)
           PageLayer(
@@ -1699,16 +2817,19 @@ class EditorController extends ChangeNotifier {
 
   bool deleteCurrentPage() {
     if (!_requireWritable()) return false;
-    final page = _page;
-    if (page == null || _meta.isInfinite) return false;
+    final current = _page;
+    if (current == null || _meta.isInfinite) return false;
     if (_pages.length <= 1) {
       _notice('page_minimum');
       return false;
     }
-    if (_meta.isBook && !page.isNotePage) {
+    if (_meta.isBook && !current.isNotePage) {
       _notice('book_source_immutable');
       return false;
     }
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
     final beforePages = List<PageSummary>.from(_pages);
     final beforeIndex = _pageIndex;
     final beforeActive = _activeLayerId;
@@ -1770,6 +2891,19 @@ class EditorController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _vectorGeneration++;
+    _readerInfoGeneration++;
+    _readerDataGeneration++;
+    _bookSearchGeneration++;
+    _readerInfoInFlight = null;
+    _readerDataCurrentFuture = null;
+    _readerDataPendingIndexes = {};
+    _textLayerLoading = false;
+    _assetIdsPage = null;
+    _assetIdsCache = const {};
+    _clearTextSelectionState();
+    _flatTextLines = null;
+    _flatTextChars = const [];
     _saveTimer?.cancel();
     _saveTimer = null;
     _maxSaveTimer?.cancel();

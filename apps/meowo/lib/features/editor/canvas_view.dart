@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
@@ -50,11 +53,28 @@ double pagedCenterPull(double zoom) {
       (kPagedCenterPullStartZoom - kPagedMinZoom);
 }
 
+({Offset start, Offset end})? _textSelectionHandlePositions(
+  List<TextQuad> quads,
+) {
+  if (quads.isEmpty) return null;
+  return (start: quads.first.ll, end: quads.last.lr);
+}
+
 class CanvasView extends StatefulWidget {
-  const CanvasView({super.key, required this.controller, this.zoomNotifier});
+  const CanvasView({
+    super.key,
+    required this.controller,
+    this.zoomNotifier,
+    this.onReaderChromeToggle,
+    this.onExternalLinkTap,
+    this.onSaveFailure,
+  });
 
   final EditorController controller;
   final ValueNotifier<double>? zoomNotifier;
+  final VoidCallback? onReaderChromeToggle;
+  final ValueChanged<BookLink>? onExternalLinkTap;
+  final VoidCallback? onSaveFailure;
 
   @override
   State<CanvasView> createState() => CanvasViewState();
@@ -79,10 +99,19 @@ class CanvasViewState extends State<CanvasView> {
   int _scaleHandle = -1;
   Rect? _scaleStartBounds;
 
+  bool _textSelecting = false;
+  bool _textSelectMoved = false;
+  bool _textSelectCreatedSelection = false;
+  int _textHandleIndex = -1;
+  Offset? _textSelectStart;
+
   bool _panning = false;
   Offset? _panLast;
   bool _middlePan = false;
   Offset? _middleLast;
+  int _handPointer = -1;
+  Offset? _handDownLocal;
+  bool _handMovedEnough = false;
   final Map<int, Offset> _touches = {};
   bool _viewGesture = false;
   double _baseZoom = 1.0;
@@ -98,6 +127,10 @@ class CanvasViewState extends State<CanvasView> {
   double _swipeDx = 0;
   final List<({double dx, Duration time})> _swipeSamples = [];
 
+  double _wheelPageAccumulator = 0;
+  DateTime? _lastWheelTurn;
+  double _trackpadScale = 1.0;
+
   double _zoom = 1.0;
   double _lastScale = 1.0;
   double _fitScale = 1.0;
@@ -110,6 +143,9 @@ class CanvasViewState extends State<CanvasView> {
   bool _zoomPublishScheduled = false;
   ui.Picture? _staticPicture;
   _StaticSceneKey? _staticKey;
+  int _staticRecordCount = 0;
+  PageModel? _imageIdsPage;
+  List<String> _imageIds = const [];
 
   EditorController get controller => widget.controller;
   bool get _isInfinite => controller.kind == DocumentKind.infinite;
@@ -123,6 +159,43 @@ class CanvasViewState extends State<CanvasView> {
     );
   }
 
+  /// Number of times the static scene picture has been re-recorded. Exposed
+  /// for regression tests that guard static picture invalidation.
+  @visibleForTesting
+  int get staticPictureRecordCount => _staticRecordCount;
+
+  @visibleForTesting
+  List<String> get debugImageTokens => _staticKey?.imageTokens ?? const [];
+
+  static const Object _unsetSceneInput = Object();
+
+  /// Compares a candidate scene against the currently recorded static scene
+  /// key. Any omitted argument keeps the current value; passing `vector: null`
+  /// explicitly simulates vector eviction. Exposed only for cache-key tests.
+  @visibleForTesting
+  bool debugStaticSceneKeyWouldMatch({
+    DocumentKind? kind,
+    PaperSpec? paper,
+    BrushSettings? brushes,
+    PageModel? page,
+    Object? vector = _unsetSceneInput,
+    List<String>? imageTokens,
+  }) {
+    final current = _staticKey;
+    if (current == null) return false;
+    final candidate = _StaticSceneKey(
+      kind: kind ?? current.kind,
+      paper: paper ?? current.paper,
+      brushes: brushes ?? current.brushes,
+      page: page ?? current.page,
+      vector: identical(vector, _unsetSceneInput)
+          ? current.vector
+          : vector as BookVectorPage?,
+      imageTokens: imageTokens ?? current.imageTokens,
+    );
+    return candidate == current;
+  }
+
   Offset _toPage(Offset local) => (local - _offset) / _lastScale;
 
   /// Converts page/world coordinates to local canvas coordinates.
@@ -131,7 +204,12 @@ class CanvasViewState extends State<CanvasView> {
   /// Current page rectangle on screen for paged/book documents.
   Rect? get pagePixelRect => _isInfinite
       ? null
-      : Rect.fromLTWH(_offset.dx, _offset.dy, _pageSize.width * _lastScale, _pageSize.height * _lastScale);
+      : Rect.fromLTWH(
+          _offset.dx,
+          _offset.dy,
+          _pageSize.width * _lastScale,
+          _pageSize.height * _lastScale,
+        );
 
   /// Absolute world-to-screen scale currently in use.
   double get currentScale => _lastScale;
@@ -151,10 +229,19 @@ class CanvasViewState extends State<CanvasView> {
   @override
   void didUpdateWidget(covariant CanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      // Switching tabs/controllers is a different reading session: never leak
+      // the previous document's zoom, pan or wheel throttling state.
+      _resetViewForNewPage(keepZoom: false);
+      _resetWheelState();
+      _imageIdsPage = null;
+      _imageIds = const [];
+      return;
+    }
     final page = controller.page;
     if (page == null) return;
     if (_fittedPageId != null && _fittedPageId != page.id) {
-      _resetViewForNewPage();
+      _resetViewForNewPage(keepZoom: controller.readerMode);
     }
   }
 
@@ -195,9 +282,11 @@ class CanvasViewState extends State<CanvasView> {
     return true;
   }
 
-  void _resetViewForNewPage() {
-    _zoom = 1.0;
-    _offset = Offset.zero;
+  void _resetViewForNewPage({bool keepZoom = false}) {
+    if (!keepZoom) {
+      _zoom = 1.0;
+      _offset = Offset.zero;
+    }
     _needsFit = true;
     _fittedPageId = null;
     _panning = false;
@@ -207,6 +296,8 @@ class CanvasViewState extends State<CanvasView> {
     _swipePending = false;
     _swiping = false;
     _swipeDx = 0;
+    _swipePointer = -1;
+    _swipeSamples.clear();
     _drawing = false;
     _erasing = false;
     _selecting = false;
@@ -215,9 +306,26 @@ class CanvasViewState extends State<CanvasView> {
     _points.clear();
     _pressures.clear();
     _lasso.clear();
+    _resetTextSelectionGesture();
+    _resetHandGesture();
+    _wheelPageAccumulator = 0;
+    _trackpadScale = 1.0;
     _staticPicture?.dispose();
     _staticPicture = null;
     _staticKey = null;
+  }
+
+  void _resetWheelState() {
+    _wheelPageAccumulator = 0;
+    _lastWheelTurn = null;
+    _trackpadScale = 1.0;
+  }
+
+  void _resetHandGesture() {
+    _handPointer = -1;
+    _handDownLocal = null;
+    _handMovedEnough = false;
+    _panLast = null;
   }
 
   void _fitInfiniteContent(Size viewport, PageModel page) {
@@ -261,6 +369,25 @@ class CanvasViewState extends State<CanvasView> {
     return worldStart.clamp(min, max - viewSize).toDouble();
   }
 
+  Offset _clampPagedOffset(Offset offset, Size viewport, Size pageSize, double scale) {
+    final pageWidth = pageSize.width * scale;
+    final pageHeight = pageSize.height * scale;
+    final viewCenter = viewport.center(Offset.zero);
+    double dx;
+    double dy;
+    if (pageWidth <= viewport.width) {
+      dx = (viewport.width - pageWidth) / 2;
+    } else {
+      dx = offset.dx.clamp(viewCenter.dx - pageWidth, viewCenter.dx).toDouble();
+    }
+    if (pageHeight <= viewport.height) {
+      dy = (viewport.height - pageHeight) / 2;
+    } else {
+      dy = offset.dy.clamp(viewCenter.dy - pageHeight, viewCenter.dy).toDouble();
+    }
+    return Offset(dx, dy);
+  }
+
   void _scheduleZoomPublish() {
     final notifier = widget.zoomNotifier;
     if (notifier == null) return;
@@ -277,7 +404,56 @@ class CanvasViewState extends State<CanvasView> {
   @override
   void dispose() {
     _staticPicture?.dispose();
+    final disposedController = controller;
+    if (!disposedController.isDisposed) {
+      scheduleMicrotask(() {
+        if (!disposedController.isDisposed) disposedController.clearTextSelection();
+      });
+    }
     super.dispose();
+  }
+
+  List<String> _cachedImageIds(PageModel page) {
+    if (!identical(_imageIdsPage, page)) {
+      _imageIdsPage = page;
+      _imageIds = <String>[
+        if (page.sourceAssetId != null) page.sourceAssetId!,
+        for (final layer in page.layers)
+          if (layer.visible)
+            for (final element in layer.elements)
+              if (element is ImageElement && element.assetId.isNotEmpty)
+                element.assetId,
+      ];
+    }
+    return _imageIds;
+  }
+
+  Map<String, ui.Image> _resolveImages(PageModel page) {
+    final ids = _cachedImageIds(page);
+    if (ids.isEmpty) return const {};
+    final images = <String, ui.Image>{};
+    for (final id in ids) {
+      final image = controller.assetCache.peek(id);
+      if (image != null) images[id] = image;
+    }
+    return images;
+  }
+
+  List<_SearchHighlight> _searchHighlightsFor(PageModel page) {
+    final result = controller.bookSearchResult;
+    final sourceIndex = controller.currentSourceIndex;
+    if (result == null || sourceIndex == null) return const [];
+    final active = controller.activeSearchMatchIndex;
+    final highlights = <_SearchHighlight>[];
+    for (var i = 0; i < result.matches.length; i++) {
+      final match = result.matches[i];
+      if (match.pageIndex != sourceIndex) continue;
+      final isActive = i == active;
+      for (final quad in match.quads) {
+        highlights.add(_SearchHighlight(quad: quad, active: isActive));
+      }
+    }
+    return highlights.isEmpty ? const [] : highlights;
   }
 
   @override
@@ -285,7 +461,12 @@ class CanvasViewState extends State<CanvasView> {
     final page = controller.page;
     if (page == null) return const SizedBox.expand();
     if (_fittedPageId != null && _fittedPageId != page.id) {
-      _resetViewForNewPage();
+      _resetViewForNewPage(keepZoom: controller.readerMode);
+    }
+    if (controller.tool != EditorTool.textSelect && _textSelecting) {
+      _resetTextSelectionGesture();
+      _toolPointer = null;
+      _toolKind = null;
     }
     final document = controller.meta;
     final pageSize = Size(page.width, page.height);
@@ -325,8 +506,19 @@ class CanvasViewState extends State<CanvasView> {
         } else {
           _fitScale = pagedFitScale(viewport, pageSize);
           if (_needsFit || _fittedPageId != page.id) {
-            _zoom = 1.0;
-            _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
+            if (controller.readerMode && _zoom > 1.01) {
+              _zoom = _zoom.clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
+              final nextScale = _fitScale * _zoom;
+              _offset = _clampPagedOffset(
+                pagedCenteredOffset(viewport, pageSize, nextScale),
+                viewport,
+                pageSize,
+                nextScale,
+              );
+            } else {
+              _zoom = 1.0;
+              _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
+            }
             _needsFit = false;
             _fittedPageId = page.id;
           } else if (hadValidViewport &&
@@ -339,51 +531,37 @@ class CanvasViewState extends State<CanvasView> {
               final nextScale = _fitScale * _zoom;
               final centerPage =
                   (previousViewport.center(Offset.zero) - previousOffset) / previousLastScale;
-              var nextOffset = viewport.center(Offset.zero) - centerPage * nextScale;
-              final pageWidth = pageSize.width * nextScale;
-              final pageHeight = pageSize.height * nextScale;
-              final viewCenter = viewport.center(Offset.zero);
-              if (pageWidth <= viewport.width) {
-                nextOffset = Offset((viewport.width - pageWidth) / 2, nextOffset.dy);
-              } else {
-                final dx =
-                    nextOffset.dx.clamp(viewCenter.dx - pageWidth, viewCenter.dx).toDouble();
-                nextOffset = Offset(dx, nextOffset.dy);
-              }
-              if (pageHeight <= viewport.height) {
-                nextOffset = Offset(nextOffset.dx, (viewport.height - pageHeight) / 2);
-              } else {
-                final dy =
-                    nextOffset.dy.clamp(viewCenter.dy - pageHeight, viewCenter.dy).toDouble();
-                nextOffset = Offset(nextOffset.dx, dy);
-              }
-              _offset = nextOffset;
+              final nextOffset = viewport.center(Offset.zero) - centerPage * nextScale;
+              _offset = _clampPagedOffset(nextOffset, viewport, pageSize, nextScale);
             }
           }
           _lastScale = _fitScale * _zoom;
         }
         _scheduleZoomPublish();
 
-        final images = <String, ui.Image>{};
-        final ids = <String>{
-          if (page.sourceAssetId != null) page.sourceAssetId!,
-          for (final layer in page.layers)
-            if (layer.visible)
-              for (final element in layer.elements)
-                if (element is ImageElement) element.assetId,
-        };
-        for (final id in ids) {
-          final image = controller.assetCache.peek(id);
-          if (image != null) images[id] = image;
-        }
+        final images = _resolveImages(page);
         final vector = controller.currentVector;
-        final picture = _pictureFor(document, page, images, vector);
+        final picture = _pictureFor(
+          document.kind,
+          document.paper,
+          document.brushes,
+          page,
+          images,
+          vector,
+        );
 
         final cursor = switch (controller.tool) {
           EditorTool.hand => SystemMouseCursors.grab,
           EditorTool.select => SystemMouseCursors.basic,
-          _ => SystemMouseCursors.precise,
+          EditorTool.textSelect => SystemMouseCursors.text,
+          EditorTool.pen || EditorTool.highlighter || EditorTool.eraser =>
+            SystemMouseCursors.precise,
         };
+        final searchHighlights = _searchHighlightsFor(page);
+        final textSelectionQuads = controller.selectedTextQuads;
+        final textSelectionStart = controller.selectionStart;
+        final textSelectionEnd = controller.selectionEnd;
+        final bookLinks = controller.currentBookLinks;
         return SizedBox(
           width: viewport.width,
           height: viewport.height,
@@ -396,6 +574,8 @@ class CanvasViewState extends State<CanvasView> {
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerSignal: _onPointerSignal,
+                  onPointerPanZoomStart: _onPointerPanZoomStart,
+                  onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
                   onPointerDown: _onDown,
                   onPointerMove: _onMove,
                   onPointerUp: _onUp,
@@ -404,7 +584,6 @@ class CanvasViewState extends State<CanvasView> {
                     key: const ValueKey('meowo-canvas'),
                     size: viewport,
                     painter: _CanvasPainter(
-                      document: document,
                       page: page,
                       isInfinite: _isInfinite,
                       offset: _offset,
@@ -420,6 +599,12 @@ class CanvasViewState extends State<CanvasView> {
                       lassoPoints: List.of(_lasso),
                       lassoRectangle: controller.lassoRectangle,
                       brushes: document.brushes,
+                      textSelectionQuads: textSelectionQuads,
+                      textSelectionStart: textSelectionStart,
+                      textSelectionEnd: textSelectionEnd,
+                      searchHighlights: searchHighlights,
+                      bookLinks: bookLinks,
+                      showLinkOverlays: controller.meta.isBook && controller.readerMode,
                     ),
                   ),
                 ),
@@ -432,27 +617,46 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   ui.Picture _pictureFor(
-    DocumentMeta document,
+    DocumentKind kind,
+    PaperSpec paper,
+    BrushSettings brushes,
     PageModel page,
     Map<String, ui.Image> images,
     BookVectorPage? vector,
   ) {
+    final imageTokens = <String>[
+      for (final entry in images.entries)
+        '${entry.key}:${identityHashCode(entry.value)}',
+    ]..sort();
     final key = _StaticSceneKey(
-      document: document,
+      kind: kind,
+      paper: paper,
+      brushes: brushes,
       page: page,
       vector: vector,
-      imageTokens: [
-        for (final entry in images.entries) '${entry.key}:${identityHashCode(entry.value)}',
-      ]..sort(),
+      imageTokens: imageTokens,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
+    // paintPageLayers/paintPagedContent read the document kind, brushes and
+    // page. Build a minimal scene document only when recording so meta updates
+    // (title/updatedAt) never invalidate this cache.
+    final sceneMeta = DocumentMeta(
+      id: '',
+      title: '',
+      kind: kind,
+      createdAt: 0,
+      updatedAt: 0,
+      paper: paper,
+      brushes: brushes,
+      book: null,
+    );
     if (_isInfinite) {
       paintPageLayers(
         canvas,
-        document: document,
+        document: sceneMeta,
         page: page,
         images: images,
         paintStrokes: true,
@@ -460,7 +664,7 @@ class CanvasViewState extends State<CanvasView> {
     } else {
       paintPagedContent(
         canvas,
-        document: document,
+        document: sceneMeta,
         page: page,
         images: images,
         vector: vector,
@@ -470,6 +674,7 @@ class CanvasViewState extends State<CanvasView> {
     }
     _staticPicture = recorder.endRecording();
     _staticKey = key;
+    _staticRecordCount++;
     return _staticPicture!;
   }
 
@@ -479,8 +684,83 @@ class CanvasViewState extends State<CanvasView> {
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final factor = math.exp(-event.scrollDelta.dy / 420);
-    _zoomAt(event.localPosition, factor);
+    final keyboard = HardwareKeyboard.instance;
+    final zoomModifier = keyboard.isControlPressed || keyboard.isMetaPressed;
+    if (zoomModifier) {
+      final delta = event.scrollDelta.dy != 0
+          ? event.scrollDelta.dy
+          : event.scrollDelta.dx;
+      if (delta == 0) return;
+      _zoomAt(event.localPosition, math.exp(-delta / 420));
+      return;
+    }
+    final delta = event.scrollDelta;
+    if (delta == Offset.zero) return;
+    if (_isInfinite || !_atFitZoom) {
+      _panBy(-delta);
+      return;
+    }
+    _handleWheelPageTurn(delta);
+  }
+
+  void _onPointerPanZoomStart(PointerPanZoomStartEvent event) {
+    _trackpadScale = 1.0;
+  }
+
+  void _onPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if (event.scale > 0 && (event.scale - _trackpadScale).abs() > 0.0001) {
+      final factor = event.scale / _trackpadScale;
+      _trackpadScale = event.scale;
+      _zoomAt(event.localPosition, factor);
+    }
+    if (event.panDelta != Offset.zero) {
+      final keyboard = HardwareKeyboard.instance;
+      if (_isInfinite ||
+          !_atFitZoom ||
+          keyboard.isControlPressed ||
+          keyboard.isMetaPressed) {
+        _panBy(-event.panDelta);
+      } else {
+        _handleWheelPageTurn(event.panDelta);
+      }
+    }
+  }
+
+  void _handleWheelPageTurn(Offset delta) {
+    if (_viewportSize.isEmpty) return;
+    final primary = delta.dy.abs() >= delta.dx.abs() ? delta.dy : delta.dx;
+    if (primary == 0) return;
+    final now = DateTime.now();
+    final last = _lastWheelTurn;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 280)) {
+      return;
+    }
+    _wheelPageAccumulator += primary;
+    if (_wheelPageAccumulator.abs() < 24) return;
+    final direction = _wheelPageAccumulator > 0 ? 1 : -1;
+    _wheelPageAccumulator = 0;
+    _lastWheelTurn = now;
+    final canTurn = direction == 1
+        ? controller.nextSummary != null
+        : controller.previousSummary != null;
+    if (canTurn) unawaited(_turnPageFromCanvas(direction));
+  }
+
+  Future<void> _turnPageFromCanvas(int direction) async {
+    final navigated = await controller.turnPage(direction);
+    if (!navigated && controller.saveStatus == SaveStatus.failed) {
+      widget.onSaveFailure?.call();
+    }
+  }
+
+  Offset _pagedClampedOffset(Offset candidate, double zoom) {
+    if (_viewportSize.isEmpty || _pageSize.isEmpty) return candidate;
+    if (zoom <= 1.0001) {
+      return pagedCenteredOffset(_viewportSize, _pageSize, _fitScale);
+    }
+    final scale = _fitScale * zoom.clamp(kPagedMinZoom, kPagedMaxZoom);
+    return _clampPagedOffset(candidate, _viewportSize, _pageSize, scale);
   }
 
   void _zoomAt(Offset focus, double factor) {
@@ -488,15 +768,26 @@ class CanvasViewState extends State<CanvasView> {
     if (oldScale <= 0) return;
     final pagePoint = (focus - _offset) / oldScale;
     final zoomingOut = factor < 1.0;
-    final newZoom = _isInfinite
+    var newZoom = _isInfinite
         ? (_zoom * factor).clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
         : (_zoom * factor).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
     setState(() {
+      if (!_isInfinite && newZoom <= 1.0001) {
+        newZoom = 1.0;
+        _zoom = 1.0;
+        _offset = _pagedClampedOffset(Offset.zero, 1.0);
+        _lastScale = _fitScale;
+        return;
+      }
       _zoom = newZoom;
       final nextScale = _fitScale * _zoom;
       var nextOffset = focus - pagePoint * nextScale;
       if (zoomingOut && !_isInfinite) {
         nextOffset = _pagedOffsetForZoomOut(nextOffset, _zoom);
+      }
+      if (!_isInfinite) {
+        nextOffset = _pagedClampedOffset(nextOffset, _zoom);
+        _lastScale = nextScale;
       }
       _offset = nextOffset;
       if (_isInfinite) {
@@ -517,9 +808,17 @@ class CanvasViewState extends State<CanvasView> {
 
   void _panBy(Offset delta) {
     setState(() {
-      _offset = _isInfinite
-          ? _clampInfiniteOffset(_offset + delta, _lastScale)
-          : _offset + delta;
+      if (_isInfinite) {
+        _offset = _clampInfiniteOffset(_offset + delta, _lastScale);
+        return;
+      }
+      if (_zoom <= 1.0001) {
+        _zoom = 1.0;
+        _lastScale = _fitScale;
+        _offset = _pagedClampedOffset(Offset.zero, 1.0);
+        return;
+      }
+      _offset = _pagedClampedOffset(_offset + delta, _zoom);
     });
   }
 
@@ -557,10 +856,20 @@ class CanvasViewState extends State<CanvasView> {
     _pinchZoomingOut = intendedZoomOut;
     final pagePoint = (_baseCenter - _baseOffset) / (_fitScale * _baseZoom);
     setState(() {
+      if (!_isInfinite && nextZoom <= 1.0001) {
+        _zoom = 1.0;
+        _lastScale = _fitScale;
+        _offset = _pagedClampedOffset(Offset.zero, 1.0);
+        return;
+      }
       _zoom = nextZoom;
       final nextScale = _fitScale * _zoom;
       var nextOffset = center - pagePoint * nextScale;
       if (zoomingOut) nextOffset = _pagedOffsetForZoomOut(nextOffset, nextZoom);
+      if (!_isInfinite) {
+        nextOffset = _pagedClampedOffset(nextOffset, _zoom);
+        _lastScale = nextScale;
+      }
       _offset = nextOffset;
       if (_isInfinite) {
         _lastScale = nextScale;
@@ -569,9 +878,18 @@ class CanvasViewState extends State<CanvasView> {
     });
   }
 
+  void _resetTextSelectionGesture() {
+    _textSelecting = false;
+    _textSelectMoved = false;
+    _textSelectCreatedSelection = false;
+    _textHandleIndex = -1;
+    _textSelectStart = null;
+  }
+
   void _cancelActiveGesture() {
     if (_swipePending || _swiping) {
       _endSwipe(cancelled: true);
+      _resetHandGesture();
     }
     if (_drawing) {
       setState(() {
@@ -591,11 +909,18 @@ class CanvasViewState extends State<CanvasView> {
       }
       _resetSelectionGesture();
     }
+    if (_textSelecting) {
+      if (_textSelectCreatedSelection && !controller.isDisposed) {
+        controller.clearTextSelection();
+      }
+      _resetTextSelectionGesture();
+    }
     if (_panning) {
       setState(() => _panning = false);
       _panLast = null;
       _middlePan = false;
       _middleLast = null;
+      _resetHandGesture();
     }
     _toolPointer = null;
     _toolKind = null;
@@ -631,6 +956,9 @@ class CanvasViewState extends State<CanvasView> {
       return;
     }
     if (controller.tool == EditorTool.hand) {
+      _handPointer = event.pointer;
+      _handDownLocal = event.localPosition;
+      _handMovedEnough = false;
       if (_canSwipePage(event)) {
         _swipePending = true;
         _swiping = false;
@@ -652,6 +980,10 @@ class CanvasViewState extends State<CanvasView> {
         _toolPointer = event.pointer;
         _toolKind = event.kind;
         _pointerSelectDown(point);
+      case EditorTool.textSelect:
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
+        _pointerTextSelectDown(point);
       case EditorTool.eraser:
         if (!controller.requestDrawingAllowed()) return;
         _toolPointer = event.pointer;
@@ -713,13 +1045,14 @@ class CanvasViewState extends State<CanvasView> {
       final delta = event.localPosition - _swipeStart;
       if (_swipePending) {
         if (delta.distance < 8) return;
+        _handMovedEnough = true;
         if (delta.dx.abs() >= delta.dy.abs() * 1.15) {
           _swipePending = false;
           _swiping = true;
         } else {
           _swipePending = false;
-          setState(() => _panning = true);
           _panLast = event.localPosition;
+          setState(() => _panning = true);
           return;
         }
       }
@@ -732,6 +1065,15 @@ class CanvasViewState extends State<CanvasView> {
       return;
     }
     if (_panning) {
+      if (_handPointer != -1 && event.pointer != _handPointer) return;
+      final down = _handDownLocal;
+      if (!_handMovedEnough) {
+        if (down != null && (event.localPosition - down).distance <= 8) {
+          return;
+        }
+        _handMovedEnough = true;
+        _panLast = down ?? _panLast;
+      }
       final last = _panLast;
       if (last != null) _panBy(event.localPosition - last);
       _panLast = event.localPosition;
@@ -742,6 +1084,9 @@ class CanvasViewState extends State<CanvasView> {
       case EditorTool.select:
         if (event.pointer != _toolPointer) return;
         _pointerSelectMove(point);
+      case EditorTool.textSelect:
+        if (event.pointer != _toolPointer) return;
+        _pointerTextSelectMove(point, event.localPosition);
       case EditorTool.eraser:
         if (!_erasing || event.pointer != _toolPointer) return;
         if (_eraseLast == null || (point - _eraseLast!).distance > 2 / _lastScale) {
@@ -778,14 +1123,29 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (_swipePending || _swiping) {
       if (event.pointer == _swipePointer) {
-        _swipePending = false;
-        _finishSwipe(_toPageDelta(event.localPosition - _swipeStart), event.timeStamp);
+        if (_swipePending) {
+          final isHand = controller.tool == EditorTool.hand;
+          final localPosition = event.localPosition;
+          _endSwipe(cancelled: true);
+          _resetHandGesture();
+          if (isHand) _handleHandTap(localPosition);
+        } else {
+          _swipePending = false;
+          _finishSwipe(_toPageDelta(event.localPosition - _swipeStart), event.timeStamp);
+          _resetHandGesture();
+        }
       }
       return;
     }
     if (_panning) {
+      final wasTap = !_handMovedEnough &&
+          (_handPointer == -1 || event.pointer == _handPointer);
+      final localPosition = event.localPosition;
       setState(() => _panning = false);
-      _panLast = null;
+      _resetHandGesture();
+      if (wasTap && controller.tool == EditorTool.hand) {
+        _handleHandTap(localPosition);
+      }
       return;
     }
     final point = _toPage(event.localPosition);
@@ -795,6 +1155,11 @@ class CanvasViewState extends State<CanvasView> {
         _toolPointer = null;
         _toolKind = null;
         _pointerSelectUp(point);
+      case EditorTool.textSelect:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
+        _pointerTextSelectUp(point);
       case EditorTool.eraser:
         if (event.pointer != _toolPointer) return;
         _toolPointer = null;
@@ -824,6 +1189,61 @@ class CanvasViewState extends State<CanvasView> {
     }
   }
 
+  void _handleHandTap(Offset localPosition) {
+    if (controller.tool != EditorTool.hand) return;
+    final pagePoint = _toPage(localPosition);
+    if (controller.meta.isBook && controller.readerMode) {
+      final links = controller.currentBookLinks;
+      if (links.isNotEmpty) {
+        final tolerance = 4 / math.max(_lastScale, 0.01);
+        for (final link in links.reversed) {
+          if (link.rect.inflate(tolerance).contains(pagePoint)) {
+            _activateBookLink(link);
+            return;
+          }
+        }
+      }
+    }
+    if (!controller.readerMode || _isInfinite) return;
+    final width = _viewportSize.width;
+    if (width > 0) {
+      final edge = (width * 0.18).clamp(64.0, 120.0).toDouble();
+      if (_atFitZoom) {
+        if (localPosition.dx <= edge) {
+          if (controller.previousSummary != null) {
+            unawaited(_turnPageFromCanvas(-1));
+          }
+          return;
+        }
+        if (localPosition.dx >= width - edge) {
+          if (controller.nextSummary != null) {
+            unawaited(_turnPageFromCanvas(1));
+          }
+          return;
+        }
+      }
+    }
+    widget.onReaderChromeToggle?.call();
+  }
+
+  void _activateBookLink(BookLink link) {
+    if (link.external) {
+      // External links are never opened automatically; let the UI show a safe
+      // dialog with the URL and a copy action.
+      widget.onExternalLinkTap?.call(link);
+      return;
+    }
+    if (link.pageIndex == null) return;
+    unawaited(_followInternalBookLink(link));
+  }
+
+  Future<void> _followInternalBookLink(BookLink link) async {
+    final navigated = await controller.goToBookLink(link);
+    if (!navigated && controller.saveStatus == SaveStatus.failed) {
+      widget.onSaveFailure?.call();
+    }
+  }
+
   Offset _toPageDelta(Offset delta) => delta / _lastScale;
 
   void _finishSwipe(Offset pageDelta, Duration timeStamp) {
@@ -844,7 +1264,7 @@ class CanvasViewState extends State<CanvasView> {
         ? controller.nextSummary != null
         : controller.previousSummary != null;
     if ((dx.abs() >= threshold || (isFling && flingMatches)) && targetAvailable) {
-      controller.turnPage(direction);
+      unawaited(_turnPageFromCanvas(direction));
     }
     _swipeSamples.clear();
   }
@@ -880,7 +1300,7 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (_panning) {
       setState(() => _panning = false);
-      _panLast = null;
+      _resetHandGesture();
       return;
     }
     if (_toolPointer != null && pointer != _toolPointer) return;
@@ -904,12 +1324,77 @@ class CanvasViewState extends State<CanvasView> {
       }
       _resetSelectionGesture();
     }
+    if (_textSelecting) {
+      if (_textSelectCreatedSelection && !controller.isDisposed) {
+        controller.clearTextSelection();
+      }
+      _resetTextSelectionGesture();
+    }
   }
 
   double _pressureOf(PointerEvent event) {
     final pressure = event.pressure;
     if (pressure.isNaN || pressure <= 0) return 1.0;
     return pressure.clamp(0.05, 1.0).toDouble();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Text selection gestures
+  // ---------------------------------------------------------------------------
+
+  int _hitTextHandle(Offset pagePoint) {
+    final start = controller.selectionStart;
+    final end = controller.selectionEnd;
+    if (start == null || end == null) return -1;
+    final threshold = 16 / math.max(_lastScale, 0.01);
+    if ((pagePoint - end).distance <= threshold) return 1;
+    if ((pagePoint - start).distance <= threshold) return 0;
+    return -1;
+  }
+
+  void _pointerTextSelectDown(Offset point) {
+    final handle = _hitTextHandle(point);
+    _textSelectStart = point;
+    _textSelectMoved = false;
+    if (handle >= 0) {
+      _textSelecting = true;
+      _textHandleIndex = handle;
+      _textSelectCreatedSelection = false;
+      return;
+    }
+    _textHandleIndex = -1;
+    final began = controller.beginTextSelection(point);
+    _textSelecting = began;
+    _textSelectCreatedSelection = began;
+  }
+
+  void _pointerTextSelectMove(Offset point, Offset localPosition) {
+    if (!_textSelecting) return;
+    if (_textHandleIndex == 0 || _textHandleIndex == 1) {
+      controller.setSelectionHandle(start: _textHandleIndex == 0, pagePoint: point);
+      _textSelectMoved = true;
+      return;
+    }
+    final start = _textSelectStart;
+    if (start != null && (point - start).distance > 2 / math.max(_lastScale, 0.01)) {
+      _textSelectMoved = true;
+    }
+    if (_textSelectMoved) controller.extendTextSelection(point);
+  }
+
+  void _pointerTextSelectUp(Offset point) {
+    if (!_textSelecting) {
+      _resetTextSelectionGesture();
+      return;
+    }
+    if (_textHandleIndex == 0 || _textHandleIndex == 1) {
+      controller.setSelectionHandle(start: _textHandleIndex == 0, pagePoint: point);
+    } else if (!_textSelectMoved) {
+      controller.selectWordAt(point);
+    } else {
+      controller.extendTextSelection(point);
+    }
+    _resetTextSelectionGesture();
   }
 
   // ---------------------------------------------------------------------------
@@ -1081,13 +1566,17 @@ class CanvasViewState extends State<CanvasView> {
 
 class _StaticSceneKey {
   _StaticSceneKey({
-    required this.document,
+    required this.kind,
+    required this.paper,
+    required this.brushes,
     required this.page,
     required this.vector,
     required this.imageTokens,
   });
 
-  final DocumentMeta document;
+  final DocumentKind kind;
+  final PaperSpec paper;
+  final BrushSettings brushes;
   final PageModel page;
   final BookVectorPage? vector;
   final List<String> imageTokens;
@@ -1096,7 +1585,9 @@ class _StaticSceneKey {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _StaticSceneKey) return false;
-    if (!identical(document, other.document) ||
+    if (kind != other.kind ||
+        !identical(paper, other.paper) ||
+        !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
         !identical(vector, other.vector)) {
       return false;
@@ -1110,16 +1601,31 @@ class _StaticSceneKey {
 
   @override
   int get hashCode => Object.hash(
-    identityHashCode(document),
+    kind,
+    identityHashCode(paper),
+    identityHashCode(brushes),
     identityHashCode(page),
     identityHashCode(vector),
     Object.hashAll(imageTokens),
   );
 }
 
+class _SearchHighlight {
+  const _SearchHighlight({required this.quad, required this.active});
+
+  final TextQuad quad;
+  final bool active;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SearchHighlight && other.quad == quad && other.active == active;
+
+  @override
+  int get hashCode => Object.hash(quad, active);
+}
+
 class _CanvasPainter extends CustomPainter {
   _CanvasPainter({
-    required this.document,
     required this.page,
     required this.isInfinite,
     required this.offset,
@@ -1135,9 +1641,14 @@ class _CanvasPainter extends CustomPainter {
     required this.lassoPoints,
     required this.lassoRectangle,
     required this.brushes,
+    required this.textSelectionQuads,
+    required this.textSelectionStart,
+    required this.textSelectionEnd,
+    required this.searchHighlights,
+    required this.bookLinks,
+    required this.showLinkOverlays,
   });
 
-  final DocumentMeta document;
   final PageModel page;
   final bool isInfinite;
   final Offset offset;
@@ -1153,6 +1664,12 @@ class _CanvasPainter extends CustomPainter {
   final List<Offset> lassoPoints;
   final bool lassoRectangle;
   final BrushSettings brushes;
+  final List<TextQuad> textSelectionQuads;
+  final Offset? textSelectionStart;
+  final Offset? textSelectionEnd;
+  final List<_SearchHighlight> searchHighlights;
+  final List<BookLink> bookLinks;
+  final bool showLinkOverlays;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1184,7 +1701,18 @@ class _CanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
+  Path _quadPath(TextQuad quad) {
+    return Path()
+      ..moveTo(quad.ul.dx, quad.ul.dy)
+      ..lineTo(quad.ur.dx, quad.ur.dy)
+      ..lineTo(quad.lr.dx, quad.lr.dy)
+      ..lineTo(quad.ll.dx, quad.ll.dy)
+      ..close();
+  }
+
   void _paintLiveOverlay(Canvas canvas) {
+    _paintSearchHighlights(canvas);
+    _paintLinkOverlays(canvas);
     if (inProgressPoints.isNotEmpty) {
       paintStrokeElement(
         canvas,
@@ -1198,6 +1726,63 @@ class _CanvasPainter extends CustomPainter {
       );
     }
     _paintSelection(canvas);
+    _paintTextSelection(canvas);
+  }
+
+  void _paintSearchHighlights(Canvas canvas) {
+    if (searchHighlights.isEmpty) return;
+    final normalPaint = Paint()
+      ..color = const Color(0xFFFFD54F).withValues(alpha: 0.42);
+    final activePaint = Paint()
+      ..color = const Color(0xFFFFA000).withValues(alpha: 0.58);
+    final borderPaint = Paint()
+      ..color = const Color(0xFFB4692A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3 / scale;
+    for (final highlight in searchHighlights) {
+      final path = _quadPath(highlight.quad);
+      canvas.drawPath(path, highlight.active ? activePaint : normalPaint);
+      if (highlight.active) canvas.drawPath(path, borderPaint);
+    }
+  }
+
+  void _paintLinkOverlays(Canvas canvas) {
+    if (!showLinkOverlays || bookLinks.isEmpty) return;
+    final fill = Paint()
+      ..color = const Color(0xFF275D8C).withValues(alpha: 0.06);
+    final stroke = Paint()
+      ..color = const Color(0xFF275D8C).withValues(alpha: 0.32)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0 / scale;
+    for (final link in bookLinks) {
+      if (link.rect.isEmpty || !link.rect.isFinite) continue;
+      final rrect = RRect.fromRectAndRadius(link.rect, Radius.circular(2 / scale));
+      canvas.drawRRect(rrect, fill);
+      canvas.drawRRect(rrect, stroke);
+    }
+  }
+
+  void _paintTextSelection(Canvas canvas) {
+    if (textSelectionQuads.isEmpty) return;
+    const accent = Color(0xFF275D8C);
+    final fill = Paint()..color = accent.withValues(alpha: 0.26);
+    for (final quad in textSelectionQuads) {
+      canvas.drawPath(_quadPath(quad), fill);
+    }
+    final handles = textSelectionStart != null && textSelectionEnd != null
+        ? (start: textSelectionStart!, end: textSelectionEnd!)
+        : _textSelectionHandlePositions(textSelectionQuads);
+    if (handles == null) return;
+    final radius = 6.5 / scale;
+    final handleFill = Paint()..color = accent;
+    final handleBorder = Paint()
+      ..color = const Color(0xFFFFFCF5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3 / scale;
+    for (final point in [handles.start, handles.end]) {
+      canvas.drawCircle(point, radius, handleFill);
+      canvas.drawCircle(point, radius, handleBorder);
+    }
   }
 
   void _paintSelection(Canvas canvas) {
@@ -1246,5 +1831,38 @@ class _CanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CanvasPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _CanvasPainter oldDelegate) {
+    if (isInfinite != oldDelegate.isInfinite ||
+        offset != oldDelegate.offset ||
+        scale != oldDelegate.scale ||
+        swipeDx != oldDelegate.swipeDx) {
+      return true;
+    }
+    if (!identical(page, oldDelegate.page) ||
+        !identical(staticPicture, oldDelegate.staticPicture) ||
+        !identical(brushes, oldDelegate.brushes)) {
+      return true;
+    }
+    if (inProgressColor != oldDelegate.inProgressColor ||
+        inProgressWidth != oldDelegate.inProgressWidth ||
+        inProgressHighlighter != oldDelegate.inProgressHighlighter ||
+        !listEquals(inProgressPoints, oldDelegate.inProgressPoints) ||
+        !listEquals(inProgressPressures, oldDelegate.inProgressPressures)) {
+      return true;
+    }
+    if (selectionBounds != oldDelegate.selectionBounds ||
+        lassoRectangle != oldDelegate.lassoRectangle ||
+        !listEquals(lassoPoints, oldDelegate.lassoPoints)) {
+      return true;
+    }
+    if (!listEquals(textSelectionQuads, oldDelegate.textSelectionQuads) ||
+        textSelectionStart != oldDelegate.textSelectionStart ||
+        textSelectionEnd != oldDelegate.textSelectionEnd ||
+        !listEquals(searchHighlights, oldDelegate.searchHighlights) ||
+        !listEquals(bookLinks, oldDelegate.bookLinks) ||
+        showLinkOverlays != oldDelegate.showLinkOverlays) {
+      return true;
+    }
+    return false;
+  }
 }

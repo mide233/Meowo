@@ -1,0 +1,116 @@
+import 'dart:convert';
+
+import 'reader_models.dart';
+
+const String readingKeyPrefix = 'reading.';
+const String bookmarksKeyPrefix = 'bookmarks.';
+
+const int maxReadingPositionBytes = 128;
+const int maxBookmarkCount = 40;
+const int maxBookmarkLabelScalars = 40;
+const int maxBookmarkLabelBytes = 120;
+const int maxBookmarksValueBytes = 4096;
+
+String readingSettingKey(String documentId) => '$readingKeyPrefix$documentId';
+String bookmarksSettingKey(String documentId) => '$bookmarksKeyPrefix$documentId';
+
+class ReadingPosition {
+  const ReadingPosition({required this.pageId, required this.pageIndex});
+
+  final String pageId;
+  final int pageIndex;
+}
+
+ReadingPosition? decodeReadingPosition(String? raw) {
+  if (raw == null) return null;
+  if (utf8.encode(raw).length > maxReadingPositionBytes) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  final version = decoded['v'];
+  if (version is! int || version != 1) return null;
+  final pageId = decoded['pageId'];
+  final pageIndex = decoded['pageIndex'];
+  if (pageId is! String || pageId.isEmpty) return null;
+  if (pageIndex is! int || pageIndex < 0) return null;
+  return ReadingPosition(pageId: pageId, pageIndex: pageIndex);
+}
+
+String? encodeReadingPosition(ReadingPosition position) {
+  if (position.pageId.isEmpty || position.pageIndex < 0) return null;
+  final encoded = jsonEncode({
+    'v': 1,
+    'pageId': position.pageId,
+    'pageIndex': position.pageIndex,
+  });
+  if (utf8.encode(encoded).length > maxReadingPositionBytes) return null;
+  return encoded;
+}
+
+/// Trims [label] and returns it when it fits the bookmark label limits
+/// (≤40 Unicode scalars and ≤120 UTF-8 bytes). Returns null when invalid.
+String? normalizeBookmarkLabel(String label) {
+  final trimmed = label.trim();
+  if (trimmed.runes.length > maxBookmarkLabelScalars) return null;
+  if (utf8.encode(trimmed).length > maxBookmarkLabelBytes) return null;
+  return trimmed;
+}
+
+/// Parses the bookmarks setting defensively.
+///
+/// Corrupt JSON or an unsupported version yields an empty list instead of
+/// throwing. Malformed or out-of-range entries are skipped, duplicate page ids
+/// keep the first entry, and at most [maxBookmarkCount] entries are returned.
+List<BookmarkEntry> decodeBookmarks(String? raw) {
+  if (raw == null) return const [];
+  if (utf8.encode(raw).length > maxBookmarksValueBytes) return const [];
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return const [];
+  }
+  if (decoded is! Map) return const [];
+  final version = decoded['v'];
+  if (version is! int || version != 1) return const [];
+  final marks = decoded['marks'];
+  if (marks is! List) return const [];
+  final entries = <BookmarkEntry>[];
+  final seen = <String>{};
+  for (final rawEntry in marks) {
+    if (entries.length >= maxBookmarkCount) break;
+    if (rawEntry is! Map) continue;
+    final pageId = rawEntry['p'];
+    final rawLabel = rawEntry['label'];
+    if (pageId is! String || pageId.isEmpty || rawLabel is! String) continue;
+    final label = normalizeBookmarkLabel(rawLabel);
+    if (label == null) continue;
+    if (!seen.add(pageId)) continue;
+    entries.add(BookmarkEntry(pageId: pageId, label: label));
+  }
+  return List.unmodifiable(entries);
+}
+
+/// Encodes bookmarks into the compact v1 setting value, enforcing label
+/// normalization and the 40-entry / 4096-byte limits. Returns null when the
+/// input violates any limit so callers can surface a stable error code.
+String? encodeBookmarks(Iterable<BookmarkEntry> bookmarks) {
+  final list = bookmarks.toList(growable: false);
+  if (list.length > maxBookmarkCount) return null;
+  final marks = <Map<String, dynamic>>[];
+  final seen = <String>{};
+  for (final entry in list) {
+    if (entry.pageId.isEmpty) return null;
+    if (!seen.add(entry.pageId)) return null;
+    final label = normalizeBookmarkLabel(entry.label);
+    if (label == null) return null;
+    marks.add({'p': entry.pageId, 'label': label});
+  }
+  final encoded = jsonEncode({'v': 1, 'marks': marks});
+  if (utf8.encode(encoded).length > maxBookmarksValueBytes) return null;
+  return encoded;
+}

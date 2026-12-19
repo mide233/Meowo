@@ -20,6 +20,8 @@ import 'markdown_dialog.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pressure_curve_dialog.dart';
+import 'reader_sheets.dart';
+import 'reader_ui.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/text_limits.dart';
@@ -32,14 +34,16 @@ class EditorScreen extends StatefulWidget {
   final WorkspaceController workspace;
 
   @override
-  State<EditorScreen> createState() => _EditorScreenState();
+  State<EditorScreen> createState() => EditorScreenState();
 }
 
-class _EditorScreenState extends State<EditorScreen> {
+class EditorScreenState extends State<EditorScreen> {
   final _canvasKey = GlobalKey<CanvasViewState>();
+  final _canvasFocusNode = FocusNode(debugLabel: 'meowo-canvas-focus');
   final _zoomNotifier = ValueNotifier<double>(1.0);
   bool _layersPanelOpen = true;
   bool _exportBusy = false;
+  bool _readerChromeVisible = true;
   EditorController get controller => widget.controller;
 
   @override
@@ -54,14 +58,38 @@ class _EditorScreenState extends State<EditorScreen> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.notice.removeListener(_onNotice);
       widget.controller.notice.addListener(_onNotice);
+      _readerChromeVisible = true;
+      _layersPanelOpen = true;
+      _zoomNotifier.value = 1.0;
     }
   }
 
   @override
   void dispose() {
     controller.notice.removeListener(_onNotice);
+    _canvasFocusNode.dispose();
     _zoomNotifier.dispose();
     super.dispose();
+  }
+
+  /// Handles the Android/system back gesture. Returns true when the editor
+  /// consumed the event (clearing a text selection or search, or revealing
+  /// hidden reader chrome) so the shell should not leave the document.
+  bool handleBack() {
+    if (controller.hasTextSelection) {
+      controller.clearTextSelection();
+      return true;
+    }
+    if (controller.bookSearchStatus != BookSearchStatus.idle ||
+        controller.bookSearchQuery.isNotEmpty) {
+      controller.clearBookSearch();
+      return true;
+    }
+    if (controller.readerMode && !_readerChromeVisible) {
+      setState(() => _readerChromeVisible = true);
+      return true;
+    }
+    return false;
   }
 
   void _onNotice() {
@@ -71,11 +99,12 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (code == 'save_failed') {
+        _notifySaveFailure();
+        return;
+      }
       final l10n = context.l10n;
-      final message = _noticeText(l10n, code);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      _showSnack(_noticeText(l10n, code), duration: const Duration(seconds: 3));
     });
   }
 
@@ -141,6 +170,12 @@ class _EditorScreenState extends State<EditorScreen> {
       onEditSelection: _editSelection,
       onOpenSelectionAttachment: _openSelectionAttachment,
       onToggleLassoRectangle: _toggleLasso,
+      onOpenSearch: () => unawaited(_openSearch()),
+      onOpenOutline: () => unawaited(_openOutline()),
+      onOpenPageText: () => unawaited(_openPageText()),
+      onToggleBookmark: _toggleBookmark,
+      onOpenBookmarks: () => unawaited(_openBookmarks()),
+      onEnterReadingMode: _enterReaderMode,
     );
   }
 
@@ -187,18 +222,33 @@ class _EditorScreenState extends State<EditorScreen> {
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
             if (!controller.readOnly) controller.undo();
           },
+          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
+            if (!controller.readOnly) controller.undo();
+          },
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
+            if (!controller.readOnly) controller.redo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): () {
             if (!controller.readOnly) controller.redo();
           },
           const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
             if (!controller.readOnly) controller.redo();
           },
-          const SingleActivator(LogicalKeyboardKey.keyC, control: true): controller.copySelection,
+          const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+              _handleCopyShortcut,
+          const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
+              _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
             if (!controller.readOnly) controller.pasteClipboard();
           },
+          const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
+            if (!controller.readOnly) controller.pasteClipboard();
+          },
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
-            controller.flush();
+            unawaited(controller.flush());
+          },
+          const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+            unawaited(controller.flush());
           },
           const SingleActivator(LogicalKeyboardKey.delete): () {
             if (!controller.readOnly && controller.hasSelection) controller.deleteSelection();
@@ -206,7 +256,8 @@ class _EditorScreenState extends State<EditorScreen> {
           const SingleActivator(LogicalKeyboardKey.backspace): () {
             if (!controller.readOnly && controller.hasSelection) controller.deleteSelection();
           },
-          const SingleActivator(LogicalKeyboardKey.escape): controller.clearSelection,
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+              _handleEscape,
           const SingleActivator(LogicalKeyboardKey.keyP): () {
             if (!controller.readOnly) controller.setTool(EditorTool.pen);
           },
@@ -215,14 +266,47 @@ class _EditorScreenState extends State<EditorScreen> {
           },
           const SingleActivator(LogicalKeyboardKey.keyV): () =>
               controller.setTool(EditorTool.select),
+          const SingleActivator(LogicalKeyboardKey.keyT): () {
+            if (controller.meta.isBook) controller.setTool(EditorTool.textSelect);
+          },
           const SingleActivator(LogicalKeyboardKey.keyH): () => controller.setTool(EditorTool.hand),
-          const SingleActivator(LogicalKeyboardKey.pageDown): () {
-            if (controller.kind != DocumentKind.infinite) controller.turnPage(1);
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            control: true,
+            includeRepeats: false,
+          ): () {
+            if (controller.meta.isBook) unawaited(_openSearch());
           },
-          const SingleActivator(LogicalKeyboardKey.pageUp): () {
-            if (controller.kind != DocumentKind.infinite) controller.turnPage(-1);
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            meta: true,
+            includeRepeats: false,
+          ): () {
+            if (controller.meta.isBook) unawaited(_openSearch());
           },
+          const SingleActivator(LogicalKeyboardKey.equal): () =>
+              _canvasKey.currentState?.zoomBy(1.25),
+          const SingleActivator(LogicalKeyboardKey.equal, shift: true): () =>
+              _canvasKey.currentState?.zoomBy(1.25),
+          const SingleActivator(LogicalKeyboardKey.add): () =>
+              _canvasKey.currentState?.zoomBy(1.25),
+          const SingleActivator(LogicalKeyboardKey.numpadAdd): () =>
+              _canvasKey.currentState?.zoomBy(1.25),
+          const SingleActivator(LogicalKeyboardKey.minus): () =>
+              _canvasKey.currentState?.zoomBy(0.8),
+          const SingleActivator(LogicalKeyboardKey.numpadSubtract): () =>
+              _canvasKey.currentState?.zoomBy(0.8),
+          const SingleActivator(LogicalKeyboardKey.digit0): () =>
+              _canvasKey.currentState?.resetToFit(),
+          const SingleActivator(LogicalKeyboardKey.numpad0): () =>
+              _canvasKey.currentState?.resetToFit(),
         };
+        if (controller.readerMode) {
+          return CallbackShortcuts(
+            bindings: shortcuts,
+            child: _buildReaderMode(context, actions),
+          );
+        }
         return CallbackShortcuts(
           bindings: shortcuts,
           child: Column(
@@ -267,16 +351,26 @@ class _EditorScreenState extends State<EditorScreen> {
                               color: Theme.of(context).colorScheme.surfaceContainerLowest,
                               child: Focus(
                                 autofocus: true,
+                                focusNode: _canvasFocusNode,
                                 onKeyEvent: _handleCanvasKeyEvent,
                                 child: CanvasView(
                                   key: _canvasKey,
                                   controller: controller,
                                   zoomNotifier: _zoomNotifier,
+                                  onExternalLinkTap: _openExternalLink,
+                                  onSaveFailure: _notifySaveFailure,
                                 ),
                               ),
                             ),
                           ),
-                          if (controller.hasSelection) SelectionBar(controller: controller, actions: actions),
+                          if (controller.hasTextSelection)
+                            TextSelectionBar(
+                              controller: controller,
+                              onCopy: () => unawaited(_copySelectedText()),
+                              onClear: controller.clearTextSelection,
+                            )
+                          else if (controller.hasSelection)
+                            SelectionBar(controller: controller, actions: actions),
                           EditorBottomBar(
                             controller: controller,
                             actions: actions,
@@ -305,6 +399,267 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  Widget _buildReaderMode(BuildContext context, EditorScreenActions actions) {
+    final visible = _readerChromeVisible;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Container(
+            color: Theme.of(context).colorScheme.surfaceContainerLowest,
+            child: Focus(
+              autofocus: true,
+              focusNode: _canvasFocusNode,
+              onKeyEvent: _handleCanvasKeyEvent,
+              child: CanvasView(
+                key: _canvasKey,
+                controller: controller,
+                zoomNotifier: _zoomNotifier,
+                onReaderChromeToggle: _toggleReaderChrome,
+                onExternalLinkTap: _openExternalLink,
+                onSaveFailure: _notifySaveFailure,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _chromeVisibility(
+            visible: visible,
+            child: ReaderTopChrome(
+              controller: controller,
+              actions: actions,
+              onExitReadingMode: _exitReaderMode,
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (controller.hasTextSelection)
+                TextSelectionBar(
+                  controller: controller,
+                  onCopy: () => unawaited(_copySelectedText()),
+                  onClear: controller.clearTextSelection,
+                ),
+              _chromeVisibility(
+                visible: visible,
+                child: ReaderBottomChrome(
+                  controller: controller,
+                  onOpenPages: () => unawaited(_openPagePicker()),
+                  onAnnotate: _exitReaderMode,
+                  onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
+                  onNext: () => unawaited(_turnPageWithFeedback(1)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _chromeVisibility({required bool visible, required Widget child}) {
+    return ExcludeFocus(
+      excluding: !visible,
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: IgnorePointer(
+          ignoring: !visible,
+          child: AnimatedOpacity(
+            opacity: visible ? 1 : 0,
+            duration: const Duration(milliseconds: 160),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleReaderChrome() {
+    if (!mounted) return;
+    setState(() => _readerChromeVisible = !_readerChromeVisible);
+  }
+
+  void _handleEscape() {
+    if (controller.hasTextSelection) {
+      controller.clearTextSelection();
+      return;
+    }
+    if (controller.hasSelection) {
+      controller.clearSelection();
+      return;
+    }
+    if (controller.bookSearchStatus != BookSearchStatus.idle ||
+        controller.bookSearchQuery.isNotEmpty) {
+      controller.clearBookSearch();
+      return;
+    }
+    if (controller.readerMode && !_readerChromeVisible) {
+      setState(() => _readerChromeVisible = true);
+    }
+  }
+
+  void _handleCopyShortcut() {
+    if (controller.hasTextSelection) {
+      unawaited(_copySelectedText());
+      return;
+    }
+    controller.copySelection();
+  }
+
+  Future<void> _copySelectedText() async {
+    final text = controller.selectedText;
+    if (text.isEmpty) return;
+    final ok = await copyTextToClipboard(text);
+    if (!mounted) return;
+    final l10n = context.l10n;
+    _showSnack(ok ? l10n.copied : l10n.copyFailed);
+  }
+
+  void _showSnack(
+    String message, {
+    SnackBarAction? action,
+    Duration duration = const Duration(seconds: 2),
+  }) {
+    if (!mounted) return;
+    final bottomMargin = controller.readerMode
+        ? (controller.hasTextSelection ? 116.0 : 72.0)
+        : (controller.hasTextSelection ? 158.0 : 116.0);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: action,
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
+          duration: duration,
+        ),
+      );
+  }
+
+  void _toggleBookmark() {
+    if (!controller.meta.isBook || controller.page == null) return;
+    final code = controller.toggleBookmark(controller.page!.id);
+    if (!mounted) return;
+    final l10n = context.l10n;
+    if (code != null) {
+      _showSnack(errorCodeText(l10n, code));
+      return;
+    }
+    _showSnack(
+      controller.isCurrentPageBookmarked
+          ? l10n.readerBookmarkAdded
+          : l10n.readerBookmarkRemoved,
+    );
+  }
+
+  void _enterReaderMode() {
+    if (!controller.meta.isBook) return;
+    controller.setReaderMode(true);
+    controller.setTool(EditorTool.hand);
+    if (!mounted) return;
+    setState(() => _readerChromeVisible = true);
+  }
+
+  void _exitReaderMode() {
+    if (!controller.readerMode) return;
+    controller.setReaderMode(false);
+    controller.setTool(controller.readOnly ? EditorTool.hand : EditorTool.pen);
+    if (!mounted) return;
+    setState(() => _readerChromeVisible = true);
+  }
+
+  void _openExternalLink(BookLink link) {
+    if (!mounted) return;
+    unawaited(showExternalLinkDialog(context, link.uri));
+  }
+
+  Future<void> _openSearch() async {
+    if (!controller.meta.isBook) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => BookSearchSheet(controller: controller),
+    );
+  }
+
+  Future<void> _openOutline() async {
+    if (!controller.meta.isBook) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => OutlineSheet(controller: controller),
+    );
+  }
+
+  Future<void> _openPageText() async {
+    if (!controller.meta.isBook) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => PageTextSheet(controller: controller),
+    );
+  }
+
+  Future<void> _openBookmarks() async {
+    if (!controller.meta.isBook) return;
+    final index = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => BookmarksSheet(controller: controller),
+    );
+    if (index == null || !mounted) return;
+    await _navigateToPage(index);
+  }
+
+  Future<bool> _navigateToPage(int index) async {
+    if (controller.isDisposed) return false;
+    var ok = false;
+    await _runGuarded(() async {
+      ok = await controller.goToPage(index);
+    });
+    if (!ok && mounted && controller.saveStatus == SaveStatus.failed) {
+      _notifySaveFailure();
+    }
+    return ok;
+  }
+
+  Future<void> _turnPageWithFeedback(int direction) async {
+    if (controller.isDisposed) return;
+    final ok = await controller.turnPage(direction);
+    if (!ok && mounted && controller.saveStatus == SaveStatus.failed) {
+      _notifySaveFailure();
+    }
+  }
+
+  void _notifySaveFailure() {
+    if (!mounted) return;
+    final l10n = context.l10n;
+    _showSnack(
+      l10n.saveFailedBody,
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: l10n.retry,
+        onPressed: controller.retrySave,
+      ),
+    );
+  }
+
   KeyEventResult _handleCanvasKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -324,6 +679,28 @@ class _EditorScreenState extends State<EditorScreen> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
         canvas.panByScreen(const Offset(0, -panStep));
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.pageDown:
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (controller.kind != DocumentKind.infinite) {
+          unawaited(_turnPageWithFeedback(1));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case LogicalKeyboardKey.pageUp:
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (controller.kind != DocumentKind.infinite) {
+          unawaited(_turnPageWithFeedback(-1));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case LogicalKeyboardKey.space:
+        if (!controller.readerMode || controller.kind == DocumentKind.infinite) {
+          return KeyEventResult.ignored;
+        }
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        final backward = HardwareKeyboard.instance.isShiftPressed;
+        unawaited(_turnPageWithFeedback(backward ? -1 : 1));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.equal ||
             LogicalKeyboardKey.add ||
@@ -664,7 +1041,7 @@ class _EditorScreenState extends State<EditorScreen> {
       builder: (sheetContext) => PagePickerSheet(controller: controller),
     );
     if (selected == null || !mounted) return;
-    await _runGuarded(() => controller.goToPage(selected));
+    await _navigateToPage(selected);
   }
 
   Future<void> _addPage() async {

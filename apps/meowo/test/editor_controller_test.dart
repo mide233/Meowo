@@ -317,6 +317,8 @@ void main() {
     await controller.initialize();
     addTearDown(controller.dispose);
 
+    expect(controller.readerMode, isTrue);
+    expect(controller.tool, EditorTool.hand);
     expect(controller.isBookSourcePage, isTrue);
     expect(controller.deleteCurrentPage(), isFalse);
     expect(controller.notice.value, 'book_source_immutable');

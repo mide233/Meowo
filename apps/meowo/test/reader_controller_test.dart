@@ -1,0 +1,2089 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/core/errors.dart';
+import 'package:meowo/core/meowo_core.dart';
+import 'package:meowo/core/models.dart';
+import 'package:meowo/data/export_models.dart';
+import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/features/editor/editor_controller.dart';
+
+Future<void> _pump() async {
+  for (var i = 0; i < 4; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+PageModel _pageModel(
+  String id,
+  int index, {
+  bool note = false,
+  int? sourceIndex,
+  String textContent = '',
+  List<CanvasElement> elements = const [],
+  List<PageLayer>? layers,
+}) {
+  return PageModel(
+    id: id,
+    index: index,
+    width: 300,
+    height: 400,
+    background: PageBackground.blank,
+    isNotePage: note,
+    sourceIndex: sourceIndex,
+    sourceAssetId: null,
+    body: null,
+    textContent: textContent,
+    layers: layers ??
+        [
+          PageLayer(
+            id: '$id-layer',
+            index: 0,
+            name: '',
+            visible: true,
+            locked: false,
+            opacity: 1,
+            elements: elements,
+          ),
+        ],
+  );
+}
+
+PageTextLine _line(String text, {double top = 10, double fontSize = 12}) {
+  final chars = <PageTextChar>[];
+  var x = 10.0;
+  for (final rune in text.runes) {
+    final c = String.fromCharCode(rune);
+    chars.add(
+      PageTextChar(
+        c: c,
+        quad: TextQuad(
+          ul: Offset(x, top),
+          ur: Offset(x + 10, top),
+          ll: Offset(x, top + fontSize),
+          lr: Offset(x + 10, top + fontSize),
+        ),
+      ),
+    );
+    x += 10;
+  }
+  return PageTextLine(
+    text: text,
+    bbox: Rect.fromLTRB(10, top, x, top + fontSize),
+    fontSize: fontSize,
+    chars: chars,
+  );
+}
+
+Offset _charCenter(PageTextLine line, int index) => line.chars[index].quad.center;
+
+StrokeElement _stroke(String id, {double x = 0, double y = 0}) => StrokeElement(
+  id: id,
+  color: const Color(0xFF000000),
+  width: 2,
+  opacity: 1,
+  highlighter: false,
+  points: [
+    StrokePoint(Offset(x, y)),
+    StrokePoint(Offset(x + 100, y)),
+  ],
+);
+
+Future<({EditorController controller, _FakeRepository repository})>
+_liveEraseSetup({List<PageModel>? pages}) async {
+  final ctx = _setup(
+    kind: DocumentKind.paged,
+    pages:
+        pages ??
+        [
+          _pageModel(
+            'p0',
+            0,
+            elements: [_stroke('s1'), _stroke('s2', y: 50)],
+          ),
+          _pageModel(
+            'p1',
+            1,
+            elements: [
+              const TextElement(
+                id: 't1',
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 10,
+                markdown: 'x',
+              ),
+            ],
+          ),
+        ],
+  );
+  await ctx.controller.initialize();
+  ctx.controller.setTool(EditorTool.eraser);
+  ctx.controller.setEraserMode(EraserMode.stroke);
+  ctx.controller.eraseBegin();
+  ctx.controller.eraseAt(const Offset(50, 0));
+  expect(ctx.controller.currentSummary.annotationCount, 1);
+  return (controller: ctx.controller, repository: ctx.repository);
+}
+
+class _FakeRepository implements MeowoRepository {
+  _FakeRepository({
+    required DocumentOpenResult opened,
+    required List<PageModel> pages,
+    this.readOnly = false,
+    Map<String, String>? settings,
+  }) : _opened = opened,
+       settings = {...?settings} {
+    for (final page in pages) {
+      _models[page.id] = page;
+    }
+    _summaries = List.of(opened.pages);
+  }
+
+  final DocumentOpenResult _opened;
+  final Map<String, PageModel> _models = {};
+  late final List<PageSummary> _summaries;
+  @override
+  final bool readOnly;
+  final Map<String, String> settings;
+
+  @override
+  MeowoCore get core => throw UnimplementedError();
+
+  @override
+  String get libraryRoot => '';
+
+  final List<String> settingReads = [];
+  final List<({String key, String? value})> settingWrites = [];
+  Object? setSettingError;
+  final Set<String> failingGetKeys = {};
+
+  bool failSave = false;
+  final List<SaveBatch> savedBatches = [];
+  int _updatedAt = 1000;
+
+  int getPageCalls = 0;
+  bool failGetPage = false;
+
+  int readerInfoCalls = 0;
+  Future<BookReaderInfo> Function()? readerInfoHandler;
+
+  final List<List<int>> readerDataRequests = [];
+  Future<BookPageReaderBatch> Function(List<int> pageIndexes)?
+      readerDataHandler;
+
+  final List<String> searchQueries = [];
+  Future<BookSearchResult> Function(String query)? searchHandler;
+
+  int _bookPageCount() => _opened.document.book?.pageCount ?? 0;
+
+  @override
+  WorkspaceInfo workspaceInfo() => throw UnimplementedError();
+
+  @override
+  List<DocumentSummary> listDocuments({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  List<DocumentSummary> search(String query) => throw UnimplementedError();
+
+  @override
+  DocumentOpenResult createDocument({
+    required String title,
+    required DocumentKind kind,
+    String paperPreset = 'A4',
+    bool landscape = false,
+    PageBackground background = PageBackground.blank,
+    String? folderId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  DocumentOpenResult openDocument(String id) => _opened;
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    if (failSave) {
+      throw MeowoException('storage_failed', 'Unable to save');
+    }
+    savedBatches.add(batch);
+    return ++_updatedAt;
+  }
+
+  @override
+  ({String title, int updatedAt}) renameDocument(String id, String title) =>
+      throw UnimplementedError();
+
+  @override
+  bool toggleFavorite(String id) => throw UnimplementedError();
+
+  @override
+  void moveDocument(String id, String? folderId) => throw UnimplementedError();
+
+  @override
+  void deleteDocument(String id) => throw UnimplementedError();
+
+  @override
+  void restoreDocument(String id) => throw UnimplementedError();
+
+  @override
+  void purgeDocument(String id) => throw UnimplementedError();
+
+  @override
+  int bulkDocumentAction(
+    Iterable<String> ids,
+    String action, {
+    String? folderId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  List<String> bulkPurgeDocuments(Iterable<String> ids) =>
+      throw UnimplementedError();
+
+  @override
+  List<String> emptyTrash() => throw UnimplementedError();
+
+  @override
+  List<FolderInfo> listFolders() => throw UnimplementedError();
+
+  @override
+  FolderInfo createFolder(String name, {String? parentId}) =>
+      throw UnimplementedError();
+
+  @override
+  void renameFolder(String id, String name) => throw UnimplementedError();
+
+  @override
+  void deleteFolder(String id) => throw UnimplementedError();
+
+  @override
+  String? getSetting(String key) {
+    settingReads.add(key);
+    if (failingGetKeys.contains(key)) {
+      throw MeowoException('storage_failed', 'Unable to read setting');
+    }
+    return settings[key];
+  }
+
+  @override
+  void setSetting(String key, String? value) {
+    settingWrites.add((key: key, value: value));
+    final error = setSettingError;
+    if (error != null) throw error;
+    if (value == null) {
+      settings.remove(key);
+    } else {
+      settings[key] = value;
+    }
+  }
+
+  @override
+  Future<Map<String, String>> listSettings({String prefix = ''}) async =>
+      throw UnimplementedError();
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
+    getPageCalls++;
+    if (failGetPage) {
+      throw MeowoException('invalid_document_format', 'Corrupt page');
+    }
+    String? resolved = pageId;
+    if (resolved == null && pageIndex != null) {
+      if (pageIndex >= 0 && pageIndex < _summaries.length) {
+        resolved = _summaries[pageIndex].id;
+      }
+    }
+    final model = resolved == null ? null : _models[resolved];
+    if (model == null) {
+      throw MeowoException('page_not_found', 'Page not found');
+    }
+    return model;
+  }
+
+  @override
+  Future<AssetInfo> addAssetFromFile(
+    String documentId,
+    String sourcePath, {
+    String? name,
+    String? mime,
+    String kind = 'attachment',
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  ({String path, int size, String mime}) extractAsset(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) =>
+      throw UnimplementedError();
+
+  @override
+  AssetInfo assetInfo(String documentId, String assetId) =>
+      throw UnimplementedError();
+
+  @override
+  List<AssetInfo> listAssets(String documentId) =>
+      throw UnimplementedError();
+
+  @override
+  void deleteAsset(String documentId, String assetId) {}
+
+  @override
+  Future<ExportDocumentResult> exportDocument(
+    String id,
+    String targetPath, {
+    bool overwrite = false,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<ProbeInfo> probeBook(String path, {String password = ''}) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<ImportResult> importBook(
+    String path, {
+    String password = '',
+    String? title,
+    String progressPath = '',
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<ImportResult> importMarkdown(
+    String path, {
+    String? title,
+    String progressPath = '',
+  }) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<Map<int, String>> renderBookPagesSvg(
+    String documentId,
+    List<int> pageIndexes,
+  ) async =>
+      const {};
+
+  @override
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) {
+    readerInfoCalls++;
+    final handler = readerInfoHandler;
+    if (handler != null) return handler();
+    return Future.value(
+      BookReaderInfo(
+        available: true,
+        reason: '',
+        pageCount: _bookPageCount(),
+        outline: const [],
+      ),
+    );
+  }
+
+  @override
+  Future<BookPageReaderBatch> getBookPageReaderData(
+    String documentId,
+    List<int> pageIndexes,
+  ) {
+    final requested = List<int>.of(pageIndexes);
+    readerDataRequests.add(requested);
+    final handler = readerDataHandler;
+    if (handler != null) return handler(requested);
+    return Future.value(
+      BookPageReaderBatch(
+        pages: [
+          for (final index in requested)
+            BookPageReaderData(index: index, width: 300, height: 400),
+        ],
+        failures: const [],
+      ),
+    );
+  }
+
+  @override
+  Future<BookSearchResult> searchBookText(String documentId, String query) {
+    searchQueries.add(query);
+    final handler = searchHandler;
+    if (handler != null) return handler(query);
+    return Future.value(BookSearchResult(query: query));
+  }
+
+  @override
+  Future<PdfExportResult> exportPdf({
+    required String documentId,
+    required String targetPath,
+    required List<int> pageIndexes,
+    required String overlayDir,
+    required String progressPath,
+    required String cancelPath,
+    bool overwrite = false,
+    Map<String, dynamic>? region,
+  }) async =>
+      throw UnimplementedError();
+}
+
+({
+  EditorController controller,
+  _FakeRepository repository,
+  List<PageModel> pages,
+})
+_setup({
+  required DocumentKind kind,
+  required List<PageModel> pages,
+  bool readOnly = false,
+  Map<String, String>? settings,
+  bool supportsVector = true,
+}) {
+  final sourceCount = pages.where((page) => !page.isNotePage).length;
+  final document = DocumentMeta(
+    id: 'doc-1',
+    title: 'Doc',
+    kind: kind,
+    createdAt: 0,
+    updatedAt: 0,
+    paper: PaperSpec.forRequest(),
+    brushes: BrushSettings.defaults(),
+    book: kind == DocumentKind.book
+        ? BookInfo(
+            format: 'pdf',
+            mime: 'application/pdf',
+            assetId: 'source',
+            pageCount: sourceCount,
+            title: 'Book',
+            author: '',
+            vector: supportsVector ? 'svg' : 'raster',
+            vectorFallbackReason: supportsVector ? '' : 'encrypted_pdf',
+            encrypted: !supportsVector,
+          )
+        : null,
+  );
+  final opened = DocumentOpenResult(
+    document: document,
+    pages: [for (final page in pages) page.summary],
+  );
+  final repository = _FakeRepository(
+    opened: opened,
+    pages: pages,
+    readOnly: readOnly,
+    settings: settings,
+  );
+  final controller = EditorController(
+    repository: repository,
+    opened: opened,
+    readOnly: readOnly,
+  );
+  return (controller: controller, repository: repository, pages: pages);
+}
+
+List<PageModel> _sourcePages(int count) => [
+  for (var i = 0; i < count; i++)
+    _pageModel('source-$i', i, sourceIndex: i),
+];
+
+void main() {
+  test('reader info is lazy, deduped, cached, refreshable and dispose safe', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.readerInfo, isNull);
+    expect(controller.readerInfoLoading, isFalse);
+    expect(ctx.repository.readerInfoCalls, 0);
+
+    final completer = Completer<BookReaderInfo>();
+    ctx.repository.readerInfoHandler = () => completer.future;
+    final first = controller.loadReaderInfo();
+    final second = controller.loadReaderInfo();
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(controller.readerInfoLoading, isTrue);
+    expect(controller.readerInfoError, isNull);
+    final info = BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      outline: [
+        BookOutlineNode(
+          title: 'Chapter',
+          pageIndex: 1,
+          children: [BookOutlineNode(title: 'Link', uri: 'https://example.com')],
+        ),
+      ],
+    );
+    completer.complete(info);
+    await Future.wait([first, second]);
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(controller.readerInfoLoading, isFalse);
+    expect(controller.readerInfo?.outline.single.pageIndex, 1);
+    expect(controller.readerInfo?.outline.single.children.single.uri, 'https://example.com');
+
+    await controller.loadReaderInfo();
+    expect(ctx.repository.readerInfoCalls, 1);
+
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(available: false, reason: 'epub_fixed_page');
+    await controller.loadReaderInfo(refresh: true);
+    expect(ctx.repository.readerInfoCalls, 2);
+    expect(controller.readerInfo?.available, isFalse);
+    expect(controller.readerInfo?.reason, 'epub_fixed_page');
+
+    ctx.repository.readerInfoHandler = () => throw MeowoException('source_open_failed', 'bad');
+    await controller.loadReaderInfo(refresh: true);
+    expect(controller.readerInfoError, 'source_open_failed');
+    expect(controller.readerInfoLoading, isFalse);
+  });
+
+  test('dispose during reader info load does not notify or throw', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(1));
+    final controller = ctx.controller;
+    await controller.initialize();
+    final completer = Completer<BookReaderInfo>();
+    ctx.repository.readerInfoHandler = () => completer.future;
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    final future = controller.loadReaderInfo();
+    expect(controller.readerInfoLoading, isTrue);
+    final beforeDispose = notifications;
+    controller.dispose();
+    completer.complete(BookReaderInfo(available: true, pageCount: 1));
+    await future;
+    await _pump();
+    expect(notifications, beforeDispose);
+  });
+
+  test('page reader data prefetches neighbors and discards stale generations', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final firstCompleter = Completer<BookPageReaderBatch>();
+    final secondCompleter = Completer<BookPageReaderBatch>();
+    var call = 0;
+    ctx.repository.readerDataHandler = (requested) {
+      call++;
+      if (call == 1) return firstCompleter.future;
+      if (call == 2) return secondCompleter.future;
+      return Future.value(
+        BookPageReaderBatch(
+          pages: [
+            for (final index in requested)
+              BookPageReaderData(
+                index: index,
+                width: 300,
+                height: 400,
+                lines: [_line('Page $index')],
+              ),
+          ],
+        ),
+      );
+    };
+    await controller.initialize();
+    expect(ctx.repository.readerDataRequests, [
+      [0, 1],
+    ]);
+    expect(controller.textLayerLoading, isTrue);
+    expect(controller.currentTextLines, isEmpty);
+    final firstFuture = controller.loadCurrentPageReaderData();
+
+    // Navigate before the first request finishes; its result must be discarded.
+    await controller.goToPage(2);
+    expect(controller.pageIndex, 2);
+    expect(ctx.repository.readerDataRequests, [
+      [0, 1],
+      [1, 2, 3],
+    ]);
+    expect(controller.textLayerLoading, isTrue);
+    firstCompleter.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(index: 0, width: 300, height: 400, lines: [_line('Old 0')]),
+          BookPageReaderData(index: 1, width: 300, height: 400, lines: [_line('Old 1')]),
+        ],
+      ),
+    );
+    await firstFuture;
+    await _pump();
+    expect(controller.currentTextLines, isEmpty);
+    expect(controller.textLayerLoading, isTrue);
+
+    secondCompleter.complete(
+      BookPageReaderBatch(
+        pages: [
+          for (final index in [1, 2, 3])
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: [_line('New $index')],
+            ),
+        ],
+      ),
+    );
+    await controller.loadCurrentPageReaderData();
+    expect(controller.textLayerLoading, isFalse);
+    expect(controller.currentTextLines.single.text, 'New 2');
+
+    // Page 0 was never cached from the stale request, so returning requests it again.
+    await controller.goToPage(0);
+    await controller.loadCurrentPageReaderData();
+    expect(ctx.repository.readerDataRequests.last, contains(0));
+    expect(controller.currentTextLines.single.text, 'Page 0');
+  });
+
+  test('prefetch skips neighbors already cached, respects LRU bound and records failures', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(16));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async {
+      return BookPageReaderBatch(
+        pages: [
+          for (final index in requested)
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: [_line('Page $index')],
+            ),
+        ],
+      );
+    };
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    expect(ctx.repository.readerDataRequests.first, [0, 1]);
+    await controller.goToPage(1);
+    await _pump();
+    // Page 0 and 1 are cached; only neighbor 2 is requested.
+    expect(ctx.repository.readerDataRequests.last, [2]);
+    for (var i = 2; i <= 15; i++) {
+      await controller.goToPage(i);
+      await controller.loadCurrentPageReaderData();
+      await _pump();
+    }
+    await controller.goToPage(0);
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    expect(ctx.repository.readerDataRequests.last, contains(0));
+
+    final failCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(failCtx.controller.dispose);
+    final failController = failCtx.controller;
+    failCtx.repository.readerDataHandler = (requested) async {
+      return BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(
+            index: 0,
+            width: 300,
+            height: 400,
+            lines: [_line('Zero')],
+          ),
+        ],
+        failures: const [BookPageFailure(index: 1, error: 'text_layer_too_large')],
+      );
+    };
+    await failController.initialize();
+    await failController.loadCurrentPageReaderData();
+    expect(failController.currentTextLines.single.text, 'Zero');
+    final requestsBefore = failCtx.repository.readerDataRequests.length;
+    await failController.goToPage(1);
+    await failController.loadCurrentPageReaderData();
+    expect(failController.currentTextLines, isEmpty);
+    expect(failController.currentTextLayerError, 'text_layer_too_large');
+    expect(failController.textLayerLoading, isFalse);
+    expect(failCtx.repository.readerDataRequests.length, requestsBefore);
+  });
+
+  test('vector_unavailable text layer is silent and stops retrying', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (_) => Future.error(
+      MeowoException('vector_unavailable', 'not vector'),
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    expect(controller.currentTextLines, isEmpty);
+    expect(controller.currentTextLayerError, isNull);
+    expect(controller.textLayerLoading, isFalse);
+    final requests = ctx.repository.readerDataRequests.length;
+    await controller.goToPage(1);
+    await controller.loadCurrentPageReaderData();
+    expect(ctx.repository.readerDataRequests.length, requests);
+  });
+
+  test('text selection spans lines, supports reverse drag and clears appropriately', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('source-1', 1, sourceIndex: 1),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final line1 = _line('Hello', top: 10);
+    final line2 = _line('World', top: 30);
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          index == 0
+              ? BookPageReaderData(
+                  index: 0,
+                  width: 300,
+                  height: 400,
+                  lines: [line1, line2],
+                )
+              : BookPageReaderData(index: index, width: 300, height: 400),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    final pageBefore = controller.page;
+    final notificationsBefore = controller.hasUnsavedChanges;
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line1, 1)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+    expect(controller.selectedText, 'e');
+    expect(controller.selectionAnchor, isNotNull);
+    expect(controller.selectionFocus, isNotNull);
+    expect(controller.extendTextSelection(_charCenter(line2, 1)), isTrue);
+    expect(controller.selectedText, 'ello\nWo');
+    expect(controller.selectedTextQuads.length, 6);
+
+    // Reverse drag produces the same reading-order text and quads.
+    expect(controller.beginTextSelection(_charCenter(line2, 1)), isTrue);
+    expect(controller.extendTextSelection(_charCenter(line1, 1)), isTrue);
+    expect(controller.selectedText, 'ello\nWo');
+    expect(controller.selectedTextQuads.length, 6);
+
+    expect(controller.selectWordAt(_charCenter(line1, 1)), isTrue);
+    expect(controller.selectedText, 'Hello');
+
+    // Tolerance near a character still hits it.
+    expect(
+      controller.beginTextSelection(_charCenter(line1, 0) + const Offset(0, 2)),
+      isTrue,
+    );
+
+    expect(identical(controller.page, pageBefore), isTrue);
+    expect(controller.hasUnsavedChanges, notificationsBefore);
+    expect(controller.canUndo, isFalse);
+    expect(ctx.repository.savedBatches, isEmpty);
+
+    controller.setTool(EditorTool.hand);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.selectedText, '');
+
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line1, 0)), isTrue);
+    await controller.goToPage(1);
+    expect(controller.hasTextSelection, isFalse);
+
+    await controller.goToPage(0);
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line1, 0)), isTrue);
+    controller.setReaderMode(false);
+    expect(controller.hasTextSelection, isFalse);
+    controller.setReaderMode(true);
+  });
+
+  test('read-only allows text selection, search and reads but never writes settings', () async {
+    final pages = _sourcePages(2);
+    final line = _line('Selectable');
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: pages,
+      readOnly: true,
+      settings: {
+        readingSettingKey('doc-1'): jsonEncode({'v': 1, 'pageId': 'source-1', 'pageIndex': 1}),
+      },
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: index == 1 ? [line] : const [],
+          ),
+      ],
+    );
+    await controller.initialize();
+    expect(controller.pageIndex, 1);
+    expect(controller.readerMode, isTrue);
+    expect(controller.tool, EditorTool.hand);
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line, 0)), isTrue);
+    expect(controller.selectedText, 'S');
+    await controller.goToPage(0);
+    expect(controller.pageIndex, 0);
+    expect(controller.toggleBookmark('source-0'), 'workspace_read_only');
+    expect(controller.setBookmarkLabel('source-0', 'x'), 'workspace_read_only');
+    expect(controller.removeBookmark('source-0'), 'workspace_read_only');
+    expect(ctx.repository.settingWrites, isEmpty);
+    await controller.searchInBook('Selectable');
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(ctx.repository.settingWrites, isEmpty);
+  });
+
+  test('book search handles generation, mapping with note pages, navigation and errors', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final queries = <String, Completer<BookSearchResult>>{};
+    ctx.repository.searchHandler = (query) {
+      final completer = Completer<BookSearchResult>();
+      queries[query] = completer;
+      return completer.future;
+    };
+    await controller.initialize();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+
+    final search1 = controller.searchInBook('  Hello  ');
+    expect(controller.bookSearchQuery, 'Hello');
+    expect(controller.bookSearchStatus, BookSearchStatus.loading);
+    expect(controller.bookSearchResult, isNull);
+    expect(controller.bookSearchError, isNull);
+    final search2 = controller.searchInBook('World');
+    expect(ctx.repository.searchQueries, ['Hello', 'World']);
+    queries['Hello']!.complete(
+      BookSearchResult(
+        query: 'Hello',
+        matches: [
+          BookSearchMatch(
+            pageIndex: 0,
+            snippet: 'Hello',
+            quads: [
+              TextQuad(
+                ul: const Offset(0, 0),
+                ur: const Offset(1, 0),
+                ll: const Offset(0, 1),
+                lr: const Offset(1, 1),
+              ),
+            ],
+          ),
+          BookSearchMatch(
+            pageIndex: 1,
+            snippet: 'Hello two',
+            quads: [
+              TextQuad(
+                ul: const Offset(0, 0),
+                ur: const Offset(1, 0),
+                ll: const Offset(0, 1),
+                lr: const Offset(1, 1),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    await search1;
+    await _pump();
+    expect(controller.bookSearchStatus, BookSearchStatus.loading);
+    expect(controller.bookSearchResult, isNull);
+    expect(controller.bookSearchError, isNull);
+    // The older completion is stale: only the newer query may set state.
+    queries['World']!.complete(
+      BookSearchResult(
+        query: 'World',
+        matches: [
+          BookSearchMatch(pageIndex: 0, snippet: 'World'),
+          BookSearchMatch(pageIndex: 1, snippet: 'World two'),
+          BookSearchMatch(pageIndex: 1, snippet: 'World three'),
+        ],
+        truncated: true,
+      ),
+    );
+    await search2;
+    expect(controller.bookSearchQuery, 'World');
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(controller.bookSearchResult?.matches.length, 3);
+    expect(controller.bookSearchResult?.truncated, isTrue);
+    expect(controller.activeSearchMatchIndex, -1);
+    expect(controller.currentPageSearchMatches.length, 1);
+
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.page!.id, 'source-0');
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 1);
+    // Source page index 1 maps to document page 2 because of the note page.
+    expect(controller.pageIndex, 2);
+    expect(controller.page!.id, 'source-1');
+    expect(controller.currentPageSearchMatches.length, 2);
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 2);
+    expect(controller.pageIndex, 2);
+    expect(await controller.nextSearchMatch(forward: true), isTrue);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(await controller.nextSearchMatch(forward: false), isTrue);
+    expect(controller.activeSearchMatchIndex, 2);
+    expect(controller.pageIndex, 2);
+
+    // Reordering the note page changes the dynamic source mapping.
+    expect(controller.reorderPage(1, 2), isTrue);
+    expect(controller.pages.map((page) => page.id), ['source-0', 'source-1', 'note-1']);
+    expect(await controller.goToSearchMatch(1), isTrue);
+    expect(controller.pageIndex, 1);
+    expect(controller.page!.id, 'source-1');
+    expect(await controller.goToSearchMatch(99), isFalse);
+    expect(await controller.goToSearchMatch(-1), isFalse);
+
+    // Empty query clears; stale completion after clear is ignored.
+    final search3 = controller.searchInBook('Pending');
+    controller.clearBookSearch();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+    expect(controller.bookSearchQuery, '');
+    expect(controller.bookSearchResult, isNull);
+    queries['Pending']!.complete(BookSearchResult(query: 'Pending'));
+    await search3;
+    await _pump();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+
+    final search4 = controller.searchInBook('Error');
+    queries['Error']!.completeError(MeowoException('vector_unavailable', 'no'));
+    await search4;
+    expect(controller.bookSearchStatus, BookSearchStatus.error);
+    expect(controller.bookSearchError, 'vector_unavailable');
+    expect(controller.bookSearchResult, isNull);
+
+    await controller.searchInBook('   ');
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+
+    // A failed save blocks search navigation and preserves pending state.
+    final okCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(okCtx.controller.dispose);
+    final okController = okCtx.controller;
+    okCtx.repository.searchHandler = (query) async => BookSearchResult(
+      query: query,
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'a'),
+        BookSearchMatch(pageIndex: 1, snippet: 'b'),
+      ],
+    );
+    await okController.initialize();
+    await okController.searchInBook('a');
+    okController.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    okCtx.repository.failSave = true;
+    expect(await okController.goToSearchMatch(1), isFalse);
+    expect(okController.pageIndex, 0);
+    expect(okController.activeSearchMatchIndex, -1);
+    expect(okController.saveStatus, SaveStatus.failed);
+    expect(okController.hasUnsavedChanges, isTrue);
+  });
+
+  test('search dispose safety and non-book handling', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(1));
+    final controller = ctx.controller;
+    await controller.initialize();
+    final completer = Completer<BookSearchResult>();
+    ctx.repository.searchHandler = (_) => completer.future;
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    final future = controller.searchInBook('abc');
+    final before = notifications;
+    controller.dispose();
+    completer.complete(BookSearchResult(query: 'abc'));
+    await future;
+    await _pump();
+    expect(notifications, before);
+
+    final pagedCtx = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0)],
+    );
+    addTearDown(pagedCtx.controller.dispose);
+    await pagedCtx.controller.initialize();
+    await pagedCtx.controller.searchInBook('abc');
+    expect(pagedCtx.controller.bookSearchStatus, BookSearchStatus.error);
+    expect(pagedCtx.controller.bookSearchError, 'not_a_book');
+    pagedCtx.controller.clearBookSearch();
+    expect(pagedCtx.controller.bookSearchStatus, BookSearchStatus.idle);
+  });
+
+  test('page reorder creates minimal pageOrder batch with undo/redo and save failure', () async {
+    final element = const TextElement(
+      id: 'text-0',
+      x: 10,
+      y: 10,
+      w: 80,
+      h: 40,
+      markdown: 'hi',
+    );
+    final layerB = PageLayer(
+      id: 'p0-layer-b',
+      index: 1,
+      name: 'B',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      elements: [element],
+    );
+    final p0 = _pageModel(
+      'p0',
+      0,
+      layers: [
+        PageLayer(
+          id: 'p0-layer',
+          index: 0,
+          name: '',
+          visible: true,
+          locked: false,
+          opacity: 1,
+          elements: const [],
+        ),
+        layerB,
+      ],
+    );
+    final pages = [
+      p0,
+      _pageModel('p1', 1),
+      _pageModel('p2', 2),
+    ];
+    final ctx = _setup(kind: DocumentKind.paged, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.selectLayer('p0-layer-b');
+    controller.setTool(EditorTool.select);
+    expect(controller.selectAt(const Offset(20, 20)), isTrue);
+    expect(controller.selectedIds, {'text-0'});
+    expect(controller.canReorderPage(0), isTrue);
+    expect(controller.canReorderPage(3), isFalse);
+    expect(controller.canReorderPage(-1), isFalse);
+    expect(controller.reorderPage(0, 0), isFalse);
+    expect(controller.reorderPage(-1, 2), isFalse);
+    expect(controller.reorderPage(0, 9), isFalse);
+
+    expect(controller.reorderPage(0, 2), isTrue);
+    expect(controller.pages.map((page) => page.id), ['p1', 'p2', 'p0']);
+    expect(controller.pages[2].index, 2);
+    expect(controller.page!.id, 'p0');
+    expect(controller.page!.index, 2);
+    expect(controller.pageIndex, 2);
+    expect(controller.activeLayerId, 'p0-layer-b');
+    expect(controller.selectedIds, {'text-0'});
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(ctx.repository.savedBatches, isEmpty);
+
+    expect(await controller.flush(), isTrue);
+    final forward = ctx.repository.savedBatches.single;
+    expect(forward.pageOrder, ['p1', 'p2', 'p0']);
+    expect(forward.upsertPages, isEmpty);
+    expect(forward.upsertLayers, isEmpty);
+    expect(forward.upsertElements, isEmpty);
+    expect(forward.deletePages, isEmpty);
+    final request = forward.toRequest('doc-1');
+    expect(request.containsKey('pageOrder'), isTrue);
+    expect(request.containsKey('upsertPages'), isFalse);
+    expect(request.containsKey('upsertElements'), isFalse);
+
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1', 'p2']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.page!.index, 0);
+    expect(controller.pageIndex, 0);
+    expect(controller.activeLayerId, 'p0-layer-b');
+    expect(controller.selectedIds, {'text-0'});
+    expect(await controller.flush(), isTrue);
+    expect(ctx.repository.savedBatches.last.pageOrder, ['p0', 'p1', 'p2']);
+
+    controller.redo();
+    expect(controller.pages.map((page) => page.id), ['p1', 'p2', 'p0']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.page!.index, 2);
+    expect(controller.pageIndex, 2);
+    expect(controller.activeLayerId, 'p0-layer-b');
+    expect(controller.selectedIds, {'text-0'});
+
+    ctx.repository.failSave = true;
+    expect(controller.reorderPage(2, 0), isTrue);
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1', 'p2']);
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(controller.page!.id, 'p0');
+    ctx.repository.failSave = false;
+    controller.retrySave();
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(ctx.repository.savedBatches.last.pageOrder, ['p0', 'p1', 'p2']);
+
+    expect(controller.canReorderPage(0), isTrue);
+    controller.dispose();
+    expect(controller.canReorderPage(0), isFalse);
+    expect(controller.reorderPage(0, 1), isFalse);
+  });
+
+  test('book reorder only moves note pages and preserves source order', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.canReorderPage(0), isFalse);
+    expect(controller.canReorderPage(1), isTrue);
+    expect(controller.canReorderPage(2), isFalse);
+    expect(controller.reorderPage(0, 2), isFalse);
+    expect(controller.reorderPage(2, 0), isFalse);
+    expect(controller.pages.map((page) => page.id), ['source-0', 'note-1', 'source-1']);
+
+    expect(controller.reorderPage(1, 2), isTrue);
+    expect(controller.pages.map((page) => page.id), ['source-0', 'source-1', 'note-1']);
+    expect(controller.reorderPage(2, 0), isTrue);
+    expect(controller.pages.map((page) => page.id), ['note-1', 'source-0', 'source-1']);
+    expect(
+      controller.pages.where((page) => !page.isNotePage).map((page) => page.id),
+      ['source-0', 'source-1'],
+    );
+    expect(await controller.goToSourcePage(1), isTrue);
+    expect(controller.page!.id, 'source-1');
+    expect(controller.pageIndex, 2);
+    expect(await controller.goToSourcePage(9), isFalse);
+    expect(await controller.goToBookLink(const BookLink(
+      rect: Rect.zero,
+      uri: 'https://example.com',
+      external: true,
+    )), isFalse);
+    expect(await controller.goToBookLink(const BookLink(
+      rect: Rect.zero,
+      pageIndex: 0,
+    )), isTrue);
+    expect(controller.page!.id, 'source-0');
+
+    final infiniteCtx = _setup(
+      kind: DocumentKind.infinite,
+      pages: [_pageModel('inf-0', 0)],
+    );
+    addTearDown(infiniteCtx.controller.dispose);
+    await infiniteCtx.controller.initialize();
+    expect(infiniteCtx.controller.canReorderPage(0), isFalse);
+    expect(infiniteCtx.controller.reorderPage(0, 1), isFalse);
+  });
+
+  test('reader mode defaults for books, resumes saved position with fallbacks and write failures do not block', () async {
+    final pagedCtx = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0), _pageModel('p1', 1)],
+    );
+    addTearDown(pagedCtx.controller.dispose);
+    await pagedCtx.controller.initialize();
+    expect(pagedCtx.controller.readerMode, isFalse);
+    expect(pagedCtx.controller.tool, EditorTool.pen);
+    expect(
+      pagedCtx.repository.settingReads.any((key) => key.startsWith('reading.')),
+      isFalse,
+    );
+
+    final cases = <String, int>{
+      '': 0,
+      jsonEncode({'v': 1, 'pageId': 'source-2', 'pageIndex': 0}): 2,
+      jsonEncode({'v': 1, 'pageId': 'missing', 'pageIndex': 1}): 1,
+      jsonEncode({'v': 1, 'pageId': 'missing', 'pageIndex': 99}): 0,
+      '{bad json': 0,
+      jsonEncode({'v': 2, 'pageId': 'source-2', 'pageIndex': 2}): 0,
+    };
+    for (final entry in cases.entries) {
+      final ctx = _setup(
+        kind: DocumentKind.book,
+        pages: _sourcePages(3),
+        settings: entry.key.isEmpty
+            ? null
+            : {readingSettingKey('doc-1'): entry.key},
+      );
+      addTearDown(ctx.controller.dispose);
+      await ctx.controller.initialize();
+      expect(ctx.controller.readerMode, isTrue, reason: entry.key);
+      expect(ctx.controller.tool, EditorTool.hand, reason: entry.key);
+      expect(ctx.controller.pageIndex, entry.value, reason: entry.key);
+      expect(
+        ctx.repository.settingWrites.where((write) => write.key.startsWith('reading.')),
+        isEmpty,
+        reason: entry.key,
+      );
+    }
+
+    // Writable navigation writes reading progress; storage failure is silent.
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    await controller.goToPage(1);
+    expect(controller.pageIndex, 1);
+    final readingWrites = ctx.repository.settingWrites
+        .where((write) => write.key == readingSettingKey('doc-1'))
+        .toList();
+    expect(readingWrites.length, 1);
+    final saved = decodeReadingPosition(readingWrites.single.value);
+    expect(saved?.pageId, 'source-1');
+    expect(saved?.pageIndex, 1);
+
+    ctx.repository.setSettingError = MeowoException('storage_failed', 'disk full');
+    await controller.goToPage(2);
+    expect(controller.pageIndex, 2);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.notice.value, isNull);
+    ctx.repository.setSettingError = null;
+
+    expect(controller.addPageAfterCurrent(), isTrue);
+    expect(controller.pages[3].isNotePage, isTrue);
+    final lastWrite = ctx.repository.settingWrites.last;
+    expect(lastWrite.key, readingSettingKey('doc-1'));
+    final notePosition = decodeReadingPosition(lastWrite.value);
+    expect(notePosition?.pageId, controller.page!.id);
+    expect(notePosition?.pageIndex, controller.pageIndex);
+
+    controller.setReaderMode(false);
+    expect(controller.readerMode, isFalse);
+    controller.setReaderMode(true);
+    expect(controller.readerMode, isTrue);
+  });
+
+  test('bookmarks load defensively, enforce caps/labels, rollback failures and prune on delete', () async {
+    final pages = [for (var i = 0; i < 45; i++) _pageModel('p$i', i)];
+    final corrupt = _setup(
+      kind: DocumentKind.paged,
+      pages: pages,
+      settings: {bookmarksSettingKey('doc-1'): '{"v":1,"marks":[{"p":1'},
+    );
+    addTearDown(corrupt.controller.dispose);
+    await corrupt.controller.initialize();
+    expect(corrupt.controller.bookmarks, isEmpty);
+    expect(corrupt.repository.settingWrites, isEmpty);
+
+    final raw = jsonEncode({
+      'v': 1,
+      'marks': [
+        {'p': 'p0', 'label': '  First  '},
+        {'p': 'p0', 'label': 'duplicate'},
+        {'p': 'missing', 'label': 'orphan'},
+        {'p': 'p1', 'label': 'a' * 41},
+        {'p': 'p2', 'label': 'Second'},
+      ],
+    });
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: pages,
+      settings: {bookmarksSettingKey('doc-1'): raw},
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.bookmarks, [
+      const BookmarkEntry(pageId: 'p0', label: 'First'),
+      const BookmarkEntry(pageId: 'p2', label: 'Second'),
+    ]);
+    expect(controller.isPageBookmarked('p0'), isTrue);
+    expect(controller.isCurrentPageBookmarked, isTrue);
+    expect(ctx.repository.settingWrites, isEmpty);
+
+    expect(controller.toggleBookmark('p0'), isNull);
+    expect(controller.isPageBookmarked('p0'), isFalse);
+    expect(controller.toggleBookmark('p0'), isNull);
+
+    expect(controller.setBookmarkLabel('p0', '  Read  '), isNull);
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      'Read',
+    );
+    final writesBeforeInvalid = ctx.repository.settingWrites.length;
+    expect(controller.setBookmarkLabel('p0', 'a' * 41), 'invalid_bookmark_label');
+    expect(controller.setBookmarkLabel('p0', '😀' * 31), 'invalid_bookmark_label');
+    expect(controller.setBookmarkLabel('p0', '字' * 41), 'invalid_bookmark_label');
+    expect(ctx.repository.settingWrites.length, writesBeforeInvalid);
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      'Read',
+    );
+    expect(controller.setBookmarkLabel('p0', '   '), isNull);
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      '',
+    );
+    expect(controller.setBookmarkLabel('p0', '😀' * 30), isNull);
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      '😀' * 30,
+    );
+    expect(controller.setBookmarkLabel('p0', '字' * 40), isNull);
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      '字' * 40,
+    );
+    expect(controller.setBookmarkLabel('missing', 'x'), 'bookmark_not_found');
+    expect(controller.toggleBookmark('nope'), 'page_not_found');
+
+    // Storage failure leaves in-memory state untouched.
+    ctx.repository.setSettingError = MeowoException('storage_failed', 'fail');
+    expect(controller.removeBookmark('p0'), 'storage_failed');
+    expect(controller.isPageBookmarked('p0'), isTrue);
+    expect(controller.setBookmarkLabel('p0', 'new'), 'storage_failed');
+    expect(
+      controller.bookmarks.firstWhere((entry) => entry.pageId == 'p0').label,
+      '字' * 40,
+    );
+    expect(controller.toggleBookmark('p0'), 'storage_failed');
+    expect(controller.isPageBookmarked('p0'), isTrue);
+    ctx.repository.setSettingError = Exception('unexpected');
+    expect(controller.setBookmarkLabel('p0', 'new'), 'storage_failed');
+    ctx.repository.setSettingError = null;
+
+    expect(controller.removeBookmark('p0'), isNull);
+    expect(controller.isPageBookmarked('p0'), isFalse);
+    expect(controller.removeBookmark('p0'), isNull);
+
+    // 40-bookmark cap.
+    final capCtx = _setup(kind: DocumentKind.paged, pages: pages);
+    addTearDown(capCtx.controller.dispose);
+    await capCtx.controller.initialize();
+    for (var i = 0; i < maxBookmarkCount; i++) {
+      expect(capCtx.controller.toggleBookmark('p$i'), isNull);
+    }
+    expect(capCtx.controller.bookmarks.length, maxBookmarkCount);
+    final writesAtCap = capCtx.repository.settingWrites.length;
+    expect(capCtx.controller.toggleBookmark('p40'), 'bookmark_limit_reached');
+    expect(capCtx.controller.bookmarks.length, maxBookmarkCount);
+    expect(capCtx.repository.settingWrites.length, writesAtCap);
+
+    // 4096-byte encoded cap (before hitting 40 entries).
+    final byteCtx = _setup(kind: DocumentKind.paged, pages: pages);
+    addTearDown(byteCtx.controller.dispose);
+    await byteCtx.controller.initialize();
+    String? byteError;
+    for (var i = 0; i < 35; i++) {
+      final added = byteCtx.controller.toggleBookmark('p$i');
+      if (added != null) {
+        byteError = added;
+        break;
+      }
+      final labeled = byteCtx.controller.setBookmarkLabel('p$i', '😀' * 30);
+      if (labeled != null) {
+        byteError = labeled;
+        // Failed label update must keep the existing label.
+        expect(byteCtx.controller.bookmarks.firstWhere((b) => b.pageId == 'p$i').label, '');
+        break;
+      }
+    }
+    expect(byteError, 'bookmark_limit_reached');
+    expect(byteCtx.controller.bookmarks.length, lessThan(maxBookmarkCount));
+    final encoded = encodeBookmarks(byteCtx.controller.bookmarks);
+    expect(encoded, isNotNull);
+
+    // Prune orphan bookmarks when deleting a note page, best effort write.
+    final bookPages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final bookCtx = _setup(
+      kind: DocumentKind.book,
+      pages: bookPages,
+      settings: {
+        bookmarksSettingKey('doc-1'): jsonEncode({
+          'v': 1,
+          'marks': [
+            {'p': 'note-1', 'label': 'Note'},
+            {'p': 'source-1', 'label': 'Keep'},
+          ],
+        }),
+      },
+    );
+    addTearDown(bookCtx.controller.dispose);
+    final book = bookCtx.controller;
+    await book.initialize();
+    await book.goToPage(1);
+    expect(book.isCurrentPageBookmarked, isTrue);
+    expect(book.deleteCurrentPage(), isTrue);
+    expect(book.pages.map((page) => page.id), ['source-0', 'source-1']);
+    expect(book.bookmarks.map((entry) => entry.pageId), ['source-1']);
+    final bookmarkWrite = bookCtx.repository.settingWrites.lastWhere(
+      (write) => write.key == bookmarksSettingKey('doc-1'),
+    );
+    expect(decodeBookmarks(bookmarkWrite.value).map((entry) => entry.pageId), ['source-1']);
+    // Write failure during cleanup does not break page deletion.
+    final failPages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final failCtx = _setup(
+      kind: DocumentKind.book,
+      pages: failPages,
+      settings: {
+        bookmarksSettingKey('doc-1'): jsonEncode({
+          'v': 1,
+          'marks': [
+            {'p': 'note-1', 'label': 'Note'},
+          ],
+        }),
+      },
+    );
+    addTearDown(failCtx.controller.dispose);
+    await failCtx.controller.initialize();
+    await failCtx.controller.goToPage(1);
+    failCtx.repository.setSettingError = MeowoException('storage_failed', 'no');
+    expect(failCtx.controller.deleteCurrentPage(), isTrue);
+    expect(failCtx.controller.pageIndex, 1);
+    expect(failCtx.controller.bookmarks, isEmpty);
+    expect(failCtx.controller.hasUnsavedChanges, isTrue);
+    failCtx.repository.setSettingError = null;
+
+    // reloadBookmarks refreshes from storage and prunes/dedupes.
+    ctx.repository.settings[bookmarksSettingKey('doc-1')] = raw;
+    await controller.reloadBookmarks();
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['p0', 'p2']);
+
+    // Read-only loads bookmarks but rejects mutations.
+    final roCtx = _setup(
+      kind: DocumentKind.paged,
+      pages: pages,
+      readOnly: true,
+      settings: {bookmarksSettingKey('doc-1'): raw},
+    );
+    addTearDown(roCtx.controller.dispose);
+    await roCtx.controller.initialize();
+    expect(roCtx.controller.bookmarks.map((entry) => entry.pageId), ['p0', 'p2']);
+    expect(roCtx.controller.toggleBookmark('p3'), 'workspace_read_only');
+    expect(roCtx.controller.setBookmarkLabel('p0', 'x'), 'workspace_read_only');
+    expect(roCtx.controller.removeBookmark('p0'), 'workspace_read_only');
+    expect(roCtx.controller.bookmarks.length, 2);
+    expect(roCtx.repository.settingWrites, isEmpty);
+  });
+
+  test('note pages skip source text data and dispose ignores late page data', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: [_line('Source $index')],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    expect(controller.currentSourceIndex, 0);
+    expect(controller.currentTextLines.single.text, 'Source 0');
+    final requests = ctx.repository.readerDataRequests.length;
+    await controller.goToPage(1);
+    expect(controller.currentSourceIndex, isNull);
+    expect(controller.currentTextLines, isEmpty);
+    expect(controller.currentBookLinks, isEmpty);
+    expect(controller.textLayerLoading, isFalse);
+    expect(ctx.repository.readerDataRequests.length, requests);
+
+    final pendingCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    final pending = pendingCtx.controller;
+    final completer = Completer<BookPageReaderBatch>();
+    pendingCtx.repository.readerDataHandler = (_) => completer.future;
+    await pending.initialize();
+    expect(pending.textLayerLoading, isTrue);
+    var notifications = 0;
+    pending.addListener(() => notifications++);
+    pending.dispose();
+    completer.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(index: 0, width: 300, height: 400, lines: [_line('Late')]),
+        ],
+      ),
+    );
+    await _pump();
+    expect(notifications, 0);
+  });
+
+  test('full reader cache keeps current page during neighbor prefetch and retries after invalidation', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(14));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async {
+      return BookPageReaderBatch(
+        pages: [
+          for (final index in requested)
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: [_line('Page $index')],
+              links: index == 1
+                  ? const [BookLink(rect: Rect.fromLTRB(0, 0, 10, 10), pageIndex: 0)]
+                  : const [],
+            ),
+        ],
+      );
+    };
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    for (var i = 1; i <= 11; i++) {
+      await controller.goToPage(i);
+      await _pump();
+    }
+    expect(controller.pageIndex, 11);
+    expect(ctx.repository.readerDataRequests, isNotEmpty);
+
+    // Page 1 is the LRU-oldest cached entry; neighbor 0 is missing.
+    await controller.goToPage(1);
+    expect(controller.pageIndex, 1);
+    expect(controller.textLayerLoading, isFalse);
+    expect(controller.currentTextLines.map((line) => line.text), ['Page 1']);
+    expect(controller.currentBookLinks, isNotEmpty);
+    await _pump();
+    expect(controller.currentTextLines.map((line) => line.text), ['Page 1']);
+    expect(controller.currentBookLinks, isNotEmpty);
+    await controller.loadCurrentPageReaderData();
+    expect(controller.currentTextLines.map((line) => line.text), ['Page 1']);
+
+    // Invalidate the cache through reader info, then retry when available again.
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: false,
+      reason: 'source_unavailable',
+      pageCount: 14,
+    );
+    await controller.loadReaderInfo(refresh: true);
+    expect(controller.currentTextLines, isEmpty);
+    final requestsBeforeRetry = ctx.repository.readerDataRequests.length;
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: true,
+      pageCount: 14,
+    );
+    await controller.loadReaderInfo(refresh: true);
+    await _pump();
+    expect(ctx.repository.readerDataRequests.length, greaterThan(requestsBeforeRetry));
+    expect(controller.currentTextLines.map((line) => line.text), ['Page 1']);
+  });
+
+  test('vector_unavailable during neighbor prefetch clears cache and selection and notifies', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final neighborCompleter = Completer<BookPageReaderBatch>();
+    var call = 0;
+    ctx.repository.readerDataHandler = (requested) {
+      call++;
+      if (call == 1) {
+        return Future.value(
+          BookPageReaderBatch(
+            pages: [
+              for (final index in requested)
+                BookPageReaderData(
+                  index: index,
+                  width: 300,
+                  height: 400,
+                  lines: [_line('Page $index')],
+                  links: index == 1
+                      ? const [BookLink(rect: Rect.fromLTRB(0, 0, 10, 10), pageIndex: 0)]
+                      : const [],
+                ),
+            ],
+          ),
+        );
+      }
+      return neighborCompleter.future;
+    };
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    await controller.goToPage(1);
+    expect(controller.textLayerLoading, isFalse);
+    controller.setTool(EditorTool.textSelect);
+    final line = controller.currentTextLines.single;
+    expect(controller.beginTextSelection(line.chars.first.quad.center), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    neighborCompleter.completeError(MeowoException('vector_unavailable', 'no'));
+    await _pump();
+    expect(notifications, greaterThan(0));
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.currentTextLines, isEmpty);
+    expect(controller.currentBookLinks, isEmpty);
+    expect(controller.textLayerLoading, isFalse);
+
+    final requestCount = ctx.repository.readerDataRequests.length;
+    await controller.goToPage(2);
+    await controller.loadCurrentPageReaderData();
+    expect(ctx.repository.readerDataRequests.length, requestCount);
+  });
+
+  test('live erase then structural operations keeps summaries, models and batches consistent', () async {
+    // Reorder.
+    var harness = await _liveEraseSetup();
+    addTearDown(harness.controller.dispose);
+    var controller = harness.controller;
+    var repo = harness.repository;
+    expect(controller.reorderPage(0, 1), isTrue);
+    expect(controller.pages.map((page) => page.id), ['p1', 'p0']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pageIndex, 1);
+    expect(controller.pages[1].annotationCount, 1);
+    expect(controller.page!.annotationCount, 1);
+    expect(controller.page!.layers.first.elements.map((element) => element.id), ['s2']);
+    expect(await controller.flush(), isTrue);
+    final reorderBatch = repo.savedBatches.single;
+    expect(reorderBatch.pageOrder, ['p1', 'p0']);
+    expect(reorderBatch.deleteElements, contains('s1'));
+    expect(reorderBatch.elementOrder['p0-layer'], ['s2']);
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pageIndex, 0);
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.page!.annotationCount, 1);
+    controller.undo();
+    expect(controller.pages[0].annotationCount, 2);
+    expect(controller.page!.annotationCount, 2);
+    expect(controller.page!.layers.first.elements, hasLength(2));
+
+    // Add page.
+    harness = await _liveEraseSetup();
+    addTearDown(harness.controller.dispose);
+    controller = harness.controller;
+    repo = harness.repository;
+    expect(controller.addPageAfterCurrent(), isTrue);
+    expect(controller.pages.map((page) => page.id).first, 'p0');
+    final addedPageId = controller.pages[1].id;
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.pages[1].annotationCount, 0);
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.page!.annotationCount, 1);
+    controller.undo();
+    expect(controller.pages[0].annotationCount, 2);
+    expect(controller.page!.annotationCount, 2);
+    expect(await controller.flush(), isTrue);
+    final addUndoBatch = repo.savedBatches.last;
+    expect(addUndoBatch.deletePages, contains(addedPageId));
+    expect(addUndoBatch.upsertElements.keys, containsAll(['s1', 's2']));
+    expect(addUndoBatch.pageOrder, ['p0', 'p1']);
+
+    // Duplicate page.
+    harness = await _liveEraseSetup();
+    addTearDown(harness.controller.dispose);
+    controller = harness.controller;
+    expect(controller.duplicateCurrentPage(), isTrue);
+    expect(controller.pages, hasLength(3));
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.pages[1].annotationCount, 1);
+    expect(controller.page!.layers.first.elements.single.id, isNot('s2'));
+    controller.undo();
+    expect(controller.pages, hasLength(2));
+    expect(controller.page!.id, 'p0');
+    expect(controller.pages[0].annotationCount, 1);
+    controller.undo();
+    expect(controller.pages[0].annotationCount, 2);
+    expect(controller.page!.annotationCount, 2);
+
+    // Delete page.
+    harness = await _liveEraseSetup();
+    addTearDown(harness.controller.dispose);
+    controller = harness.controller;
+    expect(controller.deleteCurrentPage(), isTrue);
+    expect(controller.pages.map((page) => page.id), ['p1']);
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.page!.annotationCount, 1);
+    expect(controller.page!.layers.first.elements.map((element) => element.id), ['s2']);
+    controller.undo();
+    expect(controller.pages[0].annotationCount, 2);
+    expect(controller.page!.layers.first.elements, hasLength(2));
+  });
+
+  test('live erase updates summary counts across many elements and page switches', () async {
+    final texts = [
+      for (var i = 0; i < 400; i++)
+        TextElement(
+          id: 't$i',
+          x: (i % 50) * 5,
+          y: 200,
+          w: 10,
+          h: 10,
+          markdown: 'x',
+        ),
+    ];
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [
+        _pageModel(
+          'p0',
+          0,
+          elements: [...texts, _stroke('s1'), _stroke('s2', y: 50)],
+        ),
+        _pageModel('p1', 1),
+      ],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.currentSummary.annotationCount, 402);
+    controller.setTool(EditorTool.eraser);
+    controller.setEraserMode(EraserMode.stroke);
+    controller.eraseBegin();
+    controller.eraseAt(const Offset(50, 0));
+    expect(controller.currentSummary.annotationCount, 401);
+    controller.eraseAt(const Offset(50, 50));
+    expect(controller.currentSummary.annotationCount, 400);
+    controller.eraseEnd();
+    expect(controller.currentSummary.annotationCount, 400);
+    expect(controller.page!.annotationCount, 400);
+    expect(await controller.flush(), isTrue);
+    expect(ctx.repository.savedBatches.last.deleteElements, containsAll(['s1', 's2']));
+    await controller.goToPage(1);
+    expect(controller.pageIndex, 1);
+    await controller.goToPage(0);
+    expect(controller.pages[0].annotationCount, 400);
+    expect(controller.page!.annotationCount, 400);
+  });
+
+  test('deleting a bookmarked note page and undoing restores the bookmark', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final settings = {
+      bookmarksSettingKey('doc-1'): jsonEncode({
+        'v': 1,
+        'marks': [
+          {'p': 'note-1', 'label': 'Note'},
+          {'p': 'source-1', 'label': 'Keep'},
+        ],
+      }),
+    };
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: pages,
+      settings: {...settings},
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    await controller.goToPage(1);
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['note-1', 'source-1']);
+    expect(controller.deleteCurrentPage(), isTrue);
+    expect(controller.pages.map((page) => page.id), ['source-0', 'source-1']);
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['source-1']);
+    expect(
+      decodeBookmarks(ctx.repository.settings[bookmarksSettingKey('doc-1')])
+          .map((entry) => entry.pageId),
+      ['source-1'],
+    );
+
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['source-0', 'note-1', 'source-1']);
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['note-1', 'source-1']);
+    expect(controller.bookmarks.first.label, 'Note');
+    expect(
+      decodeBookmarks(ctx.repository.settings[bookmarksSettingKey('doc-1')])
+          .map((entry) => entry.pageId),
+      ['note-1', 'source-1'],
+    );
+
+    controller.redo();
+    expect(controller.pages.map((page) => page.id), ['source-0', 'source-1']);
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['source-1']);
+    expect(
+      decodeBookmarks(ctx.repository.settings[bookmarksSettingKey('doc-1')])
+          .map((entry) => entry.pageId),
+      ['source-1'],
+    );
+    controller.undo();
+    expect(controller.bookmarks.map((entry) => entry.pageId), ['note-1', 'source-1']);
+    expect(
+      decodeBookmarks(ctx.repository.settings[bookmarksSettingKey('doc-1')])
+          .map((entry) => entry.pageId),
+      ['note-1', 'source-1'],
+    );
+
+    // Restore write failure still restores memory and does not break undo.
+    final failCtx = _setup(
+      kind: DocumentKind.book,
+      pages: pages,
+      settings: {...settings},
+    );
+    addTearDown(failCtx.controller.dispose);
+    await failCtx.controller.initialize();
+    await failCtx.controller.goToPage(1);
+    expect(failCtx.controller.deleteCurrentPage(), isTrue);
+    failCtx.repository.setSettingError = MeowoException('storage_failed', 'no');
+    failCtx.controller.undo();
+    expect(failCtx.controller.pages.map((page) => page.id), ['source-0', 'note-1', 'source-1']);
+    expect(failCtx.controller.bookmarks.map((entry) => entry.pageId), ['note-1', 'source-1']);
+    expect(
+      decodeBookmarks(failCtx.repository.settings[bookmarksSettingKey('doc-1')])
+          .map((entry) => entry.pageId),
+      ['source-1'],
+    );
+  });
+
+  test('reorder with unflushed edits merges tasks and undo/redo stay consistent', () async {
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [
+        _pageModel('p0', 0),
+        _pageModel('p1', 1),
+        _pageModel('p2', 2),
+      ],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    final strokeId = controller.page!.layers.first.elements.single.id;
+    expect(controller.pages[0].annotationCount, 1);
+    expect(controller.reorderPage(0, 2), isTrue);
+    expect(controller.pages.map((page) => page.id), ['p1', 'p2', 'p0']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pageIndex, 2);
+    expect(controller.pages[2].annotationCount, 1);
+    expect(await controller.flush(), isTrue);
+    final batch = ctx.repository.savedBatches.single;
+    expect(batch.pageOrder, ['p1', 'p2', 'p0']);
+    expect(batch.upsertElements.keys, [strokeId]);
+
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1', 'p2']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pageIndex, 0);
+    expect(controller.pages[0].annotationCount, 1);
+    controller.undo();
+    expect(controller.pages[0].annotationCount, 0);
+    expect(controller.page!.layers.first.elements, isEmpty);
+    expect(await controller.flush(), isTrue);
+    final undoBatch = ctx.repository.savedBatches.last;
+    expect(undoBatch.pageOrder, ['p0', 'p1', 'p2']);
+    expect(undoBatch.deleteElements, contains(strokeId));
+  });
+
+  test('reorder undo after a failed save preserves pending and saves corrected order', () async {
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [
+        _pageModel('p0', 0),
+        _pageModel('p1', 1),
+        _pageModel('p2', 2),
+      ],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.reorderPage(0, 2), isTrue);
+    ctx.repository.failSave = true;
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+    controller.undo();
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1', 'p2']);
+    expect(controller.page!.id, 'p0');
+    expect(controller.pageIndex, 0);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(await controller.flush(), isFalse);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(controller.saveStatus, SaveStatus.failed);
+    ctx.repository.failSave = false;
+    expect(await controller.flush(), isTrue);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(ctx.repository.savedBatches.last.pageOrder, ['p0', 'p1', 'p2']);
+  });
+
+  test('read-only and disposed controllers reject page reorder', () async {
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0), _pageModel('p1', 1)],
+      readOnly: true,
+    );
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.canReorderPage(0), isFalse);
+    expect(controller.canReorderPage(1), isFalse);
+    expect(controller.reorderPage(0, 1), isFalse);
+    expect(controller.notice.value, 'workspace_read_only');
+    expect(controller.pages.map((page) => page.id), ['p0', 'p1']);
+    expect(ctx.repository.settingWrites, isEmpty);
+    controller.dispose();
+    expect(controller.canReorderPage(0), isFalse);
+    expect(controller.reorderPage(0, 1), isFalse);
+  });
+
+  test('source page and link navigation return false on save failure without corrupting state', () async {
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(2),
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    final activeLayer = controller.activeLayerId;
+    ctx.repository.failSave = true;
+    expect(await controller.goToSourcePage(1), isFalse);
+    expect(controller.pageIndex, 0);
+    expect(controller.page!.id, 'source-0');
+    expect(controller.activeLayerId, activeLayer);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(
+      await controller.goToBookLink(
+        const BookLink(rect: Rect.zero, pageIndex: 1),
+      ),
+      isFalse,
+    );
+    expect(controller.pageIndex, 0);
+    expect(controller.page!.id, 'source-0');
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(
+      await controller.goToBookLink(
+        const BookLink(
+          rect: Rect.zero,
+          uri: 'https://example.com',
+          external: true,
+        ),
+      ),
+      isFalse,
+    );
+    expect(controller.pageIndex, 0);
+    expect(await controller.goToSourcePage(99), isFalse);
+    expect(controller.pageIndex, 0);
+
+    ctx.repository.failSave = false;
+    expect(await controller.flush(), isTrue);
+    expect(
+      await controller.goToBookLink(
+        const BookLink(rect: Rect.zero, pageIndex: 1),
+      ),
+      isTrue,
+    );
+    expect(controller.pageIndex, 1);
+    expect(controller.page!.id, 'source-1');
+  });
+
+  test('reader info refresh ignores older in-flight completions and errors', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(1));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    final first = Completer<BookReaderInfo>();
+    final second = Completer<BookReaderInfo>();
+    var calls = 0;
+    ctx.repository.readerInfoHandler = () {
+      calls++;
+      return calls == 1 ? first.future : second.future;
+    };
+    final f1 = controller.loadReaderInfo();
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(controller.readerInfoLoading, isTrue);
+    final f2 = controller.loadReaderInfo(refresh: true);
+    expect(ctx.repository.readerInfoCalls, 2);
+    expect(controller.readerInfoLoading, isTrue);
+    first.complete(
+      BookReaderInfo(available: true, pageCount: 1, reason: 'old'),
+    );
+    expect(await f1, isNull);
+    await _pump();
+    expect(controller.readerInfo, isNull);
+    expect(controller.readerInfoLoading, isTrue);
+    expect(controller.readerInfoError, isNull);
+    second.complete(
+      BookReaderInfo(available: true, pageCount: 1, reason: 'new'),
+    );
+    final secondResult = await f2;
+    expect(secondResult?.reason, 'new');
+    expect(controller.readerInfo?.reason, 'new');
+    expect(controller.readerInfoLoading, isFalse);
+
+    final third = Completer<BookReaderInfo>();
+    final fourth = Completer<BookReaderInfo>();
+    var raceCalls = 0;
+    ctx.repository.readerInfoHandler = () {
+      raceCalls++;
+      return raceCalls == 1 ? third.future : fourth.future;
+    };
+    final f3 = controller.loadReaderInfo(refresh: true);
+    final f4 = controller.loadReaderInfo(refresh: true);
+    third.completeError(MeowoException('source_open_failed', 'old fail'));
+    expect(await f3, isNull);
+    await _pump();
+    expect(controller.readerInfoError, isNull);
+    expect(controller.readerInfoLoading, isTrue);
+    expect(controller.readerInfo?.reason, 'new');
+    fourth.complete(
+      BookReaderInfo(available: true, pageCount: 1, reason: 'newer'),
+    );
+    final fourthResult = await f4;
+    expect(fourthResult?.reason, 'newer');
+    expect(controller.readerInfo?.reason, 'newer');
+    expect(controller.readerInfoLoading, isFalse);
+  });
+
+  test('page summary annotationCount stays in sync with live element edits and undo', () async {
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0)],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.pages.single.annotationCount, 0);
+    controller.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    expect(controller.pages.single.annotationCount, 1);
+    controller.undo();
+    expect(controller.pages.single.annotationCount, 0);
+    controller.redo();
+    expect(controller.pages.single.annotationCount, 1);
+    expect(controller.page!.summary.annotationCount, 1);
+  });
+}

@@ -1095,4 +1095,255 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorExportCopyCancelled => '复制导出文件时已取消。';
+
+  @override
+  String get toolTextSelect => '文本选择';
+
+  @override
+  String get sortRecentlyOpened => '最近打开';
+
+  @override
+  String readingProgressFormat(Object page, Object total) {
+    return '第 $page / $total 页';
+  }
+
+  @override
+  String get continueReading => '继续阅读';
+
+  @override
+  String get errorSourceOpenFailed => '无法打开原始书籍源文件。';
+
+  @override
+  String get errorSourceUnavailable => '原始书籍源文件不可用。';
+
+  @override
+  String get errorBookmarkLimitReached => '最多可添加 40 个书签。';
+
+  @override
+  String get errorInvalidBookmarkLabel => '书签名称最多 40 个字符且不超过 120 字节。';
+
+  @override
+  String get errorBookmarkNotFound => '找不到该书签。';
+
+  @override
+  String get errorTextLayerTooLarge => '此页文本层过大，无法显示。';
+
+  @override
+  String get errorPageReaderFailed => '无法读取此页文本层。';
+
+  @override
+  String get readerSearch => '书内搜索';
+
+  @override
+  String get readerOutline => '目录';
+
+  @override
+  String get readerBookmarkAdd => '添加书签';
+
+  @override
+  String get readerBookmarkRemove => '移除书签';
+
+  @override
+  String get readerBookmarkAdded => '已添加书签';
+
+  @override
+  String get readerBookmarkRemoved => '已移除书签';
+
+  @override
+  String get readerBookmarks => '书签';
+
+  @override
+  String get readerPageText => '页面文本';
+
+  @override
+  String get readerAnnotate => '批注';
+
+  @override
+  String get readerTools => '工具';
+
+  @override
+  String get readingMode => '阅读模式';
+
+  @override
+  String get readerSelectText => '选择文本';
+
+  @override
+  String get readerHand => '手势翻页';
+
+  @override
+  String get searchInBookTitle => '书内搜索';
+
+  @override
+  String get searchFieldHint => '搜索本书内容';
+
+  @override
+  String get searchPrompt => '输入关键词搜索本书内容。';
+
+  @override
+  String get searchLoading => '正在搜索…';
+
+  @override
+  String get searchNoResults => '没有找到匹配内容';
+
+  @override
+  String get searchNoResultsBody => '换个关键词试试。';
+
+  @override
+  String searchResultsCount(Object n) {
+    return '$n 处匹配';
+  }
+
+  @override
+  String get searchTruncated => '仅显示前 200 个匹配项。';
+
+  @override
+  String get searchUnavailable => '此书不支持文本搜索';
+
+  @override
+  String get searchUnavailableBody => '此书没有可提取的文本层，或使用图片页面。暂不支持 OCR。';
+
+  @override
+  String searchMatchPosition(Object current, Object total) {
+    return '第 $current / $total 个';
+  }
+
+  @override
+  String get previousMatch => '上一个匹配';
+
+  @override
+  String get nextMatch => '下一个匹配';
+
+  @override
+  String get searchClear => '清除搜索';
+
+  @override
+  String get outlineEmpty => '暂无目录';
+
+  @override
+  String get outlineEmptyBody => '此书籍没有目录信息。';
+
+  @override
+  String get readerUnavailableTitle => '阅读工具不可用';
+
+  @override
+  String get readerUnavailableBody => '此书没有可搜索的文本层或目录。图片页面与受保护书籍不会进行 OCR。';
+
+  @override
+  String get pageTextEmpty => '此页没有可提取的文本';
+
+  @override
+  String get pageTextEmptyBody => '源文件可能是图片或没有文本层，暂不支持 OCR。';
+
+  @override
+  String get copyAll => '复制全部';
+
+  @override
+  String get copied => '已复制';
+
+  @override
+  String get copyFailed => '复制失败';
+
+  @override
+  String get externalLinkTitle => '外部链接';
+
+  @override
+  String get externalLinkBody => '此链接指向书籍外部，不会自动打开。如需访问，请复制地址后自行打开。';
+
+  @override
+  String get bookmarkLabelTitle => '书签名称';
+
+  @override
+  String get bookmarkLabelHint => '可选名称';
+
+  @override
+  String get bookmarksEmpty => '还没有书签';
+
+  @override
+  String get bookmarksEmptyBody => '为页面添加书签，方便快速返回。';
+
+  @override
+  String get bookmarkEditLabel => '编辑书签名称';
+
+  @override
+  String get jumpToPage => '跳转页码';
+
+  @override
+  String jumpToPageHint(Object total) {
+    return '页码 1–$total';
+  }
+
+  @override
+  String get go => '跳转';
+
+  @override
+  String pageJumpInvalid(Object total) {
+    return '请输入 1 到 $total 之间的页码。';
+  }
+
+  @override
+  String get filterAllPages => '全部';
+
+  @override
+  String get filterNotePages => '笔记';
+
+  @override
+  String get filterAnnotated => '有批注';
+
+  @override
+  String get filterBookmarked => '有书签';
+
+  @override
+  String get filterEmptyNotes => '没有笔记页';
+
+  @override
+  String get filterEmptyAnnotated => '没有批注页面';
+
+  @override
+  String get filterEmptyBookmarked => '没有书签页面';
+
+  @override
+  String annotationsCount(Object n) {
+    return '$n 处批注';
+  }
+
+  @override
+  String pageTileSemantic(int page, int total, String annotations) {
+    return '第 $page / $total 页，$annotations';
+  }
+
+  @override
+  String get bookmarkMarker => '已加书签';
+
+  @override
+  String get pageReorderFailed => '无法移动此页。';
+
+  @override
+  String get pageActions => '页面操作';
+
+  @override
+  String get insertNotePageBody => '选择插入可编辑笔记页的位置。';
+
+  @override
+  String get insertAfterCurrent => '在当前页后';
+
+  @override
+  String get insertAtEnd => '在文档末尾';
+
+  @override
+  String get insertPageFailed => '无法插入页面。';
+
+  @override
+  String get moveToEnd => '移到末尾';
+
+  @override
+  String get readerMenu => '阅读工具';
+
+  @override
+  String get oneSearchMatch => '1 处匹配';
+
+  @override
+  String get oneAnnotation => '1 处批注';
+
+  @override
+  String get errorOutlineLoadFailed => '无法加载书籍目录。';
 }

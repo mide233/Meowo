@@ -12,7 +12,7 @@ import '../features/editor/editor_controller.dart';
 
 enum LibraryFilter { all, favorites, trash }
 
-enum LibrarySort { updated, created, title }
+enum LibrarySort { updated, opened, created, title }
 
 enum ImportKind { pdf, epub, markdown }
 
@@ -27,10 +27,15 @@ class WorkspaceController extends ChangeNotifier {
   final List<DocumentSummary> _documents = [];
   final List<FolderInfo> _folders = [];
   final List<EditorController> _tabs = [];
+  final Map<String, ReadingPosition> _readingPositions = {};
+  final Set<String> _purgedDocumentIds = {};
+  int _readingProgressGeneration = 0;
 
   List<DocumentSummary> get documents => UnmodifiableListView(_documents);
   List<FolderInfo> get folders => UnmodifiableListView(_folders);
   List<EditorController> get tabs => UnmodifiableListView(_tabs);
+  Map<String, ReadingPosition> get readingPositions =>
+      UnmodifiableMapView(_readingPositions);
 
   LibraryFilter filter = LibraryFilter.all;
   String? selectedFolderId;
@@ -57,6 +62,8 @@ class WorkspaceController extends ChangeNotifier {
   String get libraryRoot => repository.libraryRoot;
   bool get readOnly => info.readOnly;
   String? get legacyBackupPath => info.legacyBackup;
+  ReadingPosition? readingPositionFor(String documentId) =>
+      _readingPositions[documentId];
 
   Future<void> initialize() async {
     info = repository.workspaceInfo();
@@ -83,60 +90,169 @@ class WorkspaceController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> refresh() async {
-    loading = true;
-    error = null;
-    _notify();
-    try {
-      _documents
-        ..clear()
-        ..addAll(
-          repository.listDocuments(
-            trash: filter == LibraryFilter.trash,
-            favorites: filter == LibraryFilter.favorites,
-            folderId: selectedFolderId,
-            query: query,
-            sort: switch (sort) {
-              LibrarySort.updated => 'updated',
-              LibrarySort.created => 'created',
-              LibrarySort.title => 'title',
-            },
-          ),
-        );
-      _folders
-        ..clear()
-        ..addAll(repository.listFolders());
-    } catch (caught) {
-      error = caught.toString();
-    } finally {
-      loading = false;
+  Future<void> refresh({
+    bool reloadFolders = true,
+    bool reloadReadingProgress = true,
+    bool awaitReadingProgress = true,
+    Iterable<String> syncReadingDocumentIds = const [],
+  }) async {
+    if (!reloadReadingProgress && _documents.isEmpty) {
+      loading = true;
       _notify();
     }
+    error = null;
+    try {
+      final documents = repository.listDocuments(
+        trash: filter == LibraryFilter.trash,
+        favorites: filter == LibraryFilter.favorites,
+        folderId: selectedFolderId,
+        query: query,
+        sort: switch (sort) {
+          LibrarySort.updated => 'updated',
+          LibrarySort.opened => 'opened',
+          LibrarySort.created => 'created',
+          LibrarySort.title => 'title',
+        },
+      );
+      final folders = reloadFolders ? repository.listFolders() : null;
+      _documents
+        ..clear()
+        ..addAll(documents);
+      if (folders != null) {
+        _folders
+          ..clear()
+          ..addAll(folders);
+      }
+    } catch (caught) {
+      error = caught.toString();
+    }
+    if (!reloadReadingProgress) {
+      loading = false;
+      _notify();
+      return;
+    }
+
+    if (awaitReadingProgress) {
+      // Load settings before the single completion notify so callers that
+      // await refresh (startup, direct refresh) see a consistent snapshot.
+      final generation = ++_readingProgressGeneration;
+      Map<String, ReadingPosition>? decoded;
+      try {
+        final raw = await repository.listSettings(prefix: readingKeyPrefix);
+        if (!_disposed && generation == _readingProgressGeneration) {
+          decoded = _decodeReadingPositions(raw);
+        }
+      } catch (_) {
+        if (!_disposed && generation == _readingProgressGeneration) {
+          decoded = const <String, ReadingPosition>{};
+        }
+      }
+      if (_disposed || decoded == null) return;
+      _readingPositions
+        ..clear()
+        ..addAll(decoded);
+      loading = false;
+      _notify();
+      return;
+    }
+
+    // Immediate path: refresh known documents synchronously before the
+    // transition notify so the first library frame cannot show stale
+    // progress, then reconcile the rest from the worker without flicker.
+    _syncReadingPositions(syncReadingDocumentIds);
+    loading = false;
+    _notify();
+    final generation = ++_readingProgressGeneration;
+    try {
+      final raw = await repository.listSettings(prefix: readingKeyPrefix);
+      if (_disposed || generation != _readingProgressGeneration) return;
+      final decoded = _decodeReadingPositions(raw);
+      if (_sameReadingPositions(_readingPositions, decoded)) return;
+      _readingPositions
+        ..clear()
+        ..addAll(decoded);
+      _notify();
+    } catch (_) {
+      if (_disposed || generation != _readingProgressGeneration) return;
+      if (_readingPositions.isNotEmpty) {
+        _readingPositions.clear();
+        _notify();
+      }
+    }
+  }
+
+  void _syncReadingPositions(Iterable<String> ids) {
+    for (final id in ids) {
+      if (id.isEmpty || _purgedDocumentIds.contains(id)) continue;
+      ReadingPosition? next;
+      try {
+        next = decodeReadingPosition(repository.getSetting(readingSettingKey(id)));
+      } catch (_) {
+        next = null;
+      }
+      if (next == null) {
+        _readingPositions.remove(id);
+      } else {
+        _readingPositions[id] = next;
+      }
+    }
+  }
+
+  bool _sameReadingPositions(
+    Map<String, ReadingPosition> a,
+    Map<String, ReadingPosition> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null ||
+          other.pageId != entry.value.pageId ||
+          other.pageIndex != entry.value.pageIndex) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Decodes `reading.*` workspace settings defensively. Malformed entries and
+  /// permanently purged document IDs are skipped.
+  Map<String, ReadingPosition> _decodeReadingPositions(Map<String, String> raw) {
+    final decoded = <String, ReadingPosition>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (!key.startsWith(readingKeyPrefix)) continue;
+      final documentId = key.substring(readingKeyPrefix.length);
+      if (documentId.isEmpty || _purgedDocumentIds.contains(documentId)) continue;
+      final position = decodeReadingPosition(entry.value);
+      if (position == null) continue;
+      decoded[documentId] = position;
+    }
+    return decoded;
   }
 
   Future<void> setFilter(LibraryFilter value) async {
     if (filter == value && selectedFolderId == null) return;
     filter = value;
     selectedFolderId = null;
-    await refresh();
+    await refresh(reloadFolders: false, reloadReadingProgress: false);
   }
 
   Future<void> setFolder(String? id) async {
     selectedFolderId = id;
     if (id != null && filter != LibraryFilter.all) filter = LibraryFilter.all;
-    await refresh();
+    await refresh(reloadFolders: false, reloadReadingProgress: false);
   }
 
   Future<void> setQuery(String value) async {
     if (query == value) return;
     query = value;
-    await refresh();
+    await refresh(reloadFolders: false, reloadReadingProgress: false);
   }
 
   Future<void> setSort(LibrarySort value) async {
     if (sort == value) return;
     sort = value;
-    await refresh();
+    await refresh(reloadFolders: false, reloadReadingProgress: false);
   }
 
   Future<void> setLocale(String? code) async {
@@ -205,13 +321,22 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _activateController(EditorController controller) async {
-    if (activeTab == controller) return;
+  Future<void> _activateController(
+    EditorController controller, {
+    bool touchOpened = false,
+  }) async {
+    if (activeTab == controller && !touchOpened) return;
     final previous = activeTab;
-    if (previous != null) {
+    if (previous != null && previous != controller) {
       final saved = await previous.flush();
       if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
     }
+    if (touchOpened && !readOnly) {
+      // Opening/activating a tab updates native last_opened, but the loaded
+      // payload is ignored so the live controller state is never replaced.
+      repository.openDocument(controller.documentId);
+    }
+    if (activeTab == controller) return;
     activeTab = controller;
     _notify();
   }
@@ -241,13 +366,13 @@ class WorkspaceController extends ChangeNotifier {
     await controller.initialize();
     _tabs.add(controller);
     activeTab = controller;
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> openDocument(String id) async {
     final existing = _tabs.where((tab) => tab.documentId == id).firstOrNull;
     if (existing != null) {
-      await _activateController(existing);
+      await _activateController(existing, touchOpened: true);
       return;
     }
     final previous = activeTab;
@@ -265,7 +390,7 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> activateTab(EditorController tab) async {
     if (!_tabs.contains(tab)) return;
-    await _activateController(tab);
+    await _activateController(tab, touchOpened: true);
   }
 
   Future<void> showLibrary() async {
@@ -273,8 +398,15 @@ class WorkspaceController extends ChangeNotifier {
     if (current == null) return;
     final saved = await current.flush();
     if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    final syncIds = <String>{
+      for (final tab in _tabs) tab.documentId,
+      current.documentId,
+    };
     activeTab = null;
-    await refresh();
+    await refresh(
+      awaitReadingProgress: false,
+      syncReadingDocumentIds: syncIds,
+    );
   }
 
   Future<void> closeTab(EditorController tab) async {
@@ -284,6 +416,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     final index = _tabs.indexOf(tab);
     if (index < 0) return;
+    final syncIds = <String>{for (final other in _tabs) other.documentId, tab.documentId};
     _tabs.removeAt(index);
     if (activeTab == tab) {
       activeTab = _tabs.isEmpty
@@ -291,8 +424,9 @@ class WorkspaceController extends ChangeNotifier {
           : _tabs[(index - 1).clamp(0, _tabs.length - 1).toInt()];
     }
     tab.dispose();
+    _syncReadingPositions(syncIds);
     _notify();
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> _flushAndDropTabs(Iterable<String> ids, {required bool dispose}) async {
@@ -319,57 +453,83 @@ class WorkspaceController extends ChangeNotifier {
     final result = repository.renameDocument(id, title);
     final tab = _tabs.where((t) => t.documentId == id).firstOrNull;
     tab?.applyExternalMeta(title: result.title, updatedAt: result.updatedAt);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> toggleFavorite(String id) async {
     repository.toggleFavorite(id);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> deleteDocument(String id) async {
     await _flushAndDropTabs([id], dispose: false);
     repository.deleteDocument(id);
     await _flushAndDropTabs([id], dispose: true);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> restoreDocument(String id) async {
     repository.restoreDocument(id);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> purgeDocument(String id) async {
     await _flushAndDropTabs([id], dispose: false);
     repository.purgeDocument(id);
+    _cleanupPurgedDocumentSettings([id]);
     await _flushAndDropTabs([id], dispose: true);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
+  }
+
+  /// Deletes reading/bookmark settings for permanently removed documents.
+  /// [repository.setSetting] with a null value deletes the setting row in the
+  /// native core; failures are ignored so a completed purge never turns into
+  /// an error. Trash/restore flows intentionally never call this.
+  void _cleanupPurgedDocumentSettings(Iterable<String> ids) {
+    final targets = ids.where((id) => id.isNotEmpty).toList();
+    if (targets.isEmpty) return;
+    // Invalidate any in-flight settings load started before the purge so a
+    // stale snapshot cannot resurrect removed progress/bookmarks.
+    _readingProgressGeneration++;
+    var removedProgress = false;
+    for (final id in targets) {
+      _purgedDocumentIds.add(id);
+      for (final key in [readingSettingKey(id), bookmarksSettingKey(id)]) {
+        try {
+          repository.setSetting(key, null);
+        } catch (_) {
+          // Best-effort cleanup must not turn a successful purge into an error.
+        }
+      }
+      if (_readingPositions.remove(id) != null) removedProgress = true;
+    }
+    if (removedProgress) _notify();
   }
 
   Future<void> createFolder(String name, {String? parentId}) async {
     repository.createFolder(name, parentId: parentId);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> renameFolder(String id, String name) async {
     repository.renameFolder(id, name);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> deleteFolder(String id) async {
     repository.deleteFolder(id);
     if (selectedFolderId == id) selectedFolderId = null;
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> moveDocument(String id, String? folderId) async {
     repository.moveDocument(id, folderId);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkFavorite(Iterable<String> ids, bool favorite) async {
     repository.bulkDocumentAction(ids, favorite ? 'favorite' : 'unfavorite');
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkTrash(Iterable<String> ids) async {
@@ -377,31 +537,33 @@ class WorkspaceController extends ChangeNotifier {
     await _flushAndDropTabs(list, dispose: false);
     repository.bulkDocumentAction(list, 'trash');
     await _flushAndDropTabs(list, dispose: true);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkRestore(Iterable<String> ids) async {
     repository.bulkDocumentAction(ids, 'restore');
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkMove(Iterable<String> ids, String? folderId) async {
     repository.bulkDocumentAction(ids, 'move', folderId: folderId ?? '');
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkPurge(Iterable<String> ids) async {
     final list = ids.toList();
     await _flushAndDropTabs(list, dispose: false);
-    repository.bulkPurgeDocuments(list);
+    final purged = repository.bulkPurgeDocuments(list);
+    _cleanupPurgedDocumentSettings(purged);
     await _flushAndDropTabs(list, dispose: true);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<void> emptyTrash() async {
     final ids = repository.emptyTrash();
+    _cleanupPurgedDocumentSettings(ids);
     await _flushAndDropTabs(ids, dispose: true);
-    await refresh();
+    await refresh(reloadReadingProgress: false);
   }
 
   Future<ExportDocumentResult> exportDocument(
@@ -480,7 +642,7 @@ class WorkspaceController extends ChangeNotifier {
           progressPath: progressPath,
         );
       }
-      await refresh();
+      await refresh(reloadReadingProgress: false);
       await openDocument(result.id);
       return result;
     } finally {
@@ -503,6 +665,7 @@ class WorkspaceController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _readingProgressGeneration++;
     _importGeneration++;
     _importPollTimer?.cancel();
     for (final tab in _tabs) {

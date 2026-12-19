@@ -243,6 +243,21 @@ bool _sameJson(Object? a, Object? b) {
   return jsonEncode(a) == jsonEncode(b);
 }
 
+bool _sameBody(BodyText? a, BodyText? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return a.markdown == b.markdown &&
+      a.fontSize == b.fontSize &&
+      a.lineHeight == b.lineHeight &&
+      a.color == b.color &&
+      a.align == b.align &&
+      a.opacity == b.opacity &&
+      a.x == b.x &&
+      a.y == b.y &&
+      a.w == b.w &&
+      a.h == b.h;
+}
+
 int _elementWeight(CanvasElement element) {
   if (element is StrokeElement) {
     return 64 + element.points.length * 48;
@@ -254,6 +269,7 @@ int _elementWeight(CanvasElement element) {
 /// Both pages are immutable; unchanged elements are shared by reference.
 SaveBatch diffPage(PageModel before, PageModel after) {
   final batch = SaveBatch();
+  if (identical(before, after)) return batch;
   final pageHeaderSame =
       before.id == after.id &&
       before.index == after.index &&
@@ -263,7 +279,7 @@ SaveBatch diffPage(PageModel before, PageModel after) {
       before.isNotePage == after.isNotePage &&
       before.sourceIndex == after.sourceIndex &&
       before.sourceAssetId == after.sourceAssetId;
-  final bodySame = _sameJson(before.body?.toJson(), after.body?.toJson());
+  final bodySame = _sameBody(before.body, after.body);
   if (!pageHeaderSame || !bodySame) batch.upsertPage(after);
 
   final beforeLayerIds = [for (final layer in before.layers) layer.id];
@@ -328,11 +344,19 @@ SaveBatch diffPage(PageModel before, PageModel after) {
     final id = entry.key;
     final afterRecord = entry.value;
     final beforeRecord = beforeElements[id];
-    final changed =
-        beforeRecord == null ||
+    final bool changed;
+    if (beforeRecord == null ||
         beforeRecord.layerId != afterRecord.layerId ||
-        beforeRecord.index != afterRecord.index ||
-        !_sameJson(beforeRecord.element.toJson(), afterRecord.element.toJson());
+        beforeRecord.index != afterRecord.index) {
+      changed = true;
+    } else if (identical(beforeRecord.element, afterRecord.element)) {
+      changed = false;
+    } else {
+      changed = !_sameJson(
+        beforeRecord.element.toJson(),
+        afterRecord.element.toJson(),
+      );
+    }
     if (changed) {
       batch.upsertElement(afterRecord.layerId, afterRecord.index, afterRecord.element);
     }
@@ -341,6 +365,7 @@ SaveBatch diffPage(PageModel before, PageModel after) {
 }
 
 int estimateDiffWeight(PageModel before, PageModel after) {
+  if (identical(before, after)) return 0;
   var total = 0;
   final beforeById = <String, CanvasElement>{
     for (final (_, element) in before.allElements) element.id: element,
@@ -362,8 +387,7 @@ int estimateDiffWeight(PageModel before, PageModel after) {
       total += _elementWeight(entry.value);
     }
   }
-  if (!identical(before.body, after.body) &&
-      !_sameJson(before.body?.toJson(), after.body?.toJson())) {
+  if (!_sameBody(before.body, after.body)) {
     final beforeText = before.body?.markdown.length ?? 0;
     final afterText = after.body?.markdown.length ?? 0;
     total += 512 + (beforeText + afterText) * 2;

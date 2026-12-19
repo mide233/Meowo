@@ -8,13 +8,18 @@ import '../../ui/theme.dart';
 import 'book_vector.dart';
 import 'ink_geometry.dart';
 
+final RegExp _markdownHeadingPattern = RegExp(r'^#{1,6}\s*', multiLine: true);
+final RegExp _markdownFencePattern = RegExp(r'```[^\n]*\n?');
+final RegExp _markdownInlineCodePattern = RegExp(r'`([^`]*)`');
+final RegExp _markdownLinkPattern = RegExp(r'\[([^\]]+)\]\([^)]+\)');
+
 String plainTextFromMarkdown(String markdown) {
   var text = markdown;
-  text = text.replaceAllMapped(RegExp(r'^#{1,6}\s*', multiLine: true), (_) => '');
-  text = text.replaceAllMapped(RegExp(r'```[^\n]*\n?'), (_) => '');
-  text = text.replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m[1] ?? '');
+  text = text.replaceAllMapped(_markdownHeadingPattern, (_) => '');
+  text = text.replaceAllMapped(_markdownFencePattern, (_) => '');
+  text = text.replaceAllMapped(_markdownInlineCodePattern, (m) => m[1] ?? '');
   text = text.replaceAll('**', '').replaceAll('__', '').replaceAll('~~', '');
-  text = text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m[1] ?? '');
+  text = text.replaceAllMapped(_markdownLinkPattern, (m) => m[1] ?? '');
   return text;
 }
 
@@ -112,17 +117,41 @@ void paintInfiniteBackdrop(
   }
 }
 
-void paintStrokeElement(
+List<Offset> _normalizeStrokeCurve(List<Offset> curve) {
+  if (identical(curve, BrushSettings.defaultCurve)) {
+    return BrushSettings.defaultCurve;
+  }
+  return normalizePressureCurve(curve);
+}
+
+double _applyNormalizedPressureCurve(double pressure, List<Offset> points) {
+  final value = pressure.clamp(0.0, 1.0).toDouble();
+  for (var i = 1; i < points.length; i++) {
+    final a = points[i - 1];
+    final b = points[i];
+    if (value <= b.dx) {
+      final span = b.dx - a.dx;
+      if (span.abs() < 0.000001) return b.dy;
+      final t = (value - a.dx) / span;
+      return (a.dy + (b.dy - a.dy) * t).clamp(0.0, 1.0).toDouble();
+    }
+  }
+  return points.last.dy.clamp(0.0, 1.0).toDouble();
+}
+
+void _paintStrokeData(
   Canvas canvas, {
-  required List<Offset> points,
-  required List<double> pressures,
+  required int count,
+  required List<StrokePoint>? strokePoints,
+  required List<Offset>? points,
+  required List<double>? pressures,
   required Color color,
   required double width,
   required bool highlighter,
   required double opacity,
   required List<Offset> curve,
 }) {
-  if (points.isEmpty || opacity <= 0 || width <= 0) return;
+  if (count <= 0 || opacity <= 0 || width <= 0) return;
   // Use plain source-over compositing for highlighters as well. Per-segment
   // BlendMode.multiply paths caused severe rasterizer stalls/ghosting on
   // Android GLES/Impeller; a translucent source-over stroke keeps highlighting
@@ -134,33 +163,85 @@ void paintStrokeElement(
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
-  if (points.length == 1) {
-    final raw = pressures.isNotEmpty ? pressures.first : 1.0;
-    final pressure = applyPressureCurve(raw, curve);
+  final normalizedCurve = _normalizeStrokeCurve(curve);
+  if (count == 1) {
+    final raw = strokePoints != null
+        ? strokePoints.first.pressure
+        : (pressures!.isNotEmpty ? pressures.first : 1.0);
+    final pressure = _applyNormalizedPressureCurve(raw, normalizedCurve);
+    final first = strokePoints != null
+        ? strokePoints.first.offset
+        : points!.first;
     canvas.drawCircle(
-      points.first,
+      first,
       width * (0.45 + pressure * 0.85) * 0.5,
       paint..style = PaintingStyle.fill,
     );
     return;
   }
-  for (var i = 1; i < points.length; i++) {
-    final p = pressures.length > i ? pressures[i] : 1.0;
-    final start = pressures.length > i - 1 ? pressures[i - 1] : p;
+  for (var i = 1; i < count; i++) {
+    final double p;
+    final double start;
+    if (strokePoints != null) {
+      p = strokePoints[i].pressure;
+      start = strokePoints[i - 1].pressure;
+    } else {
+      final pressuresList = pressures!;
+      final pressuresLength = pressuresList.length;
+      p = pressuresLength > i ? pressuresList[i] : 1.0;
+      start = pressuresLength > i - 1 ? pressuresList[i - 1] : p;
+    }
     final pressure =
-        ((applyPressureCurve(p, curve) + applyPressureCurve(start, curve)) / 2)
+        ((_applyNormalizedPressureCurve(p, normalizedCurve) +
+                    _applyNormalizedPressureCurve(start, normalizedCurve)) /
+                2)
             .clamp(0.05, 1.0)
             .toDouble();
     paint.strokeWidth = width * (0.45 + pressure * 0.85);
-    canvas.drawLine(points[i - 1], points[i], paint);
+    final previous = strokePoints != null
+        ? strokePoints[i - 1].offset
+        : points![i - 1];
+    final current = strokePoints != null ? strokePoints[i].offset : points![i];
+    canvas.drawLine(previous, current, paint);
   }
 }
 
-void paintStroke(Canvas canvas, StrokeElement element, double layerOpacity, BrushSettings brushes) {
-  paintStrokeElement(
+void paintStrokeElement(
+  Canvas canvas, {
+  required List<Offset> points,
+  required List<double> pressures,
+  required Color color,
+  required double width,
+  required bool highlighter,
+  required double opacity,
+  required List<Offset> curve,
+}) {
+  _paintStrokeData(
     canvas,
-    points: [for (final p in element.points) p.offset],
-    pressures: [for (final p in element.points) p.pressure],
+    count: points.length,
+    strokePoints: null,
+    points: points,
+    pressures: pressures,
+    color: color,
+    width: width,
+    highlighter: highlighter,
+    opacity: opacity,
+    curve: curve,
+  );
+}
+
+void paintStroke(
+  Canvas canvas,
+  StrokeElement element,
+  double layerOpacity,
+  BrushSettings brushes,
+) {
+  _paintStrokeData(
+    canvas,
+    count: element.points.length,
+    strokePoints: element.points,
+    points: null,
+    pressures: null,
     color: element.color,
     width: element.width,
     highlighter: element.highlighter,
@@ -406,7 +487,9 @@ void paintPageLayers(
       }
       switch (element) {
         case StrokeElement():
-          if (paintStrokes) paintStroke(canvas, element, layer.opacity, document.brushes);
+          if (paintStrokes) {
+            paintStroke(canvas, element, layer.opacity, document.brushes);
+          }
         case TextElement():
           paintTextBlock(
             canvas,

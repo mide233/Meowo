@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -34,22 +35,57 @@ class AssetImageLease {
 /// database/base64 never holds a second full-file copy in Dart memory. Evicted
 /// images are disposed after a short grace period so an in-flight frame can
 /// finish painting safely.
+///
+/// In-flight desired loads are discarded when their asset leaves the desired
+/// set (for example after a fast page turn) and no external lease pins them.
+/// Pinned leases used by thumbnails and exports always finish normally.
 class AssetImageCache extends ChangeNotifier {
-  AssetImageCache({required this.repository, required this.documentId});
+  AssetImageCache({
+    required this.repository,
+    required this.documentId,
+    this.maxConcurrentLoads = 4,
+    this.maxEntries = 48,
+    this.maxBytes = 128 * 1024 * 1024,
+    this.retireGrace = const Duration(milliseconds: 800),
+    Future<ui.Image> Function(File file)? decodeFile,
+  }) : _decodeFileOverride = decodeFile {
+    if (maxConcurrentLoads < 1) {
+      throw ArgumentError.value(
+        maxConcurrentLoads,
+        'maxConcurrentLoads',
+        'must be at least 1',
+      );
+    }
+    if (maxEntries < 1) {
+      throw ArgumentError.value(maxEntries, 'maxEntries', 'must be at least 1');
+    }
+    if (maxBytes < 1) {
+      throw ArgumentError.value(maxBytes, 'maxBytes', 'must be at least 1');
+    }
+    if (retireGrace.isNegative) {
+      throw ArgumentError.value(
+        retireGrace,
+        'retireGrace',
+        'must not be negative',
+      );
+    }
+  }
 
   final MeowoRepository repository;
   final String documentId;
-
-  static const int _maxEntries = 48;
-  static const int _maxBytes = 128 * 1024 * 1024;
-  static const int _maxSingleImagePixels = _maxBytes ~/ 4;
+  final int maxConcurrentLoads;
+  final int maxEntries;
+  final int maxBytes;
+  final Duration retireGrace;
+  final Future<ui.Image> Function(File file)? _decodeFileOverride;
 
   final Map<String, _CachedImage> _entries = {};
   final Map<String, _CachedImage> _retired = {};
   final Map<String, Timer> _retireTimers = {};
-  final Map<String, Future<ui.Image?>> _pending = {};
+  final Map<String, _PendingLoad> _pending = {};
   final Set<String> _failed = {};
   final Set<String> _desired = <String>{};
+  late final _AsyncLimiter _limiter = _AsyncLimiter(maxConcurrentLoads);
   bool _hasDesired = false;
   int _totalBytes = 0;
   int _tick = 0;
@@ -69,12 +105,21 @@ class AssetImageCache extends ChangeNotifier {
 
   bool hasImage(String? id) => id != null && _entries.containsKey(id);
 
+  int get entryCount => _entries.length;
+
+  bool isPending(String? id) => id != null && _pending.containsKey(id);
+
   Future<ui.Image?> load(String? id) {
     if (id == null || id.isEmpty) return Future<ui.Image?>.value(null);
-    return _loadInternal(id, pin: false);
+    return _loadInternal(id, pin: false, requireCompletion: true);
   }
 
-  Future<ui.Image?> _loadInternal(String id, {required bool pin}) async {
+  Future<ui.Image?> _loadInternal(
+    String id, {
+    required bool pin,
+    bool externalPin = false,
+    bool requireCompletion = false,
+  }) async {
     if (_disposed) return null;
     final existing = _entries[id];
     if (existing != null) {
@@ -93,51 +138,102 @@ class AssetImageCache extends ChangeNotifier {
       return retired.image;
     }
     if (_failed.contains(id)) return null;
+    final desiredAtCall = _hasDesired && _desired.contains(id);
+    final mustComplete = requireCompletion || !desiredAtCall;
     final pending = _pending[id];
     if (pending != null) {
-      final image = await pending;
-      if (image == null || _disposed) return null;
-      return _loadInternal(id, pin: pin);
+      if (pin) pending.pins++;
+      if (pin && externalPin) pending.externalPins++;
+      if (mustComplete) pending.mustComplete = true;
+      return pending.future;
     }
-    final completer = Completer<ui.Image?>();
-    _pending[id] = completer.future;
+    final load = _PendingLoad(
+      id,
+      trackDesired: desiredAtCall,
+      mustComplete: mustComplete,
+      pins: pin ? 1 : 0,
+      externalPins: pin && externalPin ? 1 : 0,
+    );
+    _pending[id] = load;
+    unawaited(_runLoad(load));
+    return load.future;
+  }
+
+  bool _isStale(_PendingLoad load) =>
+      load.trackDesired &&
+      !load.mustComplete &&
+      load.externalPins == 0 &&
+      _hasDesired &&
+      !_desired.contains(load.id);
+
+  Future<void> _runLoad(_PendingLoad load) async {
+    final id = load.id;
+    var acquired = false;
+    ui.Image? decoded;
     try {
+      final allowed = await _limiter.acquire();
+      if (!allowed) {
+        _complete(load, null);
+        return;
+      }
+      acquired = true;
+      if (_disposed || _isStale(load)) {
+        _complete(load, null);
+        return;
+      }
       final file = File('${_cacheDir.path}${Platform.pathSeparator}$id.bin');
       if (!await file.exists()) {
+        if (_disposed || _isStale(load)) {
+          _complete(load, null);
+          return;
+        }
         await _cacheDir.create(recursive: true);
+        if (_disposed || _isStale(load)) {
+          _complete(load, null);
+          return;
+        }
         repository.extractAsset(documentId, id, file.path);
       }
-      if (_disposed) {
-        completer.complete(null);
-        return null;
+      if (_disposed || _isStale(load)) {
+        _complete(load, null);
+        return;
       }
-      final image = await _decodeFile(file);
-      if (_disposed) {
-        image.dispose();
-        completer.complete(null);
-        return null;
+      final image = await _decode(file);
+      decoded = image;
+      if (_disposed || _isStale(load)) {
+        _complete(load, null);
+        return;
       }
-      final entry = _CachedImage(
-        image,
-        image.width * image.height * 4,
-      );
-      if (pin) entry.pins++;
+      final entry = _CachedImage(image, image.width * image.height * 4)
+        ..lastUsed = ++_tick
+        ..pins = load.pins;
       _entries[id] = entry;
+      decoded = null;
       _totalBytes += entry.bytes;
       _evictIfNeeded();
-      notifyListeners();
-      completer.complete(entry.image);
-      return entry.image;
+      if (!_disposed) notifyListeners();
+      _complete(load, entry.image);
     } catch (_) {
-      if (!_disposed) {
+      if (!_disposed && !_isStale(load)) {
         _failed.add(id);
         notifyListeners();
       }
-      if (!completer.isCompleted) completer.complete(null);
-      return null;
+      _complete(load, null);
     } finally {
-      _pending.remove(id);
+      decoded?.dispose();
+      if (identical(_pending[id], load)) _pending.remove(id);
+      if (acquired) _limiter.release();
     }
+  }
+
+  void _complete(_PendingLoad load, ui.Image? image) {
+    if (!load.completer.isCompleted) load.completer.complete(image);
+  }
+
+  Future<ui.Image> _decode(File file) {
+    final override = _decodeFileOverride;
+    if (override != null) return override(file);
+    return _decodeFile(file);
   }
 
   Future<ui.Image> _decodeFile(File file) async {
@@ -154,11 +250,12 @@ class AssetImageCache extends ChangeNotifier {
       int? targetWidth;
       int? targetHeight;
       final pixels = intrinsicWidth * intrinsicHeight;
-      if (pixels > _maxSingleImagePixels) {
-        final scale = math.sqrt(_maxSingleImagePixels / pixels);
+      final maxSingleImagePixels = maxBytes ~/ 4;
+      if (pixels > maxSingleImagePixels) {
+        final scale = math.sqrt(maxSingleImagePixels / pixels);
         var tw = math.max(1, (intrinsicWidth * scale).floor()).toInt();
         var th = math.max(1, (intrinsicHeight * scale).floor()).toInt();
-        while (tw * th > _maxSingleImagePixels) {
+        while (tw * th > maxSingleImagePixels) {
           if (tw >= th && tw > 1) {
             tw--;
           } else if (th > 1) {
@@ -189,7 +286,12 @@ class AssetImageCache extends ChangeNotifier {
     final pinned = <String>[];
     await Future.wait([
       for (final id in unique)
-        _loadInternal(id, pin: true).then((image) {
+        _loadInternal(
+          id,
+          pin: true,
+          externalPin: true,
+          requireCompletion: true,
+        ).then((image) {
           if (image != null) {
             images[id] = image;
             pinned.add(id);
@@ -204,14 +306,28 @@ class AssetImageCache extends ChangeNotifier {
   }
 
   Future<Map<String, ui.Image>> loadMany(Iterable<String> ids) async {
-    final lease = await loadManyLease(ids);
-    final result = Map<String, ui.Image>.of(lease.images);
-    lease.release();
-    return result;
+    final unique = ids.where((id) => id.isNotEmpty).toSet().toList();
+    final images = <String, ui.Image>{};
+    final pinned = <String>[];
+    await Future.wait([
+      for (final id in unique)
+        _loadInternal(id, pin: true).then((image) {
+          if (image != null) {
+            images[id] = image;
+            pinned.add(id);
+          }
+        }),
+    ]);
+    if (_disposed) {
+      _releasePins(pinned);
+      return <String, ui.Image>{};
+    }
+    _releasePins(pinned);
+    return images;
   }
 
   void _evictIfNeeded() {
-    while (_entries.length > _maxEntries || _totalBytes > _maxBytes) {
+    while (_entries.length > maxEntries || _totalBytes > maxBytes) {
       String? oldestId;
       int oldest = 1 << 60;
       for (final entry in _entries.entries) {
@@ -233,7 +349,7 @@ class AssetImageCache extends ChangeNotifier {
     _retireTimers.remove(id)?.cancel();
     _retired.remove(id)?.image.dispose();
     _retired[id] = removed;
-    _retireTimers[id] = Timer(const Duration(milliseconds: 800), () {
+    _retireTimers[id] = Timer(retireGrace, () {
       _retireTimers.remove(id);
       _retired.remove(id)?.image.dispose();
     });
@@ -267,6 +383,7 @@ class AssetImageCache extends ChangeNotifier {
   /// Drops assets no longer needed by the current page while keeping a small
   /// current-page working set hot.
   void retain(Set<String> keep) {
+    if (_disposed) return;
     _hasDesired = true;
     _desired
       ..clear()
@@ -279,6 +396,10 @@ class AssetImageCache extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    for (final load in _pending.values) {
+      _complete(load, null);
+    }
+    _limiter.close();
     for (final timer in _retireTimers.values) {
       timer.cancel();
     }
@@ -295,6 +416,7 @@ class AssetImageCache extends ChangeNotifier {
     _failed.clear();
     _desired.clear();
     unawaited(() async {
+      await _limiter.whenIdle();
       try {
         await _cacheDir.delete(recursive: true);
       } catch (_) {}
@@ -309,4 +431,74 @@ class _CachedImage {
   final int bytes;
   int lastUsed = 0;
   int pins = 0;
+}
+
+class _PendingLoad {
+  _PendingLoad(
+    this.id, {
+    required this.trackDesired,
+    required this.mustComplete,
+    required this.pins,
+    required this.externalPins,
+  });
+
+  final String id;
+  final bool trackDesired;
+  bool mustComplete;
+  final Completer<ui.Image?> completer = Completer<ui.Image?>();
+  int pins;
+  int externalPins;
+
+  Future<ui.Image?> get future => completer.future;
+}
+
+class _AsyncLimiter {
+  _AsyncLimiter(this._maxConcurrent);
+  final int _maxConcurrent;
+  int _active = 0;
+  bool _closed = false;
+  final Queue<Completer<bool>> _waiters = Queue<Completer<bool>>();
+  final List<Completer<void>> _idleWaiters = <Completer<void>>[];
+
+  Future<bool> acquire() {
+    if (_closed) return Future<bool>.value(false);
+    if (_active < _maxConcurrent) {
+      _active++;
+      return Future<bool>.value(true);
+    }
+    final completer = Completer<bool>();
+    _waiters.add(completer);
+    return completer.future;
+  }
+
+  void release() {
+    if (_waiters.isNotEmpty) {
+      final next = _waiters.removeFirst();
+      next.complete(true);
+      return;
+    }
+    if (_active > 0) _active--;
+    if (_active == 0 && _idleWaiters.isNotEmpty) {
+      final waiters = List<Completer<void>>.of(_idleWaiters);
+      _idleWaiters.clear();
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
+    }
+  }
+
+  Future<void> whenIdle() {
+    if (_active == 0) return Future<void>.value();
+    final completer = Completer<void>();
+    _idleWaiters.add(completer);
+    return completer.future;
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    while (_waiters.isNotEmpty) {
+      _waiters.removeFirst().complete(false);
+    }
+  }
 }

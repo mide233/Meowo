@@ -1,5 +1,8 @@
 import 'dart:ui' show Color, Offset, Rect, Size;
 
+export 'reader_models.dart';
+export 'reading_preferences.dart';
+
 const Object _unset = Object();
 
 double readDouble(dynamic value, [double fallback = 0]) =>
@@ -19,6 +22,12 @@ double? readNullableDouble(dynamic value) => value is num ? value.toDouble() : n
 int? readNullableInt(dynamic value) => value is num ? value.toInt() : null;
 
 String? readNullableString(dynamic value) => value is String ? value : null;
+
+int _readAnnotationCount(dynamic value) {
+  if (value is! num || !value.isFinite) return 0;
+  final count = value.toInt();
+  return count < 0 ? 0 : count;
+}
 
 Map<String, dynamic> asMap(dynamic value) {
   if (value is Map<String, dynamic>) return value;
@@ -331,6 +340,7 @@ class PageSummary {
     required this.sourceIndex,
     required this.sourceAssetId,
     required this.hasBody,
+    this.annotationCount = 0,
   });
 
   final String id;
@@ -342,6 +352,7 @@ class PageSummary {
   final int? sourceIndex;
   final String? sourceAssetId;
   final bool hasBody;
+  final int annotationCount;
 
   Size get size => Size(width, height);
 
@@ -355,9 +366,10 @@ class PageSummary {
     sourceIndex: readNullableInt(json['sourceIndex']),
     sourceAssetId: readNullableString(json['sourceAssetId']),
     hasBody: readBool(json['hasBody']),
+    annotationCount: _readAnnotationCount(json['annotationCount']),
   );
 
-  PageSummary copyWith({int? index, bool? hasBody}) => PageSummary(
+  PageSummary copyWith({int? index, bool? hasBody, int? annotationCount}) => PageSummary(
     id: id,
     index: index ?? this.index,
     width: width,
@@ -367,6 +379,7 @@ class PageSummary {
     sourceIndex: sourceIndex,
     sourceAssetId: sourceAssetId,
     hasBody: hasBody ?? this.hasBody,
+    annotationCount: annotationCount ?? this.annotationCount,
   );
 }
 
@@ -1071,6 +1084,7 @@ class PageModel {
     required this.sourceIndex,
     required this.sourceAssetId,
     required this.body,
+    this.textContent = '',
     required List<PageLayer> layers,
   }) : layers = List.unmodifiable(layers);
 
@@ -1083,9 +1097,26 @@ class PageModel {
   final int? sourceIndex;
   final String? sourceAssetId;
   final BodyText? body;
+
+  /// Extracted source text stored alongside the page. Read-only metadata that
+  /// is never written back by [toPageWriteJson].
+  final String textContent;
   final List<PageLayer> layers;
 
   Size get size => Size(width, height);
+
+  /// Total number of elements across all layers, computed once per immutable
+  /// page model instance.
+  late final int annotationCount = _countAnnotations();
+
+  int _countAnnotations() {
+    var count = 0;
+    for (final layer in layers) {
+      count += layer.elements.length;
+    }
+    return count;
+  }
+
   PageSummary get summary => PageSummary(
     id: id,
     index: index,
@@ -1096,6 +1127,7 @@ class PageModel {
     sourceIndex: sourceIndex,
     sourceAssetId: sourceAssetId,
     hasBody: body != null,
+    annotationCount: annotationCount,
   );
 
   factory PageModel.fromJson(Map<String, dynamic> json) => PageModel(
@@ -1108,6 +1140,7 @@ class PageModel {
     sourceIndex: readNullableInt(json['sourceIndex']),
     sourceAssetId: readNullableString(json['sourceAssetId']),
     body: json['body'] is Map ? BodyText.fromJson(asMap(json['body'])) : null,
+    textContent: readString(json['textContent']),
     layers: [
       for (final raw in asList(json['layers']))
         if (raw is Map) PageLayer.fromJson(asMap(raw)),
@@ -1135,6 +1168,7 @@ class PageModel {
     Object? sourceIndex = _unset,
     Object? sourceAssetId = _unset,
     Object? body = _unset,
+    String? textContent,
     List<PageLayer>? layers,
   }) => PageModel(
     id: id,
@@ -1148,6 +1182,7 @@ class PageModel {
         ? this.sourceAssetId
         : sourceAssetId as String?,
     body: identical(body, _unset) ? this.body : body as BodyText?,
+    textContent: textContent ?? this.textContent,
     layers: layers ?? this.layers,
   );
 

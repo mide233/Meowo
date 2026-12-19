@@ -281,7 +281,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               TextButton(
-                onPressed: () => _guard(workspace.refresh),
+                onPressed: () => _guard(
+                  () => workspace.refresh(awaitReadingProgress: false),
+                ),
                 child: Text(l10n.retry),
               ),
             ],
@@ -574,7 +576,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? 2
         : 1;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
-    final cardExtent = 170.0 + (textScale - 1.0) * 72.0;
+    final cardExtent = 190.0 + (textScale - 1.0) * 110.0;
     return SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: columns,
       mainAxisSpacing: 14,
@@ -586,6 +588,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _buildDocumentCard(BuildContext context, DocumentSummary document) {
     return _DocumentCard(
       document: document,
+      readingPosition: workspace.readingPositionFor(document.id),
       readOnly: workspace.readOnly,
       selectionMode: _selecting,
       selected: _selected.contains(document.id),
@@ -676,6 +679,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
           value: LibrarySort.updated,
           checked: workspace.sort == LibrarySort.updated,
           child: Text(l10n.sortUpdated),
+        ),
+        CheckedPopupMenuItem(
+          value: LibrarySort.opened,
+          checked: workspace.sort == LibrarySort.opened,
+          child: Text(l10n.sortRecentlyOpened),
         ),
         CheckedPopupMenuItem(
           value: LibrarySort.created,
@@ -1638,6 +1646,7 @@ class _FilterChipButton extends StatelessWidget {
 class _DocumentCard extends StatelessWidget {
   const _DocumentCard({
     required this.document,
+    required this.readingPosition,
     required this.readOnly,
     required this.selectionMode,
     required this.selected,
@@ -1648,6 +1657,7 @@ class _DocumentCard extends StatelessWidget {
   });
 
   final DocumentSummary document;
+  final ReadingPosition? readingPosition;
   final bool readOnly;
   final bool selectionMode;
   final bool selected;
@@ -1661,6 +1671,17 @@ class _DocumentCard extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final deleted = document.isDeleted;
+    final isBook = document.kind == DocumentKind.book;
+    final author = isBook ? (document.author?.trim() ?? '') : '';
+    final pageCount = document.pageCount;
+    final position = isBook ? readingPosition : null;
+    final hasProgress = position != null && pageCount > 0;
+    final currentPage = position != null && pageCount > 0
+        ? (position.pageIndex + 1).clamp(1, pageCount).toInt()
+        : 0;
+    final progressLabel = hasProgress
+        ? l10n.readingProgressFormat(currentPage, pageCount)
+        : '';
     final kindLabel = switch (document.kind) {
       DocumentKind.book => l10n.kindBook,
       DocumentKind.infinite => l10n.kindInfinite,
@@ -1770,6 +1791,15 @@ class _DocumentCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
+                  if (author.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Wrap(
                     spacing: 8,
@@ -1786,6 +1816,41 @@ class _DocumentCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (hasProgress) ...[
+                    const SizedBox(height: 6),
+                    Semantics(
+                      key: ValueKey('document-progress-${document.id}'),
+                      container: true,
+                      label: '${l10n.continueReading}: $progressLabel',
+                      child: ExcludeSemantics(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              progressLabel,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(2),
+                              child: LinearProgressIndicator(
+                                value: currentPage / pageCount,
+                                minHeight: 4,
+                                backgroundColor: scheme.surfaceContainerHighest,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

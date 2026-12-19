@@ -8,6 +8,101 @@ import 'save_batch.dart';
 
 typedef ExportDocumentResult = ({String path, int size});
 
+const int _maxSettingsPageItems = 500;
+const int _maxListSettingsPages = 1000;
+const int _maxSettingsOffset = 0x7fffffff;
+
+/// Collects every page of a `list_settings` response in key order.
+///
+/// Exposed as a pure helper so pagination and strict response validation can
+/// be tested independently of isolate workers.
+Future<Map<String, String>> collectListSettingsPages(
+  Future<Map<String, dynamic>> Function(int offset) fetchPage, {
+  int maxPages = _maxListSettingsPages,
+}) async {
+  if (maxPages <= 0) {
+    throw ArgumentError.value(maxPages, 'maxPages');
+  }
+  final items = <String, String>{};
+  var offset = 0;
+  for (var page = 0; page < maxPages; page++) {
+    final result = await fetchPage(offset);
+    final ({List<MapEntry<String, String>> items, bool truncated}) parsed;
+    try {
+      parsed = _parseListSettingsPage(result);
+    } on FormatException catch (error) {
+      throw MeowoException('bad_core', 'Invalid list_settings response: ${error.message}');
+    }
+    for (final entry in parsed.items) {
+      if (items.containsKey(entry.key)) {
+        throw MeowoException(
+          'bad_core',
+          'Invalid list_settings response: duplicate key',
+        );
+      }
+      items[entry.key] = entry.value;
+    }
+    if (!parsed.truncated) return items;
+    if (parsed.items.isEmpty) {
+      throw MeowoException(
+        'bad_core',
+        'Invalid list_settings response: truncated page made no progress',
+      );
+    }
+    final nextOffset = offset + parsed.items.length;
+    if (nextOffset <= offset) {
+      throw MeowoException(
+        'bad_core',
+        'Invalid list_settings response: offset did not advance',
+      );
+    }
+    if (nextOffset > _maxSettingsOffset) {
+      throw MeowoException(
+        'bad_core',
+        'Invalid list_settings response: offset out of range',
+      );
+    }
+    offset = nextOffset;
+  }
+  throw MeowoException(
+    'bad_core',
+    'Invalid list_settings response: pagination limit exceeded',
+  );
+}
+
+({List<MapEntry<String, String>> items, bool truncated}) _parseListSettingsPage(
+  Map<String, dynamic> result,
+) {
+  final rawItems = result['items'];
+  if (rawItems is! List) {
+    throw const FormatException('items must be a list');
+  }
+  if (rawItems.length > _maxSettingsPageItems) {
+    throw const FormatException('items exceeds page limit');
+  }
+  final rawTruncated = result['truncated'];
+  if (rawTruncated is! bool) {
+    throw const FormatException('truncated must be a bool');
+  }
+  final items = <MapEntry<String, String>>[];
+  final seen = <String>{};
+  for (final raw in rawItems) {
+    if (raw is! Map) {
+      throw const FormatException('item must be an object');
+    }
+    final key = raw['key'];
+    final value = raw['value'];
+    if (key is! String || value is! String) {
+      throw const FormatException('item key/value must be strings');
+    }
+    if (!seen.add(key)) {
+      throw const FormatException('duplicate key in page');
+    }
+    items.add(MapEntry<String, String>(key, value));
+  }
+  return (items: items, truncated: rawTruncated);
+}
+
 /// Typed application-facing API over [MeowoCore].
 ///
 /// Fast local operations run synchronously so page edits remain simple and
@@ -34,6 +129,14 @@ class MeowoRepository {
 
   Map<String, dynamic> _call(String op, [Map<String, dynamic>? args]) =>
       core.call(op, args);
+
+  T _parseResponse<T>(String op, T Function() parse) {
+    try {
+      return parse();
+    } on FormatException catch (error) {
+      throw MeowoException('bad_core', 'Invalid $op response: ${error.message}');
+    }
+  }
 
   Future<Map<String, dynamic>> _worker(String op, Map<String, dynamic> args) async {
     if (_workerWriteOps.contains(op) && readOnly) {
@@ -185,6 +288,12 @@ class MeowoRepository {
   void setSetting(String key, String? value) =>
       _call('set_setting', {'key': key, 'value': value});
 
+  Future<Map<String, String>> listSettings({String prefix = ''}) {
+    return collectListSettingsPages(
+      (offset) => _worker('list_settings', {'prefix': prefix, 'offset': offset}),
+    );
+  }
+
   PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
     final args = <String, dynamic>{
       'documentId': documentId,
@@ -304,6 +413,42 @@ class MeowoRepository {
       if (index != null && svg != null) pages[index] = svg;
     }
     return pages;
+  }
+
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) async {
+    final result = await _worker('get_book_reader_info', {'documentId': documentId});
+    return _parseResponse(
+      'get_book_reader_info',
+      () => BookReaderInfo.fromJson(result),
+    );
+  }
+
+  Future<BookPageReaderBatch> getBookPageReaderData(
+    String documentId,
+    List<int> pageIndexes,
+  ) async {
+    if (pageIndexes.isEmpty) {
+      return BookPageReaderBatch(pages: const [], failures: const []);
+    }
+    final result = await _worker('get_book_page_reader_data', {
+      'documentId': documentId,
+      'pageIndexes': List<int>.of(pageIndexes),
+    });
+    return _parseResponse(
+      'get_book_page_reader_data',
+      () => BookPageReaderBatch.fromJson(result),
+    );
+  }
+
+  Future<BookSearchResult> searchBookText(String documentId, String query) async {
+    final result = await _worker('search_book_text', {
+      'documentId': documentId,
+      'query': query,
+    });
+    return _parseResponse(
+      'search_book_text',
+      () => BookSearchResult.fromJson(result),
+    );
   }
 
   Future<PdfExportResult> exportPdf({

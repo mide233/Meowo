@@ -1119,4 +1119,266 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorExportCopyCancelled => 'Export was cancelled while copying.';
+
+  @override
+  String get toolTextSelect => 'Text select';
+
+  @override
+  String get sortRecentlyOpened => 'Recently opened';
+
+  @override
+  String readingProgressFormat(Object page, Object total) {
+    return 'Page $page of $total';
+  }
+
+  @override
+  String get continueReading => 'Continue reading';
+
+  @override
+  String get errorSourceOpenFailed =>
+      'Unable to open the original book source.';
+
+  @override
+  String get errorSourceUnavailable =>
+      'The original book source is unavailable.';
+
+  @override
+  String get errorBookmarkLimitReached => 'You can add up to 40 bookmarks.';
+
+  @override
+  String get errorInvalidBookmarkLabel =>
+      'Bookmark label must be at most 40 characters and 120 bytes.';
+
+  @override
+  String get errorBookmarkNotFound => 'Bookmark not found.';
+
+  @override
+  String get errorTextLayerTooLarge =>
+      'This page\'s text layer is too large to display.';
+
+  @override
+  String get errorPageReaderFailed => 'Unable to read this page\'s text layer.';
+
+  @override
+  String get readerSearch => 'Search in book';
+
+  @override
+  String get readerOutline => 'Contents';
+
+  @override
+  String get readerBookmarkAdd => 'Add bookmark';
+
+  @override
+  String get readerBookmarkRemove => 'Remove bookmark';
+
+  @override
+  String get readerBookmarkAdded => 'Bookmark added';
+
+  @override
+  String get readerBookmarkRemoved => 'Bookmark removed';
+
+  @override
+  String get readerBookmarks => 'Bookmarks';
+
+  @override
+  String get readerPageText => 'Page text';
+
+  @override
+  String get readerAnnotate => 'Annotate';
+
+  @override
+  String get readerTools => 'Tools';
+
+  @override
+  String get readingMode => 'Reading mode';
+
+  @override
+  String get readerSelectText => 'Select text';
+
+  @override
+  String get readerHand => 'Swipe pages';
+
+  @override
+  String get searchInBookTitle => 'Search in book';
+
+  @override
+  String get searchFieldHint => 'Search this book';
+
+  @override
+  String get searchPrompt => 'Enter a word or phrase to search this book.';
+
+  @override
+  String get searchLoading => 'Searching…';
+
+  @override
+  String get searchNoResults => 'No matches found';
+
+  @override
+  String get searchNoResultsBody => 'Try a different word or phrase.';
+
+  @override
+  String searchResultsCount(Object n) {
+    return '$n matches';
+  }
+
+  @override
+  String get searchTruncated => 'Showing the first 200 matches.';
+
+  @override
+  String get searchUnavailable => 'Search is unavailable for this book';
+
+  @override
+  String get searchUnavailableBody =>
+      'This book has no extractable text layer, or it uses image pages. OCR is not available.';
+
+  @override
+  String searchMatchPosition(Object current, Object total) {
+    return '$current of $total';
+  }
+
+  @override
+  String get previousMatch => 'Previous match';
+
+  @override
+  String get nextMatch => 'Next match';
+
+  @override
+  String get searchClear => 'Clear search';
+
+  @override
+  String get outlineEmpty => 'No contents available';
+
+  @override
+  String get outlineEmptyBody =>
+      'This book does not include a table of contents.';
+
+  @override
+  String get readerUnavailableTitle => 'Reading tools unavailable';
+
+  @override
+  String get readerUnavailableBody =>
+      'This book has no searchable text layer or outline. Image pages and protected books are not OCR-processed.';
+
+  @override
+  String get pageTextEmpty => 'No extracted text on this page';
+
+  @override
+  String get pageTextEmptyBody =>
+      'The source may be an image or have no text layer. OCR is not available.';
+
+  @override
+  String get copyAll => 'Copy all';
+
+  @override
+  String get copied => 'Copied';
+
+  @override
+  String get copyFailed => 'Copy failed';
+
+  @override
+  String get externalLinkTitle => 'External link';
+
+  @override
+  String get externalLinkBody =>
+      'This link points outside the book and will not open automatically. Copy the address if you want to open it yourself.';
+
+  @override
+  String get bookmarkLabelTitle => 'Bookmark label';
+
+  @override
+  String get bookmarkLabelHint => 'Optional label';
+
+  @override
+  String get bookmarksEmpty => 'No bookmarks';
+
+  @override
+  String get bookmarksEmptyBody =>
+      'Bookmark pages to jump back to them quickly.';
+
+  @override
+  String get bookmarkEditLabel => 'Edit bookmark label';
+
+  @override
+  String get jumpToPage => 'Go to page';
+
+  @override
+  String jumpToPageHint(Object total) {
+    return 'Page 1–$total';
+  }
+
+  @override
+  String get go => 'Go';
+
+  @override
+  String pageJumpInvalid(Object total) {
+    return 'Enter a page between 1 and $total.';
+  }
+
+  @override
+  String get filterAllPages => 'All';
+
+  @override
+  String get filterNotePages => 'Notes';
+
+  @override
+  String get filterAnnotated => 'Annotated';
+
+  @override
+  String get filterBookmarked => 'Bookmarked';
+
+  @override
+  String get filterEmptyNotes => 'No note pages';
+
+  @override
+  String get filterEmptyAnnotated => 'No annotated pages';
+
+  @override
+  String get filterEmptyBookmarked => 'No bookmarked pages';
+
+  @override
+  String annotationsCount(Object n) {
+    return '$n annotations';
+  }
+
+  @override
+  String pageTileSemantic(int page, int total, String annotations) {
+    return 'Page $page of $total, $annotations';
+  }
+
+  @override
+  String get bookmarkMarker => 'Bookmarked';
+
+  @override
+  String get pageReorderFailed => 'Could not move this page.';
+
+  @override
+  String get pageActions => 'Page actions';
+
+  @override
+  String get insertNotePageBody =>
+      'Choose where to add the editable note page.';
+
+  @override
+  String get insertAfterCurrent => 'After current page';
+
+  @override
+  String get insertAtEnd => 'At end of document';
+
+  @override
+  String get insertPageFailed => 'Could not insert the page.';
+
+  @override
+  String get moveToEnd => 'Move to end';
+
+  @override
+  String get readerMenu => 'Reading tools';
+
+  @override
+  String get oneSearchMatch => '1 match';
+
+  @override
+  String get oneAnnotation => '1 annotation';
+
+  @override
+  String get errorOutlineLoadFailed => 'Unable to load the book outline.';
 }

@@ -15,6 +15,14 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'workspace_format_unsupported' => l10n.errorWorkspaceFormatUnsupported,
     'book_open_failed' || 'book_import_failed' || 'not_a_book' => l10n.errorBookOpenFailed,
     'vector_unavailable' => l10n.errorVectorUnavailable,
+    'source_open_failed' => l10n.errorSourceOpenFailed,
+    'source_unavailable' => l10n.errorSourceUnavailable,
+    'bookmark_limit_reached' => l10n.errorBookmarkLimitReached,
+    'invalid_bookmark_label' => l10n.errorInvalidBookmarkLabel,
+    'bookmark_not_found' => l10n.errorBookmarkNotFound,
+    'text_layer_too_large' => l10n.errorTextLayerTooLarge,
+    'page_reader_failed' => l10n.errorPageReaderFailed,
+    'outline_load_failed' => l10n.errorOutlineLoadFailed,
     'document_not_found' || 'page_not_found' || 'invalid_document_format' =>
       l10n.errorDocumentNotFound,
     'legacy_document_format' || 'unsupported_document_version' => l10n.errorLegacyDocument,
@@ -80,6 +88,7 @@ String describeError(AppLocalizations l10n, Object error) {
 String fallbackReasonText(AppLocalizations l10n, String reason) {
   return switch (reason) {
     'missing_book_source' || 'source_unavailable' => l10n.fallbackMissingSource,
+    'source_open_failed' => l10n.errorSourceOpenFailed,
     'epub_fixed_page' => l10n.fallbackEpub,
     'encrypted_pdf' || 'encrypted_pdf_no_password' => l10n.fallbackEncrypted,
     'source_not_pdf' => l10n.fallbackNotPdf,

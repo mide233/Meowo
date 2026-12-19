@@ -2119,6 +2119,480 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Export was cancelled while copying.'**
   String get errorExportCopyCancelled;
+
+  /// No description provided for @toolTextSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Text select'**
+  String get toolTextSelect;
+
+  /// No description provided for @sortRecentlyOpened.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently opened'**
+  String get sortRecentlyOpened;
+
+  /// No description provided for @readingProgressFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} of {total}'**
+  String readingProgressFormat(Object page, Object total);
+
+  /// No description provided for @continueReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue reading'**
+  String get continueReading;
+
+  /// No description provided for @errorSourceOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open the original book source.'**
+  String get errorSourceOpenFailed;
+
+  /// No description provided for @errorSourceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The original book source is unavailable.'**
+  String get errorSourceUnavailable;
+
+  /// No description provided for @errorBookmarkLimitReached.
+  ///
+  /// In en, this message translates to:
+  /// **'You can add up to 40 bookmarks.'**
+  String get errorBookmarkLimitReached;
+
+  /// No description provided for @errorInvalidBookmarkLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark label must be at most 40 characters and 120 bytes.'**
+  String get errorInvalidBookmarkLabel;
+
+  /// No description provided for @errorBookmarkNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark not found.'**
+  String get errorBookmarkNotFound;
+
+  /// No description provided for @errorTextLayerTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'This page\'s text layer is too large to display.'**
+  String get errorTextLayerTooLarge;
+
+  /// No description provided for @errorPageReaderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to read this page\'s text layer.'**
+  String get errorPageReaderFailed;
+
+  /// No description provided for @readerSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search in book'**
+  String get readerSearch;
+
+  /// No description provided for @readerOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Contents'**
+  String get readerOutline;
+
+  /// No description provided for @readerBookmarkAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add bookmark'**
+  String get readerBookmarkAdd;
+
+  /// No description provided for @readerBookmarkRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove bookmark'**
+  String get readerBookmarkRemove;
+
+  /// No description provided for @readerBookmarkAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark added'**
+  String get readerBookmarkAdded;
+
+  /// No description provided for @readerBookmarkRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark removed'**
+  String get readerBookmarkRemoved;
+
+  /// No description provided for @readerBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarks'**
+  String get readerBookmarks;
+
+  /// No description provided for @readerPageText.
+  ///
+  /// In en, this message translates to:
+  /// **'Page text'**
+  String get readerPageText;
+
+  /// No description provided for @readerAnnotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotate'**
+  String get readerAnnotate;
+
+  /// No description provided for @readerTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Tools'**
+  String get readerTools;
+
+  /// No description provided for @readingMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading mode'**
+  String get readingMode;
+
+  /// No description provided for @readerSelectText.
+  ///
+  /// In en, this message translates to:
+  /// **'Select text'**
+  String get readerSelectText;
+
+  /// No description provided for @readerHand.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe pages'**
+  String get readerHand;
+
+  /// No description provided for @searchInBookTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Search in book'**
+  String get searchInBookTitle;
+
+  /// No description provided for @searchFieldHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search this book'**
+  String get searchFieldHint;
+
+  /// No description provided for @searchPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a word or phrase to search this book.'**
+  String get searchPrompt;
+
+  /// No description provided for @searchLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching…'**
+  String get searchLoading;
+
+  /// No description provided for @searchNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matches found'**
+  String get searchNoResults;
+
+  /// No description provided for @searchNoResultsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Try a different word or phrase.'**
+  String get searchNoResultsBody;
+
+  /// No description provided for @searchResultsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} matches'**
+  String searchResultsCount(Object n);
+
+  /// No description provided for @searchTruncated.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing the first 200 matches.'**
+  String get searchTruncated;
+
+  /// No description provided for @searchUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Search is unavailable for this book'**
+  String get searchUnavailable;
+
+  /// No description provided for @searchUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This book has no extractable text layer, or it uses image pages. OCR is not available.'**
+  String get searchUnavailableBody;
+
+  /// No description provided for @searchMatchPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String searchMatchPosition(Object current, Object total);
+
+  /// No description provided for @previousMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous match'**
+  String get previousMatch;
+
+  /// No description provided for @nextMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Next match'**
+  String get nextMatch;
+
+  /// No description provided for @searchClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear search'**
+  String get searchClear;
+
+  /// No description provided for @outlineEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No contents available'**
+  String get outlineEmpty;
+
+  /// No description provided for @outlineEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This book does not include a table of contents.'**
+  String get outlineEmptyBody;
+
+  /// No description provided for @readerUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading tools unavailable'**
+  String get readerUnavailableTitle;
+
+  /// No description provided for @readerUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This book has no searchable text layer or outline. Image pages and protected books are not OCR-processed.'**
+  String get readerUnavailableBody;
+
+  /// No description provided for @pageTextEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No extracted text on this page'**
+  String get pageTextEmpty;
+
+  /// No description provided for @pageTextEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The source may be an image or have no text layer. OCR is not available.'**
+  String get pageTextEmptyBody;
+
+  /// No description provided for @copyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy all'**
+  String get copyAll;
+
+  /// No description provided for @copied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get copied;
+
+  /// No description provided for @copyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy failed'**
+  String get copyFailed;
+
+  /// No description provided for @externalLinkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'External link'**
+  String get externalLinkTitle;
+
+  /// No description provided for @externalLinkBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This link points outside the book and will not open automatically. Copy the address if you want to open it yourself.'**
+  String get externalLinkBody;
+
+  /// No description provided for @bookmarkLabelTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark label'**
+  String get bookmarkLabelTitle;
+
+  /// No description provided for @bookmarkLabelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional label'**
+  String get bookmarkLabelHint;
+
+  /// No description provided for @bookmarksEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No bookmarks'**
+  String get bookmarksEmpty;
+
+  /// No description provided for @bookmarksEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark pages to jump back to them quickly.'**
+  String get bookmarksEmptyBody;
+
+  /// No description provided for @bookmarkEditLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit bookmark label'**
+  String get bookmarkEditLabel;
+
+  /// No description provided for @jumpToPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to page'**
+  String get jumpToPage;
+
+  /// No description provided for @jumpToPageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Page 1–{total}'**
+  String jumpToPageHint(Object total);
+
+  /// No description provided for @go.
+  ///
+  /// In en, this message translates to:
+  /// **'Go'**
+  String get go;
+
+  /// No description provided for @pageJumpInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a page between 1 and {total}.'**
+  String pageJumpInvalid(Object total);
+
+  /// No description provided for @filterAllPages.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get filterAllPages;
+
+  /// No description provided for @filterNotePages.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get filterNotePages;
+
+  /// No description provided for @filterAnnotated.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotated'**
+  String get filterAnnotated;
+
+  /// No description provided for @filterBookmarked.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarked'**
+  String get filterBookmarked;
+
+  /// No description provided for @filterEmptyNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'No note pages'**
+  String get filterEmptyNotes;
+
+  /// No description provided for @filterEmptyAnnotated.
+  ///
+  /// In en, this message translates to:
+  /// **'No annotated pages'**
+  String get filterEmptyAnnotated;
+
+  /// No description provided for @filterEmptyBookmarked.
+  ///
+  /// In en, this message translates to:
+  /// **'No bookmarked pages'**
+  String get filterEmptyBookmarked;
+
+  /// No description provided for @annotationsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} annotations'**
+  String annotationsCount(Object n);
+
+  /// Semantics label for a page tile.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} of {total}, {annotations}'**
+  String pageTileSemantic(int page, int total, String annotations);
+
+  /// No description provided for @bookmarkMarker.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarked'**
+  String get bookmarkMarker;
+
+  /// No description provided for @pageReorderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not move this page.'**
+  String get pageReorderFailed;
+
+  /// No description provided for @pageActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Page actions'**
+  String get pageActions;
+
+  /// No description provided for @insertNotePageBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose where to add the editable note page.'**
+  String get insertNotePageBody;
+
+  /// No description provided for @insertAfterCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'After current page'**
+  String get insertAfterCurrent;
+
+  /// No description provided for @insertAtEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'At end of document'**
+  String get insertAtEnd;
+
+  /// No description provided for @insertPageFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not insert the page.'**
+  String get insertPageFailed;
+
+  /// No description provided for @moveToEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to end'**
+  String get moveToEnd;
+
+  /// No description provided for @readerMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading tools'**
+  String get readerMenu;
+
+  /// No description provided for @oneSearchMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'1 match'**
+  String get oneSearchMatch;
+
+  /// No description provided for @oneAnnotation.
+  ///
+  /// In en, this message translates to:
+  /// **'1 annotation'**
+  String get oneAnnotation;
+
+  /// No description provided for @errorOutlineLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to load the book outline.'**
+  String get errorOutlineLoadFailed;
 }
 
 class _AppLocalizationsDelegate

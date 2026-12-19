@@ -226,6 +226,26 @@ void main() {
     expect(opened.document.book?.supportsVector, isTrue);
     expect(opened.pages, hasLength(2));
     expect(opened.pages.first.sourceIndex, 0);
+    expect(opened.pages.first.annotationCount, 0);
+    final sourcePage = repo.getPage(imported.id, pageId: opened.pages.first.id);
+    expect(sourcePage.textContent, contains('Hello Vector'));
+    expect(sourcePage.toPageWriteJson().containsKey('textContent'), isFalse);
+    final readerInfo = await repo.getBookReaderInfo(imported.id);
+    expect(readerInfo.available, isTrue);
+    expect(readerInfo.pageCount, 2);
+    final readerBatch = await repo.getBookPageReaderData(imported.id, const [0, 1]);
+    expect(readerBatch.failedIndexes, isEmpty);
+    expect(readerBatch.pages, hasLength(2));
+    expect(
+      readerBatch.pageAt(0)!.lines.map((line) => line.text).join('\n'),
+      contains('Hello Vector'),
+    );
+    final bookSearch = await repo.searchBookText(imported.id, 'Hello');
+    expect(bookSearch.matches.first.pageIndex, 0);
+    expect(bookSearch.matches.first.quads, isNotEmpty);
+    repo.setSetting('reader.test', 'ok');
+    final listedSettings = await repo.listSettings(prefix: 'reader.');
+    expect(listedSettings['reader.test'], 'ok');
     expect(repo.search('Hello Vector').single.id, imported.id);
 
     final svgPages = await repo.renderBookPagesSvg(imported.id, [0, 1]);
