@@ -1616,7 +1616,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get epubThemeDark => '夜间';
 
   @override
-  String get scrollAnnotate => '批注';
+  String get scrollAnnotate => '滚动批注';
 
   @override
   String get scrollBrowse => '滚动';

@@ -3113,7 +3113,7 @@ abstract class AppLocalizations {
   /// No description provided for @scrollAnnotate.
   ///
   /// In en, this message translates to:
-  /// **'Annotate'**
+  /// **'Scroll annotate'**
   String get scrollAnnotate;
 
   /// No description provided for @scrollBrowse.

@@ -1653,7 +1653,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get epubThemeDark => 'Dark';
 
   @override
-  String get scrollAnnotate => 'Annotate';
+  String get scrollAnnotate => 'Scroll annotate';
 
   @override
   String get scrollBrowse => 'Scroll';

@@ -510,7 +510,7 @@
   "epubThemeSepia": "Sepia",
   "epubThemeMint": "Green",
   "epubThemeDark": "Dark",
-  "scrollAnnotate": "Annotate",
+  "scrollAnnotate": "Scroll annotate",
   "scrollBrowse": "Scroll",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",

@@ -510,7 +510,7 @@
   "epubThemeSepia": "护眼黄",
   "epubThemeMint": "护眼绿",
   "epubThemeDark": "夜间",
-  "scrollAnnotate": "批注",
+  "scrollAnnotate": "滚动批注",
   "scrollBrowse": "滚动",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
