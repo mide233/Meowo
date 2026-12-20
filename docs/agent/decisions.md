@@ -166,3 +166,26 @@
 - 未在真机验证/保留限制：仅单台 Pixel 3 XL Android 15/API35；其它品牌/OEM/Android 16/API36/平板未验证；x86_64 模拟器 Alpha.17 未运行（Alpha.11 历史模拟器 E2E 不覆盖）；无主动触控笔，压感/侧键/悬停与完整掌拒/多指未测（压感曲线设置对话框 UI 已用手指操作）；PDF 自定义页码标签仅受控 fixture，复杂/畸形/重复/超长/控制字符/非法树等边界仅自动测试；云盘/其它 SAF provider、系统分享/其它 viewer（仅 chooser→HTMLViewer）、PDF 重复名报告/取消路径、多页范围 custom/annotated/notes/bookmarked 子集提交未测；书签复制失败（copyFailed）路径、滚动选择反向/多行/手柄、附件未引用删除/删除竞态、资料库其它排序模式（最近创建/标题 A–Z）、文件夹重命名/删除、永久删除/清空回收站 purge、设置重启持久化及其它 locale/theme 组合、系统剪贴板原始内容独立读回（书签复制/滚动复制/外链复制仅 UI `已复制` 反馈）、长时稳定性/性能 PSS/发热/耗电未测；Android 7 天清理 Kotlin/原生 `meowo-open` 清理运行期仍未验证；Linux 仅 8 秒冒烟，未做完整人工交互验收；已记录两条次要观察未修复：200% 竖屏资料库双文档标签最右标签及关闭按钮被右缘裁切约 8 px（横屏正常），页面正文样式颜色对话框自定义当前色块 content-desc 显示 `笔迹颜色` 而非具体颜色名。
 - 理由：把“Alpha.17 真机未验证”更新为单设备真实两轮 E2E 及后续补验（标签、排序、收藏/文件夹/回收站、语言/主题）证据，明确搜索闭环/导出/SQLite JSON1/持久化/附件/编辑与导航/200%+横屏/受控页码标签/排序/收藏过滤/文件夹移动/回收站恢复/设置即时切换真实有效，同时保持对其它设备/未覆盖项的诚实限制；不改变 schema/构建/哈希/发布状态。
 - 影响：文档更新 `README.md`、`AGENTS.md`、`docs/agent/{README,architecture,format,protocol,ux,testing,decisions,HANDOFF}.md`、Alpha.17 计划/交付报告设备补记、新报告 `docs/agent/reports/2026-12-20-alpha17-real-device-verification.md`；验证后未改源码/测试/产物/`dist/`；设备及测试数据仍留存于 Pixel 3 XL（All 3 文档/`alpha17-labels-test` 位于 `DeviceFolder`/书 5 页/标签 PDF/输出；清理由负责人决定）；不 push、不发布。
+
+
+## D-053 · Alpha.18 全量审计、零拷贝流化、模块化重构与专业墨水/阅读升级（schema v2 不变；当前交付）
+
+- 状态：`Delivered / Verified（分支 dev-agent，基线 Alpha.17 c3c9a3b；版本 1.0.0-alpha.18+18，核心 1.0.0-alpha.18；本地提交 ab543c7 / 102d09c / 8c053a4 / ebbc912 / 4f6f6b7；未 push、未发布）`。`scripts/verify.sh --bench` exit 0：Android bridge 静态校验通过、C++23 零告警、CTest 1/1、GTest **126/126（9 套件）**、`flutter gen-l10n`（新增 11 键）、`flutter analyze` No issues found、Flutter **532/532（33 文件）**；Release 基准 `save_single_element_avg_ms` 5.22 ms、峰值 RSS 139.42 MiB；120 MiB 大 PDF 压力 `render_svg_ms` 195.29 ms（零拷贝 0 临时文件、0.00 MiB RSS 增量、峰值 13.51 MiB）；`dist/` 产物已更新并校验；已在真实 **Pixel 3 XL（Android 15 / API 35，arm64-v8a）** 安装精确 `dist/` APK 完成端到端验证且全程 logcat 零 FATAL/ANR/E/flutter。
+- 决策：
+  - 原生核心（`ab543c7`）：修复 `fz_document_writer` SVG 渲染内存泄漏；引入零拷贝 `sqlite3_blob_read` MuPDF `fz_stream`；修复单实例只读工作区打开与 `bulk_purge_documents`/`empty_trash` 部分失败目录一致性；优化热路径并清零 C++ 告警。
+  - 应用稳健性与无障碍（`102d09c`）：新增 `EditorController.flushSync()`；`MeowoApplication` 承接后台 SAF 清理与 24h picked-cache 清理；修复失败批次合并顺序、手势提交、移动端 `LayersPanel` 冻结、阅读模式快捷键隔离，并彻底闭环 Alpha.17 真机两条遗留观察（200% 竖屏双标签零裁切、正文自定义色块 a11y 命名）。
+  - 模块化与 120Hz 实时墨水（`8c053a4`）：`_CanvasLiveInk` 解耦 120Hz/240Hz 实时重绘；抽取 `reader_overlays.dart`；拆分 `editor_panels`、`reader_sheets`、`reader_scroll_view` 为清晰子模块。
+  - 专业笔迹与无摩擦阅读（`ebbc912`）：单路径贝塞尔零结珠荧光笔；精确解析交点切割 + 防穿隧扫描胶囊橡皮 + 实时橡皮环 + 仅擦除荧光笔 + 三档尺寸；Draw-and-Hold QuickShape；`invertedStylus`/120 ms 掌压抢占/双指撤销/三指重做/双击缩放；移动模式长按 PDF 文本一键高亮与摘录、目录即时筛选、导航返回栈（`返回 X`）、进度条水平拖拽速览、4 枚单点快速选色圆点、Markdown 格式快捷条。
+- 详情见 `docs/agent/reports/2026-12-20-alpha18-audit-refactor-upgrade.md`。
+
+## D-054 · Alpha.19–Alpha.22 战略演进路线图（Schema v3 无损迁移、旗舰手写/排版/阅读、Windows 矩阵与平板 AVD）
+
+- 状态：`Approved / Planning Baseline（2026-12-20 负责人访谈确认，作为 Alpha.19+ 后续迭代权威规划依据）`
+- 决策：
+  1. **核心突破方向**：以**旗舰手写与笔刷体验**（多笔型钢笔/圆珠笔/毛笔/虚线、笔迹平滑预测、笔迹旋转与套索改色/改粗细、GoodNotes 式局部放大书写窗）与**排版/分屏生产力**（分屏对照阅读/双页并排、画布原位 Markdown 编辑、LaTeX 公式/原生表格、贴纸与康奈尔/计划本模板库）作为下一阶段双主线。
+  2. **数据格式演进（Schema v2 → v3）**：解除早期 schema v2 冻结，允许在 Alpha.20 平滑演进至 **schema v3**；必须提供**事务级无损在线自动迁移**并**严格保持向后兼容读取既有 v2 `.meowo` 文件**，以解锁笔型、旋转、PDF/EPUB 留白扩展（`margin_insets`）、EPUB 重排定位、模板与跨文档双链锚点等原生能力。
+  3. **PDF/EPUB 阅读与导出升级**：打破连续滚动只读限制（支持滚动内缩放/平移/直接批注手写）；PDF 导出默认保留原 PDF 可选中文本层与标准 PDF 批注（保留压平归档选项）；构建真正的 EPUB 重排排版引擎（字号/字体/行距/夜间护眼主题）与自定义页边距留白批注。
+  4. **平台矩阵扩张**：尽快启动 **Windows 桌面端（含 Windows Ink 压感/倾角/尾端橡皮/掌拒）** 补齐，形成 **Android（手机 + 平板）+ Linux x64 + Windows x64** 三端矩阵。
+  5. **体量与合规边界**：坚守**极致轻量本地优先**（各端主安装包目标 `< 50 MB`、零强制云依赖；离线 OCR 等重模型按需扩展），先保持高速迭代，正式对外发布前再补齐完整 AGPL-3.0 / 第三方许可包与正式 Release 签名流水线。
+  6. **测试基建扩展（Android 平板 AVD）**：因实机仅有一台 Pixel 3 XL 手机，且已探明 devcontainer 具备 `/dev/kvm`、`sdkmanager`/`avdmanager` 与 69 GB 可用空间，在容器内配置 **Android 平板 AVD**（使用临时 x86_64 审计 APK，不改变 `dist/` 仅 `arm64-v8a` 契约）用于平板大屏/分屏/书写窗验证，与 Pixel 3 XL 手机真机互补。
+- 详细阶段拆解与架构图见 `docs/agent/plans/2026-12-20-alpha19-plus-master-roadmap.md`。

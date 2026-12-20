@@ -1,6 +1,8 @@
 # 测试与验收（Testing）
 
-> 当前验收版本为 **Alpha.17（`1.0.0-alpha.17+17`，核心 `1.0.0-alpha.17`）**。Alpha.17 已在 Pixel 3 XL Android 15 真机完成两轮（核心 + exhaustive）E2E 验证及后续补验（受控 PDF 自定义页码标签、资料库排序/收藏/文件夹/回收站、设置语言/主题；见 §7 与 [真机验证报告](reports/2026-12-20-alpha17-real-device-verification.md)）；x86_64 Android 模拟器未运行 Alpha.17，其它 Android 设备/版本未验证。Alpha.16/Alpha.15/Alpha.14/Alpha.13/Alpha.12/Alpha.11/Alpha.10 的结果与产物均明确标为历史，不得作为 Alpha.17 当前验证依据。
+> 当前验收版本为 **Alpha.18（`1.0.0-alpha.18+18`，核心 `1.0.0-alpha.18`）**：`scripts/verify.sh --bench` exit 0（Android bridge 静态校验通过、C++23 零告警、CTest 1/1、GTest **126/126、9 套件**、`flutter analyze` No issues found、Flutter **532/532、33 文件**）；Release 基准 `save_single_element_avg_ms` 5.22 ms / 峰值 RSS 139.42 MiB，120 MiB PDF 零拷贝 SVG 渲染 195.29 ms / 峰值 RSS 13.51 MiB；Linux 8 秒 `xvfb-run` 冒烟 exit 124 无崩溃；已在 **Pixel 3 XL（Android 15 / API 35，arm64-v8a）** 安装精确 `dist/` APK 完成端到端验证且 logcat 零严重错误（详见 [Alpha.18 报告](reports/2026-12-20-alpha18-audit-refactor-upgrade.md)）。后续自 Alpha.19 起，将在 devcontainer 内依托已探明的 `/dev/kvm` 与 `sdkmanager`/`avdmanager` 引入 **Android 平板 AVD 审计流水线**（临时 x86_64 审计 APK，不改变 `dist/` 仅 arm64 契约），与 Pixel 3 XL 手机真机互补验证（见 D-054 与 [Alpha.19+ 路线图](plans/2026-12-20-alpha19-plus-master-roadmap.md)）。
+>
+> 历史基线记录（Alpha.17 及更早版本，保留参考）：Alpha.17（`1.0.0-alpha.17+17`）GTest 123/123、Flutter 513/513（31 文件）与 Pixel 3 XL 真机两轮 E2E（见 §7 与 [Alpha.17 真机验证报告](reports/2026-12-20-alpha17-real-device-verification.md)）；Alpha.16–Alpha.10 结果均标为历史。
 
 ## 1. 自动化门禁
 
