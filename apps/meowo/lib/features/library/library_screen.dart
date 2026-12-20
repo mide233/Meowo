@@ -13,6 +13,7 @@ import '../../platform/export_target.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/text_limits.dart';
+import '../editor/study_dialogs.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.workspace});
@@ -2061,15 +2062,6 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
     super.dispose();
   }
 
-  String _backgroundLabel(AppLocalizations l10n, PageBackground background) {
-    return switch (background) {
-      PageBackground.blank => l10n.bgBlank,
-      PageBackground.ruled => l10n.bgRuled,
-      PageBackground.grid => l10n.bgGrid,
-      PageBackground.dotted => l10n.bgDotted,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -2118,7 +2110,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
                 children: [
                   for (final option in PageBackground.values)
                     ChoiceChip(
-                      label: Text(_backgroundLabel(l10n, option)),
+                      label: Text(pageBackgroundLabel(l10n, option)),
                       selected: _background == option,
                       onSelected: (_) => setState(() => _background = option),
                     ),

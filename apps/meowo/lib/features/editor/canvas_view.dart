@@ -13,6 +13,7 @@ import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'page_painter.dart';
+import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
 
 const double kInfiniteMinZoom = 0.1;
@@ -150,6 +151,8 @@ class CanvasViewState extends State<CanvasView> {
   String? _fittedPageId;
   Size _viewportSize = Size.zero;
   Size _pageSize = Size.zero;
+
+  final _CanvasLiveInk _liveInk = _CanvasLiveInk();
 
   bool _zoomPublishScheduled = false;
   ui.Picture? _staticPicture;
@@ -557,8 +560,25 @@ class CanvasViewState extends State<CanvasView> {
     });
   }
 
+  void _syncLiveInkFields() {
+    _liveInk.points = _shaping ? _shapePreview : _points;
+    _liveInk.pressures = _shaping
+        ? List<double>.filled(_shapePreview.length, 1.0)
+        : _pressures;
+    _liveInk.color = _drawingColor;
+    _liveInk.width = _drawingWidth;
+    _liveInk.highlighter = _shaping ? false : _drawingHighlighter;
+    _liveInk.lasso = _lasso;
+  }
+
+  void _notifyLiveInk() {
+    _syncLiveInkFields();
+    _liveInk.bump();
+  }
+
   @override
   void dispose() {
+    _liveInk.dispose();
     _staticPicture?.dispose();
     controller.removeListener(_onControllerChanged);
     _clearPendingSearchReveal();
@@ -597,18 +617,18 @@ class CanvasViewState extends State<CanvasView> {
     return images;
   }
 
-  List<_SearchHighlight> _searchHighlightsFor(PageModel page) {
+  List<ReaderSearchHighlight> _searchHighlightsFor(PageModel page) {
     final result = controller.bookSearchResult;
     final sourceIndex = controller.currentSourceIndex;
     if (result == null || sourceIndex == null) return const [];
     final active = controller.activeSearchMatchIndex;
-    final highlights = <_SearchHighlight>[];
+    final highlights = <ReaderSearchHighlight>[];
     for (var i = 0; i < result.matches.length; i++) {
       final match = result.matches[i];
       if (match.pageIndex != sourceIndex) continue;
       final isActive = i == active;
       for (final quad in match.quads) {
-        highlights.add(_SearchHighlight(quad: quad, active: isActive));
+        highlights.add(ReaderSearchHighlight(quad: quad, active: isActive));
       }
     }
     return highlights.isEmpty ? const [] : highlights;
@@ -732,6 +752,7 @@ class CanvasViewState extends State<CanvasView> {
         final textSelectionStart = controller.selectionStart;
         final textSelectionEnd = controller.selectionEnd;
         final bookLinks = controller.currentBookLinks;
+        _syncLiveInkFields();
         return SizedBox(
           width: viewport.width,
           height: viewport.height,
@@ -754,21 +775,14 @@ class CanvasViewState extends State<CanvasView> {
                     key: const ValueKey('meowo-canvas'),
                     size: viewport,
                     painter: _CanvasPainter(
+                      liveInk: _liveInk,
                       page: page,
                       isInfinite: _isInfinite,
                       offset: _offset,
                       scale: _lastScale,
                       swipeDx: _swipeDx,
                       staticPicture: picture,
-                      inProgressPoints: _shaping ? _shapePreview : List.of(_points),
-                      inProgressPressures: _shaping
-                          ? List<double>.filled(_shapePreview.length, 1.0)
-                          : List.of(_pressures),
-                      inProgressColor: _drawingColor,
-                      inProgressWidth: _drawingWidth,
-                      inProgressHighlighter: _shaping ? false : _drawingHighlighter,
                       selectionBounds: controller.selectionBounds,
-                      lassoPoints: List.of(_lasso),
                       lassoRectangle: controller.lassoRectangle,
                       brushes: document.brushes,
                       textSelectionQuads: textSelectionQuads,
@@ -1295,31 +1309,29 @@ class CanvasViewState extends State<CanvasView> {
       case EditorTool.pen:
       case EditorTool.highlighter:
         if (!_drawing || event.pointer != _toolPointer) return;
-        setState(() {
-          _points.add(point);
-          _pressures.add(_pressureOf(event));
-        });
+        _points.add(point);
+        _pressures.add(_pressureOf(event));
+        _notifyLiveInk();
       case EditorTool.shape:
         if (!_shaping || event.pointer != _toolPointer) return;
         if (!identical(_shapePage, controller.page)) {
-          setState(_clearShapeGesture);
+          _clearShapeGesture();
           _toolPointer = null;
           _toolKind = null;
+          _notifyLiveInk();
           return;
         }
         final start = _shapeStart;
         if (start == null) return;
         final kind = _shapeKind ?? controller.shapeKind;
-        final preview = shapePolyline(
+        _shapePreview = shapePolyline(
               kind,
               start,
               point,
               minimumExtent: _shapeMinimumExtent,
             ) ??
             const <Offset>[];
-        setState(() {
-          _shapePreview = preview;
-        });
+        _notifyLiveInk();
       case EditorTool.hand:
         break;
     }
@@ -1728,7 +1740,8 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (_selectGesture == 'lasso') {
       if (_lasso.isEmpty || (point - _lasso.last).distance > 1.5 / _lastScale) {
-        setState(() => _lasso.add(point));
+        _lasso.add(point);
+        _notifyLiveInk();
       }
     }
   }
@@ -1887,35 +1900,27 @@ class _StaticSceneKey {
   );
 }
 
-class _SearchHighlight {
-  const _SearchHighlight({required this.quad, required this.active});
+class _CanvasLiveInk extends ChangeNotifier {
+  List<Offset> points = const [];
+  List<double> pressures = const [];
+  Color color = Colors.black;
+  double width = 2.5;
+  bool highlighter = false;
+  List<Offset> lasso = const [];
 
-  final TextQuad quad;
-  final bool active;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _SearchHighlight && other.quad == quad && other.active == active;
-
-  @override
-  int get hashCode => Object.hash(quad, active);
+  void bump() => notifyListeners();
 }
 
 class _CanvasPainter extends CustomPainter {
   _CanvasPainter({
+    required this.liveInk,
     required this.page,
     required this.isInfinite,
     required this.offset,
     required this.scale,
     required this.swipeDx,
     required this.staticPicture,
-    required this.inProgressPoints,
-    required this.inProgressPressures,
-    required this.inProgressColor,
-    required this.inProgressWidth,
-    required this.inProgressHighlighter,
     required this.selectionBounds,
-    required this.lassoPoints,
     required this.lassoRectangle,
     required this.brushes,
     required this.textSelectionQuads,
@@ -1924,27 +1929,22 @@ class _CanvasPainter extends CustomPainter {
     required this.searchHighlights,
     required this.bookLinks,
     required this.showLinkOverlays,
-  });
+  }) : super(repaint: liveInk);
 
+  final _CanvasLiveInk liveInk;
   final PageModel page;
   final bool isInfinite;
   final Offset offset;
   final double scale;
   final double swipeDx;
   final ui.Picture staticPicture;
-  final List<Offset> inProgressPoints;
-  final List<double> inProgressPressures;
-  final Color inProgressColor;
-  final double inProgressWidth;
-  final bool inProgressHighlighter;
   final Rect? selectionBounds;
-  final List<Offset> lassoPoints;
   final bool lassoRectangle;
   final BrushSettings brushes;
   final List<TextQuad> textSelectionQuads;
   final Offset? textSelectionStart;
   final Offset? textSelectionEnd;
-  final List<_SearchHighlight> searchHighlights;
+  final List<ReaderSearchHighlight> searchHighlights;
   final List<BookLink> bookLinks;
   final bool showLinkOverlays;
 
@@ -1978,92 +1978,42 @@ class _CanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
-  Path _quadPath(TextQuad quad) {
-    return Path()
-      ..moveTo(quad.ul.dx, quad.ul.dy)
-      ..lineTo(quad.ur.dx, quad.ur.dy)
-      ..lineTo(quad.lr.dx, quad.lr.dy)
-      ..lineTo(quad.ll.dx, quad.ll.dy)
-      ..close();
-  }
-
   void _paintLiveOverlay(Canvas canvas) {
-    _paintSearchHighlights(canvas);
-    _paintLinkOverlays(canvas);
-    if (inProgressPoints.isNotEmpty) {
+    paintReaderSearchHighlights(canvas, searchHighlights, scale: scale);
+    paintReaderLinkOverlays(
+      canvas,
+      bookLinks,
+      scale: scale,
+      showLinkOverlays: showLinkOverlays,
+    );
+    if (liveInk.points.isNotEmpty) {
       paintStrokeElement(
         canvas,
-        points: inProgressPoints,
-        pressures: inProgressPressures,
-        color: inProgressColor,
-        width: inProgressWidth,
-        highlighter: inProgressHighlighter,
+        points: liveInk.points,
+        pressures: liveInk.pressures,
+        color: liveInk.color,
+        width: liveInk.width,
+        highlighter: liveInk.highlighter,
         opacity: 1,
-        curve: brushes.curveFor(inProgressHighlighter),
+        curve: brushes.curveFor(liveInk.highlighter),
       );
     }
     _paintSelection(canvas);
-    _paintTextSelection(canvas);
-  }
-
-  void _paintSearchHighlights(Canvas canvas) {
-    if (searchHighlights.isEmpty) return;
-    final normalPaint = Paint()
-      ..color = const Color(0xFFFFD54F).withValues(alpha: 0.42);
-    final activePaint = Paint()
-      ..color = const Color(0xFFFFA000).withValues(alpha: 0.58);
-    final borderPaint = Paint()
-      ..color = const Color(0xFFB4692A)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3 / scale;
-    for (final highlight in searchHighlights) {
-      final path = _quadPath(highlight.quad);
-      canvas.drawPath(path, highlight.active ? activePaint : normalPaint);
-      if (highlight.active) canvas.drawPath(path, borderPaint);
-    }
-  }
-
-  void _paintLinkOverlays(Canvas canvas) {
-    if (!showLinkOverlays || bookLinks.isEmpty) return;
-    final fill = Paint()
-      ..color = const Color(0xFF275D8C).withValues(alpha: 0.06);
-    final stroke = Paint()
-      ..color = const Color(0xFF275D8C).withValues(alpha: 0.32)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0 / scale;
-    for (final link in bookLinks) {
-      if (link.rect.isEmpty || !link.rect.isFinite) continue;
-      final rrect = RRect.fromRectAndRadius(link.rect, Radius.circular(2 / scale));
-      canvas.drawRRect(rrect, fill);
-      canvas.drawRRect(rrect, stroke);
-    }
-  }
-
-  void _paintTextSelection(Canvas canvas) {
-    if (textSelectionQuads.isEmpty) return;
-    const accent = Color(0xFF275D8C);
-    final fill = Paint()..color = accent.withValues(alpha: 0.26);
-    for (final quad in textSelectionQuads) {
-      canvas.drawPath(_quadPath(quad), fill);
-    }
     final handles = textSelectionStart != null && textSelectionEnd != null
         ? (start: textSelectionStart!, end: textSelectionEnd!)
         : _textSelectionHandlePositions(textSelectionQuads);
-    if (handles == null) return;
-    final radius = 6.5 / scale;
-    final handleFill = Paint()..color = accent;
-    final handleBorder = Paint()
-      ..color = const Color(0xFFFFFCF5)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3 / scale;
-    for (final point in [handles.start, handles.end]) {
-      canvas.drawCircle(point, radius, handleFill);
-      canvas.drawCircle(point, radius, handleBorder);
-    }
+    paintReaderTextSelection(
+      canvas,
+      textSelectionQuads,
+      scale: scale,
+      startHandle: handles?.start,
+      endHandle: handles?.end,
+    );
   }
 
   void _paintSelection(Canvas canvas) {
     const accent = Color(0xFFB4692A);
+    final lassoPoints = liveInk.lasso;
     if (lassoPoints.length >= 2) {
       final path = Path()..moveTo(lassoPoints.first.dx, lassoPoints.first.dy);
       if (lassoRectangle) {
@@ -2117,19 +2067,12 @@ class _CanvasPainter extends CustomPainter {
     }
     if (!identical(page, oldDelegate.page) ||
         !identical(staticPicture, oldDelegate.staticPicture) ||
-        !identical(brushes, oldDelegate.brushes)) {
-      return true;
-    }
-    if (inProgressColor != oldDelegate.inProgressColor ||
-        inProgressWidth != oldDelegate.inProgressWidth ||
-        inProgressHighlighter != oldDelegate.inProgressHighlighter ||
-        !listEquals(inProgressPoints, oldDelegate.inProgressPoints) ||
-        !listEquals(inProgressPressures, oldDelegate.inProgressPressures)) {
+        !identical(brushes, oldDelegate.brushes) ||
+        !identical(liveInk, oldDelegate.liveInk)) {
       return true;
     }
     if (selectionBounds != oldDelegate.selectionBounds ||
-        lassoRectangle != oldDelegate.lassoRectangle ||
-        !listEquals(lassoPoints, oldDelegate.lassoPoints)) {
+        lassoRectangle != oldDelegate.lassoRectangle) {
       return true;
     }
     if (!listEquals(textSelectionQuads, oldDelegate.textSelectionQuads) ||

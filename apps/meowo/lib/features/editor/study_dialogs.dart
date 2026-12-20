@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 
-String _backgroundLabel(AppLocalizations l10n, PageBackground background) {
+String pageBackgroundLabel(AppLocalizations l10n, PageBackground background) {
   return switch (background) {
     PageBackground.blank => l10n.bgBlank,
     PageBackground.ruled => l10n.bgRuled,
@@ -52,7 +52,7 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
             for (final background in PageBackground.values)
               ChoiceChip(
                 key: ValueKey('page-bg-${background.name}'),
-                label: Text(_backgroundLabel(l10n, background)),
+                label: Text(pageBackgroundLabel(l10n, background)),
                 selected: _background == background,
                 onSelected: (_) => setState(() => _background = background),
               ),
