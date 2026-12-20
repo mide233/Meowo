@@ -213,6 +213,9 @@ class ReaderTopChrome extends StatelessWidget {
     required this.onExitReadingMode,
     this.onSelectText,
     this.onToggleReaderLayout,
+    this.onToggleEpubReflow,
+    this.onScrollAnnotate,
+    this.onPickPageMargins,
   });
 
   final EditorController controller;
@@ -220,6 +223,9 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback onExitReadingMode;
   final VoidCallback? onSelectText;
   final VoidCallback? onToggleReaderLayout;
+  final VoidCallback? onToggleEpubReflow;
+  final VoidCallback? onScrollAnnotate;
+  final VoidCallback? onPickPageMargins;
 
   @override
   Widget build(BuildContext context) {
@@ -316,6 +322,12 @@ class ReaderTopChrome extends StatelessWidget {
                       controller.setTool(EditorTool.hand);
                     case 'toggleLayout':
                       onToggleReaderLayout?.call();
+                    case 'epubReflow':
+                      onToggleEpubReflow?.call();
+                    case 'scrollAnnotate':
+                      onScrollAnnotate?.call();
+                    case 'margins':
+                      onPickPageMargins?.call();
                     case 'markdown':
                       actions.onExportMarkdown();
                     case 'annotate':
@@ -341,6 +353,26 @@ class ReaderTopChrome extends StatelessWidget {
                             ? l10n.readerLayoutPaged
                             : l10n.readerLayoutScroll,
                       ),
+                    ),
+                  if (controller.meta.isBook &&
+                      controller.readerLayout == ReaderLayout.scroll &&
+                      !controller.readOnly)
+                    PopupMenuItem(
+                      key: const ValueKey('reader-scroll-annotate'),
+                      value: 'scrollAnnotate',
+                      child: Text(l10n.scrollAnnotate),
+                    ),
+                  if (controller.meta.book?.format == 'epub')
+                    PopupMenuItem(
+                      key: const ValueKey('reader-epub-reflow-toggle'),
+                      value: 'epubReflow',
+                      child: Text(l10n.epubReflowMode),
+                    ),
+                  if (!controller.readOnly && !controller.meta.isInfinite)
+                    PopupMenuItem(
+                      key: const ValueKey('reader-page-margins'),
+                      value: 'margins',
+                      child: Text(l10n.pageMargins),
                     ),
                   PopupMenuItem(
                     value: 'markdown',

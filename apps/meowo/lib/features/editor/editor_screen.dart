@@ -14,8 +14,10 @@ import 'canvas_view.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
+import 'epub_reflow_view.dart';
 import 'image_edit_dialog.dart';
 import 'ink_geometry.dart';
+import 'margin_dialog.dart';
 import 'markdown_dialog.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
@@ -56,6 +58,7 @@ class EditorScreenState extends State<EditorScreen> {
   bool _exportBusy = false;
   bool _readerChromeVisible = true;
   bool _searchSheetOpen = false;
+  bool _epubReflowActive = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -79,6 +82,7 @@ class EditorScreenState extends State<EditorScreen> {
       widget.controller.notice.addListener(_onNotice);
       _readerChromeVisible = true;
       _searchSheetOpen = false;
+      _epubReflowActive = false;
       _layersPanelOpen = true;
       _zoomNotifier.value = 1.0;
     }
@@ -103,6 +107,10 @@ class EditorScreenState extends State<EditorScreen> {
   /// hidden reader chrome, or coordinating the async scroll-anchor commit
   /// before leaving) so the shell should not leave the document.
   bool handleBack() {
+    if (_epubReflowActive) {
+      setState(() => _epubReflowActive = false);
+      return true;
+    }
     if (controller.hasTextSelection) {
       controller.clearTextSelection();
       return true;
@@ -218,6 +226,7 @@ class EditorScreenState extends State<EditorScreen> {
       },
       onInsertBody: _insertBody,
       onPickPageBackground: _pickPageBackground,
+      onPickPageMargins: _pickPageMargins,
       onOpenPagePicker: _openPagePicker,
       onAddPage: _addPage,
       onDuplicatePage: _duplicatePage,
@@ -485,6 +494,13 @@ class EditorScreenState extends State<EditorScreen> {
   Widget _buildReaderMode(BuildContext context, EditorScreenActions actions) {
     final visible = _readerChromeVisible;
     final useScroll = _readerScrollActive;
+    if (_epubReflowActive && controller.meta.book?.format == 'epub') {
+      return EpubReflowView(
+        controller: controller,
+        onExitReflow: () => setState(() => _epubReflowActive = false),
+        onChromeToggle: _toggleReaderChrome,
+      );
+    }
     return Stack(
       children: [
         Positioned.fill(
@@ -537,6 +553,17 @@ class EditorScreenState extends State<EditorScreen> {
               onToggleReaderLayout: () {
                 unawaited(_toggleReaderLayout());
               },
+              onToggleEpubReflow: () {
+                if (controller.meta.book?.format == 'epub') {
+                  setState(() => _epubReflowActive = true);
+                }
+              },
+              onScrollAnnotate: () {
+                if (!controller.readOnly && _readerScrollActive) {
+                  controller.setTool(EditorTool.pen);
+                }
+              },
+              onPickPageMargins: _pickPageMargins,
             ),
           ),
         ),
@@ -1842,6 +1869,18 @@ class EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  Future<void> _pickPageMargins() async {
+    if (controller.readOnly || controller.meta.isInfinite) return;
+    final page = controller.page;
+    if (page == null) return;
+    final next = await showPageMarginsDialog(
+      context,
+      initial: page.margins,
+    );
+    if (next == null || !mounted || controller.isDisposed) return;
+    controller.setPageMargins(next);
+  }
+
   Future<void> _exportPdf() => _runExport(_exportPdfImpl);
 
   Future<void> _exportPdfImpl() async {
@@ -1853,6 +1892,9 @@ class EditorScreenState extends State<EditorScreen> {
       _showErrorSnackText(l10n.exportRangeNoExportPages);
       return;
     }
+    final isPdfBook =
+        controller.meta.isBook && (controller.meta.book?.isPdf ?? false);
+    var preserveTextLayer = isPdfBook;
     List<int>? indexes;
     if (controller.kind == DocumentKind.infinite) {
       indexes = const [0];
@@ -1865,13 +1907,17 @@ class EditorScreenState extends State<EditorScreen> {
       final bookmarkedPageIds = Set<String>.unmodifiable({
         for (final bookmark in controller.bookmarks) bookmark.pageId,
       });
-      indexes = await showPdfExportScopeDialog(
+      final options = await showPdfExportOptionsDialog(
         context,
         pages: pageSnapshots,
         bookmarkedPageIds: bookmarkedPageIds,
         currentIndex: controller.pageIndex,
+        showPreserveTextOption: isPdfBook,
+        initialPreserveTextLayer: isPdfBook,
       );
-      if (indexes == null || !mounted) return;
+      if (options == null || !mounted) return;
+      indexes = options.pageIndexes;
+      preserveTextLayer = options.preserveTextLayer;
     }
     final stem = truncateUtf8(
       sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
@@ -1945,6 +1991,7 @@ class EditorScreenState extends State<EditorScreen> {
         pageIndexes: indexes,
         targetPath: destination.filePath,
         overwrite: exists,
+        preserveTextLayer: preserveTextLayer,
         assetCache: controller.assetCache,
       );
       final contextReady = Completer<BuildContext>();

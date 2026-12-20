@@ -11,6 +11,7 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
+import 'ink_smoother.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_text_selection.dart';
@@ -67,6 +68,65 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   bool _readerInfoLoadScheduled = false;
   int _debugTileBuildCount = 0;
   final Set<int> _debugBuiltPageIndexes = {};
+  double _scrollZoom = 1.0;
+
+  double get scrollZoom => _scrollZoom;
+
+  void setScrollZoom(double nextZoom) {
+    final clamped = nextZoom.clamp(1.0, 2.5).toDouble();
+    if ((clamped - _scrollZoom).abs() < 0.01) return;
+    setState(() => _scrollZoom = clamped);
+  }
+
+  void _onCommitScrollStroke(
+    int pageIndex,
+    List<Offset> points,
+    List<double> pressures,
+    bool highlighter,
+    BrushKind brush,
+  ) {
+    if (_disposed || controller.isDisposed || controller.readOnly) return;
+    _syncingFromScroll = true;
+    try {
+      final ok = controller.addScrollStroke(
+        pageIndex,
+        points,
+        pressures,
+        highlighter,
+        brush: brush,
+      );
+      if (ok) {
+        _observedControllerPageIndex = controller.pageIndex;
+        _lastSyncedAnchorIndex = controller.pageIndex;
+      }
+    } finally {
+      _syncingFromScroll = false;
+    }
+  }
+
+  void _onEraseScrollSegment(int pageIndex, Offset from, Offset to) {
+    if (_disposed || controller.isDisposed || controller.readOnly) return;
+    _syncingFromScroll = true;
+    try {
+      final ok = controller.eraseScrollSegment(pageIndex, from, to);
+      if (ok) {
+        _observedControllerPageIndex = controller.pageIndex;
+        _lastSyncedAnchorIndex = controller.pageIndex;
+      }
+    } finally {
+      _syncingFromScroll = false;
+    }
+  }
+
+  void _onEraseScrollEnd() {
+    if (_disposed || controller.isDisposed) return;
+    _syncingFromScroll = true;
+    try {
+      controller.eraseScrollEnd();
+    } finally {
+      _syncingFromScroll = false;
+    }
+  }
 
   // Search target observation and pending active-match jump.
   int? _pendingSearchTargetIndex;
@@ -1331,7 +1391,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           _resizeRestoreAnchor = null;
           _resizeRestoreFraction = null;
         }
-        final metrics = ReaderScrollMetrics(pages: pages, viewport: viewport);
+        final metrics = ReaderScrollMetrics(
+          pages: pages,
+          viewport: viewport,
+          zoom: _scrollZoom,
+        );
         _metrics = metrics;
 
         if (_scrollController == null) {
@@ -1454,11 +1518,14 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onTextSelectPointerMove: _onTextSelectPointerMove,
               onTextSelectPointerUp: _onTextSelectPointerUp,
               onTextSelectPointerCancel: _onTextSelectPointerCancel,
+              onCommitScrollStroke: _onCommitScrollStroke,
+              onEraseScrollSegment: _onEraseScrollSegment,
+              onEraseScrollEnd: _onEraseScrollEnd,
             );
           },
           childCount: pages.length,
         );
-        return Scrollbar(
+        Widget scrollBody = Scrollbar(
           key: const ValueKey('reader-scrollbar'),
           controller: _scrollController,
           interactive: true,
@@ -1490,6 +1557,106 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               ),
             ),
           ),
+        );
+        if (_scrollZoom > 1.01 && metrics.contentWidth > viewport.width) {
+          scrollBody = SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: metrics.contentWidth,
+              height: viewport.height,
+              child: scrollBody,
+            ),
+          );
+        }
+        final showScrollTools =
+            !controller.readOnly &&
+            (controller.tool == EditorTool.pen ||
+                controller.tool == EditorTool.highlighter ||
+                controller.tool == EditorTool.eraser ||
+                _scrollZoom > 1.01);
+        if (!showScrollTools) return scrollBody;
+        final scheme = Theme.of(context).colorScheme;
+        final l10n = context.l10n;
+        return Stack(
+          children: [
+            Positioned.fill(child: scrollBody),
+            Positioned(
+              right: 14,
+              bottom: 74,
+              child: Material(
+                key: const ValueKey('reader-scroll-ink-bar'),
+                color: scheme.surface.withValues(alpha: 0.94),
+                elevation: 4,
+                borderRadius: BorderRadius.circular(24),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const ValueKey('scroll-tool-hand'),
+                        tooltip: l10n.scrollBrowse,
+                        visualDensity: VisualDensity.compact,
+                        isSelected: controller.tool == EditorTool.hand,
+                        icon: const Icon(Icons.pan_tool_outlined, size: 18),
+                        onPressed: () => controller.setTool(EditorTool.hand),
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-tool-pen'),
+                        tooltip: l10n.toolPen,
+                        visualDensity: VisualDensity.compact,
+                        isSelected: controller.tool == EditorTool.pen,
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        onPressed: () => controller.setTool(EditorTool.pen),
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-tool-highlighter'),
+                        tooltip: l10n.toolHighlighter,
+                        visualDensity: VisualDensity.compact,
+                        isSelected: controller.tool == EditorTool.highlighter,
+                        icon: const Icon(Icons.border_color_outlined, size: 18),
+                        onPressed: () =>
+                            controller.setTool(EditorTool.highlighter),
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-tool-eraser'),
+                        tooltip: l10n.toolEraser,
+                        visualDensity: VisualDensity.compact,
+                        isSelected: controller.tool == EditorTool.eraser,
+                        icon: const Icon(Icons.auto_fix_normal_outlined, size: 18),
+                        onPressed: () => controller.setTool(EditorTool.eraser),
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-tool-undo'),
+                        tooltip: l10n.undo,
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.undo, size: 18),
+                        onPressed: controller.canUndo ? controller.undo : null,
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-zoom-out'),
+                        tooltip: '${l10n.zoom} -',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.remove, size: 18),
+                        onPressed: _scrollZoom > 1.01
+                            ? () => setScrollZoom(_scrollZoom - 0.25)
+                            : null,
+                      ),
+                      IconButton(
+                        key: const ValueKey('scroll-zoom-in'),
+                        tooltip: '${l10n.zoom} +',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.add, size: 18),
+                        onPressed: _scrollZoom < 2.49
+                            ? () => setScrollZoom(_scrollZoom + 0.25)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       },
     );

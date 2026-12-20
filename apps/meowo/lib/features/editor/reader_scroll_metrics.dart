@@ -23,12 +23,16 @@ class ReaderScrollMetrics {
     this.pageGap = kReaderScrollPageGap,
     this.topPadding = kReaderScrollTopPadding,
     this.bottomPadding = kReaderScrollBottomPadding,
+    this.zoom = 1.0,
   }) : pages = List.unmodifiable(pages) {
     final count = this.pages.length;
     final safeTop = topPadding.isFinite && topPadding >= 0 ? topPadding : 0.0;
     final safeBottom =
         bottomPadding.isFinite && bottomPadding >= 0 ? bottomPadding : 0.0;
     final safeGap = pageGap.isFinite && pageGap >= 0 ? pageGap : 0.0;
+    _effectiveZoom = zoom.isFinite && zoom >= 1.0
+        ? zoom.clamp(1.0, 2.5).toDouble()
+        : 1.0;
     _effectiveTopPadding = safeTop;
     _effectiveBottomPadding = safeBottom;
     _effectivePageGap = safeGap;
@@ -55,6 +59,7 @@ class ReaderScrollMetrics {
   final double pageGap;
   final double topPadding;
   final double bottomPadding;
+  final double zoom;
 
   late final List<double> _pageHeights;
   late final List<double> _pageOffsets;
@@ -63,6 +68,7 @@ class ReaderScrollMetrics {
   late final double _effectiveBottomPadding;
   late final double _effectivePageGap;
   late final double _effectiveHorizontalMargin;
+  late final double _effectiveZoom;
 
   int get pageCount => pages.length;
 
@@ -75,11 +81,15 @@ class ReaderScrollMetrics {
     final maxWidth = maxContentWidth.isFinite && maxContentWidth > 0
         ? maxContentWidth
         : available;
-    return math.min(available, math.max(1.0, maxWidth));
+    return math.min(available, math.max(1.0, maxWidth)) * _effectiveZoom;
   }
 
+  double get contentWidth => _effectiveZoom <= 1.0
+      ? _safeViewportWidth
+      : math.max(_safeViewportWidth, pageWidth + _effectiveHorizontalMargin * 2);
+
   double get pageLeft =>
-      math.max(0.0, (_safeViewportWidth - pageWidth) / 2);
+      math.max(0.0, (contentWidth - pageWidth) / 2);
 
   double get totalExtent =>
       _totalExtent.isFinite && _totalExtent > 0 ? _totalExtent : 0.0;
@@ -100,8 +110,8 @@ class ReaderScrollMetrics {
   }
 
   double _computePageHeight(PageSummary summary) {
-    final width = summary.width;
-    final height = summary.height;
+    final width = summary.expandedWidth;
+    final height = summary.expandedHeight;
     if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
       return pageWidth * 1.414;
     }
@@ -112,7 +122,7 @@ class ReaderScrollMetrics {
 
   double scaleFor(int index) {
     if (index < 0 || index >= pages.length) return 1.0;
-    final width = pages[index].width;
+    final width = pages[index].expandedWidth;
     if (!width.isFinite || width <= 0) return 1.0;
     return pageWidth / width;
   }

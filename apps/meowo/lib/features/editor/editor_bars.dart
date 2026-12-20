@@ -26,6 +26,7 @@ class EditorScreenActions {
     required this.onInsertAttachment,
     required this.onInsertBody,
     required this.onPickPageBackground,
+    this.onPickPageMargins,
     required this.onOpenPagePicker,
     required this.onAddPage,
     required this.onDuplicatePage,
@@ -61,6 +62,7 @@ class EditorScreenActions {
   final VoidCallback onInsertAttachment;
   final VoidCallback onInsertBody;
   final VoidCallback onPickPageBackground;
+  final VoidCallback? onPickPageMargins;
   final VoidCallback onOpenPagePicker;
   final VoidCallback onAddPage;
   final VoidCallback onDuplicatePage;
@@ -115,6 +117,8 @@ class EditorTopBar extends StatelessWidget {
         actions.onOpenPagePicker();
       case 'readingMode':
         actions.onEnterReadingMode();
+      case 'margins':
+        actions.onPickPageMargins?.call();
     }
   }
 
@@ -219,6 +223,12 @@ class EditorTopBar extends StatelessWidget {
                   PopupMenuItem(value: 'markdown', child: Text(l10n.exportMarkdown)),
                   const PopupMenuDivider(),
                   PopupMenuItem(value: 'attachments', child: Text(l10n.attachments)),
+                  if (!controller.readOnly && !controller.meta.isInfinite)
+                    PopupMenuItem(
+                      key: const ValueKey('menu-page-margins'),
+                      value: 'margins',
+                      child: Text(l10n.pageMargins),
+                    ),
                   if (!controller.readOnly)
                     PopupMenuItem(value: 'pressure', child: Text(l10n.pressureCurve)),
                 ],

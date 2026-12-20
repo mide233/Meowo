@@ -793,6 +793,26 @@ class MeowoRepository {
     );
   }
 
+  Future<EpubReflowPage> getEpubReflowPage(
+    String documentId, {
+    required int pageIndex,
+    required double width,
+    required double height,
+    required double fontSize,
+  }) async {
+    final result = await _worker('get_epub_reflow_page', {
+      'documentId': documentId,
+      'pageIndex': pageIndex,
+      'width': width,
+      'height': height,
+      'fontSize': fontSize,
+    });
+    return _parseResponse(
+      'get_epub_reflow_page',
+      () => EpubReflowPage.fromJson(result),
+    );
+  }
+
   Future<PdfExportResult> exportPdf({
     required String documentId,
     required String targetPath,
@@ -801,6 +821,7 @@ class MeowoRepository {
     required String progressPath,
     required String cancelPath,
     bool overwrite = false,
+    bool preserveTextLayer = false,
     Map<String, dynamic>? region,
   }) async {
     final result = await _worker('export_pdf', {
@@ -811,6 +832,7 @@ class MeowoRepository {
       'progressPath': progressPath,
       'cancelPath': cancelPath,
       'overwrite': overwrite,
+      'preserveTextLayer': preserveTextLayer,
       'region': ?region,
     });
     return PdfExportResult.fromJson(result);

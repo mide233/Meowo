@@ -1599,4 +1599,62 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rotateSelection => 'Rotate selection';
+
+  @override
+  String get pageMargins => 'Page margins';
+
+  @override
+  String get marginsPresetNone => 'None';
+
+  @override
+  String get marginsPresetRight => 'Right notes';
+
+  @override
+  String get marginsPresetBottom => 'Bottom notes';
+
+  @override
+  String get marginsPresetWide => 'Wide';
+
+  @override
+  String get marginTop => 'Top';
+
+  @override
+  String get marginRight => 'Right';
+
+  @override
+  String get marginBottom => 'Bottom';
+
+  @override
+  String get marginLeft => 'Left';
+
+  @override
+  String get exportPdfPreserveText => 'Preserve searchable text';
+
+  @override
+  String get exportPdfPreserveTextHint =>
+      'Keep original PDF text selectable and searchable';
+
+  @override
+  String get epubReflowMode => 'Reflow reading';
+
+  @override
+  String get epubFixedMode => 'Fixed page';
+
+  @override
+  String get epubThemePaper => 'Paper';
+
+  @override
+  String get epubThemeSepia => 'Sepia';
+
+  @override
+  String get epubThemeMint => 'Green';
+
+  @override
+  String get epubThemeDark => 'Dark';
+
+  @override
+  String get scrollAnnotate => 'Annotate';
+
+  @override
+  String get scrollBrowse => 'Scroll';
 }

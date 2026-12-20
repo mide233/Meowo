@@ -1563,4 +1563,61 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get rotateSelection => '旋转选区';
+
+  @override
+  String get pageMargins => '页面留白';
+
+  @override
+  String get marginsPresetNone => '无留白';
+
+  @override
+  String get marginsPresetRight => '右侧笔记栏';
+
+  @override
+  String get marginsPresetBottom => '底部笔记栏';
+
+  @override
+  String get marginsPresetWide => '四周加宽';
+
+  @override
+  String get marginTop => '上';
+
+  @override
+  String get marginRight => '右';
+
+  @override
+  String get marginBottom => '下';
+
+  @override
+  String get marginLeft => '左';
+
+  @override
+  String get exportPdfPreserveText => '保留可选中文本层';
+
+  @override
+  String get exportPdfPreserveTextHint => '保留原 PDF 文字，支持复制与全文检索';
+
+  @override
+  String get epubReflowMode => '重排阅读';
+
+  @override
+  String get epubFixedMode => '原版页面';
+
+  @override
+  String get epubThemePaper => '纸白';
+
+  @override
+  String get epubThemeSepia => '护眼黄';
+
+  @override
+  String get epubThemeMint => '护眼绿';
+
+  @override
+  String get epubThemeDark => '夜间';
+
+  @override
+  String get scrollAnnotate => '批注';
+
+  @override
+  String get scrollBrowse => '滚动';
 }

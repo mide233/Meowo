@@ -283,7 +283,8 @@ SaveBatch diffPage(PageModel before, PageModel after) {
       before.background == after.background &&
       before.isNotePage == after.isNotePage &&
       before.sourceIndex == after.sourceIndex &&
-      before.sourceAssetId == after.sourceAssetId;
+      before.sourceAssetId == after.sourceAssetId &&
+      before.margins == after.margins;
   final bodySame = _sameBody(before.body, after.body);
   if (!pageHeaderSame || !bodySame) batch.upsertPage(after);
 

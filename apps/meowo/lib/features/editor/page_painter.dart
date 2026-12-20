@@ -614,10 +614,14 @@ void paintPagedContent(
   required bool paintStrokes,
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
+  final expandedRect = page.expandedRect;
   canvas.save();
-  canvas.clipRect(pageRect);
+  canvas.clipRect(expandedRect);
   if (paintBackground) {
     if (document.isBook && !page.isNotePage) {
+      if (!page.margins.isZero) {
+        canvas.drawRect(expandedRect, Paint()..color = AppColors.paper);
+      }
       canvas.drawRect(pageRect, Paint()..color = Colors.white);
       if (vector != null) {
         paintBookVector(canvas, pageRect, vector);
@@ -634,8 +638,22 @@ void paintPagedContent(
           Paint()..filterQuality = FilterQuality.medium,
         );
       }
+      if (!page.margins.isZero) {
+        canvas.drawRect(
+          pageRect,
+          Paint()
+            ..color = AppColors.ruledLine.withValues(alpha: 0.55)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.75,
+        );
+      }
     } else {
-      paintPaperBackground(canvas, pageRect, page.background);
+      paintPaperBackground(
+        canvas,
+        expandedRect,
+        page.background,
+        worldOffset: expandedRect.topLeft,
+      );
     }
   }
   paintPageLayers(

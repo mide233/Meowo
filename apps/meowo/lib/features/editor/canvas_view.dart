@@ -187,6 +187,7 @@ class CanvasViewState extends State<CanvasView> {
   String? _fittedPageId;
   Size _viewportSize = Size.zero;
   Size _pageSize = Size.zero;
+  PageMargins _pageMargins = PageMargins.zero;
 
   final _CanvasLiveInk _liveInk = _CanvasLiveInk();
 
@@ -441,7 +442,7 @@ class CanvasViewState extends State<CanvasView> {
       _zoom = 1.0;
       _offset = _isInfinite
           ? _clampInfiniteOffset(kInfiniteOriginScreen, 1)
-          : pagedCenteredOffset(_viewportSize, _pageSize, _fitScale);
+          : _centeredPageOrigin(_viewportSize, _pageSize, _fitScale);
       _needsFit = false;
       _fittedPageId = controller.page!.id;
     });
@@ -653,21 +654,35 @@ class CanvasViewState extends State<CanvasView> {
     return worldStart.clamp(min, max - viewSize).toDouble();
   }
 
+  Offset _centeredPageOrigin(Size viewport, Size expandedSize, double scale) {
+    final topLeft = pagedCenteredOffset(viewport, expandedSize, scale);
+    return Offset(
+      topLeft.dx + _pageMargins.left * scale,
+      topLeft.dy + _pageMargins.top * scale,
+    );
+  }
+
   Offset _clampPagedOffset(Offset offset, Size viewport, Size pageSize, double scale) {
     final pageWidth = pageSize.width * scale;
     final pageHeight = pageSize.height * scale;
     final viewCenter = viewport.center(Offset.zero);
+    final leftShift = _pageMargins.left * scale;
+    final topShift = _pageMargins.top * scale;
     double dx;
     double dy;
     if (pageWidth <= viewport.width) {
-      dx = (viewport.width - pageWidth) / 2;
+      dx = (viewport.width - pageWidth) / 2 + leftShift;
     } else {
-      dx = offset.dx.clamp(viewCenter.dx - pageWidth, viewCenter.dx).toDouble();
+      dx = offset.dx
+          .clamp(viewCenter.dx - pageWidth + leftShift, viewCenter.dx + leftShift)
+          .toDouble();
     }
     if (pageHeight <= viewport.height) {
-      dy = (viewport.height - pageHeight) / 2;
+      dy = (viewport.height - pageHeight) / 2 + topShift;
     } else {
-      dy = offset.dy.clamp(viewCenter.dy - pageHeight, viewCenter.dy).toDouble();
+      dy = offset.dy
+          .clamp(viewCenter.dy - pageHeight + topShift, viewCenter.dy + topShift)
+          .toDouble();
     }
     return Offset(dx, dy);
   }
@@ -801,19 +816,23 @@ class CanvasViewState extends State<CanvasView> {
       _toolKind = null;
     }
     final document = controller.meta;
-    final pageSize = Size(page.width, page.height);
+    final pageSize = page.expandedSize;
+    final pageMargins = page.margins;
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
         final previousViewport = _viewportSize;
         final previousPageSize = _pageSize;
+        final previousMargins = _pageMargins;
         final previousOffset = _offset;
         final previousLastScale = _lastScale;
         final hadValidViewport = !previousViewport.isEmpty;
         final viewportChanged = previousViewport != viewport;
-        final pageSizeChanged = previousPageSize != pageSize;
+        final pageSizeChanged =
+            previousPageSize != pageSize || previousMargins != pageMargins;
         _viewportSize = viewport;
         _pageSize = pageSize;
+        _pageMargins = pageMargins;
         if (_isInfinite) {
           _fitScale = 1.0;
           if (_needsFit || _fittedPageId != page.id) {
@@ -842,14 +861,14 @@ class CanvasViewState extends State<CanvasView> {
               _zoom = _zoom.clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
               final nextScale = _fitScale * _zoom;
               _offset = _clampPagedOffset(
-                pagedCenteredOffset(viewport, pageSize, nextScale),
+                _centeredPageOrigin(viewport, pageSize, nextScale),
                 viewport,
                 pageSize,
                 nextScale,
               );
             } else {
               _zoom = 1.0;
-              _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
+              _offset = _centeredPageOrigin(viewport, pageSize, _fitScale);
             }
             _needsFit = false;
             _fittedPageId = page.id;
@@ -858,7 +877,7 @@ class CanvasViewState extends State<CanvasView> {
               previousLastScale > 0) {
             if (_zoom <= 1.01) {
               _zoom = 1.0;
-              _offset = pagedCenteredOffset(viewport, pageSize, _fitScale);
+              _offset = _centeredPageOrigin(viewport, pageSize, _fitScale);
             } else {
               final nextScale = _fitScale * _zoom;
               final centerPage =
@@ -1130,7 +1149,7 @@ class CanvasViewState extends State<CanvasView> {
   Offset _pagedClampedOffset(Offset candidate, double zoom) {
     if (_viewportSize.isEmpty || _pageSize.isEmpty) return candidate;
     if (zoom <= 1.0001) {
-      return pagedCenteredOffset(_viewportSize, _pageSize, _fitScale);
+      return _centeredPageOrigin(_viewportSize, _pageSize, _fitScale);
     }
     final scale = _fitScale * zoom.clamp(kPagedMinZoom, kPagedMaxZoom);
     return _clampPagedOffset(candidate, _viewportSize, _pageSize, scale);
@@ -1174,7 +1193,7 @@ class CanvasViewState extends State<CanvasView> {
     if (_isInfinite || _viewportSize.isEmpty || _pageSize.isEmpty) return focusOffset;
     final pull = pagedCenterPull(zoom);
     if (pull <= 0) return focusOffset;
-    final centered = pagedCenteredOffset(_viewportSize, _pageSize, _fitScale * zoom);
+    final centered = _centeredPageOrigin(_viewportSize, _pageSize, _fitScale * zoom);
     if (pull >= 1) return centered;
     return Offset.lerp(focusOffset, centered, pull)!;
   }
@@ -2487,11 +2506,12 @@ class _CanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final pageOffset = Offset(offset.dx + swipeDx * 0.35, offset.dy);
-    final rect = Rect.fromLTWH(
-      pageOffset.dx,
-      pageOffset.dy,
-      page.width * scale,
-      page.height * scale,
+    final margins = page.margins;
+    final rect = Rect.fromLTRB(
+      pageOffset.dx - margins.left * scale,
+      pageOffset.dy - margins.top * scale,
+      pageOffset.dx + (page.width + margins.right) * scale,
+      pageOffset.dy + (page.height + margins.bottom) * scale,
     );
     canvas.drawShadow(Path()..addRect(rect), Colors.black, 12, false);
     canvas.translate(pageOffset.dx, pageOffset.dy);

@@ -22,6 +22,9 @@ class ReaderPageTile extends StatefulWidget {
     this.onTextSelectPointerMove,
     this.onTextSelectPointerUp,
     this.onTextSelectPointerCancel,
+    this.onCommitScrollStroke,
+    this.onEraseScrollSegment,
+    this.onEraseScrollEnd,
   });
 
   final EditorController controller;
@@ -51,6 +54,16 @@ class ReaderPageTile extends StatefulWidget {
   final void Function(int pointer, Offset pagePoint, bool outside)?
       onTextSelectPointerUp;
   final void Function(int pointer)? onTextSelectPointerCancel;
+  final void Function(
+    int pageIndex,
+    List<Offset> points,
+    List<double> pressures,
+    bool highlighter,
+    BrushKind brush,
+  )? onCommitScrollStroke;
+  final void Function(int pageIndex, Offset from, Offset to)?
+      onEraseScrollSegment;
+  final VoidCallback? onEraseScrollEnd;
 
   @override
   State<ReaderPageTile> createState() => ReaderPageTileState();
@@ -67,6 +80,16 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   int _staticRecordCount = 0;
   PageModel? _imageIdsPage;
   List<String> _imageIds = const [];
+  final _TileLiveInk _liveInk = _TileLiveInk();
+  final InkSmoother _smoother = InkSmoother();
+  int? _inkPointer;
+  bool _inkDrawing = false;
+  bool _inkErasing = false;
+  bool _inkHighlighter = false;
+  BrushKind _inkBrush = BrushKind.ballpoint;
+  Offset? _inkEraseLast;
+  final List<Offset> _inkPoints = [];
+  final List<double> _inkPressures = [];
 
   EditorController get controller => widget.controller;
 
@@ -119,6 +142,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     widget.onTileDisposed(_token);
     _staticPicture?.dispose();
     _staticPicture = null;
+    _liveInk.dispose();
     super.dispose();
   }
 
@@ -267,7 +291,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
 
   void _handleTap(Offset localPosition, PageModel page) {
     widget.onFocusRequested?.call();
-    final scale = widget.pageWidth <= 0 ? 1.0 : widget.pageWidth / page.width;
+    final scale = widget.pageWidth <= 0
+        ? 1.0
+        : widget.pageWidth / page.expandedWidth;
     if (!scale.isFinite || scale <= 0) {
       widget.onTapBlank();
       return;
@@ -279,12 +305,17 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       widget.onTapBlank();
       return;
     }
-    // The page box owns pointers in text-selection mode; taps inside it are
-    // handled by the selection listener (links stay active for the hand tool).
-    if (controller.tool == EditorTool.textSelect) return;
+    // The page box owns pointers in text-selection or ink mode; taps inside it
+    // are handled by the active tool listener.
+    if (controller.tool == EditorTool.textSelect ||
+        controller.tool == EditorTool.pen ||
+        controller.tool == EditorTool.highlighter ||
+        controller.tool == EditorTool.eraser) {
+      return;
+    }
     final pagePoint = Offset(
-      (localPosition.dx - widget.pageLeft) / scale,
-      localPosition.dy / scale,
+      (localPosition.dx - widget.pageLeft) / scale - page.margins.left,
+      localPosition.dy / scale - page.margins.top,
     );
     if (controller.meta.isBook && controller.readerMode) {
       final links = controller.readerLinksForDocumentPage(widget.index);
@@ -302,13 +333,15 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     widget.onTapBlank();
   }
 
-  Widget _wrapTextSelection(Widget child, double scale) {
+  Widget _wrapTextSelection(Widget child, PageModel model, double scale) {
     // Eager recognition on the page box keeps selection drags from turning
     // into scroll drags while textSelect is active. Only the page box is
     // wrapped: tile gaps, padding, the scrollbar and the hand tool still
     // scroll normally, and switching Hand restores page drag scrolling.
-    Offset toPagePoint(Offset local) =>
-        Offset(local.dx / scale, local.dy / scale);
+    Offset toPagePoint(Offset local) => Offset(
+      local.dx / scale - model.margins.left,
+      local.dy / scale - model.margins.top,
+    );
     bool isOutside(Offset local) =>
         local.dx < 0 ||
         local.dx > widget.pageWidth ||
@@ -359,6 +392,190 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           child: child,
         ),
       ),
+    );
+  }
+
+  void _cancelTileInk() {
+    if (_inkErasing) {
+      _inkErasing = false;
+      _inkEraseLast = null;
+      _liveInk.eraserCursor = null;
+      _liveInk.bump();
+      widget.onEraseScrollEnd?.call();
+    }
+    if (_inkDrawing) {
+      _inkDrawing = false;
+      _inkPoints.clear();
+      _inkPressures.clear();
+      _liveInk.points = const [];
+      _liveInk.pressures = const [];
+      _liveInk.bump();
+    }
+    _inkPointer = null;
+  }
+
+  void _onTileInkDown(
+    PointerDownEvent event,
+    PageModel model,
+    double scale, {
+    required bool stylusOnly,
+  }) {
+    if (controller.readOnly || !scale.isFinite || scale <= 0) return;
+    final isStylus = event.kind == PointerDeviceKind.stylus;
+    final isInvertedStylus = event.kind == PointerDeviceKind.invertedStylus;
+    if (stylusOnly && !isStylus && !isInvertedStylus) return;
+    if (_inkPointer != null) return;
+    _inkPointer = event.pointer;
+    widget.onFocusRequested?.call();
+    final pt = Offset(
+      event.localPosition.dx / scale - model.margins.left,
+      event.localPosition.dy / scale - model.margins.top,
+    );
+    final eraseMode =
+        isInvertedStylus || (!stylusOnly && controller.tool == EditorTool.eraser);
+    if (eraseMode) {
+      _inkErasing = true;
+      _inkEraseLast = pt;
+      _liveInk.eraserCursor = pt;
+      _liveInk.eraserRadius = controller.eraserRadius;
+      _liveInk.bump();
+      widget.onEraseScrollSegment?.call(widget.index, pt, pt);
+      return;
+    }
+    final isHl = !stylusOnly && controller.tool == EditorTool.highlighter;
+    _inkDrawing = true;
+    _inkHighlighter = isHl;
+    _inkBrush = isHl ? BrushKind.ballpoint : controller.brushState.penBrush;
+    _smoother.smoothing = isHl ? 0.5 : controller.brushState.inkSmoothing;
+    _smoother.reset();
+    final rawP = event.pressure.isFinite && event.pressure > 0
+        ? event.pressure.clamp(0.05, 1.0).toDouble()
+        : 1.0;
+    final filtered = _smoother.sample(
+      pt,
+      rawP,
+      event.timeStamp,
+      simulateVelocityPressure: !isStylus &&
+          !isHl &&
+          (_inkBrush == BrushKind.fountain || _inkBrush == BrushKind.brush),
+    );
+    _inkPoints
+      ..clear()
+      ..add(filtered.point);
+    _inkPressures
+      ..clear()
+      ..add(filtered.pressure);
+    _liveInk
+      ..points = _inkPoints
+      ..pressures = _inkPressures
+      ..color = isHl ? controller.highlighterColor : controller.penColor
+      ..width = isHl ? controller.highlighterWidth : controller.penWidth
+      ..highlighter = isHl
+      ..brush = _inkBrush
+      ..eraserCursor = null
+      ..bump();
+  }
+
+  void _onTileInkMove(PointerMoveEvent event, PageModel model, double scale) {
+    if (_inkPointer != event.pointer || !scale.isFinite || scale <= 0) return;
+    final pt = Offset(
+      event.localPosition.dx / scale - model.margins.left,
+      event.localPosition.dy / scale - model.margins.top,
+    );
+    if (_inkErasing) {
+      final prev = _inkEraseLast ?? pt;
+      _inkEraseLast = pt;
+      _liveInk.eraserCursor = pt;
+      _liveInk.bump();
+      widget.onEraseScrollSegment?.call(widget.index, prev, pt);
+      return;
+    }
+    if (!_inkDrawing) return;
+    final rawP = event.pressure.isFinite && event.pressure > 0
+        ? event.pressure.clamp(0.05, 1.0).toDouble()
+        : 1.0;
+    final filtered = _smoother.sample(
+      pt,
+      rawP,
+      event.timeStamp,
+      simulateVelocityPressure: event.kind != PointerDeviceKind.stylus &&
+          !_inkHighlighter &&
+          (_inkBrush == BrushKind.fountain || _inkBrush == BrushKind.brush),
+    );
+    if (_inkPoints.isNotEmpty &&
+        (filtered.point - _inkPoints.last).distance < 0.8 / scale) {
+      return;
+    }
+    _inkPoints.add(filtered.point);
+    _inkPressures.add(filtered.pressure);
+    _liveInk.bump();
+  }
+
+  void _onTileInkUp(PointerUpEvent event) {
+    if (_inkPointer != event.pointer) return;
+    _inkPointer = null;
+    if (_inkErasing) {
+      _inkErasing = false;
+      _inkEraseLast = null;
+      _liveInk.eraserCursor = null;
+      _liveInk.bump();
+      widget.onEraseScrollEnd?.call();
+      return;
+    }
+    if (!_inkDrawing) return;
+    final pts = List<Offset>.from(_inkPoints);
+    final pressures = List<double>.from(_inkPressures);
+    final hl = _inkHighlighter;
+    final brush = _inkBrush;
+    _inkDrawing = false;
+    _inkPoints.clear();
+    _inkPressures.clear();
+    _liveInk.points = const [];
+    _liveInk.pressures = const [];
+    _liveInk.bump();
+    if (pts.isNotEmpty) {
+      widget.onCommitScrollStroke?.call(
+        widget.index,
+        pts,
+        pressures,
+        hl,
+        brush,
+      );
+    }
+  }
+
+  Widget _wrapInkAnnotation(Widget child, PageModel model, double scale) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.precise,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          EagerGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                () => EagerGestureRecognizer(),
+                (_) {},
+              ),
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) => _onTileInkDown(e, model, scale, stylusOnly: false),
+          onPointerMove: (e) => _onTileInkMove(e, model, scale),
+          onPointerUp: _onTileInkUp,
+          onPointerCancel: (_) => _cancelTileInk(),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _wrapStylusAutoInk(Widget child, PageModel model, double scale) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _onTileInkDown(e, model, scale, stylusOnly: true),
+      onPointerMove: (e) => _onTileInkMove(e, model, scale),
+      onPointerUp: _onTileInkUp,
+      onPointerCancel: (_) => _cancelTileInk(),
+      child: child,
     );
   }
 
@@ -472,7 +689,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           : const <BookLink>[];
       final scale = widget.pageWidth <= 0
           ? 1.0
-          : widget.pageWidth / model.width;
+          : widget.pageWidth / model.expandedWidth;
       final isSelectionPage =
           widget.index == controller.pageIndex &&
           controller.page?.id == model.id;
@@ -493,6 +710,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               painter: _ReaderStaticPagePainter(
                 picture: picture,
                 scale: scale,
+                margins: model.margins,
               ),
             ),
             CustomPaint(
@@ -500,7 +718,10 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                 'reader-page-overlay-${controller.documentId}-${widget.summary.id}',
               ),
               painter: _ReaderOverlayPainter(
+                liveInk: _liveInk,
+                brushes: document.brushes,
                 scale: scale,
+                margins: model.margins,
                 searchHighlights: highlights,
                 bookLinks: links,
                 showLinkOverlays:
@@ -514,7 +735,14 @@ class ReaderPageTileState extends State<ReaderPageTile> {
         ),
       );
       if (controller.tool == EditorTool.textSelect) {
-        pageChild = _wrapTextSelection(pageChild, scale);
+        pageChild = _wrapTextSelection(pageChild, model, scale);
+      } else if (!controller.readOnly &&
+          (controller.tool == EditorTool.pen ||
+              controller.tool == EditorTool.highlighter ||
+              controller.tool == EditorTool.eraser)) {
+        pageChild = _wrapInkAnnotation(pageChild, model, scale);
+      } else if (!controller.readOnly && controller.tool == EditorTool.hand) {
+        pageChild = _wrapStylusAutoInk(pageChild, model, scale);
       }
     }
 
@@ -597,41 +825,67 @@ class _ReaderTileSceneKey {
   );
 }
 
+class _TileLiveInk extends ChangeNotifier {
+  List<Offset> points = const [];
+  List<double> pressures = const [];
+  Color color = Colors.black;
+  double width = 2.5;
+  bool highlighter = false;
+  BrushKind brush = BrushKind.ballpoint;
+  Offset? eraserCursor;
+  double eraserRadius = 14.0;
+
+  void bump() => notifyListeners();
+}
+
 class _ReaderStaticPagePainter extends CustomPainter {
   const _ReaderStaticPagePainter({
     required this.picture,
     required this.scale,
+    this.margins = PageMargins.zero,
   });
 
   final ui.Picture picture;
   final double scale;
+  final PageMargins margins;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (scale <= 0 || !scale.isFinite) return;
     canvas.save();
     canvas.scale(scale);
+    if (!margins.isZero) {
+      canvas.translate(margins.left, margins.top);
+    }
     canvas.drawPicture(picture);
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _ReaderStaticPagePainter oldDelegate) =>
-      !identical(picture, oldDelegate.picture) || scale != oldDelegate.scale;
+      !identical(picture, oldDelegate.picture) ||
+      scale != oldDelegate.scale ||
+      margins != oldDelegate.margins;
 }
 
 class _ReaderOverlayPainter extends CustomPainter {
   const _ReaderOverlayPainter({
+    required this.liveInk,
+    required this.brushes,
     required this.scale,
+    this.margins = PageMargins.zero,
     required this.searchHighlights,
     required this.bookLinks,
     required this.showLinkOverlays,
     this.textSelectionQuads = const <TextQuad>[],
     this.textSelectionStart,
     this.textSelectionEnd,
-  });
+  }) : super(repaint: liveInk);
 
+  final _TileLiveInk liveInk;
+  final BrushSettings brushes;
   final double scale;
+  final PageMargins margins;
   final List<ReaderSearchHighlight> searchHighlights;
   final List<BookLink> bookLinks;
   final bool showLinkOverlays;
@@ -644,6 +898,9 @@ class _ReaderOverlayPainter extends CustomPainter {
     if (scale <= 0 || !scale.isFinite) return;
     canvas.save();
     canvas.scale(scale);
+    if (!margins.isZero) {
+      canvas.translate(margins.left, margins.top);
+    }
     paintReaderSearchHighlights(canvas, searchHighlights, scale: scale);
     paintReaderLinkOverlays(
       canvas,
@@ -658,12 +915,44 @@ class _ReaderOverlayPainter extends CustomPainter {
       startHandle: textSelectionStart,
       endHandle: textSelectionEnd,
     );
+    if (liveInk.points.isNotEmpty) {
+      paintStrokeElement(
+        canvas,
+        points: liveInk.points,
+        pressures: liveInk.pressures,
+        color: liveInk.color,
+        width: liveInk.width,
+        highlighter: liveInk.highlighter,
+        opacity: 1,
+        curve: brushes.curveFor(liveInk.highlighter),
+        brush: liveInk.brush,
+      );
+    }
+    if (liveInk.eraserCursor != null) {
+      final center = liveInk.eraserCursor!;
+      canvas.drawCircle(
+        center,
+        liveInk.eraserRadius,
+        Paint()..color = const Color(0x1657534E),
+      );
+      canvas.drawCircle(
+        center,
+        liveInk.eraserRadius,
+        Paint()
+          ..color = const Color(0xCC57534E)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / math.max(scale, 0.01),
+      );
+    }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _ReaderOverlayPainter oldDelegate) {
     return scale != oldDelegate.scale ||
+        margins != oldDelegate.margins ||
+        !identical(liveInk, oldDelegate.liveInk) ||
+        !identical(brushes, oldDelegate.brushes) ||
         showLinkOverlays != oldDelegate.showLinkOverlays ||
         !listEquals(searchHighlights, oldDelegate.searchHighlights) ||
         !listEquals(bookLinks, oldDelegate.bookLinks) ||

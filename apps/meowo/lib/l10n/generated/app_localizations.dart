@@ -3007,6 +3007,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Rotate selection'**
   String get rotateSelection;
+
+  /// No description provided for @pageMargins.
+  ///
+  /// In en, this message translates to:
+  /// **'Page margins'**
+  String get pageMargins;
+
+  /// No description provided for @marginsPresetNone.
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get marginsPresetNone;
+
+  /// No description provided for @marginsPresetRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Right notes'**
+  String get marginsPresetRight;
+
+  /// No description provided for @marginsPresetBottom.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom notes'**
+  String get marginsPresetBottom;
+
+  /// No description provided for @marginsPresetWide.
+  ///
+  /// In en, this message translates to:
+  /// **'Wide'**
+  String get marginsPresetWide;
+
+  /// No description provided for @marginTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Top'**
+  String get marginTop;
+
+  /// No description provided for @marginRight.
+  ///
+  /// In en, this message translates to:
+  /// **'Right'**
+  String get marginRight;
+
+  /// No description provided for @marginBottom.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom'**
+  String get marginBottom;
+
+  /// No description provided for @marginLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Left'**
+  String get marginLeft;
+
+  /// No description provided for @exportPdfPreserveText.
+  ///
+  /// In en, this message translates to:
+  /// **'Preserve searchable text'**
+  String get exportPdfPreserveText;
+
+  /// No description provided for @exportPdfPreserveTextHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep original PDF text selectable and searchable'**
+  String get exportPdfPreserveTextHint;
+
+  /// No description provided for @epubReflowMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Reflow reading'**
+  String get epubReflowMode;
+
+  /// No description provided for @epubFixedMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Fixed page'**
+  String get epubFixedMode;
+
+  /// No description provided for @epubThemePaper.
+  ///
+  /// In en, this message translates to:
+  /// **'Paper'**
+  String get epubThemePaper;
+
+  /// No description provided for @epubThemeSepia.
+  ///
+  /// In en, this message translates to:
+  /// **'Sepia'**
+  String get epubThemeSepia;
+
+  /// No description provided for @epubThemeMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Green'**
+  String get epubThemeMint;
+
+  /// No description provided for @epubThemeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get epubThemeDark;
+
+  /// No description provided for @scrollAnnotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotate'**
+  String get scrollAnnotate;
+
+  /// No description provided for @scrollBrowse.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll'**
+  String get scrollBrowse;
 }
 
 class _AppLocalizationsDelegate

@@ -2572,6 +2572,7 @@ class EditorController extends ChangeNotifier {
       background: page.background,
       hasBody: page.body != null,
       annotationCount: annotationCount ?? page.annotationCount,
+      margins: page.margins,
     );
   }
 
@@ -2671,7 +2672,11 @@ class EditorController extends ChangeNotifier {
   void setTool(EditorTool tool) {
     if (_disposed) return;
     if (_meta.isBook && _readerMode && _readerLayout == ReaderLayout.scroll) {
-      if (tool != EditorTool.hand && tool != EditorTool.textSelect) {
+      if (tool != EditorTool.hand &&
+          tool != EditorTool.textSelect &&
+          tool != EditorTool.pen &&
+          tool != EditorTool.highlighter &&
+          tool != EditorTool.eraser) {
         return;
       }
     }
@@ -2844,6 +2849,46 @@ class EditorController extends ChangeNotifier {
     if (!_requireWritable()) return false;
     return _editableLayer() != null;
   }
+
+  bool _ensureScrollEditPage(int pageIndex) {
+    if (_disposed || !_requireWritable()) return false;
+    if (pageIndex < 0 || pageIndex >= _pages.length) return false;
+    final summary = _pages[pageIndex];
+    if (_page != null && _page!.id == summary.id && _pageIndex == pageIndex) {
+      return true;
+    }
+    final model = peekReaderPage(pageIndex);
+    if (model == null) return false;
+    _commitLiveGestures();
+    _pageIndex = pageIndex;
+    _page = _normalizedIndex(model, pageIndex);
+    _activeLayerId = _page!.layers.isEmpty ? null : _page!.layers.first.id;
+    _selectedIds.clear();
+    _readerScrollAnchorCandidatePageId = summary.id;
+    return true;
+  }
+
+  /// Commits a stroke drawn directly on page [pageIndex] in continuous scroll.
+  bool addScrollStroke(
+    int pageIndex,
+    List<ui.Offset> points,
+    List<double> pressures,
+    bool highlighter, {
+    BrushKind? brush,
+  }) {
+    if (!_ensureScrollEditPage(pageIndex)) return false;
+    addStroke(points, pressures, highlighter, brush: brush);
+    return true;
+  }
+
+  /// Erases strokes along a segment on page [pageIndex] in continuous scroll.
+  bool eraseScrollSegment(int pageIndex, ui.Offset from, ui.Offset to) {
+    if (!_ensureScrollEditPage(pageIndex)) return false;
+    eraseSegment(from, to);
+    return true;
+  }
+
+  void eraseScrollEnd() => eraseEnd();
 
   void addStroke(
     List<ui.Offset> points,
@@ -4468,6 +4513,23 @@ class EditorController extends ChangeNotifier {
     _persistReadingPositionBestEffort();
     _scheduleSave();
     _notify();
+    return true;
+  }
+
+  bool setPageMargins(PageMargins margins) {
+    if (!_requireWritable()) return false;
+    if (_meta.isInfinite) return false;
+    final initial = _page;
+    if (initial == null) return false;
+    if (initial.margins == margins) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    if (page.margins == margins) return false;
+    _applyPageChange(
+      page.copyWith(margins: margins),
+      label: 'page_margins',
+    );
     return true;
   }
 

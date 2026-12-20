@@ -31,6 +31,7 @@ class PdfExportJob {
     required this.targetPath,
     required this.overwrite,
     required this.assetCache,
+    this.preserveTextLayer = false,
   }) : progress = ValueNotifier(
          PdfExportProgress(phase: 'preparing', completed: 0, total: pageIndexes.length),
        );
@@ -42,6 +43,7 @@ class PdfExportJob {
   final List<int> pageIndexes;
   final String targetPath;
   final bool overwrite;
+  final bool preserveTextLayer;
   final AssetImageCache assetCache;
   final ValueNotifier<PdfExportProgress> progress;
 
@@ -206,6 +208,7 @@ class PdfExportJob {
         progressPath: progressPath,
         cancelPath: cancelPath,
         overwrite: overwrite,
+        preserveTextLayer: preserveTextLayer,
         region: regionArg,
       );
       if (result.cancelled) {

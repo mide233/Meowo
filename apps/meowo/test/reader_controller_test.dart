@@ -468,6 +468,16 @@ class _FakeRepository implements MeowoRepository {
   }
 
   @override
+  Future<EpubReflowPage> getEpubReflowPage(
+    String documentId, {
+    required int pageIndex,
+    required double width,
+    required double height,
+    required double fontSize,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
   Future<PdfExportResult> exportPdf({
     required String documentId,
     required String targetPath,
@@ -476,6 +486,7 @@ class _FakeRepository implements MeowoRepository {
     required String progressPath,
     required String cancelPath,
     bool overwrite = false,
+    bool preserveTextLayer = false,
     Map<String, dynamic>? region,
   }) async =>
       throw UnimplementedError();
@@ -2436,10 +2447,15 @@ void main() {
     expect(controller.tool, EditorTool.textSelect);
     expect(ctx.repository.settingWrites.length, writesBeforeSelect);
 
-    // Other tools stay rejected in continuous scroll.
-    controller.setTool(EditorTool.pen);
+    // Non-scroll tools (shape/select) stay rejected in continuous scroll,
+    // while writable ink tools (pen/highlighter/eraser) are supported.
+    controller.setTool(EditorTool.shape);
     expect(controller.tool, EditorTool.textSelect);
     expect(controller.readerLayout, ReaderLayout.scroll);
+    controller.setTool(EditorTool.pen);
+    expect(controller.tool, EditorTool.pen);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.tool, EditorTool.textSelect);
 
     expect(controller.beginTextSelection(_charCenter(line1, 1)), isTrue);
     expect(controller.hasTextSelection, isTrue);

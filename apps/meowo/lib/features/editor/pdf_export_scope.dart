@@ -19,6 +19,15 @@ const ValueKey<String> kPdfExportSubmitKey = ValueKey<String>(
 const ValueKey<String> kPdfExportCancelKey = ValueKey<String>(
   'pdf-export-cancel',
 );
+const ValueKey<String> kPdfExportPreserveTextKey = ValueKey<String>(
+  'pdf-export-preserve-text',
+);
+
+/// Result of [showPdfExportOptionsDialog] including page scope and text-layer mode.
+typedef PdfExportOptionsResult = ({
+  List<int> pageIndexes,
+  bool preserveTextLayer,
+});
 
 /// Opens the PDF export scope chooser with snapshots of the document pages and
 /// bookmark page IDs captured at export time.
@@ -30,15 +39,37 @@ Future<List<int>?> showPdfExportScopeDialog(
   required List<PdfExportPageSnapshot> pages,
   Set<String> bookmarkedPageIds = const <String>{},
   required int currentIndex,
+}) async {
+  final result = await showPdfExportOptionsDialog(
+    context,
+    pages: pages,
+    bookmarkedPageIds: bookmarkedPageIds,
+    currentIndex: currentIndex,
+    showPreserveTextOption: false,
+  );
+  return result?.pageIndexes;
+}
+
+/// Opens the PDF export chooser returning both selected page indexes and
+/// whether to preserve the searchable PDF text layer.
+Future<PdfExportOptionsResult?> showPdfExportOptionsDialog(
+  BuildContext context, {
+  required List<PdfExportPageSnapshot> pages,
+  Set<String> bookmarkedPageIds = const <String>{},
+  required int currentIndex,
+  bool showPreserveTextOption = true,
+  bool initialPreserveTextLayer = true,
 }) {
   final pageSnapshot = List<PdfExportPageSnapshot>.unmodifiable(pages);
   final bookmarkSnapshot = Set<String>.unmodifiable(bookmarkedPageIds);
-  return showDialog<List<int>>(
+  return showDialog<PdfExportOptionsResult>(
     context: context,
     builder: (context) => PdfExportScopeDialog(
       pages: pageSnapshot,
       bookmarkedPageIds: bookmarkSnapshot,
       currentIndex: currentIndex,
+      showPreserveTextOption: showPreserveTextOption,
+      initialPreserveTextLayer: initialPreserveTextLayer,
     ),
   );
 }
@@ -50,11 +81,15 @@ class PdfExportScopeDialog extends StatefulWidget {
     required this.pages,
     this.bookmarkedPageIds = const <String>{},
     required this.currentIndex,
+    this.showPreserveTextOption = false,
+    this.initialPreserveTextLayer = true,
   });
 
   final List<PdfExportPageSnapshot> pages;
   final Set<String> bookmarkedPageIds;
   final int currentIndex;
+  final bool showPreserveTextOption;
+  final bool initialPreserveTextLayer;
 
   @override
   State<PdfExportScopeDialog> createState() => _PdfExportScopeDialogState();
@@ -65,6 +100,7 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
   late final List<PdfExportPageSnapshot> _pages;
   late final Set<String> _bookmarkedPageIds;
   PdfExportScope _scope = PdfExportScope.all;
+  late bool _preserveTextLayer;
   PageRangeFormatException? _error;
 
   @override
@@ -72,6 +108,7 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
     super.initState();
     _pages = List<PdfExportPageSnapshot>.unmodifiable(widget.pages);
     _bookmarkedPageIds = Set<String>.unmodifiable(widget.bookmarkedPageIds);
+    _preserveTextLayer = widget.initialPreserveTextLayer;
   }
 
   @override
@@ -149,7 +186,10 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
         });
         return;
       }
-      Navigator.pop(context, indexes);
+      Navigator.pop<PdfExportOptionsResult>(context, (
+        pageIndexes: indexes,
+        preserveTextLayer: _preserveTextLayer,
+      ));
     } on PageRangeFormatException catch (caught) {
       setState(() => _error = caught);
     } on FormatException {
@@ -238,6 +278,22 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
+            if (widget.showPreserveTextOption) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                key: kPdfExportPreserveTextKey,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.exportPdfPreserveText),
+                subtitle: Text(
+                  l10n.exportPdfPreserveTextHint,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                value: _preserveTextLayer,
+                onChanged: (value) =>
+                    setState(() => _preserveTextLayer = value),
+              ),
+            ],
           ],
         ),
       ),

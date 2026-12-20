@@ -65,18 +65,23 @@ Future<Uint8List> renderPagedPagePng({
   double maxDimension = 4096,
   double maxPixels = 12000000,
 }) async {
+  final totalW = page.expandedWidth;
+  final totalH = page.expandedHeight;
   final ratio = _fitRatio(
-    width: page.width,
-    height: page.height,
+    width: totalW,
+    height: totalH,
     requested: pixelRatio,
     maxDimension: maxDimension,
     maxPixels: maxPixels,
   );
-  final width = math.max(1, (page.width * ratio).round());
-  final height = math.max(1, (page.height * ratio).round());
+  final width = math.max(1, (totalW * ratio).round());
+  final height = math.max(1, (totalH * ratio).round());
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   canvas.scale(ratio);
+  if (!page.margins.isZero) {
+    canvas.translate(page.margins.left, page.margins.top);
+  }
   paintPagedContent(
     canvas,
     document: document,
@@ -138,9 +143,11 @@ Future<Uint8List> renderPageOverlayPng({
   bool includeBackground = true,
   double dpi = 300,
 }) async {
+  final totalW = region?.width ?? page.expandedWidth;
+  final totalH = region?.height ?? page.expandedHeight;
   final ratio = _fitRatio(
-    width: region?.width ?? page.width,
-    height: region?.height ?? page.height,
+    width: totalW,
+    height: totalH,
     requested: dpi / 72.0,
     maxDimension: 8192,
     maxPixels: 32000000,
@@ -159,11 +166,14 @@ Future<Uint8List> renderPageOverlayPng({
       paintBackground: includeBackground,
     );
   }
-  final width = math.max(1, (page.width * ratio).round());
-  final height = math.max(1, (page.height * ratio).round());
+  final width = math.max(1, (totalW * ratio).round());
+  final height = math.max(1, (totalH * ratio).round());
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder);
   canvas.scale(ratio);
+  if (!page.margins.isZero) {
+    canvas.translate(page.margins.left, page.margins.top);
+  }
   paintPagedContent(
     canvas,
     document: document,

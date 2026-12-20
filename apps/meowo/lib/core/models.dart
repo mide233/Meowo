@@ -355,6 +355,106 @@ class DocumentMeta {
   );
 }
 
+class PageMargins {
+  const PageMargins({
+    this.top = 0,
+    this.right = 0,
+    this.bottom = 0,
+    this.left = 0,
+  });
+
+  static const PageMargins zero = PageMargins();
+  static const double maxSidePt = 1200.0;
+
+  final double top;
+  final double right;
+  final double bottom;
+  final double left;
+
+  bool get isZero => top == 0 && right == 0 && bottom == 0 && left == 0;
+
+  double expandedWidth(double pageWidth) => pageWidth + left + right;
+  double expandedHeight(double pageHeight) => pageHeight + top + bottom;
+
+  Rect expandedRect(double pageWidth, double pageHeight) =>
+      Rect.fromLTRB(-left, -top, pageWidth + right, pageHeight + bottom);
+
+  static double _clampSide(dynamic raw) {
+    final value = readDouble(raw, 0);
+    if (!value.isFinite || value <= 0) return 0;
+    return value.clamp(0.0, maxSidePt).toDouble();
+  }
+
+  factory PageMargins.fromJson(dynamic raw) {
+    if (raw is! Map) return PageMargins.zero;
+    final map = asMap(raw);
+    final t = _clampSide(map['top']);
+    final r = _clampSide(map['right']);
+    final b = _clampSide(map['bottom']);
+    final l = _clampSide(map['left']);
+    if (t == 0 && r == 0 && b == 0 && l == 0) return PageMargins.zero;
+    return PageMargins(top: t, right: r, bottom: b, left: l);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'top': top,
+    'right': right,
+    'bottom': bottom,
+    'left': left,
+  };
+
+  PageMargins copyWith({
+    double? top,
+    double? right,
+    double? bottom,
+    double? left,
+  }) => PageMargins(
+    top: top ?? this.top,
+    right: right ?? this.right,
+    bottom: bottom ?? this.bottom,
+    left: left ?? this.left,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageMargins &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          left == other.left;
+
+  @override
+  int get hashCode => Object.hash(top, right, bottom, left);
+}
+
+class EpubReflowPage {
+  const EpubReflowPage({
+    required this.pageCount,
+    required this.pageIndex,
+    required this.width,
+    required this.height,
+    required this.svg,
+    required this.text,
+  });
+
+  final int pageCount;
+  final int pageIndex;
+  final double width;
+  final double height;
+  final String svg;
+  final String text;
+
+  factory EpubReflowPage.fromJson(Map<String, dynamic> json) => EpubReflowPage(
+    pageCount: readInt(json['pageCount'], 1),
+    pageIndex: readInt(json['pageIndex'], 0),
+    width: readDouble(json['width'], 420),
+    height: readDouble(json['height'], 680),
+    svg: readString(json['svg']),
+    text: readString(json['text']),
+  );
+}
+
 class PageSummary {
   const PageSummary({
     required this.id,
@@ -367,6 +467,7 @@ class PageSummary {
     required this.sourceAssetId,
     required this.hasBody,
     this.annotationCount = 0,
+    this.margins = PageMargins.zero,
   });
 
   final String id;
@@ -379,8 +480,12 @@ class PageSummary {
   final String? sourceAssetId;
   final bool hasBody;
   final int annotationCount;
+  final PageMargins margins;
 
   Size get size => Size(width, height);
+  double get expandedWidth => margins.expandedWidth(width);
+  double get expandedHeight => margins.expandedHeight(height);
+  Size get expandedSize => Size(expandedWidth, expandedHeight);
 
   factory PageSummary.fromJson(Map<String, dynamic> json) => PageSummary(
     id: readString(json['id']),
@@ -393,6 +498,7 @@ class PageSummary {
     sourceAssetId: readNullableString(json['sourceAssetId']),
     hasBody: readBool(json['hasBody']),
     annotationCount: _readAnnotationCount(json['annotationCount']),
+    margins: PageMargins.fromJson(json['margins']),
   );
 
   PageSummary copyWith({
@@ -400,6 +506,7 @@ class PageSummary {
     PageBackground? background,
     bool? hasBody,
     int? annotationCount,
+    PageMargins? margins,
   }) => PageSummary(
     id: id,
     index: index ?? this.index,
@@ -411,6 +518,7 @@ class PageSummary {
     sourceAssetId: sourceAssetId,
     hasBody: hasBody ?? this.hasBody,
     annotationCount: annotationCount ?? this.annotationCount,
+    margins: margins ?? this.margins,
   );
 }
 
@@ -1142,6 +1250,7 @@ class PageModel {
     required this.sourceAssetId,
     required this.body,
     this.textContent = '',
+    this.margins = PageMargins.zero,
     required List<PageLayer> layers,
   }) : layers = List.unmodifiable(layers);
 
@@ -1158,9 +1267,14 @@ class PageModel {
   /// Extracted source text stored alongside the page. Read-only metadata that
   /// is never written back by [toPageWriteJson].
   final String textContent;
+  final PageMargins margins;
   final List<PageLayer> layers;
 
   Size get size => Size(width, height);
+  double get expandedWidth => margins.expandedWidth(width);
+  double get expandedHeight => margins.expandedHeight(height);
+  Size get expandedSize => Size(expandedWidth, expandedHeight);
+  Rect get expandedRect => margins.expandedRect(width, height);
 
   /// Total number of elements across all layers, computed once per immutable
   /// page model instance.
@@ -1185,6 +1299,7 @@ class PageModel {
     sourceAssetId: sourceAssetId,
     hasBody: body != null,
     annotationCount: annotationCount,
+    margins: margins,
   );
 
   factory PageModel.fromJson(Map<String, dynamic> json) => PageModel(
@@ -1198,6 +1313,7 @@ class PageModel {
     sourceAssetId: readNullableString(json['sourceAssetId']),
     body: json['body'] is Map ? BodyText.fromJson(asMap(json['body'])) : null,
     textContent: readString(json['textContent']),
+    margins: PageMargins.fromJson(json['margins']),
     layers: [
       for (final raw in asList(json['layers']))
         if (raw is Map) PageLayer.fromJson(asMap(raw)),
@@ -1214,6 +1330,7 @@ class PageModel {
     'sourceIndex': sourceIndex,
     'sourceAssetId': sourceAssetId,
     'body': body?.toJson(),
+    if (!margins.isZero) 'margins': margins.toJson(),
   };
 
   PageModel copyWith({
@@ -1226,6 +1343,7 @@ class PageModel {
     Object? sourceAssetId = _unset,
     Object? body = _unset,
     String? textContent,
+    PageMargins? margins,
     List<PageLayer>? layers,
   }) => PageModel(
     id: id,
@@ -1240,6 +1358,7 @@ class PageModel {
         : sourceAssetId as String?,
     body: identical(body, _unset) ? this.body : body as BodyText?,
     textContent: textContent ?? this.textContent,
+    margins: margins ?? this.margins,
     layers: layers ?? this.layers,
   );
 
