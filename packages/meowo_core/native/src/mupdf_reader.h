@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
+
+struct sqlite3;
 
 namespace meowo {
 
@@ -92,6 +95,9 @@ std::string sanitize_utf8_bounded(const char* value, size_t maxBytes);
 // encrypted source returns opened=false with encrypted=true.
 MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
                                            int pageCount);
+MuPdfReaderInfoResult read_pdf_reader_info_from_blob(sqlite3* db, int64_t rowid,
+                                                     int64_t size,
+                                                     int pageCount);
 
 // Extracts structured text lines/chars and links for selected source pages.
 // Quads/rects are already in MuPDF display points (top-left origin) and must
@@ -99,6 +105,9 @@ MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
 MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& pdfPath,
                                            const std::vector<int>& pageIndexes,
                                            int pageCount);
+MuPdfPageReaderBatch read_pdf_reader_pages_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size,
+    const std::vector<int>& pageIndexes, int pageCount);
 
 // Searches all source pages with MuPDF's structured text search semantics.
 // Optional cancelPath follows the cooperative cancel-file convention.
@@ -106,6 +115,9 @@ MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
                                            const std::string& query,
                                            int pageCount,
                                            const std::string& cancelPath);
+MuPdfBookSearchResult search_pdf_book_text_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size, const std::string& query,
+    int pageCount, const std::string& cancelPath);
 
 // Test-only seam for deterministic stored-text cancellation coverage. It is
 // not part of the C ABI or JSON protocol; null (the default) preserves the

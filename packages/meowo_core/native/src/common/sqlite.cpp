@@ -68,13 +68,20 @@ Database Database::open_readonly(const std::filesystem::path& path) {
   try {
     return Database(path, SQLITE_OPEN_READONLY);
   } catch (const CoreError& first_error) {
-    std::error_code wal_ec;
-    std::error_code shm_ec;
-    const bool has_wal =
-        std::filesystem::exists(std::filesystem::path(path.string() + "-wal"), wal_ec);
-    const bool has_shm =
-        std::filesystem::exists(std::filesystem::path(path.string() + "-shm"), shm_ec);
-    if (!has_wal && !has_shm) {
+    const auto sidecar_definitely_absent = [](const std::filesystem::path& p) {
+      std::error_code ec;
+      const auto status = std::filesystem::symlink_status(p, ec);
+      if (ec) {
+        return ec == std::errc::no_such_file_or_directory ||
+               ec == std::errc::not_a_directory;
+      }
+      return !std::filesystem::exists(status);
+    };
+    const bool no_wal =
+        sidecar_definitely_absent(std::filesystem::path(path.string() + "-wal"));
+    const bool no_shm =
+        sidecar_definitely_absent(std::filesystem::path(path.string() + "-shm"));
+    if (no_wal && no_shm) {
       try {
         return Database(std::filesystem::path(immutable_uri(path)),
                         SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
@@ -142,13 +149,23 @@ void Database::backup_to(const std::filesystem::path& target) {
     throw CoreError("storage_export_failed",
                     "Unable to create export file: " + message);
   }
+  sqlite3_busy_timeout(dest, 5000);
   sqlite3_backup* backup = sqlite3_backup_init(dest, "main", db_, "main");
   if (!backup) {
     const std::string message = sqlite_message(dest);
     sqlite3_close(dest);
     throw CoreError("storage_export_failed", "Unable to start backup: " + message);
   }
-  const int step_rc = sqlite3_backup_step(backup, -1);
+  int step_rc = SQLITE_OK;
+  int busy_retries = 0;
+  do {
+    step_rc = sqlite3_backup_step(backup, 256);
+    if (step_rc == SQLITE_BUSY || step_rc == SQLITE_LOCKED) {
+      if (++busy_retries > 200) break;
+      sqlite3_sleep(5);
+    }
+  } while (step_rc == SQLITE_OK || step_rc == SQLITE_BUSY ||
+           step_rc == SQLITE_LOCKED);
   const int finish_rc = sqlite3_backup_finish(backup);
   if (step_rc != SQLITE_DONE || finish_rc != SQLITE_OK) {
     const std::string message = sqlite_message(dest);
@@ -159,21 +176,21 @@ void Database::backup_to(const std::filesystem::path& target) {
 }
 
 Statement::Statement(Database& db, const char* sql) : stmt_(nullptr) {
-  check_prepare(sqlite3_prepare_v2(db.get(), sql, -1, &stmt_, nullptr), sql);
+  check_prepare(db.get(), sqlite3_prepare_v2(db.get(), sql, -1, &stmt_, nullptr), sql);
 }
 
 Statement::Statement(sqlite3* db, const char* sql) : stmt_(nullptr) {
-  check_prepare(sqlite3_prepare_v2(db, sql, -1, &stmt_, nullptr), sql);
+  check_prepare(db, sqlite3_prepare_v2(db, sql, -1, &stmt_, nullptr), sql);
 }
 
 Statement::~Statement() {
   if (stmt_) sqlite3_finalize(stmt_);
 }
 
-void Statement::check_prepare(int rc, const char* sql) {
+void Statement::check_prepare(sqlite3* db, int rc, const char* sql) {
   if (rc != SQLITE_OK) {
     const std::string message =
-        stmt_ ? sqlite3_errmsg(sqlite3_db_handle(stmt_)) : "sqlite prepare failed";
+        db ? sqlite3_errmsg(db) : "sqlite prepare failed";
     if (stmt_) {
       sqlite3_finalize(stmt_);
       stmt_ = nullptr;
@@ -196,8 +213,9 @@ void Statement::reset() {
 }
 
 void Statement::bind_text(int index, const std::string& value) {
-  if (sqlite3_bind_text(stmt_, index, value.data(),
-                        static_cast<int>(value.size()), SQLITE_TRANSIENT) != SQLITE_OK) {
+  if (sqlite3_bind_text64(stmt_, index, value.data(),
+                          static_cast<sqlite3_uint64>(value.size()),
+                          SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK) {
     throw CoreError("storage_failed", "Unable to bind text parameter");
   }
 }

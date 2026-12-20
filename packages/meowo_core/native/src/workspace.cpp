@@ -460,14 +460,23 @@ Workspace::~Workspace() = default;
 
 void Workspace::acquire_lock() {
   const fs::path lock_path = root_ / ".meowo.lock";
+  bool opened_readonly = false;
   int fd = ::open(lock_path.string().c_str(),
                   O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
   if (fd < 0 && (errno == EACCES || errno == EROFS || errno == EPERM)) {
     fd = ::open(lock_path.string().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    opened_readonly = true;
   }
   if (fd < 0) {
     throw CoreError("workspace_open_failed",
                     "Unable to open library lock file: " + std::string(std::strerror(errno)));
+  }
+  if (opened_readonly) {
+    // The directory or lock file is not writable: open in read-only mode
+    // instead of taking an exclusive lock and failing later on RW SQLite open.
+    ::close(fd);
+    read_only_ = true;
+    return;
   }
   if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
     lock_.fd = fd;
@@ -681,7 +690,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     open_readonly_workspace_db();
     return;
   }
-  const bool worker_open = !take_lock && !fresh;
+  const bool existing_open = !fresh;
   bool fallback_readonly = false;
   try {
     const int flags = fresh ? (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
@@ -694,10 +703,10 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec("PRAGMA application_id=" + std::to_string(kApplicationId) + ";");
       db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
       db_->exec(kWorkspaceSchema);
-    } else if (worker_open && sqlite3_db_readonly(db_->get(), "main") != 0) {
+    } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
-      // as a read-only connection. Workers must honor that condition so they
-      // use the read-only whitelist instead of failing later on writes.
+      // as a read-only connection. Honor that condition so the workspace uses
+      // strict read-only mode instead of failing on writes or WAL pragmas.
       db_.reset();
       fallback_readonly = true;
     } else {
@@ -715,7 +724,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     if (e.code() == "workspace_format_unsupported") throw;
     const int code = db_ ? db_->error_code() : 0;
     const bool readonly_failure =
-        worker_open &&
+        existing_open &&
         (e.code() == "storage_open_failed" ||
          (e.code() == "storage_failed" && sqlite_error_is_readonly_condition(code)));
     if (readonly_failure) {
@@ -729,6 +738,10 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     }
   }
   if (fallback_readonly) {
+    if (lock_.fd >= 0) {
+      ::close(lock_.fd);
+      lock_.fd = -1;
+    }
     read_only_ = true;
     open_readonly_workspace_db();
   }
@@ -739,7 +752,9 @@ void Workspace::cleanup_import_artifacts() {
   std::error_code ec;
   for (fs::directory_iterator it(documents_dir(), ec), end; !ec && it != end;
        it.increment(ec)) {
-    if (!it->is_regular_file(ec)) continue;
+    std::error_code entry_ec;
+    const auto status = it->symlink_status(entry_ec);
+    if (entry_ec || !fs::is_regular_file(status)) continue;
     const std::string name = it->path().filename().string();
     if (!name.empty() && name.front() == '.') {
       remove_path_quietly(it->path());
@@ -757,11 +772,6 @@ void Workspace::require_writable() const {
 fs::path Workspace::document_path(const std::string& id) const {
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid document id");
   return documents_dir() / document_file_name(id);
-}
-
-json Workspace::require_object(const json& request, const char* what) const {
-  if (!request.is_object()) throw CoreError("bad_request", std::string(what) + " must be an object");
-  return request;
 }
 
 bool Workspace::find_folder(const std::string& id) const {
@@ -1263,9 +1273,19 @@ json Workspace::save_document(const json& request) {
   const std::string id = require_string_field(request, "documentId");
   const fs::path path = document_path(id);
   if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
-  const json result = save_document_file(path, request);
-  sync_document_catalog(id);
-  return result;
+  const SaveDocumentResult saved = save_document_file_detailed(path, request);
+  if (!saved.catalog_dirty) {
+    Statement update(db_->get(), "UPDATE documents SET updated_at=? WHERE id=?;");
+    update.bind_int64(1, saved.updated_at);
+    update.bind_text(2, id);
+    update.step_done();
+    if (sqlite3_changes(db_->get()) == 0) {
+      sync_document_catalog(id);
+    }
+  } else {
+    sync_document_catalog(id);
+  }
+  return saved.payload;
 }
 
 json Workspace::rename_document(const json& request) {
@@ -1467,20 +1487,32 @@ json Workspace::bulk_purge_documents(const json& request) {
     if (!any_entry && !document_exists_in_catalog(id)) continue;
     ids.push_back(id);
   }
+  std::vector<std::string> removed_ids;
+  removed_ids.reserve(ids.size());
+  std::string failure_message;
   for (const auto& id : ids) {
     std::string message;
     if (!remove_document_files_checked(id, message)) {
-      throw CoreError("storage_failed", "Unable to delete document files: " + message);
+      failure_message = message;
+      break;
     }
+    removed_ids.push_back(id);
   }
-  Transaction tx(*db_);
-  for (const auto& id : ids) {
+  if (!removed_ids.empty()) {
+    Transaction tx(*db_);
     Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
-    stmt.bind_text(1, id);
-    stmt.step_done();
+    for (const auto& id : removed_ids) {
+      stmt.reset();
+      stmt.bind_text(1, id);
+      stmt.step_done();
+    }
+    tx.commit();
   }
-  tx.commit();
-  return json{{"ids", ids}};
+  if (!failure_message.empty()) {
+    throw CoreError("storage_failed",
+                    "Unable to delete document files: " + failure_message);
+  }
+  return json{{"ids", removed_ids}};
 }
 
 json Workspace::empty_trash() {
@@ -1490,20 +1522,33 @@ json Workspace::empty_trash() {
     Statement stmt(db_->get(), "SELECT id FROM documents WHERE deleted_at IS NOT NULL;");
     while (stmt.step_row()) ids.push_back(stmt.column_text(0));
   }
+  std::vector<std::string> removed_ids;
+  removed_ids.reserve(ids.size());
+  std::string failure_message;
   for (const auto& id : ids) {
     if (!safe_id(id)) continue;
     std::string message;
     if (!remove_document_files_checked(id, message)) {
-      throw CoreError("storage_failed", "Unable to delete document files: " + message);
+      failure_message = message;
+      break;
     }
+    removed_ids.push_back(id);
   }
-  {
+  if (!removed_ids.empty()) {
     Transaction tx(*db_);
-    Statement del(db_->get(), "DELETE FROM documents WHERE deleted_at IS NOT NULL;");
-    del.step_done();
+    Statement del(db_->get(), "DELETE FROM documents WHERE id=?;");
+    for (const auto& id : removed_ids) {
+      del.reset();
+      del.bind_text(1, id);
+      del.step_done();
+    }
     tx.commit();
   }
-  return json{{"ids", ids}, {"count", ids.size()}};
+  if (!failure_message.empty()) {
+    throw CoreError("storage_failed",
+                    "Unable to delete document files: " + failure_message);
+  }
+  return json{{"ids", removed_ids}, {"count", removed_ids.size()}};
 }
 
 json Workspace::list_folders() {

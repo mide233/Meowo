@@ -71,7 +71,8 @@ if(MEOWO_WITH_MUPDF)
     endif()
   endforeach()
 
-  target_sources(meowo_core PRIVATE src/mupdf_import.cpp src/mupdf_export.cpp
+  target_sources(meowo_core PRIVATE src/mupdf_blob_stream.cpp
+                                      src/mupdf_import.cpp src/mupdf_export.cpp
                                       src/mupdf_reader.cpp)
   target_include_directories(meowo_core PRIVATE "${MEOWO_MUPDF_ROOT}/include")
   target_compile_definitions(meowo_core PRIVATE MEOWO_HAS_MUPDF=1)

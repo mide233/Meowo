@@ -22,7 +22,6 @@ json add_asset_file(Database& db, const std::filesystem::path& source,
                     const std::string& kind = "");
 
 json get_asset_metadata(Database& db, const std::string& asset_id);
-bool asset_exists(Database& db, const std::string& asset_id);
 int64_t get_asset_size(Database& db, const std::string& asset_id);
 
 // Streams an asset out of the database into a file without materialising it.

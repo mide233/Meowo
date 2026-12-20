@@ -54,13 +54,6 @@ json raw_invoke(Core& core, const std::string& raw, std::string& error_code) {
   return json::parse(output);
 }
 
-void run_sql(const fs::path& path, const std::string& sql) {
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open(path.string().c_str(), &db), SQLITE_OK);
-  ASSERT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
-  sqlite3_close(db);
-}
-
 void set_catalog_search_text(const fs::path& workspace_db,
                              const std::string& id,
                              const std::string& search_text) {
@@ -1654,4 +1647,116 @@ TEST(Workspace, FailedPublishPreservesExistingTargetAndKeepsNoReplaceSemantics) 
     EXPECT_EQ(data, "OLD-TARGET");
   }
   EXPECT_TRUE(fs::exists(new_temp));
+}
+
+TEST(Workspace, SingleInstanceReadOnlyDirectoryOpensReadOnlyCleanly) {
+  if (::geteuid() == 0) GTEST_SKIP() << "root bypasses chmod read-only checks";
+  TempDir library;
+  std::string doc_id;
+  {
+    Core core(library.path);
+    const json created = core.call({{"op", "create_document"},
+                                    {"title", "ReadOnly Single"},
+                                    {"kind", "paged"}});
+    doc_id = created["document"]["id"].get<std::string>();
+  }
+  // Remove WAL sidecars cleanly and make the entire directory read-only.
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((library.path / "workspace.sqlite").string().c_str(), &db),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db, "PRAGMA journal_mode=DELETE;", nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    sqlite3_close(db);
+  }
+  set_readonly_permissions(library.path, true);
+  struct RestorePermissions {
+    fs::path root;
+    ~RestorePermissions() { set_readonly_permissions(root, false); }
+  } restore{library.path};
+
+  Core ro(library.path, true);
+  const json info = ro.call({{"op", "workspace_info"}});
+  EXPECT_EQ(info["readOnly"], true);
+  const json list = ro.call({{"op", "list_documents"}});
+  ASSERT_EQ(list["items"].size(), 1u);
+  EXPECT_EQ(list["items"][0]["id"], doc_id);
+  EXPECT_CORE_ERROR(
+      ro.call({{"op", "rename_document"}, {"id", doc_id}, {"title", "No"}}),
+      "workspace_read_only");
+}
+
+TEST(Workspace, BulkPurgePartialFailureCommitsAlreadyDeletedCatalogRows) {
+  TempDir library;
+  Core core(library.path);
+  const std::string doc1 = core.call({{"op", "create_document"},
+                                      {"title", "Doc1"},
+                                      {"kind", "paged"}})["document"]["id"];
+  const std::string doc2 = core.call({{"op", "create_document"},
+                                      {"title", "Doc2"},
+                                      {"kind", "paged"}})["document"]["id"];
+  // Replace doc2's .meowo path with a non-empty directory so deleting doc2 fails
+  // after doc1 has already been unlinked.
+  const fs::path doc2_path = library.path / "documents" / (doc2 + ".meowo");
+  fs::remove(doc2_path);
+  fs::create_directory(doc2_path);
+  write_binary_file(doc2_path / "blocker", "keep");
+
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "bulk_purge_documents"}, {"ids", json::array({doc1, doc2})}}),
+      "storage_failed");
+  // doc1's catalog entry must already be removed (no ghost row); doc2 remains.
+  const json listed = core.call({{"op", "list_documents"}});
+  ASSERT_EQ(listed["items"].size(), 1u);
+  EXPECT_EQ(listed["items"][0]["id"], doc2);
+
+  fs::remove_all(doc2_path);
+}
+
+TEST(Workspace, StrokeOnlySaveFastPathUpdatesTimestampAndKeepsSearchText) {
+  TempDir library;
+  Core core(library.path);
+  const json created = core.call({{"op", "create_document"},
+                                  {"title", "FastSave"},
+                                  {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json loaded = core.call({{"op", "get_page"},
+                                 {"documentId", doc_id},
+                                 {"pageId", page_id}});
+  const std::string layer_id = loaded["layers"][0]["id"];
+
+  // Save a text element first so catalog search_text contains "SearchAnchor".
+  const json text_el{
+      {"id", "text-1"}, {"type", "text"}, {"x", 20.0}, {"y", 30.0},
+      {"w", 200.0}, {"h", 60.0}, {"markdown", "SearchAnchor"},
+      {"fontSize", 16.0}, {"lineHeight", 1.4}, {"color", "#2b2a27"},
+      {"align", "left"}, {"opacity", 1.0}};
+  core.call({{"op", "save_document"},
+             {"documentId", doc_id},
+             {"upsertElements", json::array({json{{"id", "text-1"},
+                                                  {"layerId", layer_id},
+                                                  {"index", 0},
+                                                  {"data", text_el}}})}});
+
+  // Now save a stroke-only batch (hits the fast catalog sync path).
+  const json stroke_el{
+      {"id", "stroke-1"}, {"type", "stroke"}, {"color", "#2b2a27"},
+      {"width", 2.5}, {"opacity", 1.0}, {"highlighter", false},
+      {"points", json::array({json::array({10.0, 10.0, 0.5}),
+                              json::array({50.0, 50.0, 0.5})})}};
+  const json saved = core.call(
+      {{"op", "save_document"},
+       {"documentId", doc_id},
+       {"upsertElements", json::array({json{{"id", "stroke-1"},
+                                            {"layerId", layer_id},
+                                            {"index", 1},
+                                            {"data", stroke_el}}})}});
+  EXPECT_TRUE(saved.contains("updatedAt"));
+
+  // Search text is preserved and updatedAt is reflected in catalog.
+  const json searched = core.call({{"op", "search"}, {"query", "SearchAnchor"}});
+  ASSERT_EQ(searched["items"].size(), 1u);
+  EXPECT_EQ(searched["items"][0]["id"], doc_id);
+  EXPECT_EQ(searched["items"][0]["updatedAt"], saved["updatedAt"]);
 }

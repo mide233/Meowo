@@ -10,7 +10,11 @@ if [ ! -d "$MUPDF_ROOT" ]; then
 fi
 # Always converge the build directory, including when an older stress binary
 # already exists, so source changes are never silently skipped.
-cmake -S "$ROOT/packages/meowo_core/native" -B "$BUILD" -G Ninja \
+NATIVE_SRC="$ROOT/packages/meowo_core/native"
+if [ -f "$BUILD/CMakeCache.txt" ] && ! grep -q "^CMAKE_HOME_DIRECTORY:INTERNAL=$NATIVE_SRC$" "$BUILD/CMakeCache.txt"; then
+  rm -rf "$BUILD"
+fi
+cmake -S "$NATIVE_SRC" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
   -DMEOWO_MUPDF_ROOT="$MUPDF_ROOT" >/dev/null
 cmake --build "$BUILD" --target meowo_stress_large_pdf -j "${JOBS:-2}" >/dev/null

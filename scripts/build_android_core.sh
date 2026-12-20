@@ -19,13 +19,18 @@ if [ ! -d "$MUPDF_ROOT" ]; then
   echo "MuPDF root not found at $MUPDF_ROOT; run scripts/build_mupdf.sh or set MEOWO_MUPDF_ROOT." >&2
   exit 1
 fi
-cmake -S "$ROOT/packages/meowo_core/native" \
-  -B "$ROOT/packages/meowo_core/native/build-android" -G Ninja \
+NATIVE_SRC="$ROOT/packages/meowo_core/native"
+BUILD_DIR="$NATIVE_SRC/build-android"
+if [ -f "$BUILD_DIR/CMakeCache.txt" ] && ! grep -q "^CMAKE_HOME_DIRECTORY:INTERNAL=$NATIVE_SRC$" "$BUILD_DIR/CMakeCache.txt"; then
+  rm -rf "$BUILD_DIR"
+fi
+cmake -S "$NATIVE_SRC" \
+  -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release \
   -DMEOWO_MUPDF_ROOT="$MUPDF_ROOT"
-cmake --build "$ROOT/packages/meowo_core/native/build-android" -j "${JOBS:-2}"
+cmake --build "$BUILD_DIR" -j "${JOBS:-2}"
 
 # NDK r25+ prebuilt host tag: linux-x86_64, linux-aarch64, darwin-x86_64, ...
 HOST_OS="$(uname -s)"

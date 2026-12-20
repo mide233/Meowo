@@ -77,7 +77,7 @@ class Statement {
  private:
   sqlite3_stmt* stmt_ = nullptr;
 
-  void check_prepare(int rc, const char* sql);
+  void check_prepare(sqlite3* db, int rc, const char* sql);
   void check_step(int rc);
 };
 

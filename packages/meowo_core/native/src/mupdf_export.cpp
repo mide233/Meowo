@@ -1,5 +1,7 @@
 #include "mupdf_export.h"
 
+#include "common/util.h"
+
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
@@ -111,19 +113,7 @@ void write_progress(const std::string& path, const char* phase, int completed,
                      {"completed", completed},
                      {"total", total},
                      {"pageNumber", page_number}};
-    const fs::path target(path);
-    const fs::path temp = target.string() + ".tmp";
-    {
-      std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-      if (!out) return;
-      const std::string text = value.dump();
-      out.write(text.data(), static_cast<std::streamsize>(text.size()));
-      out.flush();
-      if (!out) return;
-    }
-    std::error_code ec;
-    fs::remove(target, ec);
-    fs::rename(temp, target, ec);
+    write_progress_json_atomic(fs::path(path), value.dump());
   } catch (...) {
     // Progress reporting must never break the export itself.
   }
@@ -571,11 +561,19 @@ StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
 void add_extgstate(fz_context* ctx, pdf_document* doc, pdf_obj* gstates,
                    const char* name, double alpha, bool multiply) {
   pdf_obj* state = pdf_new_dict(ctx, doc, 4);
-  pdf_dict_put(ctx, state, PDF_NAME(Type), PDF_NAME(ExtGState));
-  pdf_dict_put_real(ctx, state, PDF_NAME(ca), alpha);
-  pdf_dict_put_real(ctx, state, PDF_NAME(CA), alpha);
-  if (multiply) pdf_dict_put(ctx, state, PDF_NAME(BM), PDF_NAME(Multiply));
-  pdf_dict_puts_drop(ctx, gstates, name, state);
+  fz_var(state);
+  fz_try(ctx) {
+    pdf_dict_put(ctx, state, PDF_NAME(Type), PDF_NAME(ExtGState));
+    pdf_dict_put_real(ctx, state, PDF_NAME(ca), alpha);
+    pdf_dict_put_real(ctx, state, PDF_NAME(CA), alpha);
+    if (multiply) pdf_dict_put(ctx, state, PDF_NAME(BM), PDF_NAME(Multiply));
+    pdf_dict_puts_drop(ctx, gstates, name, state);
+    state = nullptr;
+  }
+  fz_catch(ctx) {
+    pdf_drop_obj(ctx, state);
+    fz_rethrow(ctx);
+  }
 }
 
 void ensure_resource_dict(fz_context* ctx, pdf_document* doc,
@@ -744,9 +742,9 @@ void prepare_overlay(const BookExportPage& page, std::string& bytes,
 
 void append_overlay_image(fz_context* ctx, pdf_document* doc,
                           pdf_obj* resources, fz_buffer* content,
-                          const BookExportPage& page, double display_width,
-                          double display_height, const std::string& bytes,
-                          bool& failed, char* error_buf, size_t error_size) {
+                          double display_width, double display_height,
+                          const std::string& bytes, bool& failed,
+                          char* error_buf, size_t error_size) {
   if (bytes.empty()) return;
   const fz_matrix placement{static_cast<float>(display_width), 0, 0,
                             static_cast<float>(-display_height), 0,
@@ -771,7 +769,7 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
   fz_append_string(ctx, content, "q\n");
   append_matrix(ctx, content, outer);
   if (page.overlayBelowInk) {
-    append_overlay_image(ctx, doc, resources, content, page, display_width,
+    append_overlay_image(ctx, doc, resources, content, display_width,
                          display_height, overlay_bytes, overlay_failed,
                          overlay_error, overlay_error_size);
     append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
@@ -779,7 +777,7 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
   } else {
     append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
                    cancel);
-    append_overlay_image(ctx, doc, resources, content, page, display_width,
+    append_overlay_image(ctx, doc, resources, content, display_width,
                          display_height, overlay_bytes, overlay_failed,
                          overlay_error, overlay_error_size);
   }
@@ -1048,7 +1046,11 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         display_bounds = fz_bound_page(ctx, source_page);
         fz_rect crop_box = fz_empty_rect;
         pdf_page_transform(ctx, source_pdf_page, &crop_box, &page_ctm);
-        if (!(display_bounds.x1 > display_bounds.x0) ||
+        if (!std::isfinite(display_bounds.x0) ||
+            !std::isfinite(display_bounds.y0) ||
+            !std::isfinite(display_bounds.x1) ||
+            !std::isfinite(display_bounds.y1) ||
+            !(display_bounds.x1 > display_bounds.x0) ||
             !(display_bounds.y1 > display_bounds.y0)) {
           fz_throw(ctx, FZ_ERROR_ARGUMENT, "源页面尺寸无效");
         }

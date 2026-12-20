@@ -19,8 +19,8 @@ std::string validate_title(const std::string& title);
 Database create_new_document_db(const std::filesystem::path& path);
 
 // Opens an existing document database and verifies application_id/user_version.
-// |read_only| skips write-flavoured pragmas; the connection is still opened RW
-// so SQLite can attach to a live WAL without changing file permissions.
+// |read_only| opens a strict read-only connection with PRAGMA query_only=ON
+// (falling back to immutable URI only when no -wal/-shm sidecar exists).
 Database open_document_db(const std::filesystem::path& path,
                           bool read_only = false);
 
@@ -35,12 +35,18 @@ json load_document_meta(Database& db);
 json load_pages(Database& db);
 json load_document_header(const std::filesystem::path& path,
                           bool read_only = false);
+struct SaveDocumentResult {
+  json payload;
+  bool catalog_dirty = true;
+  int64_t updated_at = 0;
+};
+
 json load_page(Database& db, const std::string& page_id, int page_index);
+SaveDocumentResult save_document_file_detailed(const std::filesystem::path& path,
+                                               const json& request);
 json save_document_file(const std::filesystem::path& path, const json& request);
 json update_document_title(const std::filesystem::path& path,
                            const std::string& title);
-int64_t document_updated_at(const std::filesystem::path& path);
-json document_asset_meta(const std::filesystem::path& path);
 
 std::string document_search_text(Database& db);
 void copy_document_snapshot(const std::filesystem::path& source,

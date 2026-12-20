@@ -387,6 +387,12 @@ TEST(DocumentStore, RejectsMissingOrderIdsAndInvalidTypedBatchesAtomically) {
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
                                {"upsertPages", json::array({float_index_page})}}),
                     "bad_request");
+  const json missing_markdown_body{{"id", page_id}, {"index", 0}, {"width", 595.0},
+                                   {"height", 842.0}, {"background", "blank"},
+                                   {"isNotePage", false}, {"body", json::object()}};
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({missing_markdown_body})}}),
+                    "bad_request");
   const json after = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
   EXPECT_EQ(after["layers"].size(), 1u);
   EXPECT_TRUE(after["layers"][0]["elements"].empty());

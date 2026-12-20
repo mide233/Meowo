@@ -1,8 +1,12 @@
 #include "mupdf_import.h"
 
+#include "common/util.h"
+#include "mupdf_blob_stream.h"
+
 #include <mupdf/fitz.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,10 +38,11 @@ constexpr int kMaxUnresolvedUseRefs = 800;
 void write_import_progress(const std::string& path, int completed, int total) {
   if (path.empty()) return;
   try {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) return;
-    out << "{\"phase\":\"rendering\",\"completed\":" << completed
-        << ",\"total\":" << total << ",\"pageNumber\":" << completed << "}";
+    const json value{{"phase", "rendering"},
+                     {"completed", completed},
+                     {"total", total},
+                     {"pageNumber", completed}};
+    write_progress_json_atomic(std::filesystem::path(path), value.dump());
   } catch (...) {
     // Progress reporting is advisory and must never abort rendering.
   }
@@ -53,12 +58,6 @@ void copy_caught_message(fz_context* ctx, std::string& out) noexcept {
     } catch (...) {
     }
   }
-}
-
-void copy_caught_message_into(fz_context* ctx, char* buffer, size_t size) noexcept {
-  if (!buffer || size == 0) return;
-  const char* message = fz_caught_message(ctx);
-  std::snprintf(buffer, size, "%s", message ? message : "未知错误");
 }
 
 void set_error_text(std::string& out, const char* text) noexcept {
@@ -308,7 +307,8 @@ void render_pdf_page_svg(fz_context* ctx, fz_document* doc, int page_index,
     const fz_rect bounds = fz_bound_page(ctx, page);
     result.width = bounds.x1 - bounds.x0;
     result.height = bounds.y1 - bounds.y0;
-    if (!(result.width > 0.0) || !(result.height > 0.0)) {
+    if (!std::isfinite(result.width) || !std::isfinite(result.height) ||
+        !(result.width > 0.0) || !(result.height > 0.0)) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "页面尺寸无效");
     }
 
@@ -318,11 +318,15 @@ void render_pdf_page_svg(fz_context* ctx, fz_document* doc, int page_index,
     fz_run_page(ctx, page, device, fz_identity, nullptr);
     fz_end_page(ctx, writer);
     fz_close_document_writer(ctx, writer);
-    writer = nullptr;
+    // Do NOT null |writer| here: fz_close_document_writer only flushes/closes
+    // the output; fz_drop_document_writer below is still required to free it.
 
     unsigned char* data = nullptr;
     const size_t length = fz_buffer_storage(ctx, buffer, &data);
     if (!data || length == 0) fz_throw(ctx, FZ_ERROR_ARGUMENT, "页面矢量输出为空");
+    if (length > kMaxSvgBytes * 2) {
+      fz_throw(ctx, FZ_ERROR_LIMIT, "页面矢量内容过大");
+    }
     bool assigned = true;
     try {
       raw_svg.assign(reinterpret_cast<const char*>(data), length);
@@ -499,7 +503,8 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
       const fz_rect bounds = fz_bound_page(ctx, page);
       const float width = bounds.x1 - bounds.x0;
       const float height = bounds.y1 - bounds.y0;
-      if (!(width > 0.0f) || !(height > 0.0f)) {
+      if (!std::isfinite(width) || !std::isfinite(height) ||
+          !(width > 0.0f) || !(height > 0.0f)) {
         fz_throw(ctx, FZ_ERROR_ARGUMENT, "页面尺寸无效");
       }
 
@@ -663,13 +668,16 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
   return result;
 }
 
-std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
-    const std::string& pdfPath, const std::vector<int>& pageIndexes) {
+namespace {
+
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_impl(
+    const std::string* pdfPath, sqlite3* db, int64_t rowid, int64_t size,
+    const std::vector<int>& pageIndexes) {
   std::vector<MuPdfVectorPage> results(pageIndexes.size());
   for (size_t i = 0; i < pageIndexes.size(); ++i) {
     results[i].pageIndex = pageIndexes[i];
   }
-  if (pdfPath.empty()) {
+  if (pdfPath && pdfPath->empty()) {
     for (auto& page : results) page.error = "书籍源文件为空";
     return results;
   }
@@ -703,7 +711,21 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
   fz_var(page_count);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    doc = fz_open_document(ctx, pdfPath.c_str());
+    if (pdfPath) {
+      doc = fz_open_document(ctx, pdfPath->c_str());
+    } else {
+      fz_stream* stm = open_sqlite_blob_stream(ctx, db, rowid, size);
+      if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "无法打开 PDF 资产流");
+      fz_try(ctx) {
+        doc = fz_open_document_with_stream(ctx, "source.pdf", stm);
+      }
+      fz_always(ctx) {
+        fz_drop_stream(ctx, stm);
+      }
+      fz_catch(ctx) {
+        fz_rethrow(ctx);
+      }
+    }
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开 PDF");
     if (document_is_encrypted(ctx, doc) || fz_needs_password(ctx, doc)) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档已加密，保留位图页面");
@@ -745,6 +767,19 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
     }
   }
   return results;
+}
+
+}  // namespace
+
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
+    const std::string& pdfPath, const std::vector<int>& pageIndexes) {
+  return render_pdf_pages_svg_impl(&pdfPath, nullptr, 0, 0, pageIndexes);
+}
+
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size,
+    const std::vector<int>& pageIndexes) {
+  return render_pdf_pages_svg_impl(nullptr, db, rowid, size, pageIndexes);
 }
 
 }  // namespace meowo

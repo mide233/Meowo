@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
+
+struct sqlite3;
 
 namespace meowo {
 
@@ -57,6 +60,11 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
 // per document.
 std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_path(
     const std::string& pdfPath, const std::vector<int>& pageIndexes);
+
+// Zero-copy variant that streams directly from a SQLite assets.bytes BLOB.
+std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size,
+    const std::vector<int>& pageIndexes);
 
 // Renders a PDF or EPUB to page-0001.png ... in outputDir using MuPDF.
 // The caller owns outputDir and must clean it up. Text is written alongside

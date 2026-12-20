@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace meowo {
@@ -46,7 +47,7 @@ void set_error_from_exception(char** error) noexcept {
 
 // Rejects pathologically nested JSON before nlohmann's recursive parser can
 // exhaust the native stack. Strings/escapes are skipped.
-bool nesting_within_limit(const std::string& text, size_t max_depth) {
+bool nesting_within_limit(std::string_view text, size_t max_depth) {
   size_t depth = 0;
   bool in_string = false;
   bool escape = false;
@@ -117,8 +118,17 @@ uint64_t meowo_workspace_open(const char* root, char** error) {
 
 void meowo_workspace_close(uint64_t handle) {
   try {
-    std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
-    meowo::g_handles.erase(handle);
+    std::shared_ptr<meowo::Workspace> closing;
+    {
+      std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
+      const auto found = meowo::g_handles.find(handle);
+      if (found != meowo::g_handles.end()) {
+        closing = std::move(found->second);
+        meowo::g_handles.erase(found);
+      }
+    }
+    // Destroy Workspace outside g_handles_mutex so SQLite teardown/flock
+    // release never blocks concurrent worker calls.
   } catch (...) {
   }
 }
@@ -140,12 +150,12 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error) {
       meowo::set_error(error, meowo::error_json("invalid_handle", "Library handle is invalid"));
       return nullptr;
     }
-    const std::string request_text(request);
+    const std::string_view request_text(request);
     if (request_text.empty()) {
       meowo::set_error(error, meowo::error_json("bad_request", "Request is empty"));
       return nullptr;
     }
-    if (!meowo::is_valid_utf8(request_text)) {
+    if (!meowo::is_valid_utf8_view(request_text)) {
       meowo::set_error(error, meowo::error_json("bad_request", "Request is not valid UTF-8"));
       return nullptr;
     }
@@ -156,7 +166,7 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error) {
     }
     nlohmann::json parsed;
     try {
-      parsed = nlohmann::json::parse(request_text);
+      parsed = nlohmann::json::parse(request_text.begin(), request_text.end());
     } catch (const nlohmann::json::exception& e) {
       meowo::set_error(error, meowo::error_json("bad_request", e.what()));
       return nullptr;

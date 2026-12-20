@@ -1,6 +1,7 @@
 #include "mupdf_reader.h"
 
 #include "common/util.h"
+#include "mupdf_blob_stream.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -620,7 +621,8 @@ struct PdfSource {
   }
 };
 
-void open_pdf_source(PdfSource& source, const std::string& pdfPath) {
+void open_pdf_source_impl(PdfSource& source, const std::string* pdfPath,
+                          sqlite3* db, int64_t rowid, int64_t size) {
   source.ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
   if (!source.ctx) {
     source.error = "out of memory";
@@ -635,7 +637,21 @@ void open_pdf_source(PdfSource& source, const std::string& pdfPath) {
   fz_var(opened);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    doc = fz_open_document(ctx, pdfPath.c_str());
+    if (pdfPath) {
+      doc = fz_open_document(ctx, pdfPath->c_str());
+    } else {
+      fz_stream* stm = open_sqlite_blob_stream(ctx, db, rowid, size);
+      if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "unable to open source PDF blob");
+      fz_try(ctx) {
+        doc = fz_open_document_with_stream(ctx, "source.pdf", stm);
+      }
+      fz_always(ctx) {
+        fz_drop_stream(ctx, stm);
+      }
+      fz_catch(ctx) {
+        fz_rethrow(ctx);
+      }
+    }
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "unable to open source PDF");
     if (document_is_encrypted(ctx, doc) || fz_needs_password(ctx, doc)) {
       encrypted = true;
@@ -661,6 +677,15 @@ void open_pdf_source(PdfSource& source, const std::string& pdfPath) {
   source.doc = doc;
   source.opened = true;
   source.encrypted = encrypted;
+}
+
+void open_pdf_source(PdfSource& source, const std::string& pdfPath) {
+  open_pdf_source_impl(source, &pdfPath, nullptr, 0, 0);
+}
+
+void open_pdf_source_blob(PdfSource& source, sqlite3* db, int64_t rowid,
+                          int64_t size) {
+  open_pdf_source_impl(source, nullptr, db, rowid, size);
 }
 
 struct OwnedPage {
@@ -839,6 +864,68 @@ struct SearchToken {
 
 enum class SearchTextStatus { kOk, kCancelled, kTooLarge };
 
+size_t utf8_encoded_length(int codepoint) {
+  if (codepoint < 0) return 0;
+  if (codepoint == '\r' || codepoint == '\n' || codepoint == '\t') return 1;
+  if (codepoint < 0x20 || codepoint == 0x7F) return 0;
+  if (codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+    return 0;
+  }
+  if (codepoint < 0x80) return 1;
+  if (codepoint < 0x800) return 2;
+  if (codepoint < 0x10000) return 3;
+  return 4;
+}
+
+// Fast allocation-free preflight so pages with zero search hits skip building
+// UTF-8 strings and SearchToken vectors while preserving exact limit semantics.
+SearchTextStatus check_search_text_limits(fz_stext_page* stext,
+                                          const std::string& cancel_path) {
+  if (cancel_file_exists(cancel_path)) return SearchTextStatus::kCancelled;
+  size_t char_count = 0;
+  size_t line_count = 0;
+  size_t byte_count = 0;
+  for (fz_stext_block* block = stext->first_block; block; block = block->next) {
+    if (block->type != FZ_STEXT_BLOCK_TEXT || !block->u.t.first_line) continue;
+    for (fz_stext_line* line = block->u.t.first_line; line;
+         line = line->next) {
+      if ((line_count & 0x3Fu) == 0 && cancel_file_exists(cancel_path)) {
+        return SearchTextStatus::kCancelled;
+      }
+      if (line_count >= kMaxSearchTextLinesPerPage) {
+        return SearchTextStatus::kTooLarge;
+      }
+      ++line_count;
+      for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
+        if ((char_count & 0xFFu) == 0 && cancel_file_exists(cancel_path)) {
+          return SearchTextStatus::kCancelled;
+        }
+        if (char_count >= kMaxSearchTextCharsPerPage) {
+          return SearchTextStatus::kTooLarge;
+        }
+        const size_t encoded_len = utf8_encoded_length(ch->c);
+        if (encoded_len == 0) continue;
+        if (byte_count + encoded_len + 1 > kMaxSearchTextBytesPerPage) {
+          return SearchTextStatus::kTooLarge;
+        }
+        byte_count += encoded_len;
+        ++char_count;
+      }
+      if (cancel_file_exists(cancel_path)) return SearchTextStatus::kCancelled;
+      if (byte_count + 1 > kMaxSearchTextBytesPerPage) {
+        return SearchTextStatus::kTooLarge;
+      }
+      byte_count += 1;
+    }
+    if (byte_count + 1 > kMaxSearchTextBytesPerPage) {
+      return SearchTextStatus::kTooLarge;
+    }
+    byte_count += 1;
+  }
+  if (cancel_file_exists(cancel_path)) return SearchTextStatus::kCancelled;
+  return SearchTextStatus::kOk;
+}
+
 SearchTextStatus build_search_text(fz_stext_page* stext,
                                    const std::string& cancel_path,
                                    std::string& text,
@@ -967,8 +1054,11 @@ std::string build_snippet(const std::string& text,
 struct SearchCallbackState {
   const std::string* cancel_path = nullptr;
   int page_index = 0;
-  const std::string* page_text = nullptr;
-  const std::vector<SearchToken>* tokens = nullptr;
+  fz_stext_page* stext = nullptr;
+  std::string* page_text = nullptr;
+  std::vector<SearchToken>* tokens = nullptr;
+  bool text_built = false;
+  bool too_large = false;
   std::vector<MuPdfSearchMatch> matches;
   bool truncated = false;
   bool cancelled = false;
@@ -987,6 +1077,19 @@ int search_hit_callback(fz_context*, void* opaque, int num_quads,
     if (state->matches.size() >= kMaxSearchMatches) {
       state->truncated = true;
       return 1;
+    }
+    if (!state->text_built) {
+      const SearchTextStatus build_status = build_search_text(
+          state->stext, *state->cancel_path, *state->page_text, *state->tokens);
+      if (build_status == SearchTextStatus::kCancelled) {
+        state->cancelled = true;
+        return 1;
+      }
+      if (build_status == SearchTextStatus::kTooLarge) {
+        state->too_large = true;
+        return 1;
+      }
+      state->text_built = true;
     }
     MuPdfSearchMatch match;
     match.pageIndex = state->page_index;
@@ -1038,11 +1141,11 @@ std::string sanitize_utf8_bounded(const char* value, size_t max_bytes) {
   return out;
 }
 
-MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
-                                           int pageCount) {
+namespace {
+
+MuPdfReaderInfoResult read_pdf_reader_info_source(PdfSource& source,
+                                                  int pageCount) {
   MuPdfReaderInfoResult result;
-  PdfSource source;
-  open_pdf_source(source, pdfPath);
   result.encrypted = source.encrypted;
   if (!source.opened) {
     result.opened = false;
@@ -1091,12 +1194,9 @@ MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
   return result;
 }
 
-MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& pdfPath,
-                                           const std::vector<int>& pageIndexes,
-                                           int pageCount) {
+MuPdfPageReaderBatch read_pdf_reader_pages_source(
+    PdfSource& source, const std::vector<int>& pageIndexes, int pageCount) {
   MuPdfPageReaderBatch batch;
-  PdfSource source;
-  open_pdf_source(source, pdfPath);
   if (!source.opened) {
     batch.status = source.encrypted ? MuPdfReaderOpenStatus::kEncrypted
                                     : MuPdfReaderOpenStatus::kOpenFailed;
@@ -1121,13 +1221,10 @@ MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& pdfPath,
   return batch;
 }
 
-MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
-                                           const std::string& query,
-                                           int pageCount,
-                                           const std::string& cancelPath) {
+MuPdfBookSearchResult search_pdf_book_text_source(
+    PdfSource& source, const std::string& query, int pageCount,
+    const std::string& cancelPath) {
   MuPdfBookSearchResult result;
-  PdfSource source;
-  open_pdf_source(source, pdfPath);
   if (!source.opened) {
     result.status = source.encrypted ? MuPdfReaderOpenStatus::kEncrypted
                                      : MuPdfReaderOpenStatus::kOpenFailed;
@@ -1186,23 +1283,26 @@ MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
       return result;
     }
 
-    std::string page_text;
-    std::vector<SearchToken> tokens;
-    const SearchTextStatus build_status =
-        build_search_text(stext, cancelPath, page_text, tokens);
-    if (build_status == SearchTextStatus::kCancelled) {
+    const SearchTextStatus limit_status =
+        check_search_text_limits(stext, cancelPath);
+    if (limit_status == SearchTextStatus::kCancelled) {
       result.cancelled = true;
       result.matches.clear();
       return result;
     }
-    if (build_status == SearchTextStatus::kTooLarge) {
+    if (limit_status == SearchTextStatus::kTooLarge) {
       result.failure_code = "text_layer_too_large";
       result.matches.clear();
       return result;
     }
+    std::string page_text;
+    std::vector<SearchToken> tokens;
     state.page_index = page_index;
+    state.stext = stext;
     state.page_text = &page_text;
     state.tokens = &tokens;
+    state.text_built = false;
+    state.too_large = false;
 
     const size_t matches_before_page = state.matches.size();
     bool search_ok = false;
@@ -1215,6 +1315,11 @@ MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
     fz_catch(source.ctx) {
       fz_ignore_error(source.ctx);
       search_ok = false;
+    }
+    if (state.too_large) {
+      result.failure_code = "text_layer_too_large";
+      result.matches.clear();
+      return result;
     }
     if (!search_ok) {
       state.matches.resize(matches_before_page);
@@ -1239,6 +1344,56 @@ MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
   result.failed = state.failed;
   result.matches = std::move(state.matches);
   return result;
+}
+
+}  // namespace
+
+MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
+                                           int pageCount) {
+  PdfSource source;
+  open_pdf_source(source, pdfPath);
+  return read_pdf_reader_info_source(source, pageCount);
+}
+
+MuPdfReaderInfoResult read_pdf_reader_info_from_blob(sqlite3* db, int64_t rowid,
+                                                     int64_t size,
+                                                     int pageCount) {
+  PdfSource source;
+  open_pdf_source_blob(source, db, rowid, size);
+  return read_pdf_reader_info_source(source, pageCount);
+}
+
+MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& pdfPath,
+                                           const std::vector<int>& pageIndexes,
+                                           int pageCount) {
+  PdfSource source;
+  open_pdf_source(source, pdfPath);
+  return read_pdf_reader_pages_source(source, pageIndexes, pageCount);
+}
+
+MuPdfPageReaderBatch read_pdf_reader_pages_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size,
+    const std::vector<int>& pageIndexes, int pageCount) {
+  PdfSource source;
+  open_pdf_source_blob(source, db, rowid, size);
+  return read_pdf_reader_pages_source(source, pageIndexes, pageCount);
+}
+
+MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
+                                           const std::string& query,
+                                           int pageCount,
+                                           const std::string& cancelPath) {
+  PdfSource source;
+  open_pdf_source(source, pdfPath);
+  return search_pdf_book_text_source(source, query, pageCount, cancelPath);
+}
+
+MuPdfBookSearchResult search_pdf_book_text_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size, const std::string& query,
+    int pageCount, const std::string& cancelPath) {
+  PdfSource source;
+  open_pdf_source_blob(source, db, rowid, size);
+  return search_pdf_book_text_source(source, query, pageCount, cancelPath);
 }
 
 }  // namespace meowo

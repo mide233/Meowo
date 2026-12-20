@@ -45,7 +45,7 @@ std::string hex_u64(uint64_t value, int digits) {
   return std::string(buffer);
 }
 
-bool next_utf8_codepoint(const std::string& value, size_t index, size_t& length) {
+bool next_utf8_codepoint(std::string_view value, size_t index, size_t& length) {
   const unsigned char lead = static_cast<unsigned char>(value[index]);
   if (lead < 0x80) {
     length = 1;
@@ -132,7 +132,7 @@ std::string trim(std::string value) {
   return value;
 }
 
-bool is_valid_utf8(const std::string& value) {
+bool is_valid_utf8_view(std::string_view value) {
   size_t i = 0;
   while (i < value.size()) {
     size_t length = 0;
@@ -140,6 +140,10 @@ bool is_valid_utf8(const std::string& value) {
     i += length;
   }
   return true;
+}
+
+bool is_valid_utf8(const std::string& value) {
+  return is_valid_utf8_view(value);
 }
 
 std::string sanitize_utf8(const std::string& value) {
@@ -249,7 +253,42 @@ std::optional<std::string> read_small_text_file(const std::filesystem::path& pat
   if (in.bad() || (in.fail() && !in.eof()) || in.gcount() < 0) return std::nullopt;
   const auto read = static_cast<size_t>(in.gcount());
   out.resize(read);
-  return sanitize_utf8(truncate_utf8(out, max_bytes));
+  return truncate_utf8(sanitize_utf8(out), max_bytes);
+}
+
+void write_progress_json_atomic(const std::filesystem::path& target,
+                                const std::string& payload) {
+  if (target.empty()) return;
+  try {
+    const std::filesystem::path temp = target.string() + ".tmp-" + new_id();
+    const int fd = ::open(temp.string().c_str(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    size_t offset = 0;
+    bool ok = true;
+    while (offset < payload.size()) {
+      const ssize_t n = ::write(fd, payload.data() + offset, payload.size() - offset);
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        ok = false;
+        break;
+      }
+      if (n == 0) {
+        ok = false;
+        break;
+      }
+      offset += static_cast<size_t>(n);
+    }
+    if (::close(fd) != 0) ok = false;
+    std::error_code ec;
+    if (ok) {
+      std::filesystem::rename(temp, target, ec);
+      if (ec) std::filesystem::remove(temp, ec);
+    } else {
+      std::filesystem::remove(temp, ec);
+    }
+  } catch (...) {
+  }
 }
 
 bool read_utf8_text_file(const std::filesystem::path& path, size_t max_bytes,
@@ -351,6 +390,18 @@ void remove_tree_quietly(const std::filesystem::path& path) {
   std::filesystem::remove_all(path, ec);
 }
 
+namespace {
+void fsync_parent_dir_best_effort(const std::filesystem::path& target) {
+  const std::filesystem::path dir =
+      target.parent_path().empty() ? std::filesystem::path(".") : target.parent_path();
+  const int dir_fd = ::open(dir.string().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dir_fd < 0) return;
+  while (::fsync(dir_fd) != 0 && errno == EINTR) {
+  }
+  ::close(dir_fd);
+}
+}  // namespace
+
 PublishStatus publish_temp_file(const std::filesystem::path& temp,
                                 const std::filesystem::path& target, bool overwrite,
                                 std::string& message) {
@@ -375,6 +426,7 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
       message = ec.message();
       return PublishStatus::kFailed;
     }
+    fsync_parent_dir_best_effort(target);
     return PublishStatus::kOk;
   }
   if (overwrite) {
@@ -384,6 +436,7 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
       message = ec.message();
       return PublishStatus::kFailed;
     }
+    fsync_parent_dir_best_effort(target);
     return PublishStatus::kOk;
   }
 
@@ -392,6 +445,7 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
 #if defined(__linux__) && defined(SYS_renameat2)
   if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
                 RENAME_NOREPLACE) == 0) {
+    fsync_parent_dir_best_effort(target);
     return PublishStatus::kOk;
   }
   const int err = errno;
@@ -403,6 +457,7 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
 #endif
   if (::link(from.c_str(), to.c_str()) == 0) {
     ::unlink(from.c_str());
+    fsync_parent_dir_best_effort(target);
     return PublishStatus::kOk;
   }
   const int link_err = errno;
@@ -420,15 +475,6 @@ std::string error_json(const std::string& code, const std::string& message) {
   } catch (...) {
     return "{\"code\":\"internal_error\",\"message\":\"native error\"}";
   }
-}
-
-std::optional<int64_t> json_int64_or_none(const json& object, const char* key) {
-  if (!object.is_object() || !object.contains(key) || object.at(key).is_null()) {
-    return std::nullopt;
-  }
-  const auto& value = object.at(key);
-  if (!value.is_number_integer()) return std::nullopt;
-  return value.get<int64_t>();
 }
 
 std::string json_string(const json& object, const char* key,
@@ -540,14 +586,31 @@ std::optional<std::string> optional_path_field(const json& object, const char* k
   return value;
 }
 
+namespace {
+void cleanup_temp_path_no_follow(const std::filesystem::path& path) {
+  if (path.empty()) return;
+  std::error_code ec;
+  const auto status = std::filesystem::symlink_status(path, ec);
+  if (ec) return;
+  if (std::filesystem::is_directory(status)) {
+    std::filesystem::remove_all(path, ec);
+  } else {
+    std::filesystem::remove(path, ec);
+  }
+}
+}  // namespace
+
+void TempPath::set(std::filesystem::path path, bool remove) {
+  if (remove_ && !path_.empty() && path_ != path) {
+    cleanup_temp_path_no_follow(path_);
+  }
+  path_ = std::move(path);
+  remove_ = remove;
+}
+
 TempPath::~TempPath() {
   if (!remove_ || path_.empty()) return;
-  std::error_code ec;
-  if (std::filesystem::is_directory(path_, ec)) {
-    std::filesystem::remove_all(path_, ec);
-  } else {
-    std::filesystem::remove(path_, ec);
-  }
+  cleanup_temp_path_no_follow(path_);
 }
 
 }  // namespace meowo

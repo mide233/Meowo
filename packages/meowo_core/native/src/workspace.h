@@ -54,7 +54,6 @@ class Workspace {
   std::filesystem::path documents_dir() const { return root_ / "documents"; }
   std::filesystem::path document_path(const std::string& id) const;
   std::filesystem::path import_dir() const { return root_ / ".import"; }
-  json require_object(const json& request, const char* what) const;
 
   // Catalog helpers.
   json summary_from_statement(Statement& stmt) const;

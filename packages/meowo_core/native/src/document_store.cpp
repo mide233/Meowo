@@ -118,8 +118,14 @@ void validate_page_payload(const json& page) {
       throw CoreError("bad_request", "sourceAssetId is invalid");
     }
   }
-  if (page.contains("body") && !page["body"].is_null() && !page["body"].is_object()) {
-    throw CoreError("bad_request", "body must be an object or null");
+  if (page.contains("body") && !page["body"].is_null()) {
+    if (!page["body"].is_object()) {
+      throw CoreError("bad_request", "body must be an object or null");
+    }
+    const json& body = page["body"];
+    if (!body.contains("markdown") || !body["markdown"].is_string()) {
+      throw CoreError("bad_request", "body.markdown must be a string");
+    }
   }
   if (page.contains("textContent") && !page["textContent"].is_string()) {
     throw CoreError("bad_request", "textContent must be a string");
@@ -548,44 +554,74 @@ void validate_book_source_order(Database& db,
   }
 }
 
-void validate_document_invariants(Database& db, const std::string& kind) {
-  // Page count / ordering.
-  const auto page_ids = ids_of(db, "SELECT id FROM pages ORDER BY page_index, id;");
-  if (kind == "infinite" && page_ids.size() != 1) {
-    throw CoreError("invalid_structure", "Infinite documents must have exactly one page");
-  }
-  if (kind == "paged") {
-    if (page_ids.empty()) {
-      throw CoreError("invalid_structure", "Paged documents need at least one page");
-    }
-    if (page_ids.size() > static_cast<size_t>(kMaxPagedPages)) {
-      throw CoreError("page_limit", "Paged documents cannot exceed 500 pages");
-    }
-  }
-  if (page_ids.empty()) throw CoreError("invalid_structure", "Document has no pages");
-  if (kind != "book") {
-    Statement note_pages(db.get(), "SELECT COUNT(*) FROM pages WHERE is_note_page != 0;");
-    note_pages.step_row();
-    if (note_pages.column_int64(0) != 0) {
-      throw CoreError("invalid_structure",
-                      "Only book documents may contain note pages");
+void check_contiguous_element_indexes_for_layers(
+    Database& db, const std::unordered_set<std::string>& layer_ids) {
+  if (layer_ids.empty()) return;
+  Statement stmt(db.get(),
+                 "SELECT element_index FROM elements WHERE layer_id=? "
+                 "ORDER BY element_index;");
+  for (const auto& layer_id : layer_ids) {
+    stmt.reset();
+    stmt.bind_text(1, layer_id);
+    int64_t expected = 0;
+    while (stmt.step_row()) {
+      if (stmt.column_int64(0) != expected) {
+        throw CoreError("invalid_order",
+                        "elements indexes must be contiguous from 0");
+      }
+      ++expected;
     }
   }
-  check_contiguous_indexes(db, "pages", "", "page_index");
+}
 
-  // Layer count / ordering per page.
-  Statement layer_counts(
-      db.get(),
-      "SELECT p.id, COUNT(l.id) FROM pages p LEFT JOIN layers l ON l.page_id=p.id "
-      "GROUP BY p.id;");
-  while (layer_counts.step_row()) {
-    const int64_t count = layer_counts.column_int64(1);
-    if (count < 1 || count > kMaxLayersPerPage) {
-      throw CoreError("layer_limit", "Each page must have between 1 and 5 layers");
+void validate_document_invariants(
+    Database& db, const std::string& kind, bool check_pages_and_layers,
+    const std::unordered_set<std::string>& touched_layers,
+    bool check_all_elements) {
+  if (check_pages_and_layers) {
+    // Page count / ordering.
+    const auto page_ids = ids_of(db, "SELECT id FROM pages ORDER BY page_index, id;");
+    if (kind == "infinite" && page_ids.size() != 1) {
+      throw CoreError("invalid_structure",
+                      "Infinite documents must have exactly one page");
     }
+    if (kind == "paged") {
+      if (page_ids.empty()) {
+        throw CoreError("invalid_structure", "Paged documents need at least one page");
+      }
+      if (page_ids.size() > static_cast<size_t>(kMaxPagedPages)) {
+        throw CoreError("page_limit", "Paged documents cannot exceed 500 pages");
+      }
+    }
+    if (page_ids.empty()) throw CoreError("invalid_structure", "Document has no pages");
+    if (kind != "book") {
+      Statement note_pages(db.get(), "SELECT COUNT(*) FROM pages WHERE is_note_page != 0;");
+      note_pages.step_row();
+      if (note_pages.column_int64(0) != 0) {
+        throw CoreError("invalid_structure",
+                        "Only book documents may contain note pages");
+      }
+    }
+    check_contiguous_indexes(db, "pages", "", "page_index");
+
+    // Layer count / ordering per page.
+    Statement layer_counts(
+        db.get(),
+        "SELECT p.id, COUNT(l.id) FROM pages p LEFT JOIN layers l ON l.page_id=p.id "
+        "GROUP BY p.id;");
+    while (layer_counts.step_row()) {
+      const int64_t count = layer_counts.column_int64(1);
+      if (count < 1 || count > kMaxLayersPerPage) {
+        throw CoreError("layer_limit", "Each page must have between 1 and 5 layers");
+      }
+    }
+    check_contiguous_indexes(db, "layers", "page_id", "layer_index");
   }
-  check_contiguous_indexes(db, "layers", "page_id", "layer_index");
-  check_contiguous_indexes(db, "elements", "layer_id", "element_index");
+  if (check_all_elements) {
+    check_contiguous_indexes(db, "elements", "layer_id", "element_index");
+  } else {
+    check_contiguous_element_indexes_for_layers(db, touched_layers);
+  }
 }
 
 }  // namespace
@@ -945,9 +981,12 @@ json load_pages(Database& db) {
       "SELECT p.id, p.page_index, p.width, p.height, p.background, "
       "p.is_note_page, p.source_index, p.source_asset_id, "
       "(p.body_json IS NOT NULL AND p.body_json != ''), "
-      "COALESCE((SELECT COUNT(*) FROM elements e JOIN layers l ON l.id = e.layer_id "
-      "WHERE l.page_id = p.id), 0) "
-      "FROM pages p ORDER BY p.page_index, p.id;");
+      "COALESCE(c.cnt, 0) "
+      "FROM pages p "
+      "LEFT JOIN (SELECT l.page_id AS page_id, COUNT(*) AS cnt "
+      "           FROM elements e JOIN layers l ON l.id = e.layer_id "
+      "           GROUP BY l.page_id) c ON c.page_id = p.id "
+      "ORDER BY p.page_index, p.id;");
   json pages = json::array();
   while (stmt.step_row()) {
     json page{{"id", stmt.column_text(0)},
@@ -1048,24 +1087,43 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
   return page;
 }
 
-json save_document_file(const fs::path& path, const json& request) {
+SaveDocumentResult save_document_file_detailed(const fs::path& path,
+                                               const json& request) {
   Database db = open_document_db(path);
   Transaction tx(db);
 
   const json before_meta = load_document_meta(db);
   const std::string kind = before_meta.value("kind", "paged");
+  const bool pages_or_layers_touched =
+      request.contains("deleteLayers") || request.contains("deletePages") ||
+      request.contains("upsertPages") || request.contains("upsertLayers") ||
+      request.contains("pageOrder") || request.contains("layerOrder");
+  bool catalog_dirty =
+      request.contains("title") || request.contains("deletePages") ||
+      request.contains("deleteLayers") || request.contains("upsertPages");
+  std::unordered_set<std::string> touched_layers;
+
   std::vector<std::string> source_pages_before;
-  if (kind == "book") {
+  if (kind == "book" && pages_or_layers_touched) {
     source_pages_before =
         ids_of(db, "SELECT id FROM pages WHERE is_note_page=0 ORDER BY page_index, id;");
   }
 
   // Deletions first: children before parents.
   if (request.contains("deleteElements")) {
+    Statement lookup(db.get(), "SELECT layer_id, kind FROM elements WHERE id=?;");
+    Statement del(db.get(), "DELETE FROM elements WHERE id=?;");
     for (const auto& id : require_ids(request["deleteElements"], "deleteElements")) {
-      Statement stmt(db.get(), "DELETE FROM elements WHERE id=?;");
-      stmt.bind_text(1, id);
-      stmt.step_done();
+      lookup.reset();
+      lookup.bind_text(1, id);
+      if (lookup.step_row()) {
+        touched_layers.insert(lookup.column_text(0));
+        const std::string el_kind = lookup.column_text(1);
+        if (el_kind == "text" || el_kind == "attachment") catalog_dirty = true;
+      }
+      del.reset();
+      del.bind_text(1, id);
+      del.step_done();
     }
   }
   if (request.contains("deleteLayers")) {
@@ -1196,7 +1254,30 @@ json save_document_file(const fs::path& path, const json& request) {
     if (!request["upsertElements"].is_array()) {
       throw CoreError("bad_request", "upsertElements must be an array");
     }
+    Statement lookup_prev(db.get(), "SELECT layer_id, kind FROM elements WHERE id=?;");
     for (const auto& item : request["upsertElements"]) {
+      if (item.is_object()) {
+        if (item.contains("id") && item["id"].is_string()) {
+          lookup_prev.reset();
+          lookup_prev.bind_text(1, item["id"].get<std::string>());
+          if (lookup_prev.step_row()) {
+            touched_layers.insert(lookup_prev.column_text(0));
+            const std::string prev_kind = lookup_prev.column_text(1);
+            if (prev_kind == "text" || prev_kind == "attachment") {
+              catalog_dirty = true;
+            }
+          }
+        }
+        if (item.contains("layerId") && item["layerId"].is_string()) {
+          touched_layers.insert(item["layerId"].get<std::string>());
+        }
+        if (item.contains("data") && item["data"].is_object() &&
+            item["data"].contains("type") && item["data"]["type"].is_string()) {
+          const std::string& el_type =
+              item["data"]["type"].get_ref<const std::string&>();
+          if (el_type == "text" || el_type == "attachment") catalog_dirty = true;
+        }
+      }
       insert_or_update_element(db, item);
     }
   }
@@ -1237,6 +1318,7 @@ json save_document_file(const fs::path& path, const json& request) {
       const auto ids = require_ids(entry["ids"], "elementOrder.ids");
       require_order_matches(ids_of_layer_elements(db, layer_id), ids, "elementOrder");
       renumber_elements(db, layer_id, ids);
+      touched_layers.insert(layer_id);
     }
   }
 
@@ -1255,8 +1337,11 @@ json save_document_file(const fs::path& path, const json& request) {
     stmt.step_done();
   }
 
-  if (kind == "book") validate_book_source_order(db, source_pages_before);
-  validate_document_invariants(db, kind);
+  if (kind == "book" && pages_or_layers_touched) {
+    validate_book_source_order(db, source_pages_before);
+  }
+  validate_document_invariants(db, kind, pages_or_layers_touched,
+                               touched_layers, false);
 
   const int64_t updated_at = now_ms();
   Statement touch(db.get(), "UPDATE document SET updated_at=?;");
@@ -1264,7 +1349,12 @@ json save_document_file(const fs::path& path, const json& request) {
   touch.step_done();
 
   tx.commit();
-  return json{{"updatedAt", updated_at}};
+  return SaveDocumentResult{json{{"updatedAt", updated_at}}, catalog_dirty,
+                            updated_at};
+}
+
+json save_document_file(const fs::path& path, const json& request) {
+  return save_document_file_detailed(path, request).payload;
 }
 
 json update_document_title(const fs::path& path, const std::string& raw_title) {
@@ -1278,31 +1368,6 @@ json update_document_title(const fs::path& path, const std::string& raw_title) {
   stmt.step_done();
   tx.commit();
   return json{{"title", title}, {"updatedAt", updated_at}};
-}
-
-int64_t document_updated_at(const fs::path& path, bool read_only = false) {
-  Database db = open_document_db(path, read_only);
-  const json meta = load_document_meta(db);
-  return meta.value("updatedAt", int64_t{0});
-}
-
-json document_asset_meta(const fs::path& path) {
-  Database db = open_document_db(path);
-  const json meta = load_document_meta(db);
-  json book = meta.value("book", json(nullptr));
-  json assets = json::array();
-  if (book.is_object()) {
-    Statement stmt(db.get(),
-                   "SELECT id, name, mime, kind, size FROM assets WHERE kind='book_source' LIMIT 1;");
-    if (stmt.step_row()) {
-      assets.push_back(json{{"id", stmt.column_text(0)},
-                            {"name", stmt.column_text(1)},
-                            {"mime", stmt.column_text(2)},
-                            {"kind", stmt.column_text(3)},
-                            {"size", stmt.column_int64(4)}});
-    }
-  }
-  return json{{"book", book}, {"assets", assets}};
 }
 
 std::string document_search_text(Database& db) {
@@ -1370,12 +1435,19 @@ void copy_document_snapshot(const fs::path& source, const fs::path& target,
   Database db = open_document_db(source, true);
   const fs::path temp = target.string() + ".tmp-" + new_id();
   TempPath cleanup(temp);
+  TempPath cleanup_wal(fs::path(temp.string() + "-wal"));
+  TempPath cleanup_shm(fs::path(temp.string() + "-shm"));
+  TempPath cleanup_journal(fs::path(temp.string() + "-journal"));
   db.backup_to(temp);
   {
     // Standalone exports must not reference -wal/-shm sidecars.
     Database exported(temp);
     exported.exec("PRAGMA journal_mode=DELETE;");
   }
+  // Remove any leftover temp sidecars once the exported DB is closed.
+  remove_path_quietly(fs::path(temp.string() + "-wal"));
+  remove_path_quietly(fs::path(temp.string() + "-shm"));
+  remove_path_quietly(fs::path(temp.string() + "-journal"));
   std::string message;
   const PublishStatus status = publish_temp_file(temp, target, overwrite, message);
   if (status == PublishStatus::kExists) {
@@ -1386,6 +1458,9 @@ void copy_document_snapshot(const fs::path& source, const fs::path& target,
                     "Unable to finalize document export: " + message);
   }
   cleanup.release();
+  cleanup_wal.release();
+  cleanup_shm.release();
+  cleanup_journal.release();
 }
 
 }  // namespace meowo

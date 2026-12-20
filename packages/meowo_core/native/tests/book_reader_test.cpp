@@ -2136,34 +2136,36 @@ TEST(BookReader, SearchCancelsDuringPagesAndCleansTemp) {
 
   const std::set<std::string> temp_before = reader_temp_entries();
   const fs::path cancel_path = temp.path / "cancel-during-search";
+  std::atomic<bool> search_started{false};
+  std::atomic<bool> search_finished{false};
   std::atomic<bool> saw_temp{false};
   std::atomic<bool> wrote_cancel{false};
   std::thread watcher([&]() {
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (std::chrono::steady_clock::now() < deadline) {
-      const std::set<std::string> entries = reader_temp_entries();
-      bool found = false;
-      for (const auto& name : entries) {
-        if (temp_before.find(name) == temp_before.end()) {
-          found = true;
-          break;
-        }
-      }
-      if (found) {
-        saw_temp.store(true);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        write_binary_file(cancel_path, "cancel");
-        wrote_cancel.store(true);
-        return;
-      }
+    while (!search_started.load(std::memory_order_acquire) &&
+           !search_finished.load(std::memory_order_acquire)) {
       std::this_thread::yield();
+    }
+    // Let the 1500-page vector search start scanning pages, verify zero
+    // reader temp directories are created (streamed directly from SQLite BLOB),
+    // then signal cooperative cancellation mid-flight.
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const std::set<std::string> entries = reader_temp_entries();
+    for (const auto& name : entries) {
+      if (temp_before.find(name) == temp_before.end()) {
+        saw_temp.store(true);
+        break;
+      }
+    }
+    if (!search_finished.load(std::memory_order_acquire)) {
+      write_binary_file(cancel_path, "cancel");
+      wrote_cancel.store(true);
     }
   });
 
   json result;
   bool threw = false;
   try {
+    search_started.store(true, std::memory_order_release);
     result = core.call({{"op", "search_book_text"},
                         {"documentId", id},
                         {"query", "missing"},
@@ -2171,9 +2173,10 @@ TEST(BookReader, SearchCancelsDuringPagesAndCleansTemp) {
   } catch (...) {
     threw = true;
   }
+  search_finished.store(true, std::memory_order_release);
   watcher.join();
   EXPECT_FALSE(threw);
-  EXPECT_TRUE(saw_temp.load());
+  EXPECT_FALSE(saw_temp.load());
   EXPECT_TRUE(wrote_cancel.load());
   EXPECT_EQ(result["cancelled"], true);
   EXPECT_EQ(result["query"], "missing");

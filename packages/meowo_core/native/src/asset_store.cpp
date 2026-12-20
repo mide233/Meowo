@@ -60,10 +60,6 @@ std::string mime_from_name(const fs::path& path) {
   return "application/octet-stream";
 }
 
-bool contains_asset_link(const std::string& text, const std::string& asset_id) {
-  return text.find("meowo://asset/" + asset_id) != std::string::npos;
-}
-
 struct ReferenceScanner {
   Database& db;
   std::unordered_map<std::string, json> refs;
@@ -73,29 +69,6 @@ struct ReferenceScanner {
     auto& list = refs[asset_id];
     if (!list.is_array()) list = json::array();
     list.push_back(std::move(ref));
-  }
-
-  void scan_markdown(const std::string& markdown, const std::string& asset_id,
-                     json base_ref) {
-    if (asset_id.empty()) return;
-    if (contains_asset_link(markdown, asset_id)) {
-      base_ref["type"] = "markdown";
-      add(asset_id, std::move(base_ref));
-    }
-  }
-
-  void scan_element(const std::string& data_text, json base_ref) {
-    const json data = json::parse(data_text, nullptr, false);
-    if (data.is_discarded() || !data.is_object()) return;
-    const std::string asset_id = json_string(data, "assetId");
-    if (!asset_id.empty()) {
-      json ref = base_ref;
-      ref["type"] = data.value("type", "element");
-      add(asset_id, std::move(ref));
-    }
-    if (data.contains("markdown") && data["markdown"].is_string()) {
-      // Markdown mentions are found only through content scanning below.
-    }
   }
 
   void scan_document() {
@@ -146,7 +119,6 @@ struct ReferenceScanner {
             add(markdown.substr(pos, end - pos),
                 json{{"type", "markdown"}, {"pageId", page_id}, {"pageIndex", page_index}});
           }
-          scan_markdown(markdown, asset_id, json::object());
         }
       }
     }
@@ -155,7 +127,9 @@ struct ReferenceScanner {
         db,
         "SELECT e.data_json, e.id, e.layer_id, p.id, p.page_index "
         "FROM elements e JOIN layers l ON l.id=e.layer_id "
-        "JOIN pages p ON p.id=l.page_id ORDER BY p.page_index, l.layer_index, e.element_index;");
+        "JOIN pages p ON p.id=l.page_id "
+        "WHERE e.kind != 'stroke' "
+        "ORDER BY p.page_index, l.layer_index, e.element_index;");
     while (elements.step_row()) {
       const std::string data_text = elements.column_text(0);
       const json data = json::parse(data_text, nullptr, false);
@@ -321,12 +295,6 @@ json get_asset_metadata(Database& db, const std::string& asset_id) {
   return asset_row_metadata(stmt);
 }
 
-bool asset_exists(Database& db, const std::string& asset_id) {
-  Statement stmt(db.get(), "SELECT 1 FROM assets WHERE id=? LIMIT 1;");
-  stmt.bind_text(1, asset_id);
-  return stmt.step_row();
-}
-
 int64_t get_asset_size(Database& db, const std::string& asset_id) {
   Statement stmt(db.get(), "SELECT size FROM assets WHERE id=?;");
   stmt.bind_text(1, asset_id);
@@ -374,7 +342,7 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
     throw CoreError("asset_corrupt", "Stored asset size does not match metadata");
   }
   const fs::path temp = target.string() + ".tmp-" + new_id();
-  TempPath cleanup(temp);
+  TempPath cleanup;
   const int fd = ::open(temp.string().c_str(),
                         O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
   if (fd < 0) {
@@ -383,6 +351,9 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
                     "Unable to create target asset file: " +
                         std::string(std::strerror(errno)));
   }
+  // Arm cleanup only after exclusive creation succeeded so a pre-existing
+  // file/symlink at |temp| is never removed on EEXIST.
+  cleanup.set(temp);
   bool fd_closed = false;
   const auto close_fd = [&]() {
     if (!fd_closed) {
@@ -424,6 +395,14 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
   if (close_rc != SQLITE_OK) {
     close_fd();
     throw CoreError("asset_read_failed", "Unable to finish reading asset");
+  }
+  while (::fsync(fd) != 0) {
+    if (errno == EINTR) continue;
+    const int sync_err = errno;
+    close_fd();
+    throw CoreError("file_write_failed",
+                    "Unable to flush target asset file: " +
+                        std::string(std::strerror(sync_err)));
   }
   if (::close(fd) != 0) {
     fd_closed = true;

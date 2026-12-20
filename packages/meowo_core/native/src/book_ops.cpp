@@ -3,6 +3,7 @@
 #include "asset_store.h"
 #include "common/error.h"
 #include "document_store.h"
+#include "mupdf_blob_stream.h"
 #include "mupdf_export.h"
 #include "mupdf_import.h"
 #include "mupdf_reader.h"
@@ -43,23 +44,11 @@ void write_progress(const std::string& path, const char* phase, int completed,
   try {
     const fs::path target(path);
     ensure_directory(target.parent_path());
-    const fs::path temp = target.string() + ".tmp-" + new_id();
-    TempPath cleanup(temp);
     const json value{{"phase", phase},
                      {"completed", completed},
                      {"total", total},
                      {"pageNumber", page_number}};
-    {
-      std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-      if (!out) return;
-      const std::string text = value.dump();
-      out.write(text.data(), static_cast<std::streamsize>(text.size()));
-      out.flush();
-      if (!out) return;
-    }
-    std::string message;
-    const PublishStatus status = publish_temp_file(temp, target, true, message);
-    if (status == PublishStatus::kOk) cleanup.release();
+    write_progress_json_atomic(target, value.dump());
   } catch (...) {
     // Progress is advisory and must never abort a long operation.
   }
@@ -425,24 +414,6 @@ ReaderBookInfo prepare_reader_book(Database& doc, const json& book) {
   info.qualified = true;
   info.unavailableReason.clear();
   return info;
-}
-
-bool extract_reader_source(Database& doc, const std::string& asset_id,
-                           TempPath& cleanup, std::string& path_out) {
-  try {
-    const fs::path dir =
-        fs::temp_directory_path() / ("meowo-reader-" + new_id());
-    if (::mkdir(dir.c_str(), S_IRWXU) != 0) return false;
-    cleanup.set(dir);
-    (void)::chmod(dir.c_str(), S_IRWXU);
-    const fs::path target = dir / "source.pdf";
-    extract_asset_to_file(doc, asset_id, target);
-    (void)::chmod(target.c_str(), S_IRUSR | S_IWUSR);
-    path_out = target.string();
-    return true;
-  } catch (const std::exception&) {
-    return false;
-  }
 }
 
 json outline_entries_to_json(const std::vector<MuPdfOutlineEntry>& entries) {
@@ -1134,11 +1105,14 @@ json Workspace::render_book_pages_svg(const json& request) {
   if (static_cast<uint64_t>(source_size) > static_cast<uint64_t>(kMaxVectorSourceBytes)) {
     throw CoreError("vector_unavailable", "Book source exceeds the vector threshold");
   }
-  const fs::path temp_pdf =
-      fs::temp_directory_path() / ("meowo-svg-" + new_id() + ".pdf");
-  TempPath cleanup(temp_pdf);
-  extract_asset_to_file(doc, asset_id, temp_pdf);
-  const auto rendered = render_pdf_pages_svg_from_path(temp_pdf.string(), indexes);
+  sqlite3_int64 rowid = 0;
+  int64_t blob_size = 0;
+  if (!resolve_sqlite_blob_asset(doc.get(), asset_id, kMaxVectorSourceBytes,
+                                 rowid, blob_size)) {
+    throw CoreError("asset_corrupt", "Book source asset cannot be streamed");
+  }
+  const auto rendered =
+      render_pdf_pages_svg_from_blob(doc.get(), rowid, blob_size, indexes);
   json pages = json::array();
   json failures = json::array();
   for (const auto& page : rendered) {
@@ -1418,13 +1392,14 @@ json Workspace::get_book_reader_info(const json& request) {
   };
   if (!info.qualified) return unavailable(info.unavailableReason);
 
-  TempPath cleanup;
-  std::string source_path;
-  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+  sqlite3_int64 rowid = 0;
+  int64_t blob_size = 0;
+  if (!resolve_sqlite_blob_asset(doc.get(), info.assetId, kMaxVectorSourceBytes,
+                                 rowid, blob_size)) {
     return unavailable("source_unavailable");
   }
   const MuPdfReaderInfoResult result =
-      read_pdf_reader_info(source_path, info.pageCount);
+      read_pdf_reader_info_from_blob(doc.get(), rowid, blob_size, info.pageCount);
   if (!result.opened) {
     return unavailable(result.encrypted ? "encrypted_pdf" : "source_open_failed");
   }
@@ -1475,13 +1450,14 @@ json Workspace::get_book_page_reader_data(const json& request) {
     indexes.push_back(index);
   }
 
-  TempPath cleanup;
-  std::string source_path;
-  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+  sqlite3_int64 rowid = 0;
+  int64_t blob_size = 0;
+  if (!resolve_sqlite_blob_asset(doc.get(), info.assetId, kMaxVectorSourceBytes,
+                                 rowid, blob_size)) {
     throw CoreError("source_unavailable", "Book source is unavailable");
   }
-  const MuPdfPageReaderBatch batch =
-      read_pdf_reader_pages(source_path, indexes, info.pageCount);
+  const MuPdfPageReaderBatch batch = read_pdf_reader_pages_from_blob(
+      doc.get(), rowid, blob_size, indexes, info.pageCount);
   if (batch.status == MuPdfReaderOpenStatus::kEncrypted) {
     throw CoreError("vector_unavailable", "Book source is encrypted");
   }
@@ -1574,14 +1550,15 @@ json Workspace::search_book_text(const json& request) {
   };
   if (export_cancel_requested(cancel_path)) return cancelled_response();
 
-  TempPath cleanup;
-  std::string source_path;
-  if (!extract_reader_source(doc, info.assetId, cleanup, source_path)) {
+  sqlite3_int64 rowid = 0;
+  int64_t blob_size = 0;
+  if (!resolve_sqlite_blob_asset(doc.get(), info.assetId, kMaxVectorSourceBytes,
+                                 rowid, blob_size)) {
     throw CoreError("source_unavailable", "Book source is unavailable");
   }
   if (export_cancel_requested(cancel_path)) return cancelled_response();
-  const MuPdfBookSearchResult result =
-      search_pdf_book_text(source_path, query, info.pageCount, cancel_path);
+  const MuPdfBookSearchResult result = search_pdf_book_text_from_blob(
+      doc.get(), rowid, blob_size, query, info.pageCount, cancel_path);
   if (result.cancelled || export_cancel_requested(cancel_path)) {
     return cancelled_response();
   }

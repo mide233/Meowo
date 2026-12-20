@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace meowo {
@@ -13,7 +14,7 @@ namespace meowo {
 using json = nlohmann::json;
 
 constexpr int32_t kApplicationId = 0x4D454F57;  // "MEOW"
-constexpr const char* kCoreVersion = "1.0.0-alpha.17";
+constexpr const char* kCoreVersion = "1.0.0-alpha.18";
 constexpr int kDocumentSchemaVersion = 2;
 constexpr int kWorkspaceSchemaVersion = 2;
 constexpr int64_t kMaxAssetBytes = 512ll * 1024ll * 1024ll;
@@ -25,10 +26,13 @@ std::string new_id();
 bool safe_id(const std::string& value);
 std::string trim(std::string value);
 
+bool is_valid_utf8_view(std::string_view value);
 bool is_valid_utf8(const std::string& value);
 std::string sanitize_utf8(const std::string& value);
 std::string truncate_utf8(const std::string& value, size_t max_bytes);
 bool has_nul_byte(const std::string& value);
+void write_progress_json_atomic(const std::filesystem::path& target,
+                                const std::string& payload);
 
 void ensure_directory(const std::filesystem::path& path,
                       const char* error_code = "storage_failed");
@@ -57,7 +61,6 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
 
 std::string json_dump(const json& value);
 std::string error_json(const std::string& code, const std::string& message);
-std::optional<int64_t> json_int64_or_none(const json& object, const char* key);
 std::string json_string(const json& object, const char* key,
                         const std::string& fallback = "");
 
@@ -90,10 +93,7 @@ class TempPath {
   }
 
   const std::filesystem::path& path() const { return path_; }
-  void set(std::filesystem::path path, bool remove = true) {
-    path_ = std::move(path);
-    remove_ = remove;
-  }
+  void set(std::filesystem::path path, bool remove = true);
   void release() { remove_ = false; }
 
  private:

@@ -181,8 +181,13 @@ class MarkdownStream {
 
   int64_t finish() {
     ensure_newline();
+    flush_buffer();
     int failure = 0;
-    if (::fsync(fd_) != 0) failure = errno;
+    while (::fsync(fd_) != 0) {
+      if (errno == EINTR) continue;
+      failure = errno;
+      break;
+    }
     if (::close(fd_) != 0 && failure == 0) failure = errno;
     fd_ = -1;
     if (failure != 0) {
@@ -194,10 +199,12 @@ class MarkdownStream {
   }
 
  private:
+  static constexpr size_t kWriteBufferCapacity = 32ull * 1024ull;
   int fd_ = -1;
   int64_t bytes_ = 0;
   bool has_block_ = false;
   bool last_newline_ = true;
+  std::string buffer_;
 
   void begin_block() {
     if (has_block_) write_bytes("\n", 1);
@@ -208,8 +215,33 @@ class MarkdownStream {
     if (bytes_ > 0 && !last_newline_) write_bytes("\n", 1);
   }
 
+  void flush_buffer() {
+    if (buffer_.empty()) return;
+    write_raw(buffer_.data(), buffer_.size());
+    buffer_.clear();
+  }
+
   void write_bytes(const char* data, size_t length) {
     if (length == 0) return;
+    if (bytes_ > std::numeric_limits<int64_t>::max() -
+                    static_cast<int64_t>(length)) {
+      throw CoreError("storage_export_failed",
+                      "Markdown export is too large");
+    }
+    bytes_ += static_cast<int64_t>(length);
+    last_newline_ = data[length - 1] == '\n';
+    if (length >= kWriteBufferCapacity) {
+      flush_buffer();
+      write_raw(data, length);
+      return;
+    }
+    if (buffer_.size() + length > kWriteBufferCapacity) {
+      flush_buffer();
+    }
+    buffer_.append(data, length);
+  }
+
+  void write_raw(const char* data, size_t length) {
     size_t offset = 0;
     while (offset < length) {
       const size_t chunk = std::min<size_t>(length - offset, 1024ull * 1024ull);
@@ -225,15 +257,7 @@ class MarkdownStream {
         throw CoreError("storage_export_failed",
                         "Unable to write Markdown export: short write");
       }
-      const size_t count = static_cast<size_t>(written);
-      if (bytes_ > std::numeric_limits<int64_t>::max() -
-                      static_cast<int64_t>(count)) {
-        throw CoreError("storage_export_failed",
-                        "Markdown export is too large");
-      }
-      bytes_ += static_cast<int64_t>(count);
-      last_newline_ = data[offset + count - 1] == '\n';
-      offset += count;
+      offset += static_cast<size_t>(written);
     }
   }
 };
@@ -388,34 +412,8 @@ int64_t write_markdown_notes_export(const fs::path& document_path,
 
     for (const auto& page : pages) {
       const bool is_note = page.is_note;
-      // Stored source text is only read for book source pages; notes and
-      // regular documents never consult text_content.
-      const bool source_page = is_book && !is_note;
-      content_stmt.reset();
-      content_stmt.bind_int(1, source_page ? 1 : 0);
-      content_stmt.bind_text(2, page.id);
-      if (!content_stmt.step_row()) {
-        throw CoreError("invalid_document_format",
-                        "Page row is missing");
-      }
-      const bool body_valid = content_stmt.column_int(0) != 0;
-      std::string body_markdown =
-          content_stmt.is_null(1) ? std::string() : content_stmt.column_text(1);
-      std::string source_text =
-          content_stmt.is_null(2) ? std::string() : content_stmt.column_text(2);
-      content_stmt.reset();
-      if (!body_valid) {
-        throw CoreError("invalid_document_format",
-                        "Invalid JSON metadata in pages.body_json");
-      }
-      body_markdown = sanitize_utf8(body_markdown);
-      if (source_page) {
-        source_text = truncate_utf8(sanitize_utf8(source_text),
-                                    kMaxPageTextExportBytes);
-      } else {
-        source_text.clear();
-      }
-
+      // Count visible elements first so unannotated book source pages never
+      // read/sanitize/truncate up to 256 KiB of text_content only to drop it.
       PageCounts counts;
       count_stmt.reset();
       count_stmt.bind_text(1, page.id);
@@ -436,6 +434,35 @@ int64_t write_markdown_notes_export(const fs::path& document_path,
         }
       }
       count_stmt.reset();
+
+      // Stored source text is only read for annotated book source pages; notes,
+      // unannotated source pages, and regular documents never read text_content.
+      const bool source_page = is_book && !is_note;
+      const bool need_source_text = source_page && counts.total() > 0;
+      content_stmt.reset();
+      content_stmt.bind_int(1, need_source_text ? 1 : 0);
+      content_stmt.bind_text(2, page.id);
+      if (!content_stmt.step_row()) {
+        throw CoreError("invalid_document_format",
+                        "Page row is missing");
+      }
+      const bool body_valid = content_stmt.column_int(0) != 0;
+      std::string body_markdown =
+          content_stmt.is_null(1) ? std::string() : content_stmt.column_text(1);
+      std::string source_text =
+          content_stmt.is_null(2) ? std::string() : content_stmt.column_text(2);
+      content_stmt.reset();
+      if (!body_valid) {
+        throw CoreError("invalid_document_format",
+                        "Invalid JSON metadata in pages.body_json");
+      }
+      body_markdown = sanitize_utf8(body_markdown);
+      if (need_source_text) {
+        source_text = truncate_utf8(sanitize_utf8(source_text),
+                                    kMaxPageTextExportBytes);
+      } else {
+        source_text.clear();
+      }
 
       std::vector<TextBox> boxes;
       text_stmt.reset();
