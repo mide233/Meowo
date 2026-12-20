@@ -722,6 +722,65 @@ bool json_number_array_finite(const json& value, size_t expected_size) {
   return true;
 }
 
+std::string build_pages_pdf_with_tail(
+    int page_count, const std::string& catalog_extra,
+    const std::vector<std::string>& tail_objects) {
+  std::string kids = "[";
+  for (int i = 0; i < page_count; ++i) {
+    if (i > 0) kids += " ";
+    kids += std::to_string(3 + i) + " 0 R";
+  }
+  kids += "]";
+  const int content_object = 3 + page_count;
+  std::vector<std::string> objects = {
+      "<< /Type /Catalog /Pages 2 0 R" + catalog_extra + " >>",
+      "<< /Type /Pages /Kids " + kids + " /Count " +
+          std::to_string(page_count) + " >>",
+  };
+  objects.reserve(static_cast<size_t>(page_count) + 3 + tail_objects.size());
+  for (int i = 0; i < page_count; ++i) {
+    objects.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] "
+                      "/Contents " +
+                      std::to_string(content_object) + " 0 R >>");
+  }
+  objects.push_back(pdf_stream("q\nQ\n"));
+  for (const auto& object : tail_objects) objects.push_back(object);
+  return build_pdf(objects);
+}
+
+void write_labeled_pdf(const fs::path& path, int page_count,
+                       const std::string& page_labels_body,
+                       const std::string& extra_catalog = "") {
+  const int labels_object = page_count + 4;
+  write_binary_file(
+      path, build_pages_pdf_with_tail(
+                page_count,
+                " /PageLabels " + std::to_string(labels_object) + " 0 R" +
+                    extra_catalog,
+                {page_labels_body}));
+}
+
+void expect_page_labels(const json& info,
+                        const std::vector<std::string>& expected) {
+  ASSERT_TRUE(info.contains("pageLabels")) << info.dump();
+  ASSERT_TRUE(info["pageLabels"].is_array());
+  ASSERT_EQ(info["pageLabels"].size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    const std::string label = info["pageLabels"][i];
+    EXPECT_EQ(label, expected[i]) << "page " << i;
+    EXPECT_TRUE(meowo::is_valid_utf8(label));
+    EXPECT_FALSE(label.empty());
+    EXPECT_LE(label.size(), 128u);
+  }
+}
+
+void expect_keep_outline(const json& info) {
+  EXPECT_EQ(info["available"], true);
+  ASSERT_EQ(info["outline"].size(), 1u);
+  EXPECT_EQ(info["outline"][0]["title"], "Keep Outline");
+  EXPECT_EQ(info["outline"][0]["pageIndex"], 0);
+}
+
 }  // namespace
 
 TEST(BookReader, ReadsNestedUtf8ExternalAndBoundedOutline) {
@@ -953,6 +1012,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
   EXPECT_EQ(epub_info["available"], false);
   EXPECT_EQ(epub_info["reason"], "epub_fixed_page");
   EXPECT_TRUE(epub_info["outline"].empty());
+  EXPECT_TRUE(epub_info["pageLabels"].is_array());
+  EXPECT_TRUE(epub_info["pageLabels"].empty());
   EXPECT_GT(epub_info["pageCount"].get<int>(), 0);
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", epub_id},
@@ -981,6 +1042,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
   EXPECT_EQ(encrypted_info["available"], false);
   EXPECT_EQ(encrypted_info["reason"], "encrypted_pdf");
   EXPECT_TRUE(encrypted_info["outline"].empty());
+  EXPECT_TRUE(encrypted_info["pageLabels"].is_array());
+  EXPECT_TRUE(encrypted_info["pageLabels"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", encrypted_id},
                                {"pageIndexes", json::array({0})}}),
@@ -1000,6 +1063,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
                                      {"documentId", large_id}});
   EXPECT_EQ(large_info["available"], false);
   EXPECT_EQ(large_info["reason"], "large_source_raster");
+  EXPECT_TRUE(large_info["pageLabels"].is_array());
+  EXPECT_TRUE(large_info["pageLabels"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", large_id},
                                {"pageIndexes", json::array({0})}}),
@@ -1017,6 +1082,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
                                        {"documentId", missing_id}});
   EXPECT_EQ(missing_info["available"], false);
   EXPECT_EQ(missing_info["reason"], "source_unavailable");
+  EXPECT_TRUE(missing_info["pageLabels"].is_array());
+  EXPECT_TRUE(missing_info["pageLabels"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", missing_id},
                                {"pageIndexes", json::array({0})}}),
@@ -1034,6 +1101,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
                                        {"documentId", corrupt_id}});
   EXPECT_EQ(corrupt_info["available"], false);
   EXPECT_EQ(corrupt_info["reason"], "source_open_failed");
+  EXPECT_TRUE(corrupt_info["pageLabels"].is_array());
+  EXPECT_TRUE(corrupt_info["pageLabels"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", corrupt_id},
                                {"pageIndexes", json::array({0})}}),
@@ -1052,6 +1121,8 @@ TEST(BookReader, ReportsUnavailableReasonsWithoutTouchingSource) {
                                         {"documentId", fallback_id}});
   EXPECT_EQ(fallback_info["available"], false);
   EXPECT_EQ(fallback_info["reason"], "custom_raster_reason");
+  EXPECT_TRUE(fallback_info["pageLabels"].is_array());
+  EXPECT_TRUE(fallback_info["pageLabels"].empty());
   EXPECT_CORE_ERROR(core.call({{"op", "get_book_page_reader_data"},
                                {"documentId", fallback_id},
                                {"pageIndexes", json::array({0})}}),
@@ -1640,6 +1711,8 @@ TEST(BookReader, ReaderOpsSucceedInReadOnlyAndWorkerModes) {
                                     {"documentId", id}});
   EXPECT_EQ(info["available"], true);
   EXPECT_EQ(info["pageCount"], 3);
+  EXPECT_TRUE(info["pageLabels"].is_array());
+  EXPECT_TRUE(info["pageLabels"].empty());
   ASSERT_EQ(info["outline"].size(), 5u);
   const json pages = read_only.call({{"op", "get_book_page_reader_data"},
                                      {"documentId", id},
@@ -1671,6 +1744,8 @@ TEST(BookReader, ReaderOpsSucceedInReadOnlyAndWorkerModes) {
   const json worker_info = worker.call({{"op", "get_book_reader_info"},
                                         {"documentId", id}});
   EXPECT_EQ(worker_info["available"], true);
+  EXPECT_TRUE(worker_info["pageLabels"].is_array());
+  EXPECT_TRUE(worker_info["pageLabels"].empty());
   const json worker_pages = worker.call({{"op", "get_book_page_reader_data"},
                                          {"documentId", id},
                                          {"pageIndexes", json::array({1, 0})}});
@@ -3037,6 +3112,306 @@ TEST(BookReader, StoredTextSearchWorksInReadOnlyAndWorkerModes) {
     ASSERT_FALSE(vector["matches"].empty());
   }
   EXPECT_EQ(reader_temp_entries(), temp_before);
+}
+
+TEST(BookReader, ReadsPageLabelsFromNestedNumberTreeWithoutOutline) {
+  TempDir temp;
+  Core core(temp.path);
+  const int page_count = 6;
+  const int base = page_count + 4;
+  const std::vector<std::string> tail = {
+      "<< /Kids [" + std::to_string(base + 1) + " 0 R " +
+          std::to_string(base + 2) + " 0 R] >>",
+      "<< /Nums [0 << /S /r /P (pre-) >> 2 << /S /D >>] >>",
+      "<< /Nums [4 << /S /A /St 3 >> 5 << /S /a /P <FEFF4E2D6587> >>] >>",
+  };
+  const fs::path pdf = temp.path / "nested-labels.pdf";
+  write_binary_file(
+      pdf, build_pages_pdf_with_tail(
+               page_count,
+               " /PageLabels " + std::to_string(base) + " 0 R", tail));
+  const std::string id = import_pdf(core, pdf);
+  const json info = core.call(
+      {{"op", "get_book_reader_info"}, {"documentId", id}});
+  EXPECT_EQ(info["available"], true);
+  EXPECT_EQ(info["reason"], "");
+  EXPECT_EQ(info["pageCount"], page_count);
+  ASSERT_TRUE(info["outline"].is_array());
+  EXPECT_TRUE(info["outline"].empty());
+  expect_page_labels(info,
+                     {"pre-i", "pre-ii", "1", "2", "C",
+                      "\xE4\xB8\xAD\xE6\x96\x87"
+                      "a"});
+}
+
+TEST(BookReader, PageLabelsKeepDuplicatesAndDefaultDecimalFallbacks) {
+  TempDir temp;
+  Core core(temp.path);
+  const auto info_for = [&](const fs::path& path) {
+    const std::string id = import_pdf(core, path);
+    return core.call({{"op", "get_book_reader_info"}, {"documentId", id}});
+  };
+
+  const fs::path duplicates = temp.path / "duplicate-labels.pdf";
+  write_labeled_pdf(duplicates, 3, "<< /Nums [0 << /P (dup) >>] >>");
+  const json duplicate_info = info_for(duplicates);
+  EXPECT_EQ(duplicate_info["available"], true);
+  expect_page_labels(duplicate_info, {"dup", "dup", "dup"});
+
+  const fs::path explicit_default = temp.path / "default-labels.pdf";
+  write_labeled_pdf(explicit_default, 3, "<< /Nums [0 << /S /D >>] >>");
+  const json default_info = info_for(explicit_default);
+  EXPECT_EQ(default_info["available"], true);
+  expect_page_labels(default_info, {});
+
+  const fs::path direct_default = temp.path / "direct-default-labels.pdf";
+  write_binary_file(
+      direct_default,
+      build_pages_pdf_with_tail(
+          2, " /PageLabels << /Nums [0 << /S /D >>] >>", {}));
+  const json direct_info = info_for(direct_default);
+  EXPECT_EQ(direct_info["available"], true);
+  expect_page_labels(direct_info, {});
+
+  const fs::path before_range = temp.path / "before-range-labels.pdf";
+  write_labeled_pdf(before_range, 5,
+                    "<< /Nums [2 << /S /A /P (App-) >>] >>");
+  const json before_info = info_for(before_range);
+  EXPECT_EQ(before_info["available"], true);
+  expect_page_labels(before_info, {"1", "2", "App-A", "App-B", "App-C"});
+}
+
+TEST(BookReader, PageLabelsFallbackForOverlongInvalidAndControlLabels) {
+  TempDir temp;
+  Core core(temp.path);
+  const auto info_for = [&](const fs::path& path) {
+    const std::string id = import_pdf(core, path);
+    return core.call({{"op", "get_book_reader_info"}, {"documentId", id}});
+  };
+
+  const std::string long_prefix(200, 'x');
+  const fs::path overlong = temp.path / "overlong-labels.pdf";
+  write_labeled_pdf(overlong, 4,
+                    "<< /Nums [0 << /S /D /P (" + long_prefix +
+                        ") >> 2 << /P (custom) >>] >>");
+  const json overlong_info = info_for(overlong);
+  EXPECT_EQ(overlong_info["available"], true);
+  expect_page_labels(overlong_info, {"1", "2", "custom", "custom"});
+
+  const std::string limit_prefix(128, 'y');
+  const std::string over_limit_prefix(129, 'y');
+  const fs::path label_limit = temp.path / "label-limit-labels.pdf";
+  write_labeled_pdf(label_limit, 2,
+                    "<< /Nums [0 << /P (" + limit_prefix + ") >> "
+                    "1 << /P (" + over_limit_prefix + ") >>] >>");
+  const json label_limit_info = info_for(label_limit);
+  EXPECT_EQ(label_limit_info["available"], true);
+  expect_page_labels(label_limit_info, {limit_prefix, "2"});
+
+  const fs::path invalid_utf16 = temp.path / "invalid-utf16-labels.pdf";
+  write_labeled_pdf(
+      invalid_utf16, 2,
+      "<< /Nums [0 << /S /D /P <FEFFD800> >>] >>");
+  const json invalid_utf16_info = info_for(invalid_utf16);
+  EXPECT_EQ(invalid_utf16_info["available"], true);
+  expect_page_labels(invalid_utf16_info, {});
+
+  const fs::path control = temp.path / "control-labels.pdf";
+  write_labeled_pdf(
+      control, 2,
+      "<< /Nums [0 << /P <6261640A6C6162656C> >>] >>");
+  const json control_info = info_for(control);
+  EXPECT_EQ(control_info["available"], true);
+  expect_page_labels(control_info, {});
+
+  const fs::path over_pages = temp.path / "over-page-cap-labels.pdf";
+  write_labeled_pdf(over_pages, 1, "<< /Nums [0 << /P (custom) >>] >>");
+  const std::string over_pages_id = import_pdf(core, over_pages);
+  const fs::path over_pages_db =
+      temp.path / "documents" / (over_pages_id + ".meowo");
+  modify_book_json(over_pages_db, [](json& book) {
+    book["pageCount"] = 5001;
+  });
+  const json over_pages_info = core.call(
+      {{"op", "get_book_reader_info"}, {"documentId", over_pages_id}});
+  EXPECT_EQ(over_pages_info["available"], true);
+  EXPECT_EQ(over_pages_info["pageCount"], 5001);
+  expect_page_labels(over_pages_info, {});
+  EXPECT_TRUE(over_pages_info["outline"].is_array());
+}
+
+TEST(BookReader, PageLabelsRejectMalformedTreesAndKeepOutline) {
+  TempDir temp;
+  Core core(temp.path);
+  const auto check_malformed =
+      [&](const std::string& name, const std::string& labels_catalog_ref,
+          const std::vector<std::string>& labels_objects,
+          int extra_checks = 0) {
+        const int page_count = 1;
+        const int base = page_count + 4;
+        std::vector<std::string> tail = labels_objects;
+        const int outline_root = base + static_cast<int>(tail.size());
+        const int outline_item = outline_root + 1;
+        tail.push_back("<< /Type /Outlines /First " +
+                       std::to_string(outline_item) +
+                       " 0 R /Last " + std::to_string(outline_item) +
+                       " 0 R /Count 1 >>");
+        tail.push_back("<< /Title (Keep Outline) /Parent " +
+                       std::to_string(outline_root) +
+                       " 0 R /Dest [3 0 R /Fit] >>");
+        const std::string catalog =
+            labels_catalog_ref + " /Outlines " +
+            std::to_string(outline_root) + " 0 R";
+        const fs::path pdf = temp.path / (name + ".pdf");
+        write_binary_file(pdf,
+                          build_pages_pdf_with_tail(page_count, catalog, tail));
+        const std::string id = import_pdf(core, pdf);
+        const json info = core.call(
+            {{"op", "get_book_reader_info"}, {"documentId", id}});
+        expect_keep_outline(info);
+        EXPECT_TRUE(info["pageLabels"].is_array());
+        EXPECT_TRUE(info["pageLabels"].empty());
+        if (extra_checks > 0) {
+          EXPECT_EQ(info["pageCount"], page_count);
+        }
+      };
+
+  {
+    const int base = 5;
+    check_malformed("cyclic-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {"<< /Kids [" + std::to_string(base) + " 0 R] >>"});
+  }
+  {
+    const int base = 5;
+    const int levels = 40;
+    std::vector<std::string> objects;
+    for (int i = 0; i < levels; ++i) {
+      if (i + 1 < levels) {
+        objects.push_back("<< /Kids [" + std::to_string(base + i + 1) +
+                          " 0 R] >>");
+      } else {
+        objects.push_back("<< >>");
+      }
+    }
+    check_malformed("deep-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    objects);
+  }
+  {
+    const int base = 5;
+    check_malformed("odd-nums-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {"<< /Nums [0 << /S /D >> 1] >>"});
+  }
+  {
+    check_malformed("non-dict-root-labels", " /PageLabels 42", {});
+  }
+  {
+    const int base = 5;
+    check_malformed("non-array-kids-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {"<< /Kids 7 >>"});
+  }
+  {
+    const int base = 5;
+    check_malformed("shared-child-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {"<< /Kids [" + std::to_string(base + 1) +
+                     " 0 R " + std::to_string(base + 1) + " 0 R] >>",
+                     "<< /Nums [0 << /P (x) >>] >>"});
+  }
+  for (const char* st_value : {"2147483647", "-4", "(x)"}) {
+    const int base = 5;
+    const std::string body =
+        std::string("<< /Nums [0 << /S /D /St ") + st_value + " >>] >>";
+    check_malformed(std::string("absurd-st-") +
+                        (std::string(st_value).find('(') != std::string::npos
+                             ? "string"
+                             : st_value),
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {body});
+  }
+  {
+    const int base = 5;
+    std::string nums = "[";
+    for (int i = 0; i <= 4096; ++i) {
+      if (i > 0) nums += " ";
+      nums += std::to_string(i) + " << /S /D >>";
+    }
+    nums += "]";
+    check_malformed("huge-nums-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    {"<< /Nums " + nums + " >>"});
+  }
+  {
+    const int base = 5;
+    std::string kids = "[";
+    std::vector<std::string> objects;
+    for (int i = 0; i < 4096; ++i) {
+      if (i > 0) kids += " ";
+      kids += std::to_string(base + 1 + i) + " 0 R";
+      objects.push_back("<< >>");
+    }
+    kids += "]";
+    objects.insert(objects.begin(), "<< /Kids " + kids + " >>");
+    check_malformed("huge-node-tree-labels",
+                    " /PageLabels " + std::to_string(base) + " 0 R",
+                    objects);
+  }
+  (void)temp;
+}
+
+TEST(BookReader, PageLabelsSupportMoreThanFiveHundredPages) {
+  TempDir temp;
+  Core core(temp.path);
+  const int page_count = 505;
+  const int base = page_count + 4;
+  const fs::path pdf = temp.path / "many-pages-labels.pdf";
+  write_binary_file(
+      pdf, build_pages_pdf_with_tail(
+               page_count,
+               " /PageLabels " + std::to_string(base) + " 0 R",
+               {"<< /Nums [2 << /S /D /P (X) >>] >>"}));
+  const std::string id = import_pdf(core, pdf);
+  const json info = core.call(
+      {{"op", "get_book_reader_info"}, {"documentId", id}});
+  EXPECT_EQ(info["available"], true);
+  EXPECT_EQ(info["pageCount"], page_count);
+  ASSERT_EQ(info["pageLabels"].size(), static_cast<size_t>(page_count));
+  EXPECT_EQ(info["pageLabels"][0], "1");
+  EXPECT_EQ(info["pageLabels"][1], "2");
+  EXPECT_EQ(info["pageLabels"][2], "X1");
+  EXPECT_EQ(info["pageLabels"][page_count - 1], "X503");
+  for (const auto& value : info["pageLabels"]) {
+    const std::string label = value;
+    EXPECT_TRUE(meowo::is_valid_utf8(label));
+    EXPECT_FALSE(label.empty());
+    EXPECT_LE(label.size(), 128u);
+  }
+}
+
+TEST(BookReader, PageLabelsWorkInReadOnlyAndWorkerModes) {
+  TempDir temp;
+  std::string id;
+  {
+    Core writer(temp.path);
+    const fs::path pdf = temp.path / "readonly-labels.pdf";
+    write_labeled_pdf(pdf, 2, "<< /Nums [0 << /S /R /P (Sec ) >>] >>");
+    id = import_pdf(writer, pdf);
+  }
+  Core first(temp.path);
+  Core read_only(temp.path);
+  EXPECT_EQ(read_only.call({{"op", "workspace_info"}})["readOnly"], true);
+  const json info = read_only.call(
+      {{"op", "get_book_reader_info"}, {"documentId", id}});
+  EXPECT_EQ(info["available"], true);
+  expect_page_labels(info, {"Sec I", "Sec II"});
+  Core worker(temp.path, false);
+  const json worker_info = worker.call(
+      {{"op", "get_book_reader_info"}, {"documentId", id}});
+  EXPECT_EQ(worker_info["available"], true);
+  expect_page_labels(worker_info, {"Sec I", "Sec II"});
 }
 
 #endif

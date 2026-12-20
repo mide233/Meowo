@@ -83,6 +83,291 @@ bool sqlite_error_is_readonly_condition(int code) {
   return base == SQLITE_READONLY || base == SQLITE_PERM || base == SQLITE_CANTOPEN;
 }
 
+constexpr size_t kMaxCatalogSnippetQueryBytes = 1024;
+constexpr size_t kMaxCatalogSnippetScalars = 160;
+constexpr size_t kMaxCatalogSearchTextBytes = 8ull * 1024ull * 1024ull;
+
+bool is_catalog_snippet_space_or_control(uint32_t cp) {
+  if (cp < 0x20u || (cp >= 0x7Fu && cp <= 0x9Fu)) return true;
+  if (cp == 0x20u || cp == 0xA0u || cp == 0x1680u) return true;
+  if (cp >= 0x2000u && cp <= 0x200Au) return true;
+  if (cp == 0x2028u || cp == 0x2029u || cp == 0x202Fu || cp == 0x205Fu) {
+    return true;
+  }
+  return cp == 0x3000u;
+}
+
+void decode_catalog_scalar(const std::string& text, size_t limit, size_t& index,
+                           uint32_t& cp) {
+  const unsigned char lead = static_cast<unsigned char>(text[index]);
+  size_t length = 1;
+  if (lead < 0x80u) {
+    cp = lead;
+    ++index;
+    return;
+  }
+  if ((lead & 0xE0u) == 0xC0u) {
+    length = 2;
+  } else if ((lead & 0xF0u) == 0xE0u) {
+    length = 3;
+  } else if ((lead & 0xF8u) == 0xF0u) {
+    length = 4;
+  } else {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  if (index + length > limit) {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  uint32_t value = 0;
+  if (length == 2) value = lead & 0x1Fu;
+  else if (length == 3) value = lead & 0x0Fu;
+  else value = lead & 0x07u;
+  for (size_t i = 1; i < length; ++i) {
+    const unsigned char byte = static_cast<unsigned char>(text[index + i]);
+    if ((byte & 0xC0u) != 0x80u) {
+      cp = 0xFFFDu;
+      ++index;
+      return;
+    }
+    value = (value << 6) | (byte & 0x3Fu);
+  }
+  bool valid = true;
+  if (length == 2) {
+    valid = lead >= 0xC2u;
+  } else if (length == 3) {
+    if (lead == 0xE0u) valid = value >= 0x800u;
+    else if (lead == 0xEDu) valid = value <= 0xD7FFu;
+  } else {
+    valid = value >= 0x10000u && value <= 0x10FFFFu;
+  }
+  if (!valid) {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  cp = value;
+  index += length;
+}
+
+void append_catalog_scalar(std::string& out, uint32_t cp) {
+  if (cp <= 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+    out.append("\xEF\xBF\xBD");
+    return;
+  }
+  if (cp < 0x80u) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800u) {
+    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else if (cp < 0x10000u) {
+    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else {
+    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  }
+}
+
+unsigned char fold_catalog_ascii(unsigned char value) {
+  return (value >= 'A' && value <= 'Z')
+             ? static_cast<unsigned char>(value + ('a' - 'A'))
+             : value;
+}
+
+// Literal substring search matching SQLite LIKE semantics: only ASCII A-Z are
+// case-insensitive, while all other bytes (including non-ASCII) compare exact.
+bool find_catalog_match(const std::string& haystack, size_t start,
+                        const std::string& needle, size_t& match_start,
+                        size_t& match_end) {
+  if (needle.empty() || start >= haystack.size() ||
+      needle.size() > haystack.size() - start) {
+    return false;
+  }
+  std::vector<size_t> prefix(needle.size(), 0);
+  for (size_t i = 1, j = 0; i < needle.size(); ++i) {
+    const unsigned char needle_i = fold_catalog_ascii(
+        static_cast<unsigned char>(needle[i]));
+    while (j > 0 &&
+           needle_i != fold_catalog_ascii(static_cast<unsigned char>(needle[j]))) {
+      j = prefix[j - 1];
+    }
+    if (needle_i ==
+        fold_catalog_ascii(static_cast<unsigned char>(needle[j]))) {
+      ++j;
+    }
+    prefix[i] = j;
+  }
+  size_t matched = 0;
+  for (size_t i = start; i < haystack.size(); ++i) {
+    const unsigned char value =
+        fold_catalog_ascii(static_cast<unsigned char>(haystack[i]));
+    while (matched > 0 &&
+           value != fold_catalog_ascii(
+                        static_cast<unsigned char>(needle[matched]))) {
+      matched = prefix[matched - 1];
+    }
+    if (value ==
+        fold_catalog_ascii(static_cast<unsigned char>(needle[matched]))) {
+      ++matched;
+    }
+    if (matched == needle.size()) {
+      match_start = i + 1 - needle.size();
+      match_end = i + 1;
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<uint32_t> collect_catalog_scalars_before(
+    const std::string& text, size_t start, size_t match_start,
+    size_t max_scalars) {
+  std::vector<uint32_t> scalars;
+  if (max_scalars == 0 || start >= match_start) return scalars;
+  const size_t window = max_scalars * 4 + 4;
+  size_t candidate =
+      match_start > window ? match_start - window : start;
+  if (candidate < start) candidate = start;
+  // Back up to the leading byte of a scalar so a valid multi-byte sequence is
+  // not split into replacement characters at the window edge.
+  while (candidate > start &&
+         (static_cast<unsigned char>(text[candidate]) & 0xC0u) == 0x80u) {
+    --candidate;
+  }
+  size_t index = candidate;
+  while (index < match_start) {
+    uint32_t cp = 0;
+    decode_catalog_scalar(text, match_start, index, cp);
+    if (scalars.size() >= max_scalars) scalars.erase(scalars.begin());
+    scalars.push_back(cp);
+  }
+  return scalars;
+}
+
+std::vector<uint32_t> collect_catalog_scalars_after(
+    const std::string& text, size_t match_end, size_t max_scalars) {
+  std::vector<uint32_t> scalars;
+  size_t index = match_end;
+  while (index < text.size() && scalars.size() < max_scalars) {
+    uint32_t cp = 0;
+    decode_catalog_scalar(text, text.size(), index, cp);
+    scalars.push_back(cp);
+  }
+  return scalars;
+}
+
+struct CatalogSnippet {
+  std::string before;
+  std::string match;
+  std::string after;
+};
+
+bool build_catalog_snippet(const std::string& title,
+                           const std::string& search_text,
+                           const std::string& query, CatalogSnippet& out) {
+  if (query.empty() || query.size() > kMaxCatalogSnippetQueryBytes) {
+    return false;
+  }
+  if (search_text.empty() ||
+      search_text.size() > kMaxCatalogSearchTextBytes) {
+    return false;
+  }
+  size_t body_start = 0;
+  const std::string title_prefix = title + "\n";
+  if (search_text.size() >= title_prefix.size() &&
+      search_text.compare(0, title_prefix.size(), title_prefix) == 0) {
+    body_start = title_prefix.size();
+  }
+  size_t match_start = 0;
+  size_t match_end = 0;
+  if (!find_catalog_match(search_text, body_start, query, match_start,
+                          match_end)) {
+    return false;
+  }
+
+  std::vector<uint32_t> match_scalars;
+  size_t index = match_start;
+  while (index < match_end &&
+         match_scalars.size() < kMaxCatalogSnippetScalars) {
+    uint32_t cp = 0;
+    decode_catalog_scalar(search_text, match_end, index, cp);
+    match_scalars.push_back(cp);
+  }
+  std::vector<uint32_t> before_scalars;
+  std::vector<uint32_t> after_scalars;
+  if (match_scalars.size() < kMaxCatalogSnippetScalars) {
+    const size_t remaining = kMaxCatalogSnippetScalars - match_scalars.size();
+    const std::vector<uint32_t> before_all =
+        collect_catalog_scalars_before(search_text, body_start, match_start,
+                                       remaining);
+    const std::vector<uint32_t> after_all =
+        collect_catalog_scalars_after(search_text, match_end, remaining);
+    size_t take_before = std::min(before_all.size(), remaining / 2);
+    size_t take_after =
+        std::min(after_all.size(), remaining - take_before);
+    const size_t leftover = remaining - take_before - take_after;
+    if (leftover > 0 && before_all.size() > take_before) {
+      take_before += std::min(leftover, before_all.size() - take_before);
+    }
+    before_scalars.assign(before_all.end() -
+                              static_cast<std::ptrdiff_t>(take_before),
+                          before_all.end());
+    after_scalars.assign(after_all.begin(),
+                         after_all.begin() +
+                             static_cast<std::ptrdiff_t>(take_after));
+  }
+
+  std::string segments[3];
+  size_t output_scalars = 0;
+  bool has_output = false;
+  bool pending_space = false;
+  int last_segment = -1;
+  auto emit = [&](int segment, uint32_t cp) {
+    if (output_scalars >= kMaxCatalogSnippetScalars) return false;
+    append_catalog_scalar(segments[segment], cp);
+    ++output_scalars;
+    return true;
+  };
+  auto process = [&](const std::vector<uint32_t>& scalars, int segment) {
+    for (const uint32_t cp : scalars) {
+      if (is_catalog_snippet_space_or_control(cp)) {
+        if (has_output) pending_space = true;
+        continue;
+      }
+      if (pending_space) {
+        int space_segment = last_segment;
+        if (last_segment == 1 && segment != 1) {
+          space_segment = segment;
+        } else if (last_segment != 1 && segment == 1) {
+          space_segment = last_segment;
+        }
+        if (space_segment < 0 || !emit(space_segment, ' ')) return false;
+        pending_space = false;
+      }
+      if (!emit(segment, cp)) return false;
+      has_output = true;
+      last_segment = segment;
+    }
+    return true;
+  };
+  if (!process(before_scalars, 0) || !process(match_scalars, 1) ||
+      !process(after_scalars, 2)) {
+    return false;
+  }
+  if (segments[1].empty()) return false;
+  out.before = std::move(segments[0]);
+  out.match = std::move(segments[1]);
+  out.after = std::move(segments[2]);
+  return true;
+}
+
 void validate_export_target(const fs::path& target_path, bool overwrite) {
   const fs::path parent =
       target_path.parent_path().empty() ? fs::path(".") : target_path.parent_path();
@@ -785,13 +1070,24 @@ json Workspace::invoke(const json& request) {
 json Workspace::list_documents(const json& request) {
   const bool trash = optional_bool_field(request, "trash", false);
   const bool favorites = optional_bool_field(request, "favorites", false);
+  const bool include_snippets =
+      optional_bool_field(request, "includeSnippets", false);
   const std::string folder = optional_string_field(request, "folderId").value_or("");
   const std::string query = trim(optional_string_field(request, "query").value_or(""));
   const std::string sort = optional_string_field(request, "sort").value_or("updated");
+  const bool snippets_active =
+      include_snippets && !query.empty() &&
+      query.size() <= kMaxCatalogSnippetQueryBytes;
 
   std::string sql =
       "SELECT id, title, kind, created_at, updated_at, folder_id, favorite, deleted_at, "
-      "last_opened, page_count, book_format, author FROM documents WHERE ";
+      "last_opened, page_count, book_format, author";
+  if (snippets_active) {
+    sql += ", CASE WHEN length(CAST(search_text AS BLOB)) <= ";
+    sql += std::to_string(kMaxCatalogSearchTextBytes);
+    sql += " THEN search_text ELSE NULL END";
+  }
+  sql += " FROM documents WHERE ";
   sql += trash ? "deleted_at IS NOT NULL" : "deleted_at IS NULL";
   if (favorites) sql += " AND favorite=1";
   if (!folder.empty()) {
@@ -824,7 +1120,25 @@ json Workspace::list_documents(const json& request) {
     stmt.bind_text(index++, pattern);
   }
   json items = json::array();
-  while (stmt.step_row()) items.push_back(summary_from_statement(stmt));
+  while (stmt.step_row()) {
+    json item = summary_from_statement(stmt);
+    if (snippets_active && !stmt.is_null(12)) {
+      const int bytes = sqlite3_column_bytes(stmt.get(), 12);
+      if (bytes > 0 &&
+          static_cast<size_t>(bytes) <= kMaxCatalogSearchTextBytes) {
+        const std::string search_text = stmt.column_text(12);
+        CatalogSnippet snippet;
+        if (build_catalog_snippet(stmt.column_text(1), search_text, query,
+                                  snippet)) {
+          item["snippets"] = json::array(
+              {json{{"before", std::move(snippet.before)},
+                    {"match", std::move(snippet.match)},
+                    {"after", std::move(snippet.after)}}});
+        }
+      }
+    }
+    items.push_back(std::move(item));
+  }
   return json{{"items", items}};
 }
 
@@ -832,6 +1146,7 @@ json Workspace::search(const json& request) {
   json req = request;
   req["trash"] = false;
   req["favorites"] = false;
+  (void)optional_bool_field(req, "includeSnippets", false);
   if (trim(optional_string_field(req, "query").value_or("")).empty()) {
     return json{{"items", json::array()}};
   }

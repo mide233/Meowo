@@ -1413,7 +1413,8 @@ json Workspace::get_book_reader_info(const json& request) {
     return json{{"available", false},
                 {"reason", reason},
                 {"pageCount", info.pageCount},
-                {"outline", json::array()}};
+                {"outline", json::array()},
+                {"pageLabels", json::array()}};
   };
   if (!info.qualified) return unavailable(info.unavailableReason);
 
@@ -1431,10 +1432,18 @@ json Workspace::get_book_reader_info(const json& request) {
   if (result.outline_failed) {
     throw CoreError("outline_load_failed", "Unable to load book outline");
   }
+  json page_labels = json::array();
+  if (info.pageCount > 0 &&
+      result.page_labels.size() == static_cast<size_t>(info.pageCount)) {
+    for (const auto& label : result.page_labels) {
+      page_labels.push_back(label);
+    }
+  }
   return json{{"available", true},
               {"reason", ""},
               {"pageCount", info.pageCount},
-              {"outline", outline_entries_to_json(result.outline)}};
+              {"outline", outline_entries_to_json(result.outline)},
+              {"pageLabels", std::move(page_labels)}};
 }
 
 json Workspace::get_book_page_reader_data(const json& request) {

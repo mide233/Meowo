@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -35,6 +36,13 @@ constexpr size_t kMaxSnippetScalars = 160;
 constexpr size_t kMaxSearchTextCharsPerPage = kMaxReaderCharsPerPage;
 constexpr size_t kMaxSearchTextLinesPerPage = 4000;
 constexpr size_t kMaxSearchTextBytesPerPage = 4ull * 1024ull * 1024ull;
+constexpr int kMaxPageLabelPages = 5000;
+constexpr size_t kMaxPageLabelBytes = 128;
+constexpr size_t kMaxPageLabelBufferBytes = 1024;
+constexpr int kMaxPageLabelTreeDepth = 32;
+constexpr size_t kMaxPageLabelTreeNodes = 4096;
+constexpr size_t kMaxPageLabelNumPairs = 4096;
+constexpr int kMaxPageLabelStart = 1000000;
 
 void copy_caught_message(fz_context* ctx, std::string& out) noexcept {
   try {
@@ -244,6 +252,268 @@ std::string normalize_snippet(const std::string& text, size_t begin,
     ++count;
   }
   return out;
+}
+
+bool is_page_label_control(uint32_t cp) {
+  if (cp < 0x20u || (cp >= 0x7Fu && cp <= 0x9Fu)) return true;
+  return cp == 0x2028u || cp == 0x2029u;
+}
+
+bool page_label_is_valid(const std::string& label) {
+  if (label.empty() || label.size() > kMaxPageLabelBytes) return false;
+  if (!is_valid_utf8(label)) return false;
+  size_t index = 0;
+  while (index < label.size()) {
+    uint32_t cp = 0;
+    decode_scalar(label, label.size(), index, cp);
+    if (cp == 0 || is_page_label_control(cp)) return false;
+  }
+  return true;
+}
+
+bool validate_page_label_entry(fz_context* ctx, pdf_obj* raw) {
+  if (!raw) return false;
+  pdf_obj* dict = pdf_resolve_indirect(ctx, raw);
+  if (!dict || !pdf_is_dict(ctx, dict)) return false;
+  pdf_obj* style = pdf_dict_get(ctx, dict, PDF_NAME(S));
+  if (style) {
+    if (!pdf_is_name(ctx, style)) return false;
+    const char* name = pdf_to_name(ctx, style);
+    if (!name) return false;
+    if (std::strcmp(name, "D") != 0 && std::strcmp(name, "R") != 0 &&
+        std::strcmp(name, "r") != 0 && std::strcmp(name, "A") != 0 &&
+        std::strcmp(name, "a") != 0) {
+      return false;
+    }
+  }
+  pdf_obj* prefix = pdf_dict_get(ctx, dict, PDF_NAME(P));
+  if (prefix && !pdf_is_string(ctx, prefix)) return false;
+  pdf_obj* start = pdf_dict_get(ctx, dict, PDF_NAME(St));
+  if (start) {
+    if (!pdf_is_int(ctx, start)) return false;
+    const int int_value = pdf_to_int(ctx, start);
+    const int64_t value = pdf_to_int64(ctx, start);
+    if (value < 1 || value > kMaxPageLabelStart || int_value < 1 ||
+        int_value > kMaxPageLabelStart) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool mark_indirect_object_seen(uint64_t* table, size_t table_size,
+                               uint64_t key) {
+  size_t slot = static_cast<size_t>((key ^ (key >> 33)) & (table_size - 1));
+  for (size_t probe = 0; probe < table_size; ++probe) {
+    if (table[slot] == 0) {
+      table[slot] = key;
+      return true;
+    }
+    if (table[slot] == key) return false;
+    slot = (slot + 1) & (table_size - 1);
+  }
+  return false;
+}
+
+// Bounded iterative security preflight of /PageLabels before MuPDF is asked
+// for any label. MuPDF's lookup walks /Kids recursively without cycle or depth
+// protection, so malformed trees must be rejected here first.
+bool page_labels_preflight(fz_context* ctx, fz_document* doc) {
+  pdf_document* pdf = pdf_specifics(ctx, doc);
+  if (!pdf) return false;
+  constexpr size_t kStackCapacity = kMaxPageLabelTreeNodes + 1;
+  constexpr size_t kSeenTableSize = 8192;
+  std::unique_ptr<pdf_obj*[]> raw_stack(new pdf_obj*[kStackCapacity]);
+  std::unique_ptr<int[]> depth_stack(new int[kStackCapacity]);
+  std::unique_ptr<uint64_t[]> seen_keys(new uint64_t[kSeenTableSize]());
+
+  size_t stack_size = 0;
+  size_t total_nodes = 0;
+  size_t pair_count = 0;
+  bool valid = false;
+  fz_var(stack_size);
+  fz_var(total_nodes);
+  fz_var(pair_count);
+  fz_var(valid);
+  fz_try(ctx) {
+    pdf_obj* trailer = pdf_trailer(ctx, pdf);
+    pdf_obj* root = pdf_dict_get(ctx, trailer, PDF_NAME(Root));
+    pdf_obj* labels = pdf_dict_get(ctx, root, PDF_NAME(PageLabels));
+    if (labels) {
+      valid = true;
+      raw_stack[stack_size] = labels;
+      depth_stack[stack_size] = 0;
+      ++stack_size;
+      total_nodes = 1;
+      while (valid && stack_size > 0) {
+        --stack_size;
+        pdf_obj* raw = raw_stack[stack_size];
+        const int depth = depth_stack[stack_size];
+        if (!raw || depth > kMaxPageLabelTreeDepth) {
+          valid = false;
+          break;
+        }
+        if (pdf_is_indirect(ctx, raw)) {
+          const int num = pdf_to_num(ctx, raw);
+          const int gen = pdf_to_gen(ctx, raw);
+          if (num <= 0) {
+            valid = false;
+            break;
+          }
+          const uint64_t key =
+              (static_cast<uint64_t>(static_cast<uint32_t>(num)) << 32) |
+              static_cast<uint32_t>(gen);
+          if (!mark_indirect_object_seen(seen_keys.get(), kSeenTableSize,
+                                         key)) {
+            valid = false;
+            break;
+          }
+        }
+        pdf_obj* node = pdf_resolve_indirect(ctx, raw);
+        if (!node || !pdf_is_dict(ctx, node)) {
+          valid = false;
+          break;
+        }
+        pdf_obj* limits = pdf_dict_get(ctx, node, PDF_NAME(Limits));
+        if (limits) {
+          if (!pdf_is_array(ctx, limits) || pdf_array_len(ctx, limits) != 2 ||
+              !pdf_is_int(ctx, pdf_array_get(ctx, limits, 0)) ||
+              !pdf_is_int(ctx, pdf_array_get(ctx, limits, 1))) {
+            valid = false;
+            break;
+          }
+        }
+        pdf_obj* kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
+        if (kids) {
+          if (!pdf_is_array(ctx, kids)) {
+            valid = false;
+            break;
+          }
+          const int kid_count = pdf_array_len(ctx, kids);
+          if (kid_count < 0 ||
+              static_cast<size_t>(kid_count) > kMaxPageLabelTreeNodes ||
+              total_nodes + static_cast<size_t>(kid_count) >
+                  kMaxPageLabelTreeNodes ||
+              (kid_count > 0 && depth >= kMaxPageLabelTreeDepth)) {
+            valid = false;
+            break;
+          }
+          for (int i = 0; i < kid_count; ++i) {
+            pdf_obj* kid = pdf_array_get(ctx, kids, i);
+            if (!kid) {
+              valid = false;
+              break;
+            }
+            raw_stack[stack_size] = kid;
+            depth_stack[stack_size] = depth + 1;
+            ++stack_size;
+            ++total_nodes;
+          }
+          if (!valid) break;
+        }
+        pdf_obj* nums = pdf_dict_get(ctx, node, PDF_NAME(Nums));
+        if (nums) {
+          if (!pdf_is_array(ctx, nums)) {
+            valid = false;
+            break;
+          }
+          const int nums_len = pdf_array_len(ctx, nums);
+          if (nums_len < 0 || (nums_len & 1) != 0) {
+            valid = false;
+            break;
+          }
+          const size_t pairs = static_cast<size_t>(nums_len) / 2;
+          if (pairs > kMaxPageLabelNumPairs ||
+              pair_count > kMaxPageLabelNumPairs - pairs) {
+            valid = false;
+            break;
+          }
+          pair_count += pairs;
+          int64_t previous_key = -1;
+          for (int i = 0; i < nums_len; i += 2) {
+            pdf_obj* key_obj = pdf_array_get(ctx, nums, i);
+            if (!key_obj || !pdf_is_int(ctx, key_obj)) {
+              valid = false;
+              break;
+            }
+            const int64_t key = pdf_to_int64(ctx, key_obj);
+            if (key < 0 || key > std::numeric_limits<int>::max() ||
+                key <= previous_key) {
+              valid = false;
+              break;
+            }
+            previous_key = key;
+            pdf_obj* label = pdf_array_get(ctx, nums, i + 1);
+            if (!validate_page_label_entry(ctx, label)) {
+              valid = false;
+              break;
+            }
+          }
+          if (!valid) break;
+        }
+      }
+      if (valid && pair_count == 0) valid = false;
+    }
+  }
+  fz_catch(ctx) {
+    valid = false;
+    fz_ignore_error(ctx);
+  }
+  return valid;
+}
+
+std::vector<std::string> read_pdf_page_labels(fz_context* ctx,
+                                              fz_document* doc,
+                                              int pageCount) {
+  std::vector<std::string> labels;
+  if (pageCount <= 0 || pageCount > kMaxPageLabelPages) return labels;
+  bool has_custom_labels = false;
+  try {
+    has_custom_labels = page_labels_preflight(ctx, doc);
+  } catch (...) {
+    has_custom_labels = false;
+  }
+  if (!has_custom_labels) return labels;
+  pdf_document* pdf = pdf_specifics(ctx, doc);
+  if (!pdf) return labels;
+  labels.reserve(static_cast<size_t>(pageCount));
+  bool all_default = true;
+  for (int index = 0; index < pageCount; ++index) {
+    char buffer[kMaxPageLabelBufferBytes] = {};
+    bool call_ok = false;
+    fz_var(buffer);
+    fz_var(call_ok);
+    fz_try(ctx) {
+      pdf_page_label(ctx, pdf, index, buffer, sizeof(buffer));
+      call_ok = true;
+    }
+    fz_catch(ctx) {
+      call_ok = false;
+      fz_ignore_error(ctx);
+    }
+    std::string label;
+    if (call_ok) {
+      buffer[sizeof(buffer) - 1] = '\0';
+      const size_t length = strnlen(buffer, sizeof(buffer));
+      if (length > 0 && length <= kMaxPageLabelBytes) {
+        try {
+          std::string candidate(buffer, length);
+          if (page_label_is_valid(candidate)) label = std::move(candidate);
+        } catch (...) {
+          label.clear();
+        }
+      }
+    }
+    if (label.empty()) {
+      label = std::to_string(index + 1);
+    } else {
+      const std::string default_label = std::to_string(index + 1);
+      if (label != default_label) all_default = false;
+    }
+    labels.push_back(std::move(label));
+  }
+  if (all_default) labels.clear();
+  return labels;
 }
 
 int resolve_internal_page(fz_context* ctx, fz_document* doc, const char* uri,
@@ -811,6 +1081,12 @@ MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
   if (outline) {
     fz_drop_outline(source.ctx, outline);
     outline = nullptr;
+  }
+  try {
+    result.page_labels =
+        read_pdf_page_labels(source.ctx, source.doc, pageCount);
+  } catch (...) {
+    result.page_labels.clear();
   }
   return result;
 }

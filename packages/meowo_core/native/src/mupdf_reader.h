@@ -19,6 +19,7 @@ struct MuPdfReaderInfoResult {
   bool outline_failed = false;
   std::string error;
   std::vector<MuPdfOutlineEntry> outline;
+  std::vector<std::string> page_labels;
 };
 
 struct MuPdfTextChar {

@@ -61,6 +61,65 @@ void run_sql(const fs::path& path, const std::string& sql) {
   sqlite3_close(db);
 }
 
+void set_catalog_search_text(const fs::path& workspace_db,
+                             const std::string& id,
+                             const std::string& search_text) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(workspace_db.string().c_str(), &db), SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db,
+                               "UPDATE documents SET search_text=? WHERE id=?;",
+                               -1, &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, search_text.data(),
+                    static_cast<int>(search_text.size()), SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  EXPECT_EQ(sqlite3_changes(db), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+}
+
+size_t count_utf8_scalars(const std::string& text) {
+  size_t count = 0;
+  for (const unsigned char byte : text) {
+    if ((byte & 0xC0u) != 0x80u) ++count;
+  }
+  return count;
+}
+
+std::string repeat_bytes(const std::string& unit, size_t count) {
+  std::string out;
+  out.reserve(unit.size() * count);
+  for (size_t i = 0; i < count; ++i) out += unit;
+  return out;
+}
+
+json expect_single_snippet(const json& item) {
+  EXPECT_TRUE(item.contains("snippets")) << item.dump();
+  if (!item.contains("snippets")) return json(nullptr);
+  const json& snippets = item["snippets"];
+  EXPECT_TRUE(snippets.is_array());
+  EXPECT_EQ(snippets.size(), 1u);
+  if (!snippets.is_array() || snippets.size() != 1) return json(nullptr);
+  const json& snippet = snippets[0];
+  EXPECT_TRUE(snippet.contains("before"));
+  EXPECT_TRUE(snippet.contains("match"));
+  EXPECT_TRUE(snippet.contains("after"));
+  for (const char* key : {"before", "match", "after"}) {
+    EXPECT_TRUE(snippet[key].is_string());
+    const std::string value = snippet[key];
+    EXPECT_TRUE(meowo::is_valid_utf8(value));
+    EXPECT_FALSE(meowo::has_nul_byte(value));
+  }
+  const std::string combined = snippet["before"].get<std::string>() +
+                               snippet["match"].get<std::string>() +
+                               snippet["after"].get<std::string>();
+  EXPECT_LE(count_utf8_scalars(combined), 160u);
+  EXPECT_LE(combined.size(), 640u);
+  return snippet;
+}
+
 void set_readonly_permissions(const fs::path& root, bool read_only) {
   std::error_code ec;
   const auto dir_perms = read_only
@@ -1022,6 +1081,550 @@ TEST(Workspace, ExportDocumentRejectsDirectoryAndSymlinkTargetsAndHandlesRelativ
   EXPECT_EQ(code, "");
   EXPECT_TRUE(result.contains("path"));
   EXPECT_TRUE(fs::exists(temp.path / "relative.meowo"));
+}
+
+TEST(Workspace, ListDocumentsSnippetsFlagAndQueryValidation) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call({{"op", "create_document"},
+                                  {"title", "TitleOnlyToken"},
+                                  {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const json page_write{{"id", page["id"]},
+                        {"index", 0},
+                        {"width", page["width"]},
+                        {"height", page["height"]},
+                        {"background", page["background"]},
+                        {"isNotePage", false},
+                        {"sourceIndex", nullptr},
+                        {"sourceAssetId", nullptr},
+                        {"body", {{"type", "text"}, {"markdown", "BodyAnchor words"}}}};
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertPages", json::array({page_write})}});
+
+  const json plain = core.call({{"op", "list_documents"}});
+  ASSERT_EQ(plain["items"].size(), 1u);
+  EXPECT_FALSE(plain["items"][0].contains("snippets"));
+
+  const json flag_off = core.call(
+      {{"op", "list_documents"}, {"query", "BodyAnchor"},
+       {"includeSnippets", false}});
+  ASSERT_EQ(flag_off["items"].size(), 1u);
+  EXPECT_FALSE(flag_off["items"][0].contains("snippets"));
+
+  const json title_only = core.call(
+      {{"op", "list_documents"}, {"query", "TitleOnlyToken"},
+       {"includeSnippets", true}});
+  ASSERT_EQ(title_only["items"].size(), 1u);
+  EXPECT_FALSE(title_only["items"][0].contains("snippets"));
+
+  const json body_hit = core.call(
+      {{"op", "list_documents"}, {"query", "BodyAnchor"},
+       {"includeSnippets", true}});
+  ASSERT_EQ(body_hit["items"].size(), 1u);
+  const json snippet = expect_single_snippet(body_hit["items"][0]);
+  ASSERT_FALSE(snippet.is_null());
+  EXPECT_EQ(snippet["before"], "");
+  EXPECT_EQ(snippet["match"], "BodyAnchor");
+  EXPECT_EQ(snippet["after"], " words");
+
+  const json search_title_only =
+      core.call({{"op", "search"}, {"query", "TitleOnlyToken"},
+                 {"includeSnippets", true}});
+  ASSERT_EQ(search_title_only["items"].size(), 1u);
+  EXPECT_FALSE(search_title_only["items"][0].contains("snippets"));
+
+  const json search_body = core.call(
+      {{"op", "search"}, {"query", "bodyAnchor"}, {"includeSnippets", true}});
+  ASSERT_EQ(search_body["items"].size(), 1u);
+  const json search_snippet = expect_single_snippet(search_body["items"][0]);
+  ASSERT_FALSE(search_snippet.is_null());
+  EXPECT_EQ(search_snippet["before"], "");
+  EXPECT_EQ(search_snippet["match"], "BodyAnchor");
+  EXPECT_EQ(search_snippet["after"], " words");
+
+  const json search_off = core.call(
+      {{"op", "search"}, {"query", "BodyAnchor"}, {"includeSnippets", false}});
+  ASSERT_EQ(search_off["items"].size(), 1u);
+  EXPECT_FALSE(search_off["items"][0].contains("snippets"));
+
+  EXPECT_TRUE(core.call({{"op", "search"}, {"query", ""},
+                         {"includeSnippets", true}})["items"].empty());
+  EXPECT_TRUE(core.call({{"op", "search"}, {"query", "   "},
+                         {"includeSnippets", true}})["items"].empty());
+  EXPECT_TRUE(core.call({{"op", "search"}, {"query", ""}})["items"].empty());
+
+  const json whitespace_query = core.call(
+      {{"op", "list_documents"}, {"query", "   "}, {"includeSnippets", true}});
+  ASSERT_EQ(whitespace_query["items"].size(), 1u);
+  EXPECT_FALSE(whitespace_query["items"][0].contains("snippets"));
+
+  const std::vector<json> bad_values = {json("yes"), json(1), json(nullptr),
+                                        json::array(), json::object()};
+  for (const auto& bad : bad_values) {
+    EXPECT_CORE_ERROR(core.call({{"op", "list_documents"},
+                                 {"includeSnippets", bad}}),
+                      "bad_request");
+    EXPECT_CORE_ERROR(core.call({{"op", "list_documents"},
+                                 {"query", "BodyAnchor"},
+                                 {"includeSnippets", bad}}),
+                      "bad_request");
+    EXPECT_CORE_ERROR(core.call({{"op", "search"},
+                                 {"query", ""}, {"includeSnippets", bad}}),
+                      "bad_request");
+    EXPECT_CORE_ERROR(core.call({{"op", "search"},
+                                 {"query", "BodyAnchor"},
+                                 {"includeSnippets", bad}}),
+                      "bad_request");
+  }
+  EXPECT_CORE_ERROR(core.call({{"op", "search"}, {"query", 123}}),
+                    "bad_request");
+
+  // Over the 1024-byte query cap: results still return, snippets are omitted.
+  const std::string long_query(1025, 'a');
+  set_catalog_search_text(temp.path / "workspace.sqlite", id,
+                          "TitleOnlyToken\n" + std::string(1100, 'a') + "\n");
+  const json over_cap = core.call(
+      {{"op", "list_documents"}, {"query", long_query},
+       {"includeSnippets", true}});
+  ASSERT_EQ(over_cap["items"].size(), 1u);
+  EXPECT_EQ(over_cap["items"][0]["id"], id);
+  EXPECT_FALSE(over_cap["items"][0].contains("snippets"));
+  const json search_over_cap = core.call(
+      {{"op", "search"}, {"query", long_query}, {"includeSnippets", true}});
+  ASSERT_EQ(search_over_cap["items"].size(), 1u);
+  EXPECT_FALSE(search_over_cap["items"][0].contains("snippets"));
+
+  // Exactly 1024 bytes still qualifies, and an overlong match truncates to
+  // the first 160 scalars.
+  const json within_cap = core.call(
+      {{"op", "list_documents"}, {"query", std::string(1024, 'a')},
+       {"includeSnippets", true}});
+  ASSERT_EQ(within_cap["items"].size(), 1u);
+  const json capped_snippet = expect_single_snippet(within_cap["items"][0]);
+  ASSERT_FALSE(capped_snippet.is_null());
+  EXPECT_EQ(capped_snippet["before"], "");
+  EXPECT_EQ(capped_snippet["match"], std::string(160, 'a'));
+  EXPECT_EQ(capped_snippet["after"], "");
+
+  // A transient catalog row over 8 MiB is matched but never read for snippets.
+  set_catalog_search_text(temp.path / "workspace.sqlite", id,
+                          "TitleOnlyToken\n" +
+                              std::string(8ull * 1024ull * 1024ull, 'x') +
+                              "needle");
+  const json oversized = core.call(
+      {{"op", "list_documents"}, {"query", "needle"},
+       {"includeSnippets", true}});
+  ASSERT_EQ(oversized["items"].size(), 1u);
+  EXPECT_FALSE(oversized["items"][0].contains("snippets"));
+}
+
+TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call({{"op", "create_document"},
+                                  {"title", "Stored Sources"},
+                                  {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+  const json page_write{{"id", page["id"]},
+                        {"index", 0},
+                        {"width", page["width"]},
+                        {"height", page["height"]},
+                        {"background", page["background"]},
+                        {"isNotePage", false},
+                        {"sourceIndex", nullptr},
+                        {"sourceAssetId", nullptr},
+                        {"body", {{"type", "text"},
+                                  {"markdown", "MARKDOWN_UNIQUE_BODY"}}},
+                        {"textContent", "TEXT_UNIQUE_CONTENT"}};
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertPages", json::array({page_write})}});
+
+  const fs::path source = temp.path / "asset-source.bin";
+  write_binary_file(source, "asset-bytes");
+  const json asset = core.call({{"op", "add_asset_file"},
+                                {"documentId", id},
+                                {"sourcePath", source.string()},
+                                {"kind", "attachment"},
+                                {"name", "ASSET_UNIQUE_NAME"}});
+  const std::string asset_id = asset["id"];
+  const json text_element{{"id", "text-snippet"},
+                          {"layerId", layer},
+                          {"index", 0},
+                          {"data", {{"id", "text-snippet"},
+                                    {"type", "text"},
+                                    {"x", 10.0},
+                                    {"y", 10.0},
+                                    {"w", 200.0},
+                                    {"h", 40.0},
+                                    {"markdown", "ELEMENT_UNIQUE_MARKDOWN"}}}};
+  const json attachment_element{
+      {"id", "attachment-snippet"},
+      {"layerId", layer},
+      {"index", 1},
+      {"data", {{"id", "attachment-snippet"},
+                {"type", "attachment"},
+                {"assetId", asset_id},
+                {"name", "ATTACHMENT_UNIQUE_NAME"},
+                {"mime", "application/octet-stream"},
+                {"size", 11},
+                {"x", 10.0},
+                {"y", 60.0},
+                {"w", 180.0},
+                {"h", 48.0},
+                {"opacity", 1.0}}}};
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements",
+              json::array({text_element, attachment_element})}});
+
+  const std::vector<std::string> tokens = {
+      "MARKDOWN_UNIQUE_BODY", "TEXT_UNIQUE_CONTENT",
+      "ELEMENT_UNIQUE_MARKDOWN", "ATTACHMENT_UNIQUE_NAME",
+      "ASSET_UNIQUE_NAME"};
+  for (const auto& token : tokens) {
+    const json result = core.call(
+        {{"op", "list_documents"}, {"query", token}, {"includeSnippets", true}});
+    ASSERT_EQ(result["items"].size(), 1u) << token;
+    EXPECT_EQ(result["items"][0]["id"], id);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null()) << token;
+    EXPECT_EQ(snippet["match"], token);
+  }
+}
+
+TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call({{"op", "create_document"},
+                                  {"title", "NormDoc"},
+                                  {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const fs::path workspace_db = temp.path / "workspace.sqlite";
+  const auto query = [&](const std::string& value) {
+    return core.call({{"op", "list_documents"},
+                      {"query", value},
+                      {"includeSnippets", true}});
+  };
+
+  // Whitespace and control folding around the preserved-case match.
+  set_catalog_search_text(workspace_db, id,
+                          "NormDoc\n  left\t\r\n\xC2\x85middle  right\n");
+  {
+    const json result = query("MIDDLE");
+    ASSERT_EQ(result["items"].size(), 1u);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "left ");
+    EXPECT_EQ(snippet["match"], "middle");
+    EXPECT_EQ(snippet["after"], " right");
+  }
+
+  // Invalid bytes become U+FFFD and NUL becomes a folded separator.
+  std::string invalid_bytes = "NormDoc\nabc";
+  invalid_bytes.push_back(static_cast<char>(0xFF));
+  invalid_bytes += "defNEEDLE";
+  invalid_bytes.push_back(static_cast<char>(0xFE));
+  invalid_bytes += "tail";
+  set_catalog_search_text(workspace_db, id, invalid_bytes);
+  {
+    const json result = query("needle");
+    ASSERT_EQ(result["items"].size(), 1u);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "abc\xEF\xBF\xBD"
+                                 "def");
+    EXPECT_EQ(snippet["match"], "NEEDLE");
+    EXPECT_EQ(snippet["after"], "\xEF\xBF\xBD"
+                                "tail");
+  }
+  std::string nul_after = "NormDoc\nNEEDLE abc";
+  nul_after.push_back('\0');
+  nul_after += "def tail";
+  set_catalog_search_text(workspace_db, id, nul_after);
+  {
+    const json result = query("needle");
+    ASSERT_EQ(result["items"].size(), 1u);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "");
+    EXPECT_EQ(snippet["match"], "NEEDLE");
+    EXPECT_EQ(snippet["after"], " abc def tail");
+  }
+
+  // Emoji centering stays UTF-8 scalar safe and within both caps.
+  const std::string emoji = "\xF0\x9F\x98\x80";
+  const std::string marker = "\xF0\x9F\x98\x8E";
+  set_catalog_search_text(workspace_db, id,
+                          "NormDoc\n" + repeat_bytes(emoji, 100) + marker +
+                              repeat_bytes(emoji, 100));
+  {
+    const json result = query(marker);
+    ASSERT_EQ(result["items"].size(), 1u);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], repeat_bytes(emoji, 79));
+    EXPECT_EQ(snippet["match"], marker);
+    EXPECT_EQ(snippet["after"], repeat_bytes(emoji, 80));
+    const std::string combined =
+        snippet["before"].get<std::string>() +
+        snippet["match"].get<std::string>() +
+        snippet["after"].get<std::string>();
+    EXPECT_EQ(count_utf8_scalars(combined), 160u);
+    EXPECT_EQ(combined.size(), 640u);
+  }
+
+  // Long matches take the first 160 scalars from the match start.
+  const std::string long_match(200, 'q');
+  set_catalog_search_text(
+      workspace_db, id, "NormDoc\nzzz" + long_match + "yyy");
+  {
+    const json result = query(long_match);
+    ASSERT_EQ(result["items"].size(), 1u);
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "");
+    EXPECT_EQ(snippet["match"], std::string(160, 'q'));
+    EXPECT_EQ(snippet["after"], "");
+  }
+
+  // ASCII case folding, CJK, and non-ASCII exact matching.
+  set_catalog_search_text(workspace_db, id,
+                          "NormDoc\nmIxEd 薛定谔 Äpfel");
+  {
+    const json mixed = query("MIXED");
+    ASSERT_EQ(mixed["items"].size(), 1u);
+    const json snippet = expect_single_snippet(mixed["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["match"], "mIxEd");
+
+    const json cjk = query("薛定谔");
+    ASSERT_EQ(cjk["items"].size(), 1u);
+    const json cjk_snippet = expect_single_snippet(cjk["items"][0]);
+    ASSERT_FALSE(cjk_snippet.is_null());
+    EXPECT_EQ(cjk_snippet["match"], "薛定谔");
+
+    EXPECT_TRUE(query("äpfel")["items"].empty());
+    const json exact = query("Äpfel");
+    ASSERT_EQ(exact["items"].size(), 1u);
+    const json exact_snippet = expect_single_snippet(exact["items"][0]);
+    ASSERT_FALSE(exact_snippet.is_null());
+    EXPECT_EQ(exact_snippet["match"], "Äpfel");
+  }
+
+  // Wildcards, backslashes, and regex-looking queries are literal.
+  set_catalog_search_text(
+      workspace_db, id,
+      "NormDoc\n100%_done\\path (regex) [abc] .* end");
+  for (const std::string literal : {"%", "_", "\\", ".*"}) {
+    const json result = query(literal);
+    ASSERT_EQ(result["items"].size(), 1u) << literal;
+    const json snippet = expect_single_snippet(result["items"][0]);
+    ASSERT_FALSE(snippet.is_null()) << literal;
+    EXPECT_EQ(snippet["match"], literal);
+  }
+  EXPECT_TRUE(query("b.*d")["items"].empty());
+  const json dot = query(".");
+  ASSERT_EQ(dot["items"].size(), 1u);
+  const json dot_snippet = expect_single_snippet(dot["items"][0]);
+  ASSERT_FALSE(dot_snippet.is_null());
+  EXPECT_EQ(dot_snippet["match"], ".");
+}
+
+TEST(Workspace, ListDocumentsSnippetsPreserveFiltersSortsAndSearchSemantics) {
+  TempDir temp;
+  Core core(temp.path);
+  const auto create_with_body = [&](const std::string& title,
+                                    const std::string& body) {
+    const json created = core.call({{"op", "create_document"},
+                                    {"title", title},
+                                    {"kind", "paged"}});
+    const std::string id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    const json page = core.call(
+        {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+    const json page_write{{"id", page["id"]},
+                          {"index", 0},
+                          {"width", page["width"]},
+                          {"height", page["height"]},
+                          {"background", page["background"]},
+                          {"isNotePage", false},
+                          {"sourceIndex", nullptr},
+                          {"sourceAssetId", nullptr},
+                          {"body", {{"type", "text"}, {"markdown", body}}}};
+    core.call({{"op", "save_document"},
+               {"documentId", id},
+               {"upsertPages", json::array({page_write})}});
+    return id;
+  };
+  const std::string id_a = create_with_body("Alpha Note", "shared needle alpha");
+  const std::string id_b = create_with_body("Beta Note", "shared needle beta");
+  const std::string id_c = create_with_body("Gamma Note", "shared needle gamma");
+  const json folder =
+      core.call({{"op", "create_folder"}, {"name", "Snippet Folder"}});
+  const std::string folder_id = folder["id"];
+  core.call({{"op", "move_document"}, {"id", id_a}, {"folderId", folder_id}});
+  core.call({{"op", "toggle_favorite"}, {"id", id_b}});
+  core.call({{"op", "delete_document"}, {"id", id_c}});
+
+  const auto ids_of = [](const json& result) {
+    std::vector<std::string> ids;
+    for (const auto& item : result["items"]) {
+      ids.push_back(item["id"].get<std::string>());
+    }
+    return ids;
+  };
+  const json listed_with = core.call(
+      {{"op", "list_documents"}, {"query", "needle"},
+       {"includeSnippets", true}});
+  const json listed_without = core.call(
+      {{"op", "list_documents"}, {"query", "needle"}});
+  ASSERT_EQ(listed_with["items"].size(), 2u);
+  EXPECT_EQ(ids_of(listed_with), ids_of(listed_without));
+  for (const auto& item : listed_with["items"]) {
+    const json snippet = expect_single_snippet(item);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "shared ");
+    EXPECT_EQ(snippet["match"], "needle");
+    const std::string id = item["id"];
+    const json* plain_item = nullptr;
+    for (const auto& candidate : listed_without["items"]) {
+      if (candidate["id"] == id) plain_item = &candidate;
+    }
+    ASSERT_NE(plain_item, nullptr);
+    json stripped = item;
+    stripped.erase("snippets");
+    EXPECT_EQ(stripped, *plain_item);
+  }
+
+  const json favorite = core.call(
+      {{"op", "list_documents"}, {"query", "needle"}, {"favorites", true},
+       {"includeSnippets", true}});
+  ASSERT_EQ(favorite["items"].size(), 1u);
+  EXPECT_EQ(favorite["items"][0]["id"], id_b);
+  const json favorite_snippet = expect_single_snippet(favorite["items"][0]);
+  ASSERT_FALSE(favorite_snippet.is_null());
+  EXPECT_EQ(favorite_snippet["after"], " beta");
+
+  const json in_folder = core.call(
+      {{"op", "list_documents"}, {"query", "needle"},
+       {"folderId", folder_id}, {"includeSnippets", true}});
+  ASSERT_EQ(in_folder["items"].size(), 1u);
+  EXPECT_EQ(in_folder["items"][0]["id"], id_a);
+  ASSERT_FALSE(expect_single_snippet(in_folder["items"][0]).is_null());
+
+  const json trash = core.call(
+      {{"op", "list_documents"}, {"query", "needle"}, {"trash", true},
+       {"includeSnippets", true}});
+  ASSERT_EQ(trash["items"].size(), 1u);
+  EXPECT_EQ(trash["items"][0]["id"], id_c);
+  const json trash_snippet = expect_single_snippet(trash["items"][0]);
+  ASSERT_FALSE(trash_snippet.is_null());
+  EXPECT_EQ(trash_snippet["after"], " gamma");
+
+  const json by_title_with = core.call(
+      {{"op", "list_documents"}, {"query", "needle"}, {"sort", "title"},
+       {"includeSnippets", true}});
+  const json by_title_without = core.call(
+      {{"op", "list_documents"}, {"query", "needle"}, {"sort", "title"}});
+  EXPECT_EQ(ids_of(by_title_with), ids_of(by_title_without));
+  ASSERT_EQ(by_title_with["items"].size(), 2u);
+  EXPECT_EQ(by_title_with["items"][0]["id"], id_a);
+  EXPECT_EQ(by_title_with["items"][1]["id"], id_b);
+  for (const auto& item : by_title_with["items"]) {
+    ASSERT_FALSE(expect_single_snippet(item).is_null());
+  }
+
+  const json searched = core.call(
+      {{"op", "search"}, {"query", "needle"}, {"includeSnippets", true}});
+  ASSERT_EQ(searched["items"].size(), 2u);
+  EXPECT_NE(ids_of(searched)[0], id_c);
+  for (const auto& item : searched["items"]) {
+    ASSERT_FALSE(expect_single_snippet(item).is_null());
+  }
+  const json searched_plain =
+      core.call({{"op", "search"}, {"query", "needle"}});
+  EXPECT_EQ(ids_of(searched), ids_of(searched_plain));
+  for (const auto& item : searched_plain["items"]) {
+    EXPECT_FALSE(item.contains("snippets"));
+  }
+}
+
+TEST(Workspace, ListDocumentsSnippetsReadOnlyWorkerMakesNoWrites) {
+  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
+  TempDir library;
+  std::string doc_id;
+  {
+    Core owner(library.path);
+    const json created = owner.call({{"op", "create_document"},
+                                     {"title", "Worker Snippets"},
+                                     {"kind", "paged"}});
+    doc_id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    const json page = owner.call({{"op", "get_page"},
+                                  {"documentId", doc_id},
+                                  {"pageId", page_id}});
+    const json page_write{
+        {"id", page["id"]},
+        {"index", 0},
+        {"width", page["width"]},
+        {"height", page["height"]},
+        {"background", page["background"]},
+        {"isNotePage", false},
+        {"sourceIndex", nullptr},
+        {"sourceAssetId", nullptr},
+        {"body", {{"type", "text"}, {"markdown", "worker needle text"}}}};
+    owner.call({{"op", "save_document"},
+                {"documentId", doc_id},
+                {"upsertPages", json::array({page_write})}});
+  }
+  set_readonly_permissions(library.path, true);
+  const std::set<std::string> files_before = snapshot_tree(library.path);
+  const std::string workspace_before =
+      read_file_bytes(library.path / "workspace.sqlite");
+  const fs::path doc_file = library.path / "documents" / (doc_id + ".meowo");
+  const std::string doc_before = read_file_bytes(doc_file);
+  {
+    Core worker(library.path, false);
+    EXPECT_EQ(worker.call({{"op", "workspace_info"}})["readOnly"], true);
+    const json listed = worker.call(
+        {{"op", "list_documents"}, {"query", "needle"},
+         {"includeSnippets", true}});
+    ASSERT_EQ(listed["items"].size(), 1u);
+    const json snippet = expect_single_snippet(listed["items"][0]);
+    ASSERT_FALSE(snippet.is_null());
+    EXPECT_EQ(snippet["before"], "worker ");
+    EXPECT_EQ(snippet["match"], "needle");
+    EXPECT_EQ(snippet["after"], " text");
+    const json searched = worker.call(
+        {{"op", "search"}, {"query", "NEEDLE"}, {"includeSnippets", true}});
+    ASSERT_EQ(searched["items"].size(), 1u);
+    const json search_snippet = expect_single_snippet(searched["items"][0]);
+    ASSERT_FALSE(search_snippet.is_null());
+    EXPECT_EQ(search_snippet["before"], "worker ");
+    EXPECT_EQ(search_snippet["match"], "needle");
+    EXPECT_EQ(search_snippet["after"], " text");
+    EXPECT_CORE_ERROR(worker.call({{"op", "rename_document"},
+                                   {"id", doc_id}, {"title", "Changed"}}),
+                      "workspace_read_only");
+  }
+  EXPECT_EQ(snapshot_tree(library.path), files_before);
+  EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-wal"));
+  EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-shm"));
+  EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"), workspace_before);
+  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
+  set_readonly_permissions(library.path, false);
+  Core reopened(library.path);
+  EXPECT_EQ(reopened.call({{"op", "workspace_info"}})["readOnly"], false);
 }
 
 TEST(Workspace, FailedPublishPreservesExistingTargetAndKeepsNoReplaceSemantics) {
