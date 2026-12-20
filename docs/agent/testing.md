@@ -1,6 +1,6 @@
 # 测试与验收（Testing）
 
-> 当前验收版本为 **Alpha.14（`1.0.0-alpha.14+14`，核心 `1.0.0-alpha.14`）**。Alpha.13/Alpha.12/Alpha.11/Alpha.10 的结果与产物均明确标为历史，不得作为 Alpha.14 当前验证依据。
+> 当前验收版本为 **Alpha.15（`1.0.0-alpha.15+15`，核心 `1.0.0-alpha.15`）**。Alpha.14/Alpha.13/Alpha.12/Alpha.11/Alpha.10 的结果与产物均明确标为历史，不得作为 Alpha.15 当前验证依据。
 
 ## 1. 自动化门禁
 
@@ -19,23 +19,31 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 4. `flutter analyze`（必须零问题）
 5. `MEOWO_CORE_LIB=... flutter test`
 
-### 1.0 Alpha.14 最终结果（2026-12-20，`scripts/verify.sh --bench` exit 0，Linux x64 本机）
+### 1.0 Alpha.15 最终结果（2026-12-20，`scripts/verify.sh --bench` exit 0，Linux x64 本机）
 
-- Android bridge 静态校验（`python3 scripts/check_android_bridge.py`）与脚本 `bash -n` 通过；日志 `/tmp/opencode/alpha14-verify.log`。
+- Android bridge 静态校验（`python3 scripts/check_android_bridge.py`，含新增 staged 临时清理断言）与脚本 `bash -n` 通过；日志 `/tmp/opencode/alpha15-verify.log`。
 - C++ Debug 构建成功；CTest wrapper **1/1** 通过；直接 GTest **97/97 tests、8 suites**：
   - Workspace **21**、DocumentStore **7**、AssetStore **6**、BookImport **11**、BookExport **11**、MupdfImport **3**、MupdfExport **7**、BookReader **31**。
-  - Alpha.14 未改原生源码/测试（`62c6b49` 仅核心版本 `kCoreVersion = "1.0.0-alpha.14"`），GTest 分布/数量与 Alpha.13 相同；无新增原生 op/ABI/错误码/schema。
-- `flutter gen-l10n` 成功；`flutter analyze` **No issues found**。
-- Flutter **393/393 All tests passed，26 个测试文件**：新增 `markdown_text_test.dart`（富 Markdown 模型/绘制/导出/性能守卫）与 `reader_scroll_test.dart`（布局偏好编解码 + `ReaderScrollMetrics` 几何/边界/二分）；扩展 `reader_controller_test.dart`、`reader_integration_test.dart`、`reader_ui_test.dart`、`audit_ui_dialog_test.dart`、`l10n_test.dart`、`performance_foundation_test.dart`。
-- 版本与提交：`1.0.0-alpha.14+14` / 核心 `1.0.0-alpha.14`；分支 `feat/alpha11-reading-studio`，基线 Alpha.13 `7a3d064`（Alpha.13 链 `ca65f51` core、`e4a6d87` app、`6e3f71b` docs、`7a3d064` release）；Alpha.14 代码提交 `62c6b49`（core：核心版本升级）、`1032985`（app：富 Markdown 渲染与连续滚动阅读，26 文件 +10,080/-137）；docs/release 为随后分支 HEAD 本地提交（未 push、未发布）。
-- **Alpha.14 未在 Android 模拟器或真实 Android 设备运行**；真实 Android 设备未验证（无设备）；`dist/` arm64 APK 仅构建+静态校验，未安装运行。Alpha.13/Alpha.12 亦未在模拟器或真机运行；Alpha.11 x86_64 审计模拟器 E2E（§5.4）仅历史，不覆盖 Alpha.14。
-- 测试分布说明：Widget 测试使用 `test_helpers.dart` 的 `SyncCatalogRepository`（及 UI 测试自定义子类）同步执行目录读取，避免 FakeAsync 与 `Isolate.run` 卡顿；生产代码仍走异步 worker，并由 `workspace_library_test`/`core_integration_test` 等覆盖。Alpha.13 `AttachmentsSheet` widget 测试使用可控 fake repository/Completer 避免 FakeAsync 下 Isolate；Alpha.14 滚动测试使用可控 fake repository/Completer 与合成 500 页资料库验证有界 tiles/资源窗口，另有真实 FFI 集成测试（非模拟器/设备滚动流畅度测量）。
-- **独立审查收尾（Alpha.14，均已在 `1032985` 集成前修复）**：
-  - **R（富 Markdown）审查发现**：P1 病态输入在 100k 守卫下仍存在解析/布局超线性成本；P2 列表 marker 与包裹块顺序/换行、未引用 footnote definition 被丢弃；P3 内联合并整除与仅块列表顺序、测试缺口、文本样式预览宽度溢出。修复：预解析守卫（ASCII 字母数字 run >2000、单行重复列表 marker/缩进链 >96、引用深度 >96、内联分隔符密度 >8192）+ 纯段落 O(n) 快路径 + 内联 span 预算 + 有界解析 LRU；列表单行 gutter 按最宽 marker 对齐/保留 block-only 子项父 marker；footnote definition 语法按字面保留；`StringBuffer` 合并替换二次拼接；顺序/包裹测试与像素/语义断言；文本样式预览宽度修复。R 聚焦回归 **86 个测试通过**，`flutter analyze` 干净。
-  - **S（连续滚动）审查发现**：P1 远跳/初始恢复仍构造全部中间 tiles/触发整本页加载、短/宽页最后页不可达或 Next 振荡；P2 自动重试循环破坏错误状态、Retry/直接加载缺失资产、离开滚动未调度分页资源/向量、滚动中编辑快捷键仍生效、切 tab/dispose 丢失待提交锚点、系统返回仅 best-effort 提交；P3 滚动 API 守卫、进入滚动 flush 契约、竞态/mounted 守卫、测试缺口。修复：自定义 metrics sliver 前缀和二分只建视口附近 tiles、远跳仅按需加载近页；最后页/短宽页底部锚点与显式导航目标 pin；错误占位保留并显式 Retry（不自动重试）、Retry/直接加载补齐资产；离开滚动调度分页资源/向量；滚动中禁用编辑快捷键；切 tab/dispose 提交 outgoing 锚点；系统返回等待未缓存锚点提交；滚动 API 只在书籍阅读模式/scroll 激活下生效、进入前 flush/无未保存检查、generation/mounted/disposed 守卫与补测。S 聚焦回归 **155/155 通过**，`flutter analyze` 干净。
-  - 上述聚焦数字为审查回归记录，不替代 §1.0 全量 `393/393` 最终门禁。
+  - Alpha.15 未改原生功能源码/测试（`f6af1f8` 仅核心版本 `kCoreVersion = "1.0.0-alpha.15"`），GTest 分布/数量与 Alpha.14/Alpha.13 相同；无新增原生 op/ABI/错误码/白名单/worker 方法/schema。
+- `flutter gen-l10n` 成功（仅新增 `fitTextBox`）；`flutter analyze` **No issues found**。
+- Flutter **442/442 All tests passed，27 个测试文件**：新增 `open_temp_cleanup_test.dart`（15 个用例：旧叶删除/父目录保留、近期/未来保留、注册表与删除前复核保护、路径规范化/重叠匹配、符号链接 root/doc/leaf 跳过且外部目标不动、特殊/未知项保留、缺失/读取失败安全、512 上限与多轮清空、启动 post-frame single-flight/dispose 取消、异常吞掉复位、resume 6h 节流）；扩展 `reader_controller_test.dart`（滚动 textSelect 保持滚动/手柄/清除/只读零写入/`ensureReaderTextLinesForPageIndex` 缓存/去重/复用当前批次/陈旧与 dispose/`vector_unavailable`）、`reader_scroll_test.dart`（`offsetForPagePointAtReadingLine`/`readerSearchMatchPagePoint`/扁平 glyph 命中）、`reader_integration_test.dart`（真实 FFI 滚动/只读）、`reader_ui_test.dart`（滚动选择 tap/drag/handle/copy/Esc/back、非锚点 pin 不改滚动/空白 miss 不改进度、滚动/工具/布局/导航/搜索清选择、搜索定位同页/跨页/空回退/重选重新定位、预检竞态/失败回滚/同指针重击/控制器清选择/复位、360@200%/横屏/只读/笔记页）、`study_controller_test.dart`（`fitTextElementToContent` 高度/clamp/最小 24/无限边界/只读/隐藏/锁定/undo/redo/持久化/`updateTextElementStyle` 不改高回归/`openAsset` 注册保护）、`study_ui_test.dart`（`selection-fit-text` 显示条件/禁用/点击/撤销/360@200%/横屏/语义）、`l10n_test.dart`（仅新增 `fitTextBox` en/zh）、`performance_foundation_test.dart`（选择/清理/文本适应与守卫）。
+- 版本与提交：`1.0.0-alpha.15+15` / 核心 `1.0.0-alpha.15`；分支 `feat/alpha11-reading-studio`，基线 Alpha.14 `80c48bb`（Alpha.14 链 `62c6b49` core、`1032985` app、`fc4c628` docs、`80c48bb` release）；Alpha.15 代码提交 `f6af1f8`（core：版本升级）、`e5f546f`（app：滚动文本选择/搜索定位/清理/文本框适应，26 文件 +6,495/-122）；docs/release 为随后分支 HEAD 本地提交（未 push、未发布）。
+- **Alpha.15 未在 Android 模拟器或真实 Android 设备运行**；真实 Android 设备未验证（无设备）；Android 7 天清理仅静态断言 + Dart 测试，Kotlin 清理未运行期验证；`dist/` arm64 APK 仅构建+静态校验，未安装运行。Alpha.14/Alpha.13/Alpha.12 亦未在模拟器或真机运行；Alpha.11 x86_64 审计模拟器 E2E（§5.4）仅历史，不覆盖 Alpha.15。
+- 测试分布说明：Widget 测试使用 `test_helpers.dart` 的 `SyncCatalogRepository` 同步执行目录读取（避免 FakeAsync 与 `Isolate.run` 卡顿），并为 `MeowoApp` 注入 no-op `openTempSweep`（避免触碰真实 host 临时目录）；生产代码仍走异步 worker/真实清理，由 `workspace_library_test`/`core_integration_test`/`open_temp_cleanup_test` 等覆盖。Alpha.15 滚动/清理测试使用可控 fake repository/Completer/真实临时目录注入与合成 500 页资料库；真实 FFI 集成测试非模拟器/设备测量。
+- **独立审查/测试闭环（Alpha.15，均已含在 `e5f546f`）**：
+  - A（滚动选择）：pointer-down 取消 pending `_anchorTimer`；当前页/手柄选择 pin 字段不滚动/不同步；空白/预检失败/取消/切工具/回滚恢复待提交锚点同步；选择在指针按住时消失复位活动手势；同指针 pending preflight 再点击重置旧手势/新 generation；控制器清选择时指针按下复位手势；非锚点失败清既有选择、回滚重新调度锚点同步（残余：重排锚点同步为单次去抖重试）；`_onScrollChanged` 仅已有选择时通知；`reader_ui_test` 补多场景回归。
+  - B（搜索定位）：`searchNavigationGeneration` 处理同活动索引/单结果回绕重选；纯 `readerSearchMatchPagePoint` 有限/正尺寸校验与 `offsetForPagePointAtReadingLine` NaN/无穷/负视口/clamp 防卫；pending 目标在布局切换/清搜索/手动滚动/dispose 清除；单测与 UI/集成测试补全。
+  - C（清理）：`test_helpers.dart` no-op seam；`MeowoApp` 首帧 post-frame/12h/resume ≥6h/single-flight/错误复位/dispose 取消；清理模块删除前注册表复核/重叠保护/符号链接/特殊项/失败安全；Android 两阶段 NIO 不 FOLLOW_LINKS + 安全删除 + 静态断言覆盖；`open_temp_cleanup_test.dart` 补全。
+  - D（文本框适应）：页界/无限画布界 clamp、最小 24、只读/隐藏/锁定/非文本守卫、单次历史与 `updateTextElementStyle` 不改高回归；按钮显示/禁用/点击/撤销/360@200%/横屏/语义；l10n 唯一新键一致。
+  - 上述聚焦回归与最终全量 `442/442` 门禁均已通过；最终数据以 §1.0 与 §2/§3 为准。
 
-### 1.1 历史版本最终结果（不是 Alpha.14 结果）
+### 1.1 历史版本最终结果（不是 Alpha.15 结果）
+
+**历史 Alpha.14（2026-12-20，`scripts/verify.sh --bench` exit 0）**：
+
+- Android bridge 静态校验与脚本 `bash -n` 通过；C++ Debug 构建成功；CTest wrapper 1/1；GTest **97/97（8 套件）**（Alpha.14 未改原生代码）；`flutter gen-l10n` 成功；`flutter analyze` No issues found；Flutter **393/393（26 个测试文件，新增 `markdown_text_test.dart`/`reader_scroll_test.dart` 并扩展 reader/audit_ui_dialog/l10n/performance_foundation 测试）**；Release 基准与压力复测 exit 0；Linux/Android 构建成功且 Android `--verify-only` 静态校验通过；旧 Alpha.13 二进制移除、`dist/` 当时覆盖为 Alpha.14（Linux 42,040,726 B / Android 32,616,106 B）；**未在模拟器/真机运行**。
+- 代码提交 `62c6b49`（core：核心版本升级）、`1032985`（app：富 Markdown 渲染与连续滚动阅读，26 文件 +10,080/-137）；docs/release 提交 `fc4c628`/`80c48bb`。详细证据与产物见 [Alpha.14 报告](reports/2026-12-20-alpha14-rich-reader.md) 与 [Alpha.14 计划](plans/2026-12-20-alpha14-rich-reader.md)。
+- Alpha.14 独立审查闭环：R（富 Markdown）修复病态输入解析/布局成本（预解析守卫 + 纯段落 O(n) + span 预算 + LRU）、列表单行 gutter/仅块列表父 marker/未引用 footnote 按字面保留、`StringBuffer` 合并/测试缺口/文本样式预览宽度溢出，R 聚焦回归 86 通过；S（连续滚动）修复远跳/初始恢复构造中间 tiles/整本页加载、短宽页最后页不可达/Next 振荡、自动重试循环/Retry 与直接加载缺资产、离开滚动未调度分页资源/向量/滚动中编辑快捷键/切 tab/dispose 丢锚点/系统返回仅 best-effort、滚动 API 守卫/进入前 flush 契约/竞态与 mounted 守卫，S 聚焦回归 155/155 通过；均 analyze 干净。历史 393/393 不替代 Alpha.15 442/442。
 
 **历史 Alpha.13（2026-12-20，`scripts/verify.sh --bench` exit 0）**：
 
@@ -52,9 +60,9 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 
 **历史 Alpha.10（2026-12-19）**：`scripts/verify.sh` exit 0：GTest/CTest 63/63（7 套件）、analyze 零问题、Flutter 86/86、bridge 通过；模拟器复测见 §5.3 与 [Alpha.10 报告](reports/2026-12-19-parallel-audit-hardening.md)/[打包复测报告](reports/2026-12-19-alpha10-packaging-and-emulator-retest.md)。
 
-### 1.2 C++ 测试分布（`packages/meowo_core/native/tests/`；Alpha.14 最终 97 用例/8 套件）
+### 1.2 C++ 测试分布（`packages/meowo_core/native/tests/`；Alpha.15 最终 97 用例/8 套件）
 
-| 文件（Alpha.14 用例数） | 覆盖 |
+| 文件（Alpha.15 用例数） | 覆盖 |
 |---|---|
 | `workspace_test.cpp`（**21**；Alpha.12 新增 3，Alpha.11 为 18） | 文档生命周期/文件夹/批量/回收站、设置/搜索/目录重建、标题 UTF-8 安全截断、只读第二实例、旧工作区归档、快照导出与覆盖保护、非法 UTF-8/深层 JSON/序列化错误码、严格字段类型与 NUL 路径、同句柄并发 invoke、忙碌探测不归档、worker 不创建/归档、归档含 journal 与失败回滚、purge/empty_trash 删除失败保留 catalog/文件、损坏文档保留 catalog 元数据、只读目录/WAL 文档读取、导出目标拒绝目录/符号链接与相对路径、发布失败保留旧目标与 no-replace；Alpha.12 新增 3：只读目录下 worker 回退严格只读（读取/提取可用、写操作 `workspace_read_only`、不改文件/不产生 `-wal/-shm`/不归档）、可写工作区 worker 仍可写、缺失/损坏/缺失 documents/被占用工作区保留错误码且不创建/归档 |
 | `document_store_test.cpp`（7） | 实体批次保存/更新/删除、顺序不变量、层上限、分页/无限页/非 book 禁笔记页、畸形请求、正文编辑与搜索、损坏 schema/元数据/行数拒绝、缺失顺序 ID 与严格类型批次原子拒绝（维度/索引/引用/点） |
@@ -68,13 +76,27 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 | `bench.cpp` | 500 页打开/加载、20k 笔迹保存/加载、单元素保存平均耗时、64 MiB 资产写/读、峰值 RSS |
 | `stress_pdf.cpp` | 大 PDF 导入/首屏/矢量渲染/导出耗时与峰值 RSS（配合 `scripts/stress_large_pdf.sh`） |
 
-> `meowo_core_tests` 单个可执行包含 **8 套件共 97 个 GTest 用例**（21+7+6+11+11+3+7+31）；`ctest` 通过 `meowo_core_tests` 包装器运行（wrapper 1/1 通过）。**Alpha.14 未改原生代码/测试，仍为 97/97**；历史 Alpha.13 97/97、Alpha.12 86/86（book_reader 20）、Alpha.11 83/83（workspace 18、book_reader 20）。
+> `meowo_core_tests` 单个可执行包含 **8 套件共 97 个 GTest 用例**（21+7+6+11+11+3+7+31）；`ctest` 通过 `meowo_core_tests` 包装器运行（wrapper 1/1 通过）。**Alpha.15 未改原生功能代码/测试（仅核心版本字符串升级），仍为 97/97**；历史 Alpha.14 97/97、Alpha.13 97/97、Alpha.12 86/86（book_reader 20）、Alpha.11 83/83（workspace 18、book_reader 20）。
 
-### 1.3 Dart 测试分布（`apps/meowo/test/`；Alpha.14 最终 **393/393，26 个测试文件**）
+### 1.3 Dart 测试分布（`apps/meowo/test/`；Alpha.15 最终 **442/442，27 个测试文件**）
 
-> 26 个测试文件 = 24 个既有测试文件 + Alpha.14 新增 `markdown_text_test.dart`、`reader_scroll_test.dart`；测试框架文件 `test_helpers.dart` 不计入测试文件数，`fixtures/` 为夹具目录。Alpha.14 还扩展了 `reader_controller_test.dart`、`reader_integration_test.dart`、`reader_ui_test.dart`、`audit_ui_dialog_test.dart`、`l10n_test.dart`、`performance_foundation_test.dart`。
+> 27 个测试文件 = 26 个既有测试文件 + Alpha.15 新增 `open_temp_cleanup_test.dart`；测试框架/辅助文件 `test_helpers.dart` 不计入测试文件数，`fixtures/` 为夹具目录。Alpha.15 还扩展了 `reader_controller_test.dart`、`reader_integration_test.dart`、`reader_scroll_test.dart`、`reader_ui_test.dart`、`study_controller_test.dart`、`study_ui_test.dart`、`l10n_test.dart`、`performance_foundation_test.dart`。
 
-**Alpha.14 新增/扩展覆盖**：
+**Alpha.15 新增/扩展覆盖**：
+
+| 文件 | Alpha.15 覆盖 |
+|---|---|
+| `open_temp_cleanup_test.dart`（新增，15 用例） | 仅删除旧叶目录并保留 `meowo-open`/doc 父目录；保留近期/未来 clock 叶；`OpenTempRegistry` 与 `protectedPaths` 保护（含扫描开始后注册/删除前复核）；`protectOpenTempPath` 注册规范化路径；符号链接 root/doc/leaf 跳过且外部目标不动；特殊/未知项保留；缺失/读取失败/删除失败不中断其他叶；`maxEntries` 边界与多轮清空；路径规范化/重叠匹配；启动 post-frame single-flight/dispose 取消；异常吞掉并复位 single-flight；resume 节流遵守 `openTempResumeInterval`（6h） |
+| `reader_controller_test.dart`（扩展） | 滚动中 `setTool` 仅允许 hand/textSelect、`Select Text`/`T` 保持 scroll 并设 textSelect/保留既有选择；`readerTextLinesForDocumentPage`；`ensureReaderTextLinesForPageIndex` 单源页一次加载/并发去重/缓存提升/复用当前在途当前页批次/越界与笔记页空/非书空/失败与 dispose 安全/陈旧 generation 丢弃/`vector_unavailable` 清选择并关闭重试；滚动选择只读零写入/无历史/无保存 batch；布局/阅读模式/结构变更清选择与手势；`searchNavigationGeneration` 仅成功命中递增（含同索引/单结果回绕）；`fitTextElementToContent` 测量/最小 24/clamp/无限边界/只读/隐藏/锁定/非文本/不存在/无变化/undo-redo/持久化/`updateTextElementStyle` 不改高/`openAsset` 注册保护 |
+| `reader_scroll_test.dart`（扩展） | `offsetForPagePointAtReadingLine` 25% 阅读线定位/边界 clamp/非法输入回退页顶；`readerSearchMatchPagePoint` 首个有效 quad 中心/空与畸形/非有限 quads→null；`flattenReaderTextLines` 阅读顺序/分页容差 `max(6,fontSize*0.8)`/边界优先中心 tie-break/有限守卫 |
+| `reader_integration_test.dart`（扩展） | 真实 FFI 滚动窗口/文本选择/只读会话不写设置/搜索回退/进度等集成回归 |
+| `reader_ui_test.dart`（扩展） | 滚动文本选择 tap/拖拽/反向/多行/手柄/Copy/Clear/Esc/back、滚动拖拽不滚页面；非锚点可见页预检命中后 pin 不移动滚动/空白 miss 不改进度/同步或保存失败回滚/恢复锚点同步/避免陈旧选择；真实 gap 拖动与滚轮清选择/pending 搜索目标；当前页/手柄 pin 字段不滚动；pending `_anchorTimer` 被 pointer-down 取消；同指针预检期间再点击重置手势；控制器清选择时指针按下复位；选择在按住时消失复位手势；Select Text 保留既有选择；滚动/工具/布局/导航/搜索清选择；活动搜索命中同页/跨页 25% 定位/空 quads 页顶/同匹配重选重新定位/其他导航页顶/只读零写入/静态 Picture 不重录/无保存 batch；360×800@200%/横屏/笔记页/只读 |
+| `study_controller_test.dart`（扩展） | `fitTextElementToContent` 富 Markdown 高度/最小 24/页界与无限画布界 clamp/保留 x/y/w/Markdown/样式/单次历史与 undo-redo/持久化/隐藏/锁定/只读/非文本/不存在/无变化 false；`updateTextElementStyle` 不改高度回归；`openAsset` 创建前注册保护路径/唯一目录/错误传播 |
+| `study_ui_test.dart`（扩展） | `selection-fit-text` 仅单选 `TextElement` 显示（多选/其他元素/无选中不显示）；只读禁用；点击调用适应高度/撤销/持久化；360×800@200%/横屏可滚动/语义/44×44；`updateTextElementStyle` 不自动改高 |
+| `l10n_test.dart`（扩展） | 仅新增 `fitTextBox` en `Fit text box`/zh `适应文本框`，键/占位符/生成一致性；既有键回归 |
+| `performance_foundation_test.dart`（扩展） | 滚动选择/清理/文本适应性能与守卫探针（信息性，非设备帧率声明）与既有缓存/解析/窗口边界回归 |
+
+**Alpha.14 历史新增/扩展覆盖（保留运行，历史 393/393、26 文件）**：
 
 | 文件 | Alpha.14 覆盖 |
 |---|---|
@@ -93,56 +115,58 @@ scripts/verify.sh --bench  # 额外运行 Release 基准
 
 **Alpha.11 历史测试文件（保留运行，历史最终 218/218、实际 20 文件）**：`models_test`、`core_integration_test`、`editor_controller_test`、`workspace_controller_test`、`pdf_export_job_test`、`app_widget_test`、`l10n_test`、`audit_dart_fixes_test`、`audit_ui_canvas_test`、`audit_ui_dialog_test`、`audit_ui_editor_test`、`audit_ui_library_test`、`audit_ui_unit_test`、`reader_models_test`、`reader_controller_test`、`reader_integration_test`、`reader_ui_test`（Alpha.11 审查收尾 15 个聚焦测试，历史 36）、`performance_foundation_test`、`workspace_library_test`、`library_ui_progress_test`。旧文档“21 文件”为历史记录误差。
 
-测试不依赖网络、真实用户目录或外部 PDF 生成器；`packages/meowo_core/native/tests/fixtures/sample.epub` 与 `apps/meowo/test/fixtures/encrypted.pdf` 为已提交的小 fixture；C++ 测试中加密/注释 PDF/PNG 夹具由 `helpers.cpp` 运行时生成，不提交大 fixture；Alpha.14 富 Markdown/滚动测试全部使用合成数据与内存假件，不新增网络或大文件夹具。
+测试不依赖网络、真实用户目录或外部 PDF 生成器；`packages/meowo_core/native/tests/fixtures/sample.epub` 与 `apps/meowo/test/fixtures/encrypted.pdf` 为已提交的小 fixture；C++ 测试中加密/注释 PDF/PNG 夹具由 `helpers.cpp` 运行时生成，不提交大 fixture；Alpha.14 富 Markdown/滚动测试与 Alpha.15 滚动选择/搜索定位/清理/文本框适应测试全部使用合成数据、内存/临时目录注入与假件，不新增网络或大文件夹具；`test_helpers.dart` 注入 no-op `openTempSweep` 避免 widget 测试触碰真实 host 临时目录。
 
 ## 2. 基准与压力测试
 
-> 以下 §2.1/§2.2 为 **Alpha.14 最终实测数据**（Release，Linux x64，本机，2026-12-20）；`scripts/verify.sh --bench` 与 `scripts/stress_large_pdf.sh` 均已运行且 exit 0（日志 `/tmp/opencode/alpha14-verify.log`、`/tmp/opencode/alpha14-stress.log`）。Linux 数值不替代 Android 真机性能验收；Alpha.14 的富 Markdown/滚动渲染未做设备帧率/PSS 测量。
+> 以下 §2.1/§2.2 为 **Alpha.15 最终实测数据**（Release，Linux x64，本机，2026-12-20）；`scripts/verify.sh --bench` 与 `scripts/stress_large_pdf.sh` 均已运行且 exit 0（日志 `/tmp/opencode/alpha15-verify.log`、`/tmp/opencode/alpha15-stress.log`）。Linux 数值不替代 Android 真机性能验收；Alpha.15 滚动选择/搜索定位/文本框适应/清理未在设备上测量帧率/PSS。
 
 ### 2.1 核心基准：`scripts/verify.sh --bench` / `scripts/bench.sh`
 
-Release 构建 `meowo_core_bench`（尊重 `MEOWO_MUPDF_ROOT`/`MEOWO_BENCH_BUILD`），在临时资料库中执行并打印 JSON。Alpha.14 最终结果：
+Release 构建 `meowo_core_bench`（尊重 `MEOWO_MUPDF_ROOT`/`MEOWO_BENCH_BUILD`），在临时资料库中执行并打印 JSON。Alpha.15 最终结果：
 
 | 指标（JSON 字段） | 结果 |
 |---|---:|
-| 创建 500 页（批量）`create_500_pages_ms` | 21.625671 ms |
-| 打开 500 页文档 `open_500_page_doc_ms` | 2.893206 ms |
-| 加载 500 页文档中的空页 `load_empty_page_in_500_doc_ms` | 0.289863 ms |
-| 保存 20k 笔迹页（批量）`save_20k_strokes_ms` | 503.797379 ms |
-| 加载 20k 笔迹页 `load_20k_strokes_ms` | 178.863053 ms |
-| 保存单条元素平均 `save_single_element_avg_ms` | 5.85091046 ms |
-| 写入 64 MiB 资产（流式）`add_64mib_asset_ms` | 119.126458 ms |
-| 提取 64 MiB 资产（流式）`extract_64mib_asset_ms` | 23.294441 ms |
-| 500 页后 RSS `rss_after_500_pages_mib` | 11.921875 MiB |
-| 20k 笔迹后 RSS `rss_after_20k_strokes_mib` / 峰值 `peak_rss_mib` | 144.55859375 MiB（含 20k 笔迹 JSON 夹具） |
+| 创建 500 页（批量）`create_500_pages_ms` | 20.551986 ms |
+| 打开 500 页文档 `open_500_page_doc_ms` | 2.767018 ms |
+| 加载 500 页文档中的空页 `load_empty_page_in_500_doc_ms` | 0.27532 ms |
+| 保存 20k 笔迹页（批量）`save_20k_strokes_ms` | 498.921385 ms |
+| 加载 20k 笔迹页 `load_20k_strokes_ms` | 175.572861 ms |
+| 保存单条元素平均 `save_single_element_avg_ms` | 5.54751804 ms |
+| 写入 64 MiB 资产（流式）`add_64mib_asset_ms` | 115.102358 ms |
+| 提取 64 MiB 资产（流式）`extract_64mib_asset_ms` | 22.990748 ms |
+| 500 页后 RSS `rss_after_500_pages_mib` | 11.859375 MiB |
+| 20k 笔迹后 RSS `rss_after_20k_strokes_mib` / 峰值 `peak_rss_mib` | 144.49609375 MiB（含 20k 笔迹 JSON 夹具） |
 
-判读：20k 笔迹单页加载/保存与 64 MiB 资产流式在处理时间内完成；峰值 RSS 主要来自基准进程同时持有完整 JSON 测试数据，而非核心拷贝。Alpha.14 未改原生基准路径；Android 真机数值仍需实测。另有 `apps/meowo/test/performance_foundation_test.dart` 的单元/微基准与合成 500 页滚动窗口探针（信息性，非门禁阈值/非真机滚动性能）。
+判读：20k 笔迹单页加载/保存与 64 MiB 资产流式在处理时间内完成；峰值 RSS 主要来自基准进程同时持有完整 JSON 测试数据，而非核心拷贝。Alpha.15 未改原生功能/基准路径（仅版本字符串）；Android 真机数值仍需实测。另有 `apps/meowo/test/performance_foundation_test.dart` 的单元/微基准与合成 500 页滚动/选择/清理探针（信息性，非门禁阈值/非真机滚动性能）。
 
 ### 2.2 大 PDF 压力：`scripts/stress_large_pdf.sh`（Release，exit 0）
 
-`gen_padded_pdf.py` 流式生成 2 页合法矢量 PDF（大注释填充），脚本总会重新构建 `meowo_stress_large_pdf` 并在独立临时资料库运行。Alpha.14 Release 运行（日志 `/tmp/opencode/alpha14-stress.log`）：
+`gen_padded_pdf.py` 流式生成 2 页合法矢量 PDF（大注释填充），脚本总会重新构建 `meowo_stress_large_pdf` 并在独立临时资料库运行。Alpha.15 Release 运行（日志 `/tmp/opencode/alpha15-stress.log`）：
 
 | 场景 | 120 MiB 矢量 PDF | 329 MiB PDF（PNG 回退） |
 |---|---:|---:|
 | `source_bytes` | 125,830,077 | 344,982,461 |
-| `import_ms` | 432.152681 | 1117.580803 |
-| `render_svg_ms` | 204.992407 | 0 |
-| `get_page_ms` | 0.240165 | 0.27092 |
-| `export_ms` | 205.167895 | 7.502425 |
+| `import_ms` | 456.848561 | 1168.459449 |
+| `render_svg_ms` | 221.998949 | 0 |
+| `get_page_ms` | 0.24324 | 0.258763 |
+| `export_ms` | 227.075557 | 7.816466 |
 | `exported_pages` | 2 | 2 |
 | `pages` | 2 | 2 |
 | `vector` | `svg` | `raster` |
 | `vector_pages` | 2 | 0 |
-| `vector_fallback_reason` | — | `large_source_raster` |
+| `vector_fallback_reason` | —（`""`） | `large_source_raster` |
 | `fallback_pages` | 0 | 2 |
 | `svg_bytes` | 7,895 | 0 |
 | `output_bytes` | 3,754 | 12,697 |
-| `peak_rss_mib` | 14.04296875 | 14.26171875 |
+| `peak_rss_mib` | 14.13671875 | 14.31640625 |
+| `vector_page_available` | true | false |
 
-这些是 Linux x64 进程峰值内存（核心在同一进程内）；证明源文件体积与峰值内存解耦，但不替代 Android 真机验证，也不覆盖 Alpha.14 Dart 层滚动/富 Markdown 内存与帧率。
+这些是 Linux x64 进程峰值内存（核心在同一进程内）；证明源文件体积与峰值内存解耦，但不替代 Android 真机验证，也不覆盖 Alpha.15 Dart 层滚动/选择/富 Markdown 内存与帧率。
 
-### 2.3 历史基准/压力（**不是 Alpha.14 结果**）
+### 2.3 历史基准/压力（**不是 Alpha.15 结果**）
 
+- **Alpha.14 历史（2026-12-20）**：`add_64mib_asset_ms` 119.126458、`create_500_pages_ms` 21.625671、`extract_64mib_asset_ms` 23.294441、`load_20k_strokes_ms` 178.863053、`load_empty_page_in_500_doc_ms` 0.289863、`open_500_page_doc_ms` 2.893206、`save_20k_strokes_ms` 503.797379、`save_single_element_avg_ms` 5.85091046、`rss_after_500_pages_mib` 11.921875、`rss_after_20k_strokes_mib`/`peak_rss_mib` 144.55859375 MiB；压力 120 MiB 导入 432.152681 ms/SVG 渲染 204.992407 ms/`get_page` 0.240165 ms/导出 205.167895 ms/峰值 14.04296875 MiB，329 MiB 导入 1117.580803 ms/`get_page` 0.27092 ms/导出 7.502425 ms/峰值 14.26171875 MiB。详见 [Alpha.14 报告](reports/2026-12-20-alpha14-rich-reader.md)。
 - **Alpha.13 历史（2026-12-20）**：`create_500_pages_ms` 20.768201、`open_500_page_doc_ms` 3.089816、`load_empty_page_in_500_doc_ms` 0.366227、`save_20k_strokes_ms` 508.003384、`load_20k_strokes_ms` 177.012646、`save_single_element_avg_ms` 5.9983761200000005、`add_64mib_asset_ms` 122.432726、`extract_64mib_asset_ms` 24.239996、`rss_after_500_pages_mib` 11.9296875、峰值 144.4453125 MiB；压力 120 MiB 导入 434.84242 ms/SVG 渲染 224.473351 ms/get_page 0.253928 ms/导出 213.767712 ms/峰值 14.1640625 MiB，329 MiB 导入 1,151.195197 ms/PNG 回退 7.485884 ms/峰值 14.2734375 MiB。详见 [Alpha.13 报告](reports/2026-12-20-alpha13-search-polish.md)。
 - **Alpha.12 历史（2026-12-20）**：`create_500_pages_ms` 21.229504、`open_500_page_doc_ms` 2.806433、`load_empty_page_in_500_doc_ms` 0.271363、`save_20k_strokes_ms` 498.5224、`load_20k_strokes_ms` 179.040113、`save_single_element_avg_ms` 5.96517038、`add_64mib_asset_ms` 131.469532、`extract_64mib_asset_ms` 26.465166、`rss_after_500_pages_mib` 12.01171875、峰值 144.5546875 MiB；压力 120 MiB 导入 432.669085 ms/SVG 渲染 229.51688 ms/导出 221.438897 ms/峰值 14.1796875 MiB，329 MiB 导入 1,102.388142 ms/PNG 回退 7.5389 ms/峰值 14.296875 MiB。详见 [Alpha.12 报告](reports/2026-12-20-alpha12-study-pro.md)。
 - **Alpha.11 历史（2026-12-19）**：`create_500_pages_ms` 21.51、`open_500_page_doc_ms` 2.96、`load_empty_page_in_500_doc_ms` 0.29、`save_20k_strokes_ms` 528.60、`load_20k_strokes_ms` 177.36、`save_single_element_avg_ms` 5.97、`add_64mib_asset_ms` 124.07、`extract_64mib_asset_ms` 24.21、`rss_after_500_pages_mib` 12.02、峰值 144.65 MiB；压力 120 MiB 导入 454.46 ms/导出 224.71 ms/峰值 14.21 MiB，329 MiB 导入 1,266.36 ms/PNG 回退 7.71 ms/峰值 14.28 MiB。详见 [Alpha.11 报告](reports/2026-12-19-alpha11-reading-studio.md)。
@@ -171,26 +195,26 @@ ANDROID_HOME=... scripts/build_android_apk.sh --verify-only <apk>
 
 Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_android_bridge.py`）检查：
 
-- 包名 `app.meowo`；versionCode/versionName 与 `apps/meowo/pubspec.yaml` 一致（Alpha.14 实际为 versionCode `14` / versionName `1.0.0-alpha.14`）；`minSdk 31`、`targetSdk 36`、`compileSdk 36`（构建环境 Flutter 配置）；debug 证书签名。
+- 包名 `app.meowo`；versionCode/versionName 与 `apps/meowo/pubspec.yaml` 一致（Alpha.15 实际为 versionCode `15` / versionName `1.0.0-alpha.15`）；`minSdk 31`、`targetSdk 36`、`compileSdk 36`（构建环境 Flutter 配置）；debug 证书签名。
 - `native-code` **仅 `arm64-v8a`**；APK 的 `lib/` 条目全部位于 `lib/arm64-v8a/`；精确 `.so` 集合为 `libapp.so`、`libdartjni.so`、`libflutter.so`、`libmeowo_core.so`。
-- `scripts/check_android_bridge.py` 静态断言 FileProvider 仅暴露 `cache/meowo-open`、authority 匹配、MethodChannel 方法/签名、进程级 FlutterEngine、SAF 实际显示名、脚本参数与路径约束。**静态校验不声称真机/模拟器运行通过。**
+- `scripts/check_android_bridge.py` 静态断言 FileProvider 仅暴露 `cache/meowo-open`、authority 匹配、MethodChannel 方法/签名、进程级 FlutterEngine、SAF 实际显示名、脚本参数与路径约束；**Alpha.15 新增 staged 清理静态断言**：`staged-<uuid>` 前缀/正则、7 天保留、未来/过新跳过、canonical containment（cacheDir/meowo-open 真实非符号链接 root）、符号链接/特殊项防护、root 保留、两阶段 NIO `Files.walkFileTree` 不 FOLLOW_LINKS、复制前注册 `openedStagedPaths`、单次 512/64 有界、`onCreate`/scheduler 接线、禁递归/root 删除、失败清理复用安全删除、`Files.delete` allowlist。**静态校验不声称真机/模拟器/Android 清理运行期通过。**
 
-**当前 `dist/`（Alpha.14，本地构建，未 push/未发布；旧 Alpha.13 二进制已移除；二进制被 `.gitignore` 忽略，发布提交只跟踪 `dist/README.md` 与 `dist/SHA256SUMS`）**：
+**当前 `dist/`（Alpha.15，本地构建，未 push/未发布；旧 Alpha.14 二进制已移除；二进制被 `.gitignore` 忽略，发布提交只跟踪 `dist/README.md` 与 `dist/SHA256SUMS`）**：
 
-- **Linux release bundle**：`dist/meowo-1.0.0-alpha.14-linux-x64.tar.gz`，**42,040,726 B**，SHA256 **`ae3b4fb5f8a2a11e31fd4186f447321a1b164c866a3804d37690e7b3f4e2fbe2`**；顶层 `meowo-1.0.0-alpha.14-linux-x64/bundle/meowo`；`scripts/build_linux_app.sh` 成功（日志 `/tmp/opencode/alpha14-build-linux.log`）；解压到 `/tmp/opencode/meowo-alpha14-smoke` 后 `timeout 8s bundle/meowo` 退出 124（正常超时）无崩溃，日志 `/tmp/opencode/meowo-alpha14-smoke.log` 仅见 Impeller OpenGLESSDF 后端提示与无害 GTK 光标主题消息（`Unable to load  from the cursor theme`）；**非完整人工交互验收**。
-- **Android arm64 release APK**：`dist/meowo-1.0.0-alpha.14-android-arm64.apk`，**32,616,106 B**，SHA256 **`4fe1a65174eb9b5657784ac622e675e391314cb89191da5cc2c5942de133fb60`**；包名 `app.meowo`，versionCode `14` / versionName `1.0.0-alpha.14`，minSdk 31 / targetSdk 36 / compileSdk 36，仅 `arm64-v8a`；`.so`：`libapp.so` 8,323,976 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,661,000 B；Android Debug 证书 DN `C=US,O=Android,CN=Android Debug`，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`、SHA-1 `ba4d91a38a1ea8eb2bed9c4191f57ad434ef8aa8`、MD5 `85c9628a7275923d0f30d6a55b812e63`；`scripts/build_android_apk.sh --verify-only` 通过（构建日志 `/tmp/opencode/alpha14-build-android.log`）。**仅构建 + 静态校验 + debug 签名（内部测试用，不能用于商店发布）；未安装运行；未在真实 Android 设备运行。**
-- `dist/SHA256SUMS` 已更新为以上两项且 `sha256sum -c` 通过；`dist/README.md` 已重写为 Alpha.14；旧 Alpha.13/Alpha.12/Alpha.11/Alpha.10 二进制已移除（历史哈希/记录见 Alpha.13/Alpha.12/Alpha.11/Alpha.10 历史报告）；构建中间产物位于 `apps/meowo/build/`。Alpha.14 新增直接依赖 `markdown ^7.3.1`（锁定 7.3.1，BSD-3-Clause，`THIRD_PARTY_NOTICES.md` 已更新）。
+- **Linux release bundle**：`dist/meowo-1.0.0-alpha.15-linux-x64.tar.gz`，**42,075,501 B**，SHA256 **`9ed4913236af8899c794251eeb206f80fd45bdfce583f28937dba0ab6ff3ee73`**；顶层 `meowo-1.0.0-alpha.15-linux-x64/bundle/meowo`；`scripts/build_linux_app.sh` 成功（日志 `/tmp/opencode/alpha15-build-linux.log`）；解压到 `/tmp/opencode/meowo-alpha15-smoke` 后 `timeout 8s bundle/meowo` 退出 124（正常超时）无崩溃，日志 `/tmp/opencode/meowo-alpha15-smoke.log` 仅见 Impeller OpenGLESSDF 后端提示与无害 GTK 光标主题消息（`Unable to load  from the cursor theme`）；**非完整人工交互验收**。
+- **Android arm64 release APK**：`dist/meowo-1.0.0-alpha.15-android-arm64.apk`，**32,681,646 B**，SHA256 **`b67b3c9c2fc0a91211358be9de48562e23e79e49e5fc71e647e2eb233f2d3279`**；包名 `app.meowo`，versionCode `15` / versionName `1.0.0-alpha.15`，minSdk 31 / targetSdk 36 / compileSdk 36，仅 `arm64-v8a`；`.so`：`libapp.so` 8,389,512 B、`libdartjni.so` 131,248 B、`libflutter.so` 11,747,864 B、`libmeowo_core.so` 11,661,000 B；Android Debug 证书 DN `C=US, O=Android, CN=Android Debug`，SHA-256 `3b9e7636a502f6f22b4679362ea712ed4b3fc4e1a82f5907712f96541fd5c87d`、SHA-1 `ba4d91a38a1ea8eb2bed9c4191f57ad434ef8aa8`；`scripts/build_android_apk.sh --verify-only` 通过（构建日志 `/tmp/opencode/alpha15-build-android.log`）。**仅构建 + 静态校验 + debug 签名（内部测试用，不能用于商店发布）；未安装运行；未在真实 Android 设备或模拟器运行；Android 7 天清理 Kotlin 未运行期验证。**
+- `dist/SHA256SUMS` 已更新为以上两项且 `sha256sum -c` 通过；`dist/README.md` 由 main 重写为 Alpha.15；旧 Alpha.14/Alpha.13/Alpha.12/Alpha.11/Alpha.10 二进制已移除（历史哈希/记录见 Alpha.14/Alpha.13/Alpha.12/Alpha.11/Alpha.10 历史报告）；构建中间产物位于 `apps/meowo/build/`。Alpha.14 新增直接依赖 `markdown ^7.3.1`（锁定 7.3.1，BSD-3-Clause，`THIRD_PARTY_NOTICES.md` 已更新）保留；Alpha.15 无新依赖。
 
-**历史 `dist/` 产物（不作为 Alpha.14 当前产物）**：Alpha.13 Linux `meowo-1.0.0-alpha.13-linux-x64.tar.gz`（41,952,924 B，SHA256 `ab3c959db34faba3f1129a89a2bc02bcc1e6c0c0b2e25bc6f256d07c26185818`）/ Android `meowo-1.0.0-alpha.13-android-arm64.apk`（32,419,410 B，SHA256 `f0314e462302b9b236c3b218ad44965fb7b70ce6720fb5b73e760ffe86d354af`，versionCode 13，`.so` libapp 8,127,368 B/libdartjni 131,248 B/libflutter 11,747,864 B/libmeowo_core 11,661,000 B）；Alpha.12 为 Linux 41,932,542 B（SHA256 `e57f6a360d91812a811831e79217071fcf90f20d1073e57aeb953e16e8e75303`）/ Android 32,342,950 B（SHA256 `91b71264c9be102b4cdf055e3da271fc0aef7436a18d8d0dd4a34144cc3883b3`）；Alpha.11 为 Linux 41,905,097 B（SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`）/ Android 32,275,446 B（SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`）；均已从 `dist/` 移除，详见对应历史报告。
+**历史 `dist/` 产物（不作为 Alpha.15 当前产物）**：Alpha.14 Linux `meowo-1.0.0-alpha.14-linux-x64.tar.gz`（42,040,726 B，SHA256 `ae3b4fb5f8a2a11e31fd4186f447321a1b164c866a3804d37690e7b3f4e2fbe2`）/ Android `meowo-1.0.0-alpha.14-android-arm64.apk`（32,616,106 B，SHA256 `4fe1a65174eb9b5657784ac622e675e391314cb89191da5cc2c5942de133fb60`，versionCode 14，`.so` libapp 8,323,976 B/libdartjni 131,248 B/libflutter 11,747,864 B/libmeowo_core 11,661,000 B）；Alpha.13 Linux `meowo-1.0.0-alpha.13-linux-x64.tar.gz`（41,952,924 B，SHA256 `ab3c959db34faba3f1129a89a2bc02bcc1e6c0c0b2e25bc6f256d07c26185818`）/ Android `meowo-1.0.0-alpha.13-android-arm64.apk`（32,419,410 B，SHA256 `f0314e462302b9b236c3b218ad44965fb7b70ce6720fb5b73e760ffe86d354af`，versionCode 13，`.so` libapp 8,127,368 B/libdartjni 131,248 B/libflutter 11,747,864 B/libmeowo_core 11,661,000 B）；Alpha.12 为 Linux 41,932,542 B（SHA256 `e57f6a360d91812a811831e79217071fcf90f20d1073e57aeb953e16e8e75303`）/ Android 32,342,950 B（SHA256 `91b71264c9be102b4cdf055e3da271fc0aef7436a18d8d0dd4a34144cc3883b3`）；Alpha.11 为 Linux 41,905,097 B（SHA256 `b1a7615b085bd4ecf66b12ec4ac9b8f6827bb663f4c64fc170861bf94ad79ea4`）/ Android 32,275,446 B（SHA256 `57b568ae419dfe18861e43bf14e3d1132445de758153276cf86d24484d1108d2`）；均已从 `dist/` 移除，详见对应历史报告。
 
 ## 4. 真机手工验收清单
 
-当前环境没有连接 Android 设备（`adb devices` 为空）。以下场景必须由负责人/测试者在真实设备执行并记录设备型号、Android 版本、笔型号、文件信息与结果。**Alpha.14 未在模拟器或真实 Android 设备运行；Alpha.13/Alpha.12 亦未运行；自动门禁/Widget 测试/静态校验不替代真机验收**。
+当前环境没有连接 Android 设备（`adb devices` 为空）。以下场景必须由负责人/测试者在真实设备执行并记录设备型号、Android 版本、笔型号、文件信息与结果。**Alpha.15 未在模拟器或真实 Android 设备运行；Alpha.14/Alpha.13/Alpha.12 亦未运行；Android 清理 Kotlin 未运行期验证（仅静态断言 + Dart 测试）；自动门禁/Widget 测试/静态校验不替代真机验收**。
 
 ### Android（arm64，Android 12+）
 
-> 以下 1–12 为 Alpha.10 基线清单（仍适用于 Alpha.14 回归）；Alpha.11 历史阅读工作台补充清单见 `reports/2026-12-19-alpha11-reading-studio.md`/历史版本；Alpha.12/Alpha.13 历史补充清单见下；**Alpha.14 补充清单见下**。当前真实设备未验证。
-1. 安装 `dist/meowo-1.0.0-alpha.14-android-arm64.apk`（debug 签名仅内部测试；或当前源码构建 APK）；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
+> 以下 1–12 为 Alpha.10 基线清单（仍适用于 Alpha.15 回归）；Alpha.11 历史阅读工作台补充清单见 `reports/2026-12-19-alpha11-reading-studio.md`/历史版本；Alpha.12/Alpha.13/Alpha.14 历史补充清单见下；**Alpha.15 补充清单见下**。当前真实设备未验证。
+1. 安装 `dist/meowo-1.0.0-alpha.15-android-arm64.apk`（debug 签名仅内部测试；或当前源码构建 APK）；首次启动进入空资料库；切换中文/英文、浅色/深色，重启后保持（`adb install -r ...`）。
 2. 新建书页（A4 横/竖、各背景）→ 手写笔书写、压感、橡皮（像素/整笔、当前/全部图层）、撤销/重做；检查笔迹延迟与断触（记录 P95 目标 <50 ms）；确认高亮笔书写/重开不卡死（source-over）。
 3. 钢笔/荧光笔/选择/移动/形状工具；双指缩放平移、单指翻页；活动笔书写时手掌/其他触控不应打断笔画（基础活动笔隔离）；文本框（Markdown 源码/预览）、页面正文、图片（裁剪/旋转/翻转）、附件（添加、引用保护、系统应用打开、无可用应用提示）。
 4. 图层：新建至 5 层、显隐、锁定、透明度、排序、删除；跨页操作与自动保存指示；切页/后台/杀进程后重开数据完整；切页/切换标签前进行中的擦除/选择变换不丢失。
@@ -203,16 +227,25 @@ Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_andro
 11. 第二实例/分屏/后台：应用切后台时保存；强制结束进程后已保存内容不丢（最多丢当前未提交笔画）；存储不足/只读目录失败提示（可选）；第二实例只读横幅且所有编辑入口禁用；只读目录/挂载下异步目录/提取仍可读但写被拒（如可构造）。
 12. 无障碍/布局：系统字体放大 200% 不破版（资料库/编辑器/创建弹窗/图片/压感曲线/拉出菜单/文本样式、背景与调色板对话框可滚动）、横屏/旋转保持页面可见、TalkBack 主要按钮/颜色/页面缩略图可读、外接键盘 Tab 焦点与快捷键（含方向键/缩放/撤销）。
 
-### Alpha.14 Rich Markdown & Continuous Scroll 补充手工验收（真实 Android 设备与模拟器均未执行）
+### Alpha.15 Scroll Text Selection, Search Focus, Cleanup & Text Fit 补充手工验收（真实 Android 设备与模拟器均未执行）
+
+1. **滚动单页文本选择/复制（仅书籍阅读模式连续滚动）**：打开未加密矢量 PDF / raster EPUB，切到 `reader-layout-toggle` 连续滚动并确保 Search/Contents 可用；More 选 `Select Text` 或按 `T`：确认**保持滚动布局**（不切回分页）、工具切换仅 Hand/文本选择有效、再次选择保留现有选择；在页面文字上点按/拖动/反向跨行/拖手柄（触摸与鼠标）选中文本，显示 live overlay 高亮与手柄、底部 `text-selection-bar`，Copy/Ctrl+C 提示 `Copied` 且剪贴板内容正确，Esc/系统返回先清选择。
+2. **滚动选择边界/竞态**：`textSelect` 下在页面矩形内拖拽只选择文本、不滚动；通过 Hand 工具/页间隙拖动/chrome/滚动条/键盘方向键滚动页面并确认清选择；滚轮/程序跳转/resize/切工具/布局/阅读模式/页面结构变更/控制器替换/dispose 后无残留选择/手柄；非锚点可见页点选文字先异步预检命中后 pin 为当前页（滚动位置不因 pin 跳动、空白点击不改进度仅清旧选择、只读进度与设置不写入、无文档保存批次/保存指示）；模拟同步/保存失败/页面消失回滚且不残留陈旧选择、锚点同步恢复；同指针预检期间再次点击、控制器清选择/选择消失时手势复位；笔记页/无文本层页安全忽略；360×800@200% 与横屏、只读第二实例可选可复制且零写入；**跨页选择与手柄自动滚动未实现（按限制）**。
+3. **滚动活动搜索命中精确定位**：书内搜索 `vector` 书命中多个跨页/同页匹配，点击/上一/下一让活动命中约位于视口 25% 阅读线（不再只跳页顶）；同页/跨页重复选择同一活动匹配也重新定位；`stored_text` 回退书（无 quads）仍页面级跳转至页顶并显示既有 `searchTextOnlyNotice` 提示；进入滚动时若已有活动匹配仅初始化页顶（不自动跳转）；离开滚动/布局切换/清搜索/手动滚动/其他目录/书签/页面/链接/前后页导航仍表现符合页顶/既有行为；只读零写入、静态画面不重录、无保存批次。
+4. **文本框显式适应**：编辑模式单选文本元素（含多行富 Markdown 大段文本），选择栏横向滚动区显示 `selection-fit-text`（44×44，tooltip 中英 `Fit text box`/`适应文本框`）；多选/图片/无选中不显示；只读禁用；点击后高度按内容测量更新（最小 24，不超页/无限画布界，x/y/w/Markdown/样式保留），单次撤销恢复旧高度，重开/保存保留新高度；`updateTextElementStyle`/字号行高等修改不自动改高度；文本框靠近页面底部时检查不越界与可读性；360×800@200% 与横屏按钮/选择栏可滚动可点；隐藏/锁定层拒绝并提示既有通知。
+5. **`meowo-open` / Android staged 临时清理**：真机/模拟器构造 `cacheDir/meowo-open/staged-<uuid>`（>7 天、近期、未来、符号链接/特殊项/未知目录、当前进程打开中目录）与系统临时目录 `meowo-open/<docId>/<uuid>`（>7 天、近期、受保护当前打开）；重启/触发应用启动首帧与 `onCreate` 后确认旧真实目录被回收、root/doc 父目录/近期/未来/符号链接/特殊/未知/进程在用目录保留、外部目标不受影响；`openFile`/成功 staged 启动后机会式清理不破坏当前打开文件；`meowo-open` 清理不产生 UI/设置/文档写入；Dart 12h/resume 6h 节流按时间行为观察（可用录屏/日志辅助）；**Android Kotlin 清理运行期尚未在自动测试中执行，此项必须真机/模拟器实测并记录**。
+6. **回归**：Alpha.14 历史补充清单（富 Markdown/连续滚动）、Alpha.13（已存文本搜索回退/笔刷预设与最近颜色/异步附件面板）、Alpha.12（形状/文本与正文样式/多选与排列/页面背景/异步资产与目录/缓存性能）与 Alpha.11/Alpha.10 既有阅读工作台、搜索、书签、页面导航、导入/导出、SAF、只读/第二实例、200%/横屏/无障碍流程全部复测；记录设备型号/Android 版本/构建 SHA256/结果；未实测项保持未验证，不用自动测试或 Alpha.14/Alpha.13/Alpha.12/Alpha.11 历史模拟器结果替代真机验收。
+
+### Alpha.14 Rich Markdown & Continuous Scroll 历史补充手工验收（真实 Android 设备与模拟器均未执行；保留作回归参考）
 
 1. **富 Markdown 渲染（画布/缩略图/PNG/PDF 叠加层/预览一致）**：在普通书页、笔记页、无限画布分别创建含段落+单换行、`#`–`######` 标题、`**粗**`/`*斜*`/`***粗斜***`/`~~删除~~`、行内 `` `code` ``、围栏/缩进代码块、有序/无序/嵌套列表、`- [x]`/`- [ ]` 任务项、`>` 引用（嵌套）、`---` 分隔线、`[链接](url)`（仅下划线、点击无导航）、`![alt](url)`（仅 alt 文本、无网络/图片读取）、表格（按行 ` | ` 扁平、表头加粗）、原始 HTML/转义/未知标记（字面显示）、footnote 定义（字面保留）的文本；确认画布静态画面、缩略图、当前页 PNG、无限区域 PNG 与 PDF 导出叠加层排版一致，宽度变化时重排正确，裁剪/溢出圆点/透明度/对齐保持；确认所有底色/代码/引用装饰仅随文字颜色 alpha 变化、不出现不透明白底，源页叠加层空白处仍透明；确认原始 Markdown 源码（编辑文本/正文）未被改写，重开文档仍保留原字符串；确认文本样式对话框预览与溢出提示使用富布局且 360×800@200%/横屏无溢出；确认 Chrome/页面滚动/大量文本仍可操作，纯文本页面保持旧布局；确认超长/超深/复杂输入回退为纯文本且不卡死/不崩溃；确认不支持项（WYSIWYG 编辑、可点击链接/勾选、内嵌图片/网络、语法高亮、LaTeX、表格网格列、PDF 文字层/可搜索/可选中、自动适配/旋转）行为符合限制。
-2. **连续滚动阅读（仅书籍、仅阅读模式、默认分页）**：打开未加密矢量 PDF 与 raster/EPUB 书，默认仍为分页；书籍阅读模式 More 菜单出现 `reader-layout-toggle`（en `Continuous scroll`/`Paged view`，zh `连续滚动`/`分页阅读`），非书籍编辑/阅读不出现；切到连续滚动确认 fit-width 单列垂直排版、所有页（含长/短/宽页、笔记页、末页）可达、初始定位与分页当前页一致、TOC/书签/Pages/搜索/前后翻/内部链接跳转正确、保存后重开恢复布局与进度（只读第二实例不持久化 `reader.layout`/不写进度）；拖拽/滚轮/滚动条滚动时仅视口附近页被构建（观察大书远跳/初始恢复无明显全本加载/空白闪烁），滚动停止后进度与 `reading.<docId>` 更新且文档本身无保存批次/未出现保存指示；快速甩动/远跳/切 tab/关闭编辑器/系统返回/Annotate/Select text/T 时当前页锚点正确提交（未缓存页等待加载后离开，保存失败阻止离开并提示重试）；滚动中页面加载失败显示本地化错误占位 + 显式 Retry，点击后恢复且不自动无限重试；PNG 先显示、SVG 升级无闪烁，矢量失败回退 PNG、raster/加密源不请求 SVG；搜索高亮/当前命中/链接仅 live overlay（旋转/切页/隐藏 chrome 不进入静态/导出），`stored_text` 空 quads 搜索仍安全跳转并显示 `searchTextOnlyNotice`；隐藏 chrome 不可聚焦/不误触/不被 TalkBack 读取；空白点击切换 chrome；边缘点击/横向滑动/滚轮翻页/捏合与 `+`/`-`/`0` 缩放被禁用不产生副作用，方向键上下滚动、PageUp/PageDown/Space/Shift+Space 翻页、`Ctrl/Cmd+F`/`Esc` 保持；滚动中 `Ctrl/Cmd+Z/Y/V/Delete/Backspace` 不修改文档；`Select Text` 或 `T` 切回分页当前页并启用原有文本选择流程、`Annotate` 退出到编辑器当前页；无旋转双页/双栏、无滚动内标注/编辑/文本选择、无连续滚动缩放平移（按限制）；360×800@200% 与横屏无溢出/异常。
+2. **连续滚动阅读（仅书籍、仅阅读模式、默认分页；Alpha.14 历史行为）**：打开未加密矢量 PDF 与 raster/EPUB 书，默认仍为分页；书籍阅读模式 More 菜单出现 `reader-layout-toggle`（en `Continuous scroll`/`Paged view`，zh `连续滚动`/`分页阅读`），非书籍编辑/阅读不出现；切到连续滚动确认 fit-width 单列垂直排版、所有页（含长/短/宽页、笔记页、末页）可达、初始定位与分页当前页一致、TOC/书签/Pages/搜索/前后翻/内部链接跳转正确、保存后重开恢复布局与进度（只读第二实例不持久化 `reader.layout`/不写进度）；拖拽/滚轮/滚动条滚动时仅视口附近页被构建（观察大书远跳/初始恢复无明显全本加载/空白闪烁），滚动停止后进度与 `reading.<docId>` 更新且文档本身无保存批次/未出现保存指示；快速甩动/远跳/切 tab/关闭编辑器/系统返回/Annotate/Select text/T 时当前页锚点正确提交（未缓存页等待加载后离开，保存失败阻止离开并提示重试）；滚动中页面加载失败显示本地化错误占位 + 显式 Retry，点击后恢复且不自动无限重试；PNG 先显示、SVG 升级无闪烁，矢量失败回退 PNG、raster/加密源不请求 SVG；搜索高亮/当前命中/链接仅 live overlay（旋转/切页/隐藏 chrome 不进入静态/导出），`stored_text` 空 quads 搜索仍安全跳转并显示 `searchTextOnlyNotice`；隐藏 chrome 不可聚焦/不误触/不被 TalkBack 读取；空白点击切换 chrome；边缘点击/横向滑动/滚轮翻页/捏合与 `+`/`-`/`0` 缩放被禁用不产生副作用，方向键上下滚动、PageUp/PageDown/Space/Shift+Space 翻页、`Ctrl/Cmd+F`/`Esc` 保持；滚动中 `Ctrl/Cmd+Z/Y/V/Delete/Backspace` 不修改文档；**Alpha.14 当时** `Select Text` 或 `T` 切回分页当前页并启用原有文本选择流程（**Alpha.15 已改为保持滚动并激活文本选择，见上**）、`Annotate` 退出到编辑器当前页；Alpha.14 时无旋转双页/双栏、无滚动内标注/编辑/文本选择、无连续滚动缩放平移（Alpha.15 已增加单页选择/搜索定位，跨页/自动滚动仍延后）；360×800@200% 与横屏无溢出/异常。
 3. **回归**：Alpha.13 历史补充清单（已存文本搜索回退/笔刷预设与最近颜色/异步附件面板）、Alpha.12 历史清单（形状/文本与正文样式/多选与排列/页面背景/异步资产与目录/缓存性能）与 Alpha.11/Alpha.10 既有阅读工作台、搜索、书签、页面导航、导入/导出、SAF、只读/第二实例、200%/横屏/无障碍流程全部复测；记录设备型号/Android 版本/构建 SHA256/结果；未实测项保持未验证，不用自动测试或 Alpha.13/Alpha.12/Alpha.11 历史模拟器结果替代真机验收。
 
 ### Alpha.13 历史补充手工验收（真实 Android 设备与模拟器均未执行；保留作回归参考）
 1. **已存文本搜索回退**：导入非矢量/EPUB、加密 PDF（含 owner-only）或超大（>128 MiB）带文本的书籍（或构造仅有存储文本/清空源资产后仍可搜的情形），进入阅读模式打开书内搜索，确认搜索面板可输入（不再被早期 `readerInfo.available` 门阻挡）；搜索命中按源页分组并显示内联提示 `book-search-text-only-notice`（文案“匹配来自已保存的页面文本，此书不支持页内高亮。”），点击/上一/下一跳转成功时显示同一提示 SnackBar，画布无页内高亮/无崩溃；确认中文/英文与 360 px/200% 可读；搜索 NULL/损坏文本、空书/无存储文本仍显示不可用说明（消息 `Book has no stored searchable text` 本地化，保留无 OCR 说明）；验证不搜笔记页/正文/标题/作者/批注、不跨页、`%`/`_` 按字面、仅 ASCII 大小写折叠、无正则/OCR；带文本零命中显示空结果而非不可用；取消（如可触发）不返回部分结果；确认合格矢量 PDF 仍走原 MuPDF 搜索/高亮/错误语义（坏源不静默回退）；目录/链接/文本选择仍仅矢量书可用。
 2. **笔刷预设与最近颜色**：打开笔工具颜色对话框（标题仍为颜色/`penColor`），确认显示 Brush presets（Fine/Standard/Bold）与原有调色板；选择预设更新笔颜色与线宽（1.5/2.5/5.0 pt），当前工具不变，压力曲线/撤销历史/未保存状态不受影响，确认不把预设写入最近颜色；切到荧光笔工具打开颜色对话框仅显示 Highlighter（14 pt 高亮黄）；形状工具激活时打开颜色对话框显示笔预设且应用后仍保持形状工具；选择若干颜色后最近颜色区按最近使用排序、去重、最多 8 个，关闭重开编辑器/重启应用后保留（工作区全局 `editor.recentColors`）；验证损坏/超长设置值宽容清空且不崩溃；只读第二实例可查看/选择但不写设置，写设置失败（如只读或异常）不影响绘制/保存/历史/通知；360 px/200% 与横屏对话框可滚动、48 px 目标、无新增可见 `pt` 文本干扰既有断言。
-3. **异步附件面板**：打开附件面板确认加载期间保留旧行/空态/错误可重试；添加附件时按钮 busy 防重复，只读工作区禁用添加/删除，添加完成刷新列表；被引用附件删除按钮禁用并有提示；删除未引用附件弹确认，取消不变，确认后先提交待保存内容再异步删除并刷新，保存失败时阻止删除并提示；通过并发添加引用/移除元素模拟删除竞态，确认 `asset_in_use`/`asset_protected`/`asset_not_found` 错误本地化且行保留；快速切换文档/关闭面板（销毁）不出现 setState 异常或陈旧结果覆盖；点击附件打开有防重复与进度，失败可恢复，打开后 `meowo-open` 唯一临时目录（外部应用二次 staging/清理延后行为符合已知限制）。
+3. **异步附件面板**：打开附件面板确认加载期间保留旧行/空态/错误可重试；添加附件时按钮 busy 防重复，只读工作区禁用添加/删除，添加完成刷新列表；被引用附件删除按钮禁用并有提示；删除未引用附件弹确认，取消不变，确认后先提交待保存内容再异步删除并刷新，保存失败时阻止删除并提示；通过并发添加引用/移除元素模拟删除竞态，确认 `asset_in_use`/`asset_protected`/`asset_not_found` 错误本地化且行保留；快速切换文档/关闭面板（销毁）不出现 setState 异常或陈旧结果覆盖；点击附件打开有防重复与进度，失败可恢复，打开后 `meowo-open` 唯一临时目录（Alpha.13 当时无自动清理；**Alpha.15 已增加 7 天有界清理，见上**）。
 4. **回归**：Alpha.12 历史补充清单（形状/文本与正文样式/多选与排列/页面背景/异步资产与目录/缓存性能回归）与 Alpha.11/Alpha.10 既有阅读工作台、搜索、书签、页面导航、导入/导出、SAF、只读/第二实例、200%/横屏/无障碍流程全部复测；记录设备型号/Android 版本/构建 SHA256/结果；未实测项保持未验证，不用自动测试或 Alpha.12/Alpha.11 历史模拟器结果替代真机验收。
 
 ### Alpha.12 历史补充手工验收（真实 Android 设备与模拟器均未执行；保留作回归参考）
@@ -226,12 +259,12 @@ Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_andro
 8. 记录设备型号/Android 版本/构建 SHA256/结果；未实测项保持未验证，不用自动测试或 Alpha.11 历史模拟器结果替代真机验收。
 
 ### Linux x64
-1. 运行 `dist/meowo-1.0.0-alpha.14-linux-x64.tar.gz` 解压后的 `bundle/meowo`（或 `apps/meowo/build/linux/x64/release/bundle/meowo`）；空资料库、设置语言/主题、重启保持。**当前仅做 8 秒无崩溃冒烟（exit 124 正常超时），完整交互验收未执行。**
+1. 运行 `dist/meowo-1.0.0-alpha.15-linux-x64.tar.gz` 解压后的 `bundle/meowo`（或 `apps/meowo/build/linux/x64/release/bundle/meowo`）；空资料库、设置语言/主题、重启保持。**当前仅做 8 秒无崩溃冒烟（exit 124 正常超时），完整交互验收未执行。**
 2. 资料库异步加载/搜索/筛选/排序/文件夹/多选/回收站；空库 spinner/刷新保留/错误恢复。
-3. 编辑器：形状 4 类与预览/取消、文本/正文样式对话框（Alpha.14 富 Markdown 预览）、additive/套索并集/全选/对齐/分布/置顶置底、页面背景入口与撤销、图层/页面管理、自动保存与切换；返回资料库系统返回/退出拦截；右键不绘制；Alpha.13 颜色对话框笔刷预设/最近颜色/只读不写/重启保留、附件面板异步加载/错误重试/删除确认与竞态。
-4. **Alpha.14 富 Markdown**：在普通页/笔记页/无限画布输入多类 Markdown（标题/粗斜/代码/列表/任务/引用/表格/链接/图片 alt/HTML/脚注），检查画布、缩略图、单页 PNG、无限区域 PNG、PDF 导出叠加层与文本样式预览一致；装饰 alpha 派生、透明源页叠加层透明、裁剪/透明/溢出点/对齐/旋转图片/几何正确；原始 Markdown 源码不变；360 px/200% 与横屏对话框无溢出；纯文本/极端输入回退纯文本不崩溃；确认不支持项符合限制。
-5. **Alpha.14 连续滚动阅读**：打开矢量 PDF/raster EPUB 书籍确认默认分页、More 菜单 `reader-layout-toggle`（中英切换）仅书籍可用；切连续滚动验证单列 fit-width 纵向布局、全部页/笔记页/末页可达、初始定位/目录/书签/Pages/搜索/前后翻/内部链接跳转、滚动/滚轮/滚动条/方向键/PageUp/PageDown/Space、隐藏 chrome 焦点与语义、空白点击 chrome、边缘/横向滑动/滚轮翻页/缩放键禁用、空白/外链安全弹窗、搜索高亮/链接 live overlay 不入静态/导出、PNG→SVG 升级/失败 PNG fallback、页面错误占位 + 显式 Retry、大书远跳只建近页与单在飞批量/滚动缓存边界（结合日志/调试计数）、进度与 `reader.layout` 重启恢复、滚动零文档保存、切 tab/关闭/返回/Annotate/Select Text/T 锚点提交与保存失败阻止/提示（含系统返回等待未缓存锚点）、只读会话切换布局/滚动/搜索/链接/Page Text 不写设置；360×800@200% 与短横屏 resize 保持页。
-6. 异步资产/附件打开：图片并发、附件系统打开 busy 与错误；唯一临时目录无同名覆盖（注意目前无自动清理）。
+3. 编辑器：形状 4 类与预览/取消、文本/正文样式对话框（Alpha.14 富 Markdown 预览）、**Alpha.15 文本框适应按钮 `selection-fit-text`（tooltip 中英、单选文本显示、只读禁用、点击改高/撤销/重做/宽松边界与页底、`updateTextElementStyle` 不改高）**、additive/套索并集/全选/对齐/分布/置顶置底、页面背景入口与撤销、图层/页面管理、自动保存与切换；返回资料库系统返回/退出拦截；右键不绘制；Alpha.13 颜色对话框笔刷预设/最近颜色/只读不写/重启保留、附件面板异步加载/错误重试/删除确认与竞态。
+4. **Alpha.14 富 Markdown（历史保留回归）**：在普通页/笔记页/无限画布输入多类 Markdown（标题/粗斜/代码/列表/任务/引用/表格/链接/图片 alt/HTML/脚注），检查画布、缩略图、单页 PNG、无限区域 PNG、PDF 导出叠加层与文本样式预览一致；装饰 alpha 派生、透明源页叠加层透明、裁剪/透明/溢出点/对齐/旋转图片/几何正确；原始 Markdown 源码不变；360 px/200% 与横屏对话框无溢出；纯文本/极端输入回退纯文本不崩溃；确认不支持项符合限制。
+5. **Alpha.14 连续滚动阅读 + Alpha.15 选择/搜索定位回归**：打开矢量 PDF/raster EPUB 书籍确认默认分页、More 菜单 `reader-layout-toggle`（中英切换）仅书籍可用；切连续滚动验证单列 fit-width 纵向布局、全部页/笔记页/末页可达、初始定位/目录/书签/Pages/搜索/前后翻/内部链接跳转、滚动/滚轮/滚动条/方向键/PageUp/PageDown/Space、隐藏 chrome 焦点与语义、空白点击 chrome、边缘/横向滑动/滚轮翻页/缩放键禁用、空白/外链安全弹窗、搜索高亮/链接 live overlay 不入静态/导出、PNG→SVG 升级/失败 PNG fallback、页面错误占位 + 显式 Retry、大书远跳只建近页与单在飞批量/滚动缓存边界（结合日志/调试计数）、进度与 `reader.layout` 重启恢复、滚动零文档保存、切 tab/关闭/返回/Annotate/锚点提交与保存失败阻止/提示（含系统返回等待未缓存锚点）、只读会话切换布局/滚动/搜索/链接/Page Text 不写设置；360×800@200% 与短横屏 resize 保持页。**Alpha.15**：`Select Text`/`T` 保持滚动并启用文本选择、单页 tap/拖拽/反向/手柄/Copy/Clear/Esc/返回、页面内拖拽不滚动、间隙/滚动条/Hand/键盘滚动、非锚点页预检命中 pin 不改滚动/空白 miss 不变更、滚动/工具/布局/导航/清搜索/resize/dispose 清选择、只读零写入/无保存批次/静态不重录、活动搜索命中 25% 阅读线/空 quads 页顶/同匹配重选/其他导航页顶。
+6. 异步资产/附件打开：图片并发、附件系统打开 busy 与错误；唯一临时目录无同名覆盖；**Alpha.15** 验证 `meowo-open` 7 天有界清理（旧 `<docId>/<uuid>` 叶删除、近期/受保护/符号链接/特殊/未知保留、root/doc 父目录保留、首帧/12h/resume 6h 节流与错误吞掉、无 UI/设置写；Android Kotlin staged 清理需真机/模拟器。
 7. 只读目录/文件下的 worker：资料库目录与资产提取可读/可用，写操作提示只读；含 `-wal/-shm` 旁文件的只读目录按既有行为可能不可用（不得丢 WAL）；只读工作区 `listAssetsAsync` 可读/`deleteAssetAsync` 拒绝且资产保留。
 8. 导出 PDF/PNG/.meowo：保存位置选择、覆盖确认、进度取消、结果报告；确认形状作为矢量笔迹导出、源文字转轮廓、注释外观保留、方向正确、取消保留旧目标、Alpha.14 富 Markdown 仅在叠加层 PNG 呈现（PDF 仍无文本层）。
 9. 旧 Alpha 工作区自动归档提示；异常/边界字段、NUL 路径、符号链接/目录目标拒绝；保存失败阻止离开。
@@ -241,7 +274,7 @@ Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_andro
 
 负责人于 2026-12-19 批准在本机部署 Android 模拟器用于并行审计与测试。以下资源均为**临时审计设施**，不属于产品依赖，审计/修复完成后可按本节清理；模拟器结果**不替代真实 Android 设备验收**。
 
-**当前状态（2026-12-20）**：**Alpha.14 未使用模拟器**（Alpha.13/Alpha.12 亦未使用）；Alpha.11 交付后两模拟器均已停止（主 `emulator-5554` 与中断后台 QA 会话 `ses_d7133847fffdreEVI1o7N0RIiI` 启动的第二个 `emulator-5556` AVD `meowo-audit-b`，`ANDROID_AVD_HOME=/tmp/opencode/alpha11-avd`），`adb devices` 为空，无 qemu/flutter_tester 残留。AVD 目录、系统镜像与 `/tmp/opencode` 下临时审计目录保留，可按 §5.2 清理。**§5.4 的 Alpha.11 x86_64 审计模拟器 E2E 仅为历史记录，不是 Alpha.14/Alpha.13/Alpha.12 结果；Alpha.14 与历史 Alpha.13/Alpha.12 均无模拟器/真机运行结果。**
+**当前状态（2026-12-20）**：**Alpha.15 未使用模拟器**（Alpha.14/Alpha.13/Alpha.12 亦未使用）；Alpha.11 交付后两模拟器均已停止（主 `emulator-5554` 与中断后台 QA 会话 `ses_d7133847fffdreEVI1o7N0RIiI` 启动的第二个 `emulator-5556` AVD `meowo-audit-b`，`ANDROID_AVD_HOME=/tmp/opencode/alpha11-avd`），`adb devices` 为空，无 qemu/flutter_tester 残留。AVD 目录、系统镜像与 `/tmp/opencode` 下临时审计目录保留，可按 §5.2 清理。**§5.4 的 Alpha.11 x86_64 审计模拟器 E2E 仅为历史记录，不是 Alpha.15/Alpha.14/Alpha.13/Alpha.12 结果；Alpha.15 与历史 Alpha.14/Alpha.13/Alpha.12 均无模拟器/真机运行结果。**
 
 ### 5.1 部署内容
 
@@ -253,9 +286,10 @@ Android APK 静态校验（`scripts/build_android_apk.sh` / `scripts/check_andro
 | AVD 根目录（仓库内 gitignored） | `/home/mide/local_playground/Meowo/.tools/android-avd`（`meowo-audit.ini` + `meowo-audit.avd/`，userdata 约 1.6 GiB） |
 | ADB 设备 / 端口 | `emulator-5554`（console 5554，adb 5555）；1080×2340，440 dpi |
 | 运行方式 | 无窗口、软件 GPU（`-gpu swiftshader`）、4 核 / 4 GiB RAM、`-no-snapshot` |
-| 历史临时审计 APK | `/tmp/opencode/meowo-emulator/meowo-alpha9-emulator-x86_64.apk`、`meowo-alpha10-emulator-x86_64.apk`、`meowo-alpha11-emulator-x86_64.apk`（历史构建，不能用于验证 Alpha.14/Alpha.13/Alpha.12）；**无 Alpha.14/Alpha.13/Alpha.12 模拟器 APK** |
+| 历史临时审计 APK | `/tmp/opencode/meowo-emulator/meowo-alpha9-emulator-x86_64.apk`、`meowo-alpha10-emulator-x86_64.apk`、`meowo-alpha11-emulator-x86_64.apk`（历史构建，不能用于验证 Alpha.15/Alpha.14/Alpha.13/Alpha.12）；**无 Alpha.15/Alpha.14/Alpha.13/Alpha.12 模拟器 APK** |
 | 日志/截图/PID | `/tmp/opencode/meowo-emulator/`（`emulator.log`、`emulator.pid`、`shots/`、`alpha10-shots/`、`alpha11-shots/`）与 `/tmp/opencode/emulator-qa/`（含 `FINDINGS.md` 与截图/日志） |
-| Alpha.14 本机日志 | `/tmp/opencode/alpha14-verify.log`、`alpha14-stress.log`、`alpha14-build-linux.log`、`alpha14-build-android.log`、`meowo-alpha14-smoke.log`；冒烟目录 `/tmp/opencode/meowo-alpha14-smoke` |
+| Alpha.15 本机日志 | `/tmp/opencode/alpha15-verify.log`、`alpha15-stress.log`、`alpha15-build-linux.log`、`alpha15-build-android.log`、`meowo-alpha15-smoke.log`；冒烟目录 `/tmp/opencode/meowo-alpha15-smoke` |
+| 历史 Alpha.14 本机日志（保留可清） | `/tmp/opencode/alpha14-verify.log`、`alpha14-stress.log`、`alpha14-build-linux.log`、`alpha14-build-android.log`、`meowo-alpha14-smoke.log`；冒烟目录 `/tmp/opencode/meowo-alpha14-smoke` |
 | 历史 Alpha.13 本机日志（保留可清） | `/tmp/opencode/alpha13-verify.log`、`alpha13-stress.log`、`alpha13-build-linux.log`、`alpha13-build-android.log`、`meowo-alpha13-smoke.log`；冒烟目录 `/tmp/opencode/meowo-alpha13-smoke` |
 | 并行审计临时产物 | `/tmp/opencode/audit-*/`（各审计子任务临时探针） |
 | 额外本地构建产物 | `.tools/mupdf/mupdf-1.26.3-source/build/android-x86_64/obj/local/x86_64/*.a` 与 `/tmp/opencode/meowo-emulator/{core-x86_64,app-src}` |
@@ -295,21 +329,21 @@ rm -f ~/.android/modem-nv-ram-5554 ~/.android/emu-last-feature-flags.protobuf ~/
 pgrep -af qemu-system || true
 ```
 
-清理判定：无 `qemu-system-*` 进程、AVD 目录与系统镜像已删除、`/tmp/opencode` 审计临时文件已删除；SDK 中仅保留原有的 `emulator`/`platform-tools`/`build-tools`/`platforms`/`ndk`。若清理系统镜像时提示其他 AVD 正在使用，先确认没有其他 AVD 依赖该镜像。不要误删 `dist/`、构建产物或仓库文件。Alpha.14/Alpha.13 日志与冒烟目录确认不再需要后可单独清理，不影响本清单。
+清理判定：无 `qemu-system-*` 进程、AVD 目录与系统镜像已删除、`/tmp/opencode` 审计临时文件已删除；SDK 中仅保留原有的 `emulator`/`platform-tools`/`build-tools`/`platforms`/`ndk`。若清理系统镜像时提示其他 AVD 正在使用，先确认没有其他 AVD 依赖该镜像。不要误删 `dist/`、构建产物或仓库文件。Alpha.15/Alpha.14/Alpha.13 日志与冒烟目录确认不再需要后可单独清理，不影响本清单。
 
 ### 5.3 模拟器 E2E 基线与 Alpha.10 x86_64 复测结果（历史；Alpha.10）
 
 2026-12-19 先用审计前 x86_64 基线 APK 跑 E2E（历史证据 `/tmp/opencode/emulator-qa/FINDINGS.md`），发现高亮笔卡死、附件打开失败、返回重开误只读、200%/横屏布局截断、SAF 重名显示旧名、复数/tooltip/源页提示等问题。修复后使用由 Alpha.10 源码构建的 x86_64 审计 APK（versionCode 10 / versionName 1.0.0-alpha.10）在保留 AVD `meowo-audit` 复测；截图/XML 证据在 `/tmp/opencode/meowo-emulator/alpha10-shots/`（01..25）。关键通过：高亮 source-over 绘制/重开/force-stop 像素一致；附件 FileProvider 打开系统 chooser；返回后同进程重开保持可写；SAF 连续同名文件实际名 `... (1).png`/`.meowo`。未在修复后模拟器复测：旋转/200%/横屏、复数/tooltip/只读入口/源页提示、PDF 重名报告 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒、源页 PDF 批注/导出回归。复测后模拟器已停止，无残留。**仅历史 Alpha.10，不适用于 Alpha.14/Alpha.13/Alpha.12/Alpha.11。**
 
-### 5.4 Alpha.11 x86_64 审计模拟器 E2E（2026-12-19；历史，非 Alpha.14/Alpha.13/Alpha.12 证据）
+### 5.4 Alpha.11 x86_64 审计模拟器 E2E（2026-12-19；历史，非 Alpha.15/Alpha.14/Alpha.13/Alpha.12 证据）
 
 - 环境：保留 AVD `meowo-audit`（Android 16 / API 36，x86_64，1080×2340）；临时审计 APK `/tmp/opencode/meowo-emulator/meowo-alpha11-emulator-x86_64.apk`（46,118,247 B，SHA256 `e100527c917340cf62082250b29e8d2ce9f768a5236ab05a51946997190368fa`，versionCode 11 / versionName 1.0.0-alpha.11，由 Alpha.11 同源码构建，**不在 `dist/`**）；证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`（01..38 png/xml）；受控测试 PDF `/tmp/opencode/meowo-emulator/alpha11-reader-test.pdf`（3 源页、文本、内部/外部链接、嵌套目录）；停止日志 `kill-alpha11.log`（主模拟器）与 `kill-alpha11-b.log`（第二个 AVD）。
 - **实测通过的关键流程（Alpha.11 历史）**：PDF 导入后直接进入阅读模式（隐藏 tabs/编辑栏），中心点击显隐 chrome，右侧边缘点击翻页；书内搜索 `Quantum` 显示 3 个命中分组并可跳转/黄色 live 高亮；目录 `Chapter One`/`Chapter Two`/`Nested Section` 导航；书签 Add/Remove、编辑标签保存 `Reading Start`、Bookmarked 过滤；Annotate 中 Text select 选中 `selectable` 显示高亮/手柄/Copy 条，Copy 后显示 `Copied` 且系统剪贴板含 `selectable`；Page Text 显示提取文本与 `Copy all`；Pages 导航跳转/过滤/计数/插入笔记页（Ruled + At end 生成第 4 页）、Duplicate 第 5 页、Delete page 确认对话框后取消；第 1 页内部链接跳第 2 页；第 2 页外部链接打开应用内安全弹窗（不启动浏览器）并可 Copy；返回资料库显示作者/`Continue reading: Page 2 of 5`；Sort 菜单含 Recently updated/opened/created/Title A–Z；force-stop 冷启动保留 5 页与进度 `Page 5 of 5`，点击卡片恢复阅读模式第 5 页；从 launcher monkey 同进程重开仍可写/无只读横幅/进度保留；logcat 无 FATAL/ANR/SIGSEGV/E/flutter/E/AndroidRuntime。
 - **历史未复测项**：真实 Android arm64 真机（无设备）；`dist/` arm64 APK 仅构建+静态校验；拖拽重排手势（仅验证插入/复制/删除确认取消/过滤）、200%/横屏人工回归、PDF/PNG/.meowo 重名导出 UI、完整 SAF 取消/云盘/system viewer、压感/延迟/完整掌拒/arm64 性能/长时间稳定性、源页 PDF 批注/导出回归；Linux 仅 8 秒冒烟；无 OCR。
 - **停止与清理**：主 `emulator-5554` 与后台中断会话启动的第二个 `emulator-5556`（AVD `meowo-audit-b`）均已停止；`adb devices` 为空，无 qemu/flutter_tester/QA 脚本残留；AVD/系统镜像/临时目录保留（清理见 §5.2）。
-- **上述所有内容仅适用于 Alpha.11**；Alpha.14 富 Markdown/连续滚动与 Alpha.13/Alpha.12 的新功能（形状/样式/多选/背景/异步目录/只读 worker/已存文本搜索/笔刷预设与最近颜色/异步附件）均未在模拟器或真机执行。
+- **上述所有内容仅适用于 Alpha.11**；Alpha.15 滚动选择/搜索定位/文本框适应/清理、Alpha.14 富 Markdown/连续滚动与 Alpha.13/Alpha.12 的新功能（形状/样式/多选/背景/异步目录/只读 worker/已存文本搜索/笔刷预设与最近颜色/异步附件）均未在模拟器或真机执行。
 
 ## 6. 发布验收门槛与当前状态
 
-- `scripts/verify.sh --bench` 全绿（含 `python3 scripts/check_android_bridge.py`）；Release 基准与 `scripts/stress_large_pdf.sh` 结果记录在 §2 与 Alpha.14 报告；Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功并通过 `--verify-only` 静态校验（精确 arm64 `.so` 集合）；真机清单中标注“已验证”的项有设备/构建/SHA256/结果记录，未验证项明确列为限制，不得宣称完成；交付文档（计划、架构/格式/协议/UX/测试、README、AGENTS、报告、交接、决策）已与代码/实测同步。
-- 当前状态（2026-12-20）：**Alpha.14 `feat/alpha11-reading-studio` 基于 Alpha.13 `7a3d064`（Alpha.13 链 `ca65f51`/`e4a6d87`/`6e3f71b`/`7a3d064`）；版本 `1.0.0-alpha.14+14` / core `1.0.0-alpha.14`；已本地提交 `62c6b49`（core）、`1032985`（app），docs/release 为随后分支 HEAD 本地提交（未 push、未发布）**。`scripts/verify.sh --bench` exit 0（GTest 97/97、8 套件；Flutter 393/393、26 文件；`flutter analyze` 零问题；bridge/脚本检查通过）；Release 基准/压力已复测 exit 0；Linux 8 秒冒烟 exit 124 无崩溃；Android arm64 debug 签名 APK 已构建并通过 `--verify-only` 静态校验；`dist/` 已覆盖为 Alpha.14 且 `SHA256SUMS` 校验通过（旧 Alpha.13 二进制已移除）。**未验证**：真实 Android 真机、Alpha.14 模拟器、`dist/` arm64 APK 实机运行、Linux 完整人工交互验收、Alpha.14 富 Markdown/连续滚动真机渲染/手感/滚动帧率与内存 PSS。
+- `scripts/verify.sh --bench` 全绿（含 `python3 scripts/check_android_bridge.py`）；Release 基准与 `scripts/stress_large_pdf.sh` 结果记录在 §2 与 Alpha.15 报告；Linux release 构建成功且 8 秒冒烟无崩溃；Android arm64 APK 构建成功并通过 `--verify-only` 静态校验（精确 arm64 `.so` 集合）；真机清单中标注“已验证”的项有设备/构建/SHA256/结果记录，未验证项明确列为限制，不得宣称完成；交付文档（计划、架构/格式/协议/UX/测试、README、AGENTS、报告、交接、决策）已与代码/实测同步。
+- 当前状态（2026-12-20）：**Alpha.15 `feat/alpha11-reading-studio` 基于 Alpha.14 `80c48bb`（Alpha.14 链 `62c6b49`/`1032985`/`fc4c628`/`80c48bb`）；版本 `1.0.0-alpha.15+15` / core `1.0.0-alpha.15`；已本地提交 `f6af1f8`（core）、`e5f546f`（app，26 文件 +6,495/-122），docs/release 为随后分支 HEAD 本地提交（未 push、未发布）**。`scripts/verify.sh --bench` exit 0（GTest 97/97、8 套件；Flutter 442/442、27 文件；`flutter analyze` 零问题；bridge/脚本检查含新增 staged 清理静态断言通过）；Release 基准/压力已复测 exit 0；Linux 8 秒冒烟 exit 124 无崩溃；Android arm64 debug 签名 APK（versionCode 15）已构建并通过 `--verify-only` 静态校验；`dist/` 已覆盖为 Alpha.15 且 `SHA256SUMS` 校验通过（旧 Alpha.14 二进制已移除）。**未验证**：真实 Android 真机、Alpha.15 模拟器、`dist/` arm64 APK 实机运行、Android 临时清理 Kotlin 运行期、Linux 完整人工交互验收、Alpha.15 滚动选择/搜索定位/文本框适应/富 Markdown/连续滚动真机手感/渲染/滚动帧率与内存 PSS。
