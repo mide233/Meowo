@@ -552,6 +552,119 @@ void set_page_text_content(const fs::path& document_db,
   });
 }
 
+void set_page_source_index_int(const fs::path& document_db,
+                               const std::string& page_id, int64_t value) {
+  exec_sqlite(document_db, [&](sqlite3* db) {
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db, "UPDATE pages SET source_index=? WHERE id=?;", -1, &stmt,
+                  nullptr),
+              SQLITE_OK);
+    sqlite3_bind_int64(stmt, 1, value);
+    sqlite3_bind_text(stmt, 2, page_id.c_str(), -1, SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+    EXPECT_EQ(sqlite3_changes(db), 1);
+    sqlite3_finalize(stmt);
+  });
+}
+
+void set_page_source_index_double(const fs::path& document_db,
+                                  const std::string& page_id, double value) {
+  exec_sqlite(document_db, [&](sqlite3* db) {
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db, "UPDATE pages SET source_index=? WHERE id=?;", -1, &stmt,
+                  nullptr),
+              SQLITE_OK);
+    sqlite3_bind_double(stmt, 1, value);
+    sqlite3_bind_text(stmt, 2, page_id.c_str(), -1, SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+    EXPECT_EQ(sqlite3_changes(db), 1);
+    sqlite3_finalize(stmt);
+  });
+}
+
+void set_page_source_index_text(const fs::path& document_db,
+                                const std::string& page_id,
+                                const std::string& value) {
+  exec_sqlite(document_db, [&](sqlite3* db) {
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db, "UPDATE pages SET source_index=? WHERE id=?;", -1, &stmt,
+                  nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, value.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, page_id.c_str(), -1, SQLITE_TRANSIENT);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+    EXPECT_EQ(sqlite3_changes(db), 1);
+    sqlite3_finalize(stmt);
+  });
+}
+
+size_t count_utf8_scalars(const std::string& text) {
+  size_t count = 0;
+  for (const unsigned char byte : text) {
+    if ((byte & 0xC0u) != 0x80u) ++count;
+  }
+  return count;
+}
+
+std::vector<int> match_indexes(const json& result) {
+  std::vector<int> indexes;
+  for (const auto& match : result["matches"]) {
+    indexes.push_back(match["index"].get<int>());
+  }
+  return indexes;
+}
+
+void expect_stored_match_shape(const json& result) {
+  EXPECT_EQ(result["mode"], "stored_text");
+  EXPECT_FALSE(result.contains("cancelled"));
+  EXPECT_TRUE(result["matches"].is_array());
+  EXPECT_TRUE(result["truncated"].is_boolean());
+  for (const auto& match : result["matches"]) {
+    EXPECT_TRUE(match["quads"].is_array());
+    EXPECT_TRUE(match["quads"].empty());
+    const std::string snippet = match["snippet"];
+    EXPECT_TRUE(meowo::is_valid_utf8(snippet));
+    EXPECT_FALSE(meowo::has_nul_byte(snippet));
+    EXPECT_LE(count_utf8_scalars(snippet), 160u);
+    EXPECT_LE(snippet.size(), 640u);
+  }
+}
+
+struct StoredCancelProbe {
+  meowo::StoredSearchCancelPhase phase = meowo::StoredSearchCancelPhase::kFold;
+  size_t threshold = 0;
+  bool triggered = false;
+};
+
+StoredCancelProbe* g_stored_cancel_probe = nullptr;
+
+bool stored_cancel_test_hook(meowo::StoredSearchCancelPhase phase,
+                             size_t progress) {
+  StoredCancelProbe* probe = g_stored_cancel_probe;
+  if (!probe || probe->phase != phase || progress < probe->threshold) {
+    return false;
+  }
+  probe->triggered = true;
+  return true;
+}
+
+class ScopedStoredCancelHook {
+ public:
+  explicit ScopedStoredCancelHook(StoredCancelProbe& probe) {
+    g_stored_cancel_probe = &probe;
+    meowo::set_stored_search_cancel_test_hook(&stored_cancel_test_hook);
+  }
+  ~ScopedStoredCancelHook() {
+    meowo::set_stored_search_cancel_test_hook(nullptr);
+    g_stored_cancel_probe = nullptr;
+  }
+  ScopedStoredCancelHook(const ScopedStoredCancelHook&) = delete;
+  ScopedStoredCancelHook& operator=(const ScopedStoredCancelHook&) = delete;
+};
+
 std::set<std::string> reader_temp_entries() {
   std::set<std::string> entries;
   std::error_code ec;
@@ -1989,8 +2102,940 @@ TEST(BookReader, SearchCancelsDuringPagesAndCleansTemp) {
   EXPECT_TRUE(wrote_cancel.load());
   EXPECT_EQ(result["cancelled"], true);
   EXPECT_EQ(result["query"], "missing");
+  EXPECT_EQ(result["mode"], "vector");
   EXPECT_TRUE(result["matches"].empty());
   EXPECT_EQ(result["truncated"], false);
+  EXPECT_EQ(reader_temp_entries(), temp_before);
+}
+
+TEST(BookReader, StoredTextSearchFallsBackForUnqualifiedSources) {
+  TempDir temp;
+  Core core(temp.path);
+
+  // EPUB: stored page text remains searchable after the source asset is gone,
+  // and no reader temp directory is created.
+  {
+    const fs::path epub = fixture_path("sample.epub");
+    const std::string id = import_pdf(core, epub);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    ASSERT_FALSE(opened["pages"].empty());
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    const std::string asset = opened["document"]["book"]["assetId"];
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "Alpha archived page text");
+    delete_asset_row(doc_db, asset);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    const json result = core.call({{"op", "search_book_text"},
+                                   {"documentId", id},
+                                   {"query", "  alpha ARCHIVED  "},
+                                   {"mode", "auto"}});
+    EXPECT_EQ(result["query"], "alpha ARCHIVED");
+    expect_stored_match_shape(result);
+    EXPECT_EQ(result["truncated"], false);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["index"], 0);
+    EXPECT_EQ(result["matches"][0]["snippet"], "Alpha archived page text");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "alpha"}}),
+                      "vector_unavailable");
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "alpha"},
+                                 {"mode", "vector"}}),
+                      "vector_unavailable");
+  }
+
+  // Metadata-encrypted book falls back to stored text even without a source.
+  {
+    const fs::path plain = temp.path / "encrypted-fallback-plain.pdf";
+    const fs::path encrypted = temp.path / "encrypted-fallback.pdf";
+    write_vector_pdf(plain);
+    write_encrypted_pdf(plain, encrypted, "secret");
+    const json imported =
+        core.call({{"op", "import_book"}, {"sourcePath", encrypted.string()},
+                   {"password", "secret"}});
+    const std::string id = imported["id"];
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "Encrypted stored text");
+    delete_asset_row(doc_db, opened["document"]["book"]["assetId"]);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    const json result = core.call({{"op", "search_book_text"},
+                                   {"documentId", id},
+                                   {"query", "encrypted STORED"},
+                                   {"mode", "auto"}});
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["index"], 0);
+    EXPECT_EQ(result["matches"][0]["snippet"], "Encrypted stored text");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+    const json info = core.call({{"op", "get_book_reader_info"},
+                                 {"documentId", id}});
+    EXPECT_EQ(info["available"], false);
+    EXPECT_EQ(info["reason"], "encrypted_pdf");
+  }
+
+  // Vector PDF above the source-size threshold falls back to stored text.
+  {
+    const fs::path pdf = temp.path / "large-fallback-source.pdf";
+    write_vector_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "Large source stored text");
+    set_asset_size_metadata(doc_db, opened["document"]["book"]["assetId"],
+                            200ll * 1024ll * 1024ll);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    const json result = core.call({{"op", "search_book_text"},
+                                   {"documentId", id},
+                                   {"query", "stored"},
+                                   {"mode", "auto"}});
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["index"], 0);
+    EXPECT_EQ(result["matches"][0]["snippet"], "Large source stored text");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+
+  // Missing source asset makes metadata qualification false and uses stored text.
+  {
+    const fs::path pdf = temp.path / "missing-fallback-source.pdf";
+    write_vector_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "Missing asset stored text");
+    delete_asset_row(doc_db, opened["document"]["book"]["assetId"]);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    const json result = core.call({{"op", "search_book_text"},
+                                   {"documentId", id},
+                                   {"query", "missing asset"},
+                                   {"mode", "auto"}});
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["index"], 0);
+    EXPECT_EQ(result["matches"][0]["snippet"], "Missing asset stored text");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+}
+
+TEST(BookReader, StoredTextSearchReportsUnavailableWithoutSearchableText) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "empty-stored.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  ASSERT_EQ(opened["pages"].size(), 2u);
+  for (const auto& page : opened["pages"]) {
+    set_page_text_content(doc_db, page["id"], "");
+  }
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  const auto expect_no_text = [&]() {
+    try {
+      core.call({{"op", "search_book_text"},
+                 {"documentId", id},
+                 {"query", "anything"},
+                 {"mode", "auto"}});
+      ADD_FAILURE() << "Expected vector_unavailable";
+    } catch (const CoreFailure& failure) {
+      EXPECT_EQ(failure.code(), "vector_unavailable");
+      EXPECT_EQ(failure.message(), "Book has no stored searchable text");
+    }
+  };
+  expect_no_text();
+
+  set_page_text_content(doc_db, opened["pages"][0]["id"],
+                        " \t\r\n\xC2\xA0\xE2\x80\xA8\xE3\x80\x80");
+  expect_no_text();
+
+  const std::set<std::string> temp_before = reader_temp_entries();
+  const fs::path cancel_path = temp.path / "cancel-empty-stored";
+  write_binary_file(cancel_path, "cancel");
+  const json cancelled = core.call({{"op", "search_book_text"},
+                                    {"documentId", id},
+                                    {"query", "anything"},
+                                    {"mode", "auto"},
+                                    {"cancelPath", cancel_path.string()}});
+  EXPECT_EQ(cancelled["cancelled"], true);
+  EXPECT_EQ(cancelled["mode"], "stored_text");
+  EXPECT_EQ(cancelled["query"], "anything");
+  EXPECT_TRUE(cancelled["matches"].empty());
+  EXPECT_EQ(cancelled["truncated"], false);
+  EXPECT_EQ(reader_temp_entries(), temp_before);
+
+  const std::string paged =
+      core.call({{"op", "create_document"}, {"title", "Paged"},
+                 {"kind", "paged"}})["document"]["id"];
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", paged}, {"query", "x"},
+                               {"mode", "auto"}}),
+                    "not_a_book");
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", "missing-book"},
+                               {"query", "x"}, {"mode", "auto"}}),
+                    "document_not_found");
+}
+
+TEST(BookReader, StoredTextSearchOrdersPagesExcludesNotesAndSkipsIndexes) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-order.pdf";
+  write_binary_file(pdf, build_multipage_text_pdf(4, "Base"));
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  ASSERT_EQ(opened["pages"].size(), 4u);
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  std::vector<std::string> ids;
+  for (const auto& page : opened["pages"]) ids.push_back(page["id"]);
+  const std::vector<std::string> snippets = {
+      "order beta zero", "order beta one", "order beta two",
+      "order beta three"};
+  for (size_t i = 0; i < ids.size(); ++i) {
+    set_page_text_content(doc_db, ids[i], snippets[i]);
+  }
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+
+  const std::string note_id = "stored-note-page";
+  const std::string note_layer = "stored-note-layer";
+  const json note_page{{"id", note_id}, {"index", 4}, {"width", 300.0},
+                       {"height", 400.0}, {"background", "blank"},
+                       {"isNotePage", true}, {"sourceIndex", nullptr},
+                       {"sourceAssetId", nullptr}, {"body", nullptr},
+                       {"textContent", "order beta note"}};
+  json layers = json::array();
+  layers.push_back(json{{"id", note_layer}, {"pageId", note_id}, {"index", 0},
+                        {"name", ""}, {"visible", true}, {"locked", false},
+                        {"opacity", 1.0}});
+  std::vector<std::string> note_order = ids;
+  note_order.push_back(note_id);
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertPages", json::array({note_page})},
+             {"upsertLayers", layers},
+             {"pageOrder", note_order}});
+  // Source pages keep their relative page order, so permute stored
+  // source_index values directly to verify scan ordering by source_index.
+  set_page_source_index_int(doc_db, ids[0], 3);
+  set_page_source_index_int(doc_db, ids[1], 0);
+  set_page_source_index_int(doc_db, ids[2], 2);
+  set_page_source_index_int(doc_db, ids[3], 1);
+  const std::vector<std::string> ordered_snippets = {
+      snippets[1], snippets[3], snippets[2], snippets[0]};
+
+  const auto search = [&]() {
+    return core.call({{"op", "search_book_text"},
+                      {"documentId", id},
+                      {"query", "order beta"},
+                      {"mode", "auto"}});
+  };
+  {
+    const json result = search();
+    expect_stored_match_shape(result);
+    EXPECT_EQ(result["truncated"], false);
+    EXPECT_EQ(match_indexes(result), (std::vector<int>{0, 1, 2, 3}));
+    ASSERT_EQ(result["matches"].size(), 4u);
+    for (size_t i = 0; i < 4; ++i) {
+      EXPECT_EQ(result["matches"][i]["snippet"], ordered_snippets[i]);
+    }
+  }
+  // Negative source_index is filtered by the scan query.
+  set_page_source_index_int(doc_db, ids[1], -5);
+  {
+    const json result = search();
+    expect_stored_match_shape(result);
+    EXPECT_EQ(match_indexes(result), (std::vector<int>{1, 2, 3}));
+  }
+  // Non-integer REAL, TEXT and out-of-range INTEGER source indexes are skipped.
+  set_page_source_index_double(doc_db, ids[1], 1.5);
+  EXPECT_EQ(match_indexes(search()), (std::vector<int>{1, 2, 3}));
+  set_page_source_index_text(doc_db, ids[1], "abc");
+  EXPECT_EQ(match_indexes(search()), (std::vector<int>{1, 2, 3}));
+  set_page_source_index_int(doc_db, ids[1], 99);
+  EXPECT_EQ(match_indexes(search()), (std::vector<int>{1, 2, 3}));
+  set_page_source_index_int(doc_db, ids[1], 9223372036854775807ll);
+  EXPECT_EQ(match_indexes(search()), (std::vector<int>{1, 2, 3}));
+  set_page_source_index_int(doc_db, ids[1], 0);
+  {
+    const json result = search();
+    expect_stored_match_shape(result);
+    EXPECT_EQ(match_indexes(result), (std::vector<int>{0, 1, 2, 3}));
+  }
+}
+
+TEST(BookReader, StoredTextSearchFoldsLinesLiteralsCaseAndDirtyUtf8) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-fold.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  json opened = core.call({{"op", "open_document"}, {"id", id}});
+  ASSERT_EQ(opened["pages"].size(), 2u);
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  const std::string page0 = opened["pages"][0]["id"];
+  const std::string page1 = opened["pages"][1]["id"];
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  const auto search = [&](const std::string& query) {
+    return core.call({{"op", "search_book_text"},
+                      {"documentId", id},
+                      {"query", query},
+                      {"mode", "auto"}});
+  };
+
+  // Cross-line folding uses the native whitespace/control set and is within a
+  // single page only; snippet preserves original case.
+  set_page_text_content(doc_db, page0, "  Hello\n\tWorld  ");
+  set_page_text_content(doc_db, page1, "tail\nend");
+  {
+    const json result = search("hello world");
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["index"], 0);
+    EXPECT_EQ(result["matches"][0]["snippet"], "Hello World");
+    const json cross_page = search("world tail");
+    expect_stored_match_shape(cross_page);
+    EXPECT_TRUE(cross_page["matches"].empty());
+    EXPECT_EQ(cross_page["truncated"], false);
+    const json page1_result = search("TAIL END");
+    expect_stored_match_shape(page1_result);
+    ASSERT_EQ(page1_result["matches"].size(), 1u);
+    EXPECT_EQ(page1_result["matches"][0]["index"], 1);
+    EXPECT_EQ(page1_result["matches"][0]["snippet"], "tail end");
+  }
+
+  // SQL LIKE wildcards and regex metacharacters are literal substrings.
+  set_page_text_content(doc_db, page0,
+                        "100% done_with.*+?[]() and 50% done");
+  set_page_text_content(doc_db, page1, "");
+  {
+    const json percent = search("%");
+    expect_stored_match_shape(percent);
+    EXPECT_EQ(percent["matches"].size(), 2u);
+    const json underscore = search("_");
+    expect_stored_match_shape(underscore);
+    ASSERT_EQ(underscore["matches"].size(), 1u);
+    EXPECT_EQ(underscore["matches"][0]["snippet"],
+              "100% done_with.*+?[]() and 50% done");
+    const json regex_chars = search(".*+?[]()");
+    expect_stored_match_shape(regex_chars);
+    ASSERT_EQ(regex_chars["matches"].size(), 1u);
+    const json dot = search(".");
+    expect_stored_match_shape(dot);
+    ASSERT_EQ(dot["matches"].size(), 1u);
+    const json absent = search("doneXwith");
+    expect_stored_match_shape(absent);
+    EXPECT_TRUE(absent["matches"].empty());
+  }
+
+  // Only ASCII A-Z is case-folded; no Unicode/fullwidth folding.
+  const std::string sharp_s = "\xC3\x9F";
+  const std::string upper_umlauts =
+      "\xC3\x84" "\xC3\x96" "\xC3\x9C";
+  const std::string lower_umlauts =
+      "\xC3\xA4" "\xC3\xB6" "\xC3\xBC";
+  const std::string fullwidth_hello =
+      "\xEF\xBC\xA8" "\xEF\xBD\x85" "\xEF\xBD\x8C" "\xEF\xBD\x8C" "\xEF\xBD\x8F";
+  const std::string fullwidth_hello_lower =
+      "\xEF\xBD\x88" "\xEF\xBD\x85" "\xEF\xBD\x8C" "\xEF\xBD\x8C" "\xEF\xBD\x8F";
+  set_page_text_content(
+      doc_db, page0,
+      "Stra" + sharp_s + "e " + fullwidth_hello + " " + upper_umlauts);
+  set_page_text_content(doc_db, page1, "");
+  {
+    const json ascii = search("STRA" + sharp_s + "E");
+    expect_stored_match_shape(ascii);
+    ASSERT_EQ(ascii["matches"].size(), 1u);
+    const std::string snippet = ascii["matches"][0]["snippet"];
+    EXPECT_EQ(snippet.substr(0, 11), "Stra" + sharp_s + "e " +
+                                         fullwidth_hello.substr(0, 3));
+    EXPECT_TRUE(search("STRASSE")["matches"].empty());
+    EXPECT_TRUE(search("hello")["matches"].empty());
+    const json fullwidth = search(fullwidth_hello);
+    expect_stored_match_shape(fullwidth);
+    ASSERT_EQ(fullwidth["matches"].size(), 1u);
+    EXPECT_TRUE(search(fullwidth_hello_lower)["matches"].empty());
+    EXPECT_TRUE(search(lower_umlauts)["matches"].empty());
+    const json umlaut = search(upper_umlauts);
+    expect_stored_match_shape(umlaut);
+    ASSERT_EQ(umlaut["matches"].size(), 1u);
+  }
+
+  // Embedded NUL bytes fold to spaces; malformed UTF-8 is replaced safely.
+  std::string dirty = "A";
+  dirty.push_back('\0');
+  dirty += "B \xFF bad \xC3\x28 \xE4\xB8\xAD tail";
+  set_page_text_content(doc_db, page0, dirty);
+  set_page_text_content(doc_db, page1, "");
+  {
+    const json nul_result = search("a b");
+    expect_stored_match_shape(nul_result);
+    ASSERT_EQ(nul_result["matches"].size(), 1u);
+    const std::string snippet = nul_result["matches"][0]["snippet"];
+    EXPECT_EQ(snippet.rfind("A B ", 0), 0u);
+    EXPECT_EQ(snippet.find('\0'), std::string::npos);
+    const json invalid = search("bad");
+    expect_stored_match_shape(invalid);
+    ASSERT_EQ(invalid["matches"].size(), 1u);
+    EXPECT_NE(invalid["matches"][0]["snippet"].get<std::string>().find(
+                  "\xEF\xBF\xBD"),
+              std::string::npos);
+    const json chinese = search("\xE4\xB8\xAD");
+    expect_stored_match_shape(chinese);
+    ASSERT_EQ(chinese["matches"].size(), 1u);
+    EXPECT_TRUE(meowo::is_valid_utf8(chinese["matches"][0]["snippet"]));
+  }
+
+  // Literal matching is left-to-right and non-overlapping.
+  set_page_text_content(doc_db, page0, "aaaaa");
+  {
+    const json overlapping = search("aa");
+    expect_stored_match_shape(overlapping);
+    EXPECT_EQ(overlapping["matches"].size(), 2u);
+  }
+
+  // Raw stored text is sanitized and truncated to 256 KiB at scalar boundaries.
+  const std::string two_byte = "\xC3\xA9";
+  set_page_text_content(doc_db, page0,
+                        std::string(256u * 1024u - 1u, 'a') + two_byte);
+  {
+    const json truncated = search(two_byte);
+    expect_stored_match_shape(truncated);
+    EXPECT_TRUE(truncated["matches"].empty());
+    EXPECT_EQ(truncated["truncated"], false);
+  }
+  set_page_text_content(doc_db, page0,
+                        std::string(256u * 1024u - 2u, 'a') + two_byte);
+  {
+    const json kept = search(two_byte);
+    expect_stored_match_shape(kept);
+    ASSERT_EQ(kept["matches"].size(), 1u);
+    const std::string snippet = kept["matches"][0]["snippet"];
+    EXPECT_EQ(count_utf8_scalars(snippet), 160u);
+    ASSERT_GE(snippet.size(), 2u);
+    EXPECT_EQ(snippet.substr(snippet.size() - 2), two_byte);
+  }
+}
+
+TEST(BookReader, StoredTextSearchBuildsBoundedSnippets) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-snippets.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  const std::string page0 = opened["pages"][0]["id"];
+  const std::string page1 = opened["pages"][1]["id"];
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  set_page_text_content(doc_db, page1, "");
+  const auto search = [&](const std::string& query) {
+    return core.call({{"op", "search_book_text"},
+                      {"documentId", id},
+                      {"query", query},
+                      {"mode", "auto"}});
+  };
+
+  set_page_text_content(doc_db, page0,
+                        std::string(300, 'a') + "NEEDLE" +
+                            std::string(300, 'b'));
+  {
+    const json result = search("needle");
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["snippet"],
+              std::string(77, 'a') + "NEEDLE" + std::string(77, 'b'));
+  }
+  set_page_text_content(doc_db, page0, std::string(300, 'a') + "NEEDLE");
+  {
+    const json result = search("needle");
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["snippet"],
+              std::string(154, 'a') + "NEEDLE");
+  }
+  set_page_text_content(doc_db, page0, "NEEDLE" + std::string(300, 'b'));
+  {
+    const json result = search("needle");
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["snippet"],
+              "NEEDLE" + std::string(154, 'b'));
+  }
+  {
+    const std::string long_match(200, 'q');
+    set_page_text_content(doc_db, page0, "zzz" + long_match + "yyy");
+    const json result = search(long_match);
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["snippet"], std::string(160, 'q'));
+  }
+  {
+    const std::string emoji = "\xF0\x9F\x98\x80";  // 4-byte UTF-8 scalar
+    const std::string marker = "\xF0\x9F\x98\x8E";
+    set_page_text_content(doc_db, page0,
+                          repeat_utf8(emoji, 100) + marker +
+                              repeat_utf8(emoji, 100));
+    const json result = search(marker);
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    const std::string snippet = result["matches"][0]["snippet"];
+    EXPECT_EQ(count_utf8_scalars(snippet), 160u);
+    EXPECT_EQ(snippet.size(), 640u);
+    EXPECT_EQ(snippet, repeat_utf8(emoji, 79) + marker +
+                           repeat_utf8(emoji, 80));
+  }
+  {
+    set_page_text_content(doc_db, page0, "   left\t\nmiddle  right   ");
+    const json result = search("middle");
+    expect_stored_match_shape(result);
+    ASSERT_EQ(result["matches"].size(), 1u);
+    EXPECT_EQ(result["matches"][0]["snippet"], "left middle right");
+  }
+}
+
+TEST(BookReader, StoredTextSearchCapsMatchesAndDetectsTruncation) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-caps.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  const std::string page0 = opened["pages"][0]["id"];
+  const std::string page1 = opened["pages"][1]["id"];
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  const auto repeated_alpha = [](int count) {
+    std::string text;
+    for (int i = 0; i < count; ++i) text += "alpha ";
+    return text;
+  };
+  const auto search = [&]() {
+    return core.call({{"op", "search_book_text"},
+                      {"documentId", id},
+                      {"query", "alpha"},
+                      {"mode", "auto"}});
+  };
+  {
+    set_page_text_content(doc_db, page0, repeated_alpha(200));
+    set_page_text_content(doc_db, page1, "");
+    const json exact = search();
+    expect_stored_match_shape(exact);
+    EXPECT_EQ(exact["matches"].size(), 200u);
+    EXPECT_EQ(exact["truncated"], false);
+    EXPECT_EQ(match_indexes(exact), std::vector<int>(200u, 0));
+  }
+  {
+    set_page_text_content(doc_db, page0, repeated_alpha(150));
+    set_page_text_content(doc_db, page1, repeated_alpha(50));
+    const json exact_split = search();
+    expect_stored_match_shape(exact_split);
+    EXPECT_EQ(exact_split["matches"].size(), 200u);
+    EXPECT_EQ(exact_split["truncated"], false);
+    std::vector<int> expected(150u, 0);
+    expected.insert(expected.end(), 50u, 1);
+    EXPECT_EQ(match_indexes(exact_split), expected);
+  }
+  {
+    set_page_text_content(doc_db, page0, repeated_alpha(150));
+    set_page_text_content(doc_db, page1, repeated_alpha(51));
+    const json capped = search();
+    expect_stored_match_shape(capped);
+    EXPECT_EQ(capped["matches"].size(), 200u);
+    EXPECT_EQ(capped["truncated"], true);
+    std::vector<int> expected(150u, 0);
+    expected.insert(expected.end(), 50u, 1);
+    EXPECT_EQ(match_indexes(capped), expected);
+    for (const auto& match : capped["matches"]) {
+      EXPECT_NE(match["snippet"].get<std::string>().find("alpha"),
+                std::string::npos);
+    }
+  }
+}
+
+TEST(BookReader, AutoSearchKeepsQualifiedSourceErrors) {
+  TempDir temp;
+  Core core(temp.path);
+
+  // Qualification held, but source bytes are corrupt: original error, no fallback.
+  {
+    const fs::path pdf = temp.path / "corrupt-auto.pdf";
+    write_vector_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "stored fallback must not be used");
+    corrupt_asset_bytes(doc_db, opened["document"]["book"]["assetId"]);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "stored"},
+                                 {"mode", "auto"}}),
+                      "source_open_failed");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+
+  // Qualified source that is actually encrypted surfaces the original error.
+  {
+    const fs::path plain = temp.path / "actual-encrypted-plain.pdf";
+    const fs::path encrypted = temp.path / "actual-encrypted.pdf";
+    write_vector_pdf(plain);
+    write_encrypted_pdf(plain, encrypted, "secret");
+    const fs::path pdf = temp.path / "qualified-encrypted.pdf";
+    write_vector_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "stored fallback must not be used");
+    const auto encrypted_bytes =
+        meowo::read_small_text_file(encrypted, 1024u * 1024u);
+    ASSERT_TRUE(encrypted_bytes.has_value());
+    replace_asset_bytes(doc_db, opened["document"]["book"]["assetId"],
+                        *encrypted_bytes);
+    const std::set<std::string> temp_before = reader_temp_entries();
+    try {
+      core.call({{"op", "search_book_text"},
+                 {"documentId", id}, {"query", "stored"},
+                 {"mode", "auto"}});
+      ADD_FAILURE() << "Expected vector_unavailable";
+    } catch (const CoreFailure& failure) {
+      EXPECT_EQ(failure.code(), "vector_unavailable");
+      EXPECT_EQ(failure.message(), "Book source is encrypted");
+    }
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+
+  // Malformed page content and oversized text layers keep original errors.
+  {
+    const fs::path pdf = temp.path / "malformed-auto.pdf";
+    write_vector_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "stored fallback must not be used");
+    replace_asset_bytes(doc_db, opened["document"]["book"]["assetId"],
+                        build_malformed_gstate_pdf());
+    const std::set<std::string> temp_before = reader_temp_entries();
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "Good"},
+                                 {"mode", "auto"}}),
+                      "page_reader_failed");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+  {
+    const fs::path pdf = temp.path / "oversized-auto.pdf";
+    write_oversized_text_pdf(pdf);
+    const std::string id = import_pdf(core, pdf);
+    const json opened = core.call({{"op", "open_document"}, {"id", id}});
+    const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+    set_page_text_content(doc_db, opened["pages"][0]["id"],
+                          "stored fallback must not be used");
+    const std::set<std::string> temp_before = reader_temp_entries();
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "x"},
+                                 {"mode", "auto"}}),
+                      "text_layer_too_large");
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+}
+
+TEST(BookReader, StoredTextSearchCancelsAndLeavesNoTempFiles) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-cancel.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  set_page_text_content(doc_db, opened["pages"][0]["id"],
+                        "alpha beta gamma");
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  const std::set<std::string> temp_before = reader_temp_entries();
+  const fs::path cancel_path = temp.path / "cancel-stored";
+  write_binary_file(cancel_path, "cancel");
+  const json cancelled = core.call({{"op", "search_book_text"},
+                                    {"documentId", id},
+                                    {"query", "alpha"},
+                                    {"mode", "auto"},
+                                    {"cancelPath", cancel_path.string()}});
+  EXPECT_EQ(cancelled["cancelled"], true);
+  EXPECT_EQ(cancelled["query"], "alpha");
+  EXPECT_EQ(cancelled["mode"], "stored_text");
+  EXPECT_TRUE(cancelled["matches"].is_array());
+  EXPECT_TRUE(cancelled["matches"].empty());
+  EXPECT_EQ(cancelled["truncated"], false);
+  EXPECT_EQ(reader_temp_entries(), temp_before);
+
+  // Qualified vector cancellation also reports mode vector and cleans temp.
+  const fs::path vector_pdf = temp.path / "vector-cancel.pdf";
+  write_vector_pdf(vector_pdf);
+  const std::string vector_id = import_pdf(core, vector_pdf);
+  const fs::path vector_cancel = temp.path / "cancel-vector-auto";
+  write_binary_file(vector_cancel, "cancel");
+  const std::set<std::string> vector_temp_before = reader_temp_entries();
+  const json vector_cancelled =
+      core.call({{"op", "search_book_text"},
+                 {"documentId", vector_id}, {"query", "Hello"},
+                 {"mode", "auto"},
+                 {"cancelPath", vector_cancel.string()}});
+  EXPECT_EQ(vector_cancelled["cancelled"], true);
+  EXPECT_EQ(vector_cancelled["query"], "Hello");
+  EXPECT_EQ(vector_cancelled["mode"], "vector");
+  EXPECT_TRUE(vector_cancelled["matches"].empty());
+  EXPECT_EQ(vector_cancelled["truncated"], false);
+  EXPECT_EQ(reader_temp_entries(), vector_temp_before);
+}
+
+TEST(BookReader, StoredTextSearchCancelsMidFoldAndMidMatchDeterministically) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "stored-mid-cancel.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  ASSERT_EQ(opened["pages"].size(), 2u);
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  const std::string page0 = opened["pages"][0]["id"];
+  const std::string page1 = opened["pages"][1]["id"];
+  modify_book_json(doc_db, [](json& book) {
+    book["vector"] = "raster";
+    book["vectorFallbackReason"] = "custom_raster_reason";
+  });
+  const fs::path cancel_path = temp.path / "cancel-seam-path";
+  ASSERT_FALSE(fs::exists(cancel_path));
+  const auto search = [&](const std::string& query, bool with_cancel) {
+    json request{{"op", "search_book_text"},
+                 {"documentId", id},
+                 {"query", query},
+                 {"mode", "auto"}};
+    if (with_cancel) request["cancelPath"] = cancel_path.string();
+    return core.call(request);
+  };
+  const std::set<std::string> temp_before = reader_temp_entries();
+
+  // Mid-normalization cancellation after page 0 already produced a hit must
+  // discard that partial match. The seam only fires for non-empty cancelPath.
+  set_page_text_content(doc_db, page0, "needle alpha");
+  set_page_text_content(doc_db, page1, std::string(12000, 'x'));
+  {
+    const json baseline = search("  needle  ", false);
+    expect_stored_match_shape(baseline);
+    ASSERT_EQ(baseline["matches"].size(), 1u);
+    EXPECT_EQ(baseline["matches"][0]["index"], 0);
+    EXPECT_EQ(baseline["matches"][0]["snippet"], "needle alpha");
+  }
+  {
+    StoredCancelProbe probe;
+    probe.phase = meowo::StoredSearchCancelPhase::kFold;
+    probe.threshold = 8192;
+    ScopedStoredCancelHook hook(probe);
+    const json result = search("  needle  ", true);
+    EXPECT_TRUE(probe.triggered);
+    EXPECT_EQ(result["cancelled"], true);
+    EXPECT_EQ(result["query"], "needle");
+    EXPECT_EQ(result["mode"], "stored_text");
+    EXPECT_TRUE(result["matches"].is_array());
+    EXPECT_TRUE(result["matches"].empty());
+    EXPECT_EQ(result["truncated"], false);
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+  {
+    // Hook reset: default filesystem cancelPath behavior is unchanged.
+    const json after_reset = search("  needle  ", true);
+    expect_stored_match_shape(after_reset);
+    ASSERT_EQ(after_reset["matches"].size(), 1u);
+    EXPECT_EQ(after_reset["matches"][0]["index"], 0);
+  }
+
+  // Mid-matching cancellation after an earlier hit in the same page must
+  // discard partial matches.
+  set_page_text_content(doc_db, page0,
+                        "needle " + std::string(12000, 'x'));
+  set_page_text_content(doc_db, page1, "");
+  {
+    const json baseline = search("needle", false);
+    expect_stored_match_shape(baseline);
+    ASSERT_EQ(baseline["matches"].size(), 1u);
+    EXPECT_EQ(baseline["matches"][0]["index"], 0);
+  }
+  {
+    StoredCancelProbe probe;
+    probe.phase = meowo::StoredSearchCancelPhase::kMatch;
+    probe.threshold = 8192;
+    ScopedStoredCancelHook hook(probe);
+    const json result = search("needle", true);
+    EXPECT_TRUE(probe.triggered);
+    EXPECT_EQ(result["cancelled"], true);
+    EXPECT_EQ(result["query"], "needle");
+    EXPECT_EQ(result["mode"], "stored_text");
+    EXPECT_TRUE(result["matches"].is_array());
+    EXPECT_TRUE(result["matches"].empty());
+    EXPECT_EQ(result["truncated"], false);
+    EXPECT_EQ(reader_temp_entries(), temp_before);
+  }
+  {
+    const json after_reset = search("needle", true);
+    expect_stored_match_shape(after_reset);
+    ASSERT_EQ(after_reset["matches"].size(), 1u);
+    EXPECT_EQ(after_reset["matches"][0]["index"], 0);
+  }
+  EXPECT_EQ(reader_temp_entries(), temp_before);
+}
+
+TEST(BookReader, ValidatesSearchModeAndKeepsLegacyVectorBehavior) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "mode-vector.pdf";
+  write_vector_pdf(pdf);
+  const std::string id = import_pdf(core, pdf);
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const fs::path doc_db = temp.path / "documents" / (id + ".meowo");
+  set_page_text_content(doc_db, opened["pages"][0]["id"],
+                        "stored-only token");
+
+  const json legacy = core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "Hello"}});
+  EXPECT_EQ(legacy["mode"], "vector");
+  EXPECT_EQ(legacy["query"], "Hello");
+  EXPECT_EQ(legacy["truncated"], false);
+  ASSERT_FALSE(legacy["matches"].empty());
+  EXPECT_FALSE(legacy["matches"][0]["quads"].empty());
+  const json explicit_vector =
+      core.call({{"op", "search_book_text"}, {"documentId", id},
+                 {"query", "Hello"}, {"mode", "vector"}});
+  EXPECT_EQ(legacy, explicit_vector);
+  const json explicit_auto =
+      core.call({{"op", "search_book_text"}, {"documentId", id},
+                 {"query", "Hello"}, {"mode", "auto"}});
+  EXPECT_EQ(explicit_auto, legacy);
+  const json stored_not_used =
+      core.call({{"op", "search_book_text"}, {"documentId", id},
+                 {"query", "stored-only"}, {"mode", "auto"}});
+  EXPECT_EQ(stored_not_used["mode"], "vector");
+  EXPECT_TRUE(stored_not_used["matches"].empty());
+  EXPECT_EQ(stored_not_used["truncated"], false);
+
+  const std::vector<json> bad_modes = {
+      "stored_text", "", "AUTO", "Vector", " vector", 123, true, false,
+      nullptr, json::array(), json::object()};
+  for (const auto& bad_mode : bad_modes) {
+    EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                                 {"documentId", id}, {"query", "Hello"},
+                                 {"mode", bad_mode}}),
+                      "bad_request");
+  }
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", id}, {"query", ""},
+                               {"mode", "auto"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", id}, {"query", " \t\n "},
+                               {"mode", "auto"}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", id}, {"query", std::string(1025, 'a')},
+                               {"mode", "auto"}}),
+                    "bad_request");
+  std::string nul_query = "a";
+  nul_query.push_back('\0');
+  EXPECT_CORE_ERROR(core.call({{"op", "search_book_text"},
+                               {"documentId", id}, {"query", nul_query},
+                               {"mode", "auto"}}),
+                    "bad_request");
+}
+
+TEST(BookReader, StoredTextSearchWorksInReadOnlyAndWorkerModes) {
+  TempDir temp;
+  std::string epub_id;
+  std::string vector_id;
+  {
+    Core writer(temp.path);
+    const fs::path epub = fixture_path("sample.epub");
+    epub_id = import_pdf(writer, epub);
+    const json epub_opened =
+        writer.call({{"op", "open_document"}, {"id", epub_id}});
+    const fs::path epub_db = temp.path / "documents" / (epub_id + ".meowo");
+    set_page_text_content(epub_db, epub_opened["pages"][0]["id"],
+                          "Read only stored marker");
+    delete_asset_row(epub_db, epub_opened["document"]["book"]["assetId"]);
+
+    const fs::path pdf = temp.path / "ro-vector.pdf";
+    write_vector_pdf(pdf);
+    vector_id = import_pdf(writer, pdf);
+    const json vector_opened =
+        writer.call({{"op", "open_document"}, {"id", vector_id}});
+    const fs::path vector_db = temp.path / "documents" / (vector_id + ".meowo");
+    set_page_text_content(vector_db, vector_opened["pages"][0]["id"],
+                          "Stored must not win for vector");
+  }
+  Core first(temp.path);
+  Core read_only(temp.path);
+  EXPECT_EQ(read_only.call({{"op", "workspace_info"}})["readOnly"], true);
+  const std::set<std::string> temp_before = reader_temp_entries();
+  {
+    const json stored = read_only.call({{"op", "search_book_text"},
+                                        {"documentId", epub_id},
+                                        {"query", "stored marker"},
+                                        {"mode", "auto"}});
+    expect_stored_match_shape(stored);
+    ASSERT_EQ(stored["matches"].size(), 1u);
+    EXPECT_EQ(stored["matches"][0]["index"], 0);
+    EXPECT_EQ(stored["matches"][0]["snippet"], "Read only stored marker");
+  }
+  {
+    const json vector = read_only.call({{"op", "search_book_text"},
+                                        {"documentId", vector_id},
+                                        {"query", "Hello"},
+                                        {"mode", "auto"}});
+    EXPECT_EQ(vector["mode"], "vector");
+    ASSERT_FALSE(vector["matches"].empty());
+    EXPECT_FALSE(vector["matches"][0]["quads"].empty());
+  }
+  EXPECT_EQ(reader_temp_entries(), temp_before);
+  EXPECT_CORE_ERROR(read_only.call({{"op", "set_setting"}, {"key", "locale"},
+                                    {"value", "en"}}),
+                    "workspace_read_only");
+
+  Core worker(temp.path, false);
+  {
+    const json stored = worker.call({{"op", "search_book_text"},
+                                     {"documentId", epub_id},
+                                     {"query", "stored marker"},
+                                     {"mode", "auto"}});
+    expect_stored_match_shape(stored);
+    ASSERT_EQ(stored["matches"].size(), 1u);
+    EXPECT_EQ(stored["matches"][0]["index"], 0);
+  }
+  {
+    const json vector = worker.call({{"op", "search_book_text"},
+                                     {"documentId", vector_id},
+                                     {"query", "Hello"}, {"mode", "auto"}});
+    EXPECT_EQ(vector["mode"], "vector");
+    ASSERT_FALSE(vector["matches"].empty());
+  }
   EXPECT_EQ(reader_temp_entries(), temp_before);
 }
 

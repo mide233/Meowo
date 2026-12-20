@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
@@ -295,6 +296,20 @@ constexpr size_t kMaxReaderPageJsonBytes = 4ull * 1024ull * 1024ull;
 constexpr size_t kMaxReaderPageCount = 8;
 constexpr size_t kMaxReaderReasonBytes = 128;
 constexpr size_t kMaxSearchQueryBytes = 1024;
+constexpr size_t kMaxStoredSearchMatches = 200;
+constexpr size_t kMaxStoredSnippetScalars = 160;
+
+std::atomic<StoredSearchCancelTestHook> g_stored_search_cancel_test_hook{
+    nullptr};
+
+bool stored_scan_cancelled(const std::string& cancel_path,
+                           StoredSearchCancelPhase phase, size_t progress) {
+  if (export_cancel_requested(cancel_path)) return true;
+  if (cancel_path.empty()) return false;
+  const StoredSearchCancelTestHook hook =
+      g_stored_search_cancel_test_hook.load(std::memory_order_acquire);
+  return hook != nullptr && hook(phase, progress);
+}
 
 int safe_book_page_count(const json& book) {
   if (!book.is_object() || !book.contains("pageCount")) return 0;
@@ -536,7 +551,277 @@ void validate_search_query(const std::string& raw, std::string& query) {
   }
 }
 
+void append_utf8_scalar(std::string& out, uint32_t cp) {
+  if (cp <= 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+    out.append("\xEF\xBF\xBD");
+    return;
+  }
+  if (cp < 0x80u) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800u) {
+    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else if (cp < 0x10000u) {
+    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else {
+    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  }
+}
+
+void decode_utf8_scalar(const std::string& text, size_t& index, uint32_t& cp) {
+  const unsigned char lead = static_cast<unsigned char>(text[index]);
+  if (lead < 0x80u) {
+    cp = lead;
+    ++index;
+    return;
+  }
+  size_t length = 1;
+  if ((lead & 0xE0u) == 0xC0u) {
+    length = 2;
+  } else if ((lead & 0xF0u) == 0xE0u) {
+    length = 3;
+  } else if ((lead & 0xF8u) == 0xF0u) {
+    length = 4;
+  } else {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  if (index + length > text.size()) {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  uint32_t value = 0;
+  if (length == 2) {
+    value = lead & 0x1Fu;
+  } else if (length == 3) {
+    value = lead & 0x0Fu;
+  } else {
+    value = lead & 0x07u;
+  }
+  for (size_t i = 1; i < length; ++i) {
+    const unsigned char byte = static_cast<unsigned char>(text[index + i]);
+    if ((byte & 0xC0u) != 0x80u) {
+      cp = 0xFFFDu;
+      ++index;
+      return;
+    }
+    value = (value << 6) | (byte & 0x3Fu);
+  }
+  bool valid = true;
+  if (length == 2) {
+    valid = lead >= 0xC2u;
+  } else if (length == 3) {
+    if (lead == 0xE0u) {
+      valid = value >= 0x800u;
+    } else if (lead == 0xEDu) {
+      valid = value <= 0xD7FFu;
+    }
+  } else {
+    valid = value >= 0x10000u && value <= 0x10FFFFu;
+  }
+  if (!valid) {
+    cp = 0xFFFDu;
+    ++index;
+    return;
+  }
+  cp = value;
+  index += length;
+}
+
+struct FoldedStoredText {
+  std::vector<uint32_t> display;
+  std::vector<uint32_t> match;
+};
+
+// Folds Unicode whitespace/control runs to a single ASCII space, trims, and
+// lowercases only ASCII A-Z for matching while preserving display scalars.
+FoldedStoredText fold_stored_text(const std::string& raw,
+                                  const std::string& cancel_path,
+                                  bool& cancelled) {
+  cancelled = false;
+  FoldedStoredText out;
+  const std::string clean =
+      truncate_utf8(sanitize_utf8(raw), kMaxPageSearchBytes);
+  out.display.reserve(clean.size());
+  out.match.reserve(clean.size());
+  bool pending_space = false;
+  bool has_output = false;
+  size_t scalar_count = 0;
+  size_t i = 0;
+  while (i < clean.size()) {
+    if ((scalar_count & 0xFFFu) == 0 &&
+        stored_scan_cancelled(cancel_path, StoredSearchCancelPhase::kFold,
+                              scalar_count)) {
+      cancelled = true;
+      out.display.clear();
+      out.match.clear();
+      return out;
+    }
+    uint32_t cp = 0;
+    decode_utf8_scalar(clean, i, cp);
+    ++scalar_count;
+    if (is_query_space_or_control(cp)) {
+      if (has_output) pending_space = true;
+      continue;
+    }
+    if (pending_space) {
+      out.display.push_back(0x20u);
+      out.match.push_back(0x20u);
+      pending_space = false;
+    }
+    uint32_t lowered = cp;
+    if (cp >= 'A' && cp <= 'Z') lowered = cp + ('a' - 'A');
+    out.display.push_back(cp);
+    out.match.push_back(lowered);
+    has_output = true;
+  }
+  return out;
+}
+
+std::string build_stored_snippet(const std::vector<uint32_t>& display,
+                                 size_t match_start, size_t match_length) {
+  const size_t size = display.size();
+  if (match_start >= size || match_length == 0 ||
+      match_length > size - match_start) {
+    return {};
+  }
+  size_t begin = 0;
+  size_t end = 0;
+  if (match_length >= kMaxStoredSnippetScalars) {
+    begin = match_start;
+    end = match_start + kMaxStoredSnippetScalars;
+  } else {
+    const size_t remaining = kMaxStoredSnippetScalars - match_length;
+    const size_t before = std::min(match_start, remaining / 2);
+    begin = match_start - before;
+    const size_t after_available = size - (match_start + match_length);
+    const size_t after = std::min(after_available, remaining - before);
+    const size_t leftover = remaining - before - after;
+    if (leftover > 0 && begin > 0) {
+      const size_t extra_before = std::min(begin, leftover);
+      begin -= extra_before;
+    }
+    end = match_start + match_length + after;
+    if (end - begin > kMaxStoredSnippetScalars) {
+      end = begin + kMaxStoredSnippetScalars;
+    }
+  }
+  while (begin < end && display[begin] == 0x20u) ++begin;
+  while (end > begin && display[end - 1] == 0x20u) --end;
+  std::string out;
+  out.reserve((end - begin) * 3);
+  for (size_t i = begin; i < end; ++i) {
+    append_utf8_scalar(out, display[i]);
+  }
+  return out;
+}
+
+json search_stored_book_text(Database& doc, const ReaderBookInfo& info,
+                             const std::string& query,
+                             const std::vector<uint32_t>& folded_query,
+                             const std::string& cancel_path) {
+  const auto cancelled_response = [&]() {
+    return json{{"cancelled", true},
+                {"query", query},
+                {"mode", "stored_text"},
+                {"matches", json::array()},
+                {"truncated", false}};
+  };
+  if (export_cancel_requested(cancel_path)) return cancelled_response();
+
+  json matches = json::array();
+  bool truncated = false;
+  bool saw_text = false;
+  std::vector<size_t> prefix;
+  if (!folded_query.empty()) {
+    prefix.assign(folded_query.size(), 0);
+    for (size_t i = 1, j = 0; i < folded_query.size(); ++i) {
+      while (j > 0 && folded_query[i] != folded_query[j]) {
+        j = prefix[j - 1];
+      }
+      if (folded_query[i] == folded_query[j]) ++j;
+      prefix[i] = j;
+    }
+  }
+
+  Statement stmt(
+      doc.get(),
+      "SELECT source_index, page_index, id, text_content FROM pages "
+      "WHERE is_note_page=0 AND source_index IS NOT NULL AND source_index>=0 "
+      "ORDER BY source_index, page_index, id;");
+  while (stmt.step_row()) {
+    if (export_cancel_requested(cancel_path)) return cancelled_response();
+    if (sqlite3_column_type(stmt.get(), 0) != SQLITE_INTEGER) continue;
+    const int64_t raw_index = stmt.column_int64(0);
+    if (raw_index < 0 ||
+        raw_index > static_cast<int64_t>(std::numeric_limits<int>::max()) ||
+        raw_index >= static_cast<int64_t>(info.pageCount)) {
+      continue;
+    }
+    const int source_index = static_cast<int>(raw_index);
+    std::string raw_text;
+    if (!stmt.is_null(3)) raw_text = stmt.column_text(3);
+    if (raw_text.empty()) continue;
+    bool page_cancelled = false;
+    const FoldedStoredText page =
+        fold_stored_text(raw_text, cancel_path, page_cancelled);
+    if (page_cancelled || export_cancel_requested(cancel_path)) {
+      return cancelled_response();
+    }
+    if (page.match.empty()) continue;
+    saw_text = true;
+    const size_t query_length = folded_query.size();
+    if (query_length == 0 || page.match.size() < query_length) continue;
+    size_t matched = 0;
+    for (size_t i = 0; i < page.match.size(); ++i) {
+      if ((i & 0xFFFu) == 0 &&
+          stored_scan_cancelled(cancel_path, StoredSearchCancelPhase::kMatch,
+                                i)) {
+        return cancelled_response();
+      }
+      while (matched > 0 && page.match[i] != folded_query[matched]) {
+        matched = prefix[matched - 1];
+      }
+      if (page.match[i] == folded_query[matched]) ++matched;
+      if (matched == query_length) {
+        const size_t start = i + 1 - query_length;
+        if (matches.size() >= kMaxStoredSearchMatches) {
+          truncated = true;
+          break;
+        }
+        matches.push_back(
+            json{{"index", source_index},
+                 {"snippet", build_stored_snippet(page.display, start,
+                                                  query_length)},
+                 {"quads", json::array()}});
+        matched = 0;
+      }
+    }
+    if (export_cancel_requested(cancel_path)) return cancelled_response();
+    if (truncated) break;
+  }
+  if (export_cancel_requested(cancel_path)) return cancelled_response();
+  if (!saw_text) {
+    throw CoreError("vector_unavailable", "Book has no stored searchable text");
+  }
+  return json{{"query", query},
+              {"mode", "stored_text"},
+              {"matches", std::move(matches)},
+              {"truncated", truncated}};
+}
+
 }  // namespace
+
+void set_stored_search_cancel_test_hook(StoredSearchCancelTestHook hook) {
+  g_stored_search_cancel_test_hook.store(hook, std::memory_order_release);
+}
 
 json Workspace::probe_book(const json& request) {
   const std::string source = require_path_field(request, "sourcePath");
@@ -1244,6 +1529,13 @@ json Workspace::search_book_text(const json& request) {
   const std::string raw_query = require_string_field(request, "query", true);
   std::string query;
   validate_search_query(raw_query, query);
+  std::string mode = "vector";
+  if (const auto raw_mode = optional_string_field(request, "mode")) {
+    if (*raw_mode != "vector" && *raw_mode != "auto") {
+      throw CoreError("bad_request", "Search mode must be vector or auto");
+    }
+    mode = *raw_mode;
+  }
   const std::string cancel_path =
       optional_path_field(request, "cancelPath").value_or("");
 
@@ -1254,12 +1546,20 @@ json Workspace::search_book_text(const json& request) {
     throw CoreError("not_a_book", "Document is not a book");
   }
   const ReaderBookInfo info = prepare_reader_book(doc, meta["book"]);
+  if (mode == "auto" && !info.qualified) {
+    bool query_cancelled = false;
+    const FoldedStoredText folded_query =
+        fold_stored_text(query, "", query_cancelled);
+    return search_stored_book_text(doc, info, query, folded_query.match,
+                                   cancel_path);
+  }
   if (!info.qualified) {
     throw CoreError("vector_unavailable", "Vector reader is not available for this book");
   }
   const auto cancelled_response = [&]() {
     return json{{"cancelled", true},
                 {"query", query},
+                {"mode", "vector"},
                 {"matches", json::array()},
                 {"truncated", false}};
   };
@@ -1304,6 +1604,7 @@ json Workspace::search_book_text(const json& request) {
                            {"quads", std::move(quads)}});
   }
   return json{{"query", query},
+              {"mode", "vector"},
               {"matches", std::move(matches)},
               {"truncated", result.truncated}};
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -104,5 +105,14 @@ MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
                                            const std::string& query,
                                            int pageCount,
                                            const std::string& cancelPath);
+
+// Test-only seam for deterministic stored-text cancellation coverage. It is
+// not part of the C ABI or JSON protocol; null (the default) preserves the
+// filesystem cancelPath behavior. Defined in book_ops.cpp and consulted only
+// while scanning stored text when a non-empty cancelPath is supplied.
+enum class StoredSearchCancelPhase { kFold, kMatch };
+using StoredSearchCancelTestHook = bool (*)(StoredSearchCancelPhase phase,
+                                            size_t progress);
+void set_stored_search_cancel_test_hook(StoredSearchCancelTestHook hook);
 
 }  // namespace meowo
