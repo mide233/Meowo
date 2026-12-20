@@ -398,3 +398,56 @@ TEST(DocumentStore, RejectsMissingOrderIdsAndInvalidTypedBatchesAtomically) {
   EXPECT_TRUE(after["layers"][0]["elements"].empty());
   EXPECT_EQ(core.call({{"op", "open_document"}, {"id", id}})["pages"].size(), 1u);
 }
+
+
+TEST(DocumentStore, StrokeBrushKindsAreValidatedAndRoundTrip) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call({{"op", "create_document"}, {"title", "Brushes"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+
+  // Valid brush kinds save and round-trip cleanly.
+  const std::vector<std::string> valid_brushes = {"ballpoint", "fountain", "brush", "dashed"};
+  json elements = json::array();
+  for (size_t i = 0; i < valid_brushes.size(); ++i) {
+    const std::string eid = "e-brush-" + std::to_string(i);
+    elements.push_back(json{
+        {"id", eid},
+        {"layerId", layer},
+        {"index", static_cast<int>(i)},
+        {"data", {
+            {"id", eid},
+            {"type", "stroke"},
+            {"color", "#2B2A27"},
+            {"width", 3.0},
+            {"opacity", 1.0},
+            {"highlighter", false},
+            {"brush", valid_brushes[i]},
+            {"points", json::array({json::array({10, 10, 0.5}), json::array({80, 40, 1.0})})},
+        }},
+    });
+  }
+  core.call({{"op", "save_document"}, {"documentId", id}, {"upsertElements", elements}});
+  const json reloaded = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  ASSERT_EQ(reloaded["layers"][0]["elements"].size(), valid_brushes.size());
+  for (size_t i = 0; i < valid_brushes.size(); ++i) {
+    EXPECT_EQ(reloaded["layers"][0]["elements"][i]["brush"], valid_brushes[i]);
+  }
+
+  // Invalid brush kind or wrong type is rejected atomically.
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-bad-brush"}, {"layerId", layer}, {"index", 4},
+                                    {"data", {{"id", "e-bad-brush"}, {"type", "stroke"},
+                                              {"brush", "spray"}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertElements", json::array({json{
+                                    {"id", "e-bad-brush-type"}, {"layerId", layer}, {"index", 4},
+                                    {"data", {{"id", "e-bad-brush-type"}, {"type", "stroke"},
+                                              {"brush", 42}}}}})}}),
+                    "bad_request");
+}

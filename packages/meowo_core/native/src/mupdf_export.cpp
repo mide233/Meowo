@@ -614,6 +614,12 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
     const double b = (stroke.rgb & 0xff) / 255.0;
     fz_append_printf(ctx, content, "q /%s gs %g %g %g RG %g %g %g rg\n", name,
                      r, g, b, r, g, b);
+    const bool is_dashed =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "dashed") == 0;
+    const bool is_fountain =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "fountain") == 0;
+    const bool is_brush =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "brush") == 0;
     if (stroke.points.size() == 1) {
       const auto& point = stroke.points.front();
       const double pressure =
@@ -623,7 +629,48 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
       fz_append_string(ctx, content, "Q\n");
       continue;
     }
-    for (size_t i = 1; i < stroke.points.size(); ++i) {
+    double min_w = 1e9;
+    double max_w = -1e9;
+    if (!stroke.highlighter && !is_dashed && !is_fountain && !is_brush) {
+      for (const auto& pt : stroke.points) {
+        const double p = std::clamp(
+            apply_pressure_curve(pt.pressure, stroke.pressureCurve), 0.05, 1.0);
+        const double w = stroke.width * (0.45 + p * 0.85);
+        if (w < min_w) min_w = w;
+        if (w > max_w) max_w = w;
+        if (max_w - min_w > 0.2) break;
+      }
+    }
+    const bool uniform =
+        stroke.highlighter || is_dashed ||
+        (!is_fountain && !is_brush && (max_w - min_w) <= 0.2);
+    if (uniform) {
+      const double p0 = std::clamp(
+          apply_pressure_curve(stroke.points.front().pressure,
+                               stroke.pressureCurve),
+          0.05, 1.0);
+      const double width = stroke.highlighter || is_dashed
+                               ? stroke.width * (0.45 + p0 * 0.85)
+                               : (min_w + max_w) * 0.5;
+      if (is_dashed) {
+        const double dash = std::max(4.0, width * 2.8);
+        const double gap = std::max(3.5, width * 2.0);
+        fz_append_printf(ctx, content, "[%g %g] 0 d\n", dash, gap);
+      }
+      fz_append_printf(ctx, content, "%g w\n%g %g m\n", width,
+                       stroke.points.front().x, stroke.points.front().y);
+      for (size_t i = 1; i < stroke.points.size(); ++i) {
+        if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+          fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+        }
+        fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
+                         stroke.points[i].y);
+      }
+      fz_append_string(ctx, content, "S\nQ\n");
+      continue;
+    }
+    const size_t n = stroke.points.size();
+    for (size_t i = 1; i < n; ++i) {
       if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
         fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
       }
@@ -633,7 +680,22 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
       const double p0 =
           apply_pressure_curve(start.pressure, stroke.pressureCurve);
       const double pressure = std::clamp((p + p0) / 2.0, 0.05, 1.0);
-      const double width = stroke.width * (0.45 + pressure * 0.85);
+      double width = stroke.width * (0.45 + pressure * 0.85);
+      if (is_fountain) {
+        double taper = 1.0;
+        if (n >= 6) {
+          const double edge = static_cast<double>(std::min(i, n - i));
+          if (edge < 3.0) taper = 0.45 + 0.55 * (edge / 3.0);
+        }
+        width = stroke.width * (0.40 + pressure * 0.95) * taper;
+      } else if (is_brush) {
+        double taper = 1.0;
+        if (n >= 6) {
+          const double edge = static_cast<double>(std::min(i, n - i));
+          if (edge < 3.0) taper = 0.35 + 0.65 * (edge / 3.0);
+        }
+        width = stroke.width * (0.25 + pressure * 1.45) * taper;
+      }
       fz_append_printf(ctx, content, "%g w\n%g %g m\n%g %g l\nS\n", width,
                        start.x, start.y, end.x, end.y);
     }

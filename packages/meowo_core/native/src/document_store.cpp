@@ -220,9 +220,16 @@ void validate_element_payload(const json& data) {
       throw CoreError("bad_request", "Element opacity must be between 0 and 1");
     }
   }
-  for (const char* key : {"color", "align", "markdown", "name", "mime", "assetId"}) {
+  for (const char* key : {"color", "align", "markdown", "name", "mime", "assetId", "brush"}) {
     if (data.contains(key) && !data[key].is_null() && !data[key].is_string()) {
       throw CoreError("bad_request", std::string("Expected string element field: ") + key);
+    }
+  }
+  if (data.contains("brush") && !data["brush"].is_null()) {
+    const std::string& brush = data["brush"].get_ref<const std::string&>();
+    if (brush != "ballpoint" && brush != "fountain" && brush != "brush" &&
+        brush != "dashed") {
+      throw CoreError("bad_request", "Unknown stroke brush kind: " + brush);
     }
   }
   for (const char* key : {"highlighter", "flipH", "flipV"}) {

@@ -192,6 +192,7 @@ std::vector<ExportStroke> collect_strokes(const json& page, const json& brushes,
       stroke.rgb = parse_hex_color(json_string(element, "color", "#222222"));
       stroke.width = element.value("width", 2.0);
       stroke.highlighter = element.value("highlighter", false);
+      stroke.brush = json_string(element, "brush", "ballpoint");
       stroke.opacity =
           std::clamp(layer_opacity * element.value("opacity", 1.0), 0.0, 1.0);
       stroke.pressureCurve = pressure_curve_for(brushes, stroke.highlighter);

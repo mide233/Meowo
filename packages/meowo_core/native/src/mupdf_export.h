@@ -23,6 +23,7 @@ struct ExportStroke {
   double width = 2.0;
   bool highlighter = false;
   double opacity = 1.0;
+  std::string brush = "ballpoint";
   std::vector<std::pair<double, double>> pressureCurve;
 };
 
