@@ -60,16 +60,21 @@ flowchart TB
 
 ## 2. 架构演进核心契约（Alpha.19+）
 
-### 2.1 Schema v2 → v3 无损演进契约（D-054）
+### 2.1 Schema v2 → v3 无损演进契约（D-054 + 首席工程师架构修正）
 - **升级策略**：允许在 Alpha.20 正式升级至 **schema v3**，取代早期“旧工作区归档”做法：
   1. **在线无损自动迁移**：首次可写打开 v2 工作区或 `.meowo` 文档时，先执行事务内原子迁移（附带迁移前安全备份/回滚保护，失败不损原文件）。
   2. **严格向后兼容读取 v2 `.meowo`**：只读工作区与 `.meowo` 导入/导出始终可无损读取既有 v2 文件（缺失 v3 字段按规范默认值补齐，不改写只读文件）。
-  3. **v3 扩展能力边界**：
-     - `elements` 兼容扩展：`brush_kind`（`fountain`/`ballpoint`/`brush`/`dashed`）、`rotation`（旋转角度）、`tilt`/速度参数、扩展块类型（`math`/`table`/贴纸引用）。
-     - `pages` 兼容扩展：`margin_insets`（PDF/EPUB 源页四向留白扩展，用于页边空白批注，不破坏源页坐标）。
-     - `books` / `epub` 扩展：EPUB 重排阅读偏好与定位锚点（CFI/章节偏移）。
-     - `workspace` 扩展：模板库（封面/康奈尔/计划本/乐谱等本地轻量 JSON/SVG 模板）与跨文档联动引用元数据。
-- **C ABI 稳定性**：尽量维持既有 6 函数 C ABI 不变，通过 JSON `op` 与加性字段平滑扩展。
+  3. **v3 必须一次做对的四大底层支柱**：
+     - **紧凑二进制笔迹点流（Packed Stroke BLOB）**：替代纯文本 JSON 坐标数组（体积缩小 5–8×、解析提速 10×），从根源支撑 120Hz/240Hz 多笔型 + 压感 + 倾角 + 速度数据；v2 JSON 点数组保持无缝读取兼容。
+     - **原点不变的 `margin_insets` 留白坐标系**：源 PDF 左上角永远锚定 `(0, 0)`，`margin_insets { top, right, bottom, left }` 只扩展逻辑画布区间到 `[-left, width + right] × [-top, height + bottom]`（允许负坐标画在左/上留白区），增减留白 O(1) 零坐标迁移、导出直接扩展 MediaBox。
+     - **EPUB 文本锚定批注 vs 版面自由墨水分离**：文本高亮/下划线/摘录/评论绑定到 EPUB CFI / 章节字符区间 `(chapterId, startOffset, endOffset)`，任意调整字号/行距重排永不漂移；自由手写绑定固定版面或分屏关联笔记并双向跳转。
+     - **保留原文本流的 PDF 导出（`/Form` 透明 XObject + 标准注释）**：直接复用原 PDF 页面内容流保留 100% 可选可搜文本与字体，高精度矢量墨水/富 Markdown 作为独立 `/Form` XObject 叠加保证跨阅读器 100% 视觉一致，高亮附带标准 `/Highlight` 注释（含 `/AP` 外观流），同时提供压平归档开关。
+- **应用层架构防腐契约（伴随 Alpha.19–Alpha.21 渐进落地）**：
+  - **拆分 `EditorController` God Object**：按职责抽离独立 `ChangeNotifier` 切片（`BrushState`、`SelectionState`、`SearchState`、`NavigationState`），终结全页面 `notifyListeners()` 广播风暴，为分屏双文档与 Zoom Window 铺路。
+  - **统一交互内核**：抽象容器无关的笔迹平滑（One-Euro 滤波）、多笔型渲染、QuickShape、扫描橡皮与选区变换原语，供分页画布、Zoom Window、Alpha.20 连续滚动批注与 Alpha.21 双页/分屏共享同一套引擎。
+  - **消除模式墙与手机端工具栏横滑摩擦**：精简手机端一级高频工具栏、点击已选工具弹出属性浮层、修复阅读模式摘录后残留选区框，并为 QuickShape/多指撤销提供克制的微反馈。
+  - **C++ 跨平台文件层 `platform_fs` + 后台写入队列**：在 Alpha.22 Windows 移植前先把 POSIX 原子发布/文件锁收敛到统一 `platform_fs.{h,cpp}`，避免满屏 `#ifdef _WIN32`。
+- **C ABI 稳定性**：维持既有 6 函数 C ABI 稳定，按需在 v3 补充轻量二进制缓冲通道减少高吞吐 JSON 拷贝。
 
 ### 2.2 极致轻量与可选扩展边界
 - 主安装包目标严格控制在 **`< 50 MB`**（Android arm64 APK / Linux bundle / Windows 安装包）。
