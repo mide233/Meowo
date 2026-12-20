@@ -201,6 +201,7 @@ class EditorTopBar extends StatelessWidget {
                     PopupMenuDivider(),
                     PopupMenuItem(
                       value: 'bookmark',
+                      enabled: !controller.readOnly,
                       child: Text(
                         controller.isCurrentPageBookmarked
                             ? l10n.readerBookmarkRemove
@@ -1014,20 +1015,38 @@ class EditorBottomBar extends StatelessWidget {
                     ],
                     if (controller.tool == EditorTool.pen ||
                         controller.tool == EditorTool.highlighter) ...[
-                      Tooltip(
-                        message: l10n.penColor,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: controller.readOnly ? null : actions.onPickColor,
-                          child: Padding(
-                            padding: const EdgeInsets.all(7),
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: controller.activeColor,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: scheme.outline, width: 1.4),
+                      Semantics(
+                        button: true,
+                        enabled: !controller.readOnly,
+                        label: l10n.penColor,
+                        value: localizedColorName(l10n, controller.activeColor),
+                        onTap: controller.readOnly ? null : actions.onPickColor,
+                        child: ExcludeSemantics(
+                          child: Tooltip(
+                            message: l10n.penColor,
+                            excludeFromSemantics: true,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(22),
+                              onTap: controller.readOnly ? null : actions.onPickColor,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                                child: Center(
+                                  child: Container(
+                                    width: 26,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: controller.activeColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: scheme.outline,
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),

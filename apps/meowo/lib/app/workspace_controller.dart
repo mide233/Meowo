@@ -16,6 +16,10 @@ enum LibrarySort { updated, opened, created, title }
 
 enum ImportKind { pdf, epub, markdown }
 
+class _SignalNotifier extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
 /// Application shell state: library view, open document tabs, preferences and
 /// background import progress. Editor-specific state lives in EditorController.
 class WorkspaceController extends ChangeNotifier {
@@ -45,6 +49,13 @@ class WorkspaceController extends ChangeNotifier {
   LibrarySort sort = LibrarySort.updated;
   bool loading = false;
   String? error;
+  Object? errorObject;
+
+  /// Narrow listenable for MaterialApp locale/theme rebuilds so autosave,
+  /// search keystrokes, and import polls do not rebuild MaterialApp.
+  final _SignalNotifier _themeLocaleNotifier = _SignalNotifier();
+  Listenable get themeLocaleListenable => _themeLocaleNotifier;
+  final Set<String> _openingDocumentIds = {};
 
   /// Trimmed query of the last successfully applied catalog result. Failed
   /// or stale requests never update it.
@@ -126,6 +137,7 @@ class WorkspaceController extends ChangeNotifier {
     final previousError = error;
     loading = true;
     error = null;
+    errorObject = null;
     if (!wasLoading || previousError != null) _notify();
 
     // Fetch documents and folders in short-lived read-only worker isolates and
@@ -133,7 +145,7 @@ class WorkspaceController extends ChangeNotifier {
     // Previous results stay visible while loading to avoid empty flashes.
     List<DocumentSummary>? documents;
     List<FolderInfo>? folders;
-    String? failure;
+    Object? failure;
     try {
       final results = await Future.wait<Object?>([
         repository.listDocumentsAsync(
@@ -148,11 +160,12 @@ class WorkspaceController extends ChangeNotifier {
       documents = results[0] as List<DocumentSummary>;
       if (reloadFolders) folders = results[1] as List<FolderInfo>;
     } catch (caught) {
-      failure = caught.toString();
+      failure = caught;
     }
     if (_disposed || catalogGeneration != _catalogGeneration) return;
     if (failure != null) {
-      error = failure;
+      errorObject = failure;
+      error = failure.toString();
       // Keep previous documents/folders visible; the error banner reports the
       // failure and a later refresh can recover without clearing the view.
     } else {
@@ -187,10 +200,12 @@ class WorkspaceController extends ChangeNotifier {
           decoded = const <String, ReadingPosition>{};
         }
       }
-      if (_disposed || decoded == null) return;
-      _readingPositions
-        ..clear()
-        ..addAll(decoded);
+      if (_disposed) return;
+      if (decoded != null) {
+        _readingPositions
+          ..clear()
+          ..addAll(decoded);
+      }
       if (catalogGeneration == _catalogGeneration) {
         loading = false;
       }
@@ -313,6 +328,7 @@ class WorkspaceController extends ChangeNotifier {
         // Keep the in-memory preference even if persisting failed.
       }
     }
+    if (!_disposed) _themeLocaleNotifier.emit();
     _notify();
   }
 
@@ -332,6 +348,7 @@ class WorkspaceController extends ChangeNotifier {
         // Keep the in-memory preference even if persisting failed.
       }
     }
+    if (!_disposed) _themeLocaleNotifier.emit();
     _notify();
   }
 
@@ -432,8 +449,13 @@ class WorkspaceController extends ChangeNotifier {
       background: background,
       folderId: folderId,
     );
+    if (_disposed) return;
     final controller = _makeController(opened);
     await controller.initialize();
+    if (_disposed) {
+      controller.dispose();
+      return;
+    }
     _tabs.add(controller);
     activeTab = controller;
     await refresh(reloadReadingProgress: false);
@@ -445,17 +467,35 @@ class WorkspaceController extends ChangeNotifier {
       await _activateController(existing, touchOpened: true);
       return;
     }
-    final previous = activeTab;
-    if (previous != null) {
-      final saved = await previous.flush();
-      if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    if (!_openingDocumentIds.add(id)) return;
+    try {
+      final previous = activeTab;
+      if (previous != null) {
+        final saved = await previous.flush();
+        if (!saved) {
+          throw MeowoException('save_failed', 'Unable to save the current document.');
+        }
+      }
+      if (_disposed) return;
+      final existingAfterFlush =
+          _tabs.where((tab) => tab.documentId == id).firstOrNull;
+      if (existingAfterFlush != null) {
+        await _activateController(existingAfterFlush, touchOpened: true);
+        return;
+      }
+      final opened = repository.openDocument(id);
+      final controller = _makeController(opened);
+      await controller.initialize();
+      if (_disposed) {
+        controller.dispose();
+        return;
+      }
+      _tabs.add(controller);
+      activeTab = controller;
+      _notify();
+    } finally {
+      _openingDocumentIds.remove(id);
     }
-    final opened = repository.openDocument(id);
-    final controller = _makeController(opened);
-    await controller.initialize();
-    _tabs.add(controller);
-    activeTab = controller;
-    _notify();
   }
 
   Future<void> activateTab(EditorController tab) async {
@@ -463,11 +503,25 @@ class WorkspaceController extends ChangeNotifier {
     await _activateController(tab, touchOpened: true);
   }
 
+  /// Flushes every open tab (used before app exit). Returns false if any tab
+  /// fails to save.
+  Future<bool> flushAllTabs() async {
+    if (_disposed) return true;
+    final snapshot = List<EditorController>.of(_tabs);
+    for (final tab in snapshot) {
+      if (tab.isDisposed) continue;
+      final saved = await tab.flush();
+      if (!saved) return false;
+    }
+    return true;
+  }
+
   Future<void> showLibrary() async {
     final current = activeTab;
     if (current == null) return;
     final saved = await current.flush();
     if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    if (_disposed) return;
     final syncIds = <String>{
       for (final tab in _tabs) tab.documentId,
       current.documentId,
@@ -480,10 +534,10 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> closeTab(EditorController tab) async {
-    if (activeTab == tab) {
-      final saved = await tab.flush();
-      if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
-    }
+    if (!_tabs.contains(tab)) return;
+    final saved = await tab.flush();
+    if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    if (_disposed) return;
     final index = _tabs.indexOf(tab);
     if (index < 0) return;
     final syncIds = <String>{for (final other in _tabs) other.documentId, tab.documentId};
@@ -499,7 +553,7 @@ class WorkspaceController extends ChangeNotifier {
     await refresh(reloadReadingProgress: false);
   }
 
-  Future<void> _flushAndDropTabs(Iterable<String> ids, {required bool dispose}) async {
+  Future<void> _flushTabs(Iterable<String> ids) async {
     final idSet = ids.toSet();
     final matching = _tabs.where((tab) => idSet.contains(tab.documentId)).toList();
     for (final tab in matching) {
@@ -508,14 +562,17 @@ class WorkspaceController extends ChangeNotifier {
         throw MeowoException('save_failed', 'Unable to save the document before removing it.');
       }
     }
-    if (dispose) {
-      for (final tab in matching) {
-        _tabs.remove(tab);
-        tab.dispose();
-      }
-      if (activeTab != null && !_tabs.contains(activeTab)) {
-        activeTab = _tabs.isEmpty ? null : _tabs.last;
-      }
+  }
+
+  void _dropTabs(Iterable<String> ids) {
+    final idSet = ids.toSet();
+    final matching = _tabs.where((tab) => idSet.contains(tab.documentId)).toList();
+    for (final tab in matching) {
+      _tabs.remove(tab);
+      tab.dispose();
+    }
+    if (activeTab != null && !_tabs.contains(activeTab)) {
+      activeTab = _tabs.isEmpty ? null : _tabs.last;
     }
   }
 
@@ -532,9 +589,9 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> deleteDocument(String id) async {
-    await _flushAndDropTabs([id], dispose: false);
+    await _flushTabs([id]);
     repository.deleteDocument(id);
-    await _flushAndDropTabs([id], dispose: true);
+    _dropTabs([id]);
     await refresh(reloadReadingProgress: false);
   }
 
@@ -544,10 +601,10 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> purgeDocument(String id) async {
-    await _flushAndDropTabs([id], dispose: false);
+    await _flushTabs([id]);
     repository.purgeDocument(id);
     _cleanupPurgedDocumentSettings([id]);
-    await _flushAndDropTabs([id], dispose: true);
+    _dropTabs([id]);
     await refresh(reloadReadingProgress: false);
   }
 
@@ -604,9 +661,9 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> bulkTrash(Iterable<String> ids) async {
     final list = ids.toList();
-    await _flushAndDropTabs(list, dispose: false);
+    await _flushTabs(list);
     repository.bulkDocumentAction(list, 'trash');
-    await _flushAndDropTabs(list, dispose: true);
+    _dropTabs(list);
     await refresh(reloadReadingProgress: false);
   }
 
@@ -622,17 +679,17 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> bulkPurge(Iterable<String> ids) async {
     final list = ids.toList();
-    await _flushAndDropTabs(list, dispose: false);
+    await _flushTabs(list);
     final purged = repository.bulkPurgeDocuments(list);
     _cleanupPurgedDocumentSettings(purged);
-    await _flushAndDropTabs(list, dispose: true);
+    _dropTabs(purged);
     await refresh(reloadReadingProgress: false);
   }
 
   Future<void> emptyTrash() async {
     final ids = repository.emptyTrash();
     _cleanupPurgedDocumentSettings(ids);
-    await _flushAndDropTabs(ids, dispose: true);
+    _dropTabs(ids);
     await refresh(reloadReadingProgress: false);
   }
 
@@ -687,8 +744,10 @@ class WorkspaceController extends ChangeNotifier {
       // The core also tries to create the directory; progress is best effort.
     }
     _importPollTimer?.cancel();
+    var polling = false;
     _importPollTimer = Timer.periodic(const Duration(milliseconds: 180), (_) async {
-      if (_disposed || generation != _importGeneration) return;
+      if (polling || _disposed || generation != _importGeneration) return;
+      polling = true;
       try {
         final file = File(progressPath);
         if (!await file.exists()) return;
@@ -707,6 +766,8 @@ class WorkspaceController extends ChangeNotifier {
         _notify();
       } catch (_) {
         // Writers replace the progress file atomically; ignore partial reads.
+      } finally {
+        polling = false;
       }
     });
     try {
@@ -720,7 +781,9 @@ class WorkspaceController extends ChangeNotifier {
           progressPath: progressPath,
         );
       }
+      if (_disposed) return result;
       await refresh(reloadReadingProgress: false);
+      if (_disposed) return result;
       await openDocument(result.id);
       return result;
     } finally {
@@ -748,11 +811,13 @@ class WorkspaceController extends ChangeNotifier {
     _importGeneration++;
     _importPollTimer?.cancel();
     for (final tab in _tabs) {
-      // Best-effort synchronous flush of any debounced edit before teardown.
-      unawaited(tab.flush());
+      // Flush pending debounced edits synchronously before disposing so
+      // EditorController.flush()'s async suspension cannot race with dispose().
+      tab.flushSync();
       tab.dispose();
     }
     _tabs.clear();
+    _themeLocaleNotifier.dispose();
     super.dispose();
   }
 }

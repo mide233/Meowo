@@ -24,6 +24,7 @@ class LayersPanel extends StatelessWidget {
 
   Future<void> _rename(BuildContext context, PageLayer layer) async {
     final l10n = context.l10n;
+    final pageId = controller.page?.id;
     final result = await showTextInputDialog(
       context,
       title: l10n.layerRename,
@@ -32,154 +33,170 @@ class LayersPanel extends StatelessWidget {
       hintText: l10n.layerDefault(layer.index + 1),
       maxLength: 60,
     );
-    if (result != null) controller.renameLayer(layer.id, result);
+    if (result == null || controller.isDisposed || controller.page?.id != pageId) {
+      return;
+    }
+    controller.renameLayer(layer.id, result);
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final page = controller.page;
-    final layers = page?.layers ?? const <PageLayer>[];
-    final ordered = layers.reversed.toList();
-    return Material(
-      color: scheme.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-            child: Row(
-              children: [
-                Icon(Icons.layers_outlined, size: 20, color: scheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(l10n.layers, style: Theme.of(context).textTheme.titleMedium),
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final scheme = Theme.of(context).colorScheme;
+        final page = controller.page;
+        final layers = page?.layers ?? const <PageLayer>[];
+        final ordered = layers.reversed.toList();
+        return Material(
+          color: scheme.surface,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.layers_outlined, size: 20, color: scheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(l10n.layers, style: Theme.of(context).textTheme.titleMedium),
+                    ),
+                    IconButton(
+                      key: const ValueKey('layer-add'),
+                      tooltip: l10n.layerAdd,
+                      onPressed: controller.readOnly ? null : controller.addLayer,
+                      icon: const Icon(Icons.add),
+                    ),
+                    if (onClose != null)
+                      IconButton(tooltip: l10n.close, onPressed: onClose, icon: const Icon(Icons.close)),
+                  ],
                 ),
-                IconButton(
-                  key: const ValueKey('layer-add'),
-                  tooltip: l10n.layerAdd,
-                  onPressed: controller.readOnly ? null : controller.addLayer,
-                  icon: const Icon(Icons.add),
-                ),
-                if (onClose != null)
-                  IconButton(tooltip: l10n.close, onPressed: onClose, icon: const Icon(Icons.close)),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              itemCount: ordered.length,
-              itemBuilder: (context, index) {
-                final layer = ordered[index];
-                final active = layer.id == controller.activeLayerId;
-                final displayName = layer.name.isEmpty
-                    ? l10n.layerDefault(layer.index + 1)
-                    : layer.name;
-                return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: active ? scheme.secondaryContainer.withValues(alpha: 0.65) : null,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  itemCount: ordered.length,
+                  itemBuilder: (context, index) {
+                    final layer = ordered[index];
+                    final active = layer.id == controller.activeLayerId;
+                    final canMoveUp = index > 0;
+                    final canMoveDown = index < ordered.length - 1;
+                    final canDelete = ordered.length > 1;
+                    final displayName = layer.name.isEmpty
+                        ? l10n.layerDefault(layer.index + 1)
+                        : layer.name;
+                    return Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: active ? scheme.secondaryContainer.withValues(alpha: 0.65) : null,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
                         children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: layer.visible ? l10n.layerHide : l10n.layerShow,
-                            onPressed: controller.readOnly
-                                ? null
-                                : () => controller.setLayerVisibility(layer.id, !layer.visible),
-                            icon: Icon(
-                              layer.visible ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                              size: 19,
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: layer.locked ? l10n.layerUnlock : l10n.layerLock,
-                            onPressed: controller.readOnly
-                                ? null
-                                : () => controller.setLayerLocked(layer.id, !layer.locked),
-                            icon: Icon(
-                              layer.locked ? Icons.lock_outline : Icons.lock_open_outlined,
-                              size: 18,
-                            ),
-                          ),
-                          Expanded(
-                            child: Semantics(
-                              button: true,
-                              selected: active,
-                              label: displayName,
-                              child: InkWell(
-                                onTap: () => controller.selectLayer(layer.id),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  child: ExcludeSemantics(
-                                    child: Text(
-                                      displayName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                                        color: layer.visible ? null : scheme.onSurfaceVariant,
+                          Row(
+                            children: [
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: layer.visible ? l10n.layerHide : l10n.layerShow,
+                                onPressed: controller.readOnly
+                                    ? null
+                                    : () => controller.setLayerVisibility(layer.id, !layer.visible),
+                                icon: Icon(
+                                  layer.visible ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                                  size: 19,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: layer.locked ? l10n.layerUnlock : l10n.layerLock,
+                                onPressed: controller.readOnly
+                                    ? null
+                                    : () => controller.setLayerLocked(layer.id, !layer.locked),
+                                icon: Icon(
+                                  layer.locked ? Icons.lock_outline : Icons.lock_open_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              Expanded(
+                                child: Semantics(
+                                  button: true,
+                                  selected: active,
+                                  label: displayName,
+                                  child: InkWell(
+                                    onTap: () => controller.selectLayer(layer.id),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                      child: ExcludeSemantics(
+                                        child: Text(
+                                          displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                                            color: layer.visible ? null : scheme.onSurfaceVariant,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
+                              if (!controller.readOnly)
+                                PopupMenuButton<String>(
+                                  tooltip: l10n.more,
+                                  padding: EdgeInsets.zero,
+                                  onSelected: (value) {
+                                    switch (value) {
+                                      case 'rename':
+                                        _rename(context, layer);
+                                      case 'up':
+                                        controller.moveLayer(layer.id, 1);
+                                      case 'down':
+                                        controller.moveLayer(layer.id, -1);
+                                      case 'delete':
+                                        controller.deleteLayer(layer.id);
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    PopupMenuItem(value: 'rename', child: Text(l10n.layerRename)),
+                                    PopupMenuItem(
+                                      value: 'up',
+                                      enabled: canMoveUp,
+                                      child: Text(l10n.layerMoveUp),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'down',
+                                      enabled: canMoveDown,
+                                      child: Text(l10n.layerMoveDown),
+                                    ),
+                                    const PopupMenuDivider(),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      enabled: canDelete,
+                                      child: Text(l10n.layerDelete),
+                                    ),
+                                  ],
+                                ),
+                            ],
                           ),
-                          if (!controller.readOnly)
-                            PopupMenuButton<String>(
-                              tooltip: l10n.more,
-                              padding: EdgeInsets.zero,
-                              onSelected: (value) {
-                                switch (value) {
-                                  case 'rename':
-                                    _rename(context, layer);
-                                  case 'up':
-                                    controller.moveLayer(layer.id, 1);
-                                  case 'down':
-                                    controller.moveLayer(layer.id, -1);
-                                  case 'delete':
-                                    controller.deleteLayer(layer.id);
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                PopupMenuItem(value: 'rename', child: Text(l10n.layerRename)),
-                                PopupMenuItem(value: 'up', child: Text(l10n.layerMoveUp)),
-                                PopupMenuItem(value: 'down', child: Text(l10n.layerMoveDown)),
-                                const PopupMenuDivider(),
-                                PopupMenuItem(value: 'delete', child: Text(l10n.layerDelete)),
-                              ],
+                          if (active)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                              child: _LayerOpacitySlider(controller: controller, layer: layer),
                             ),
                         ],
                       ),
-                      if (active)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                          child: _LayerOpacitySlider(controller: controller, layer: layer),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(
-              l10n.layerOpacity,
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -200,7 +217,10 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
   @override
   void didUpdateWidget(covariant _LayerOpacitySlider oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_dragging && oldWidget.layer.opacity != widget.layer.opacity) {
+    if (oldWidget.layer.id != widget.layer.id) {
+      _dragging = false;
+      _value = widget.layer.opacity;
+    } else if (!_dragging && oldWidget.layer.opacity != widget.layer.opacity) {
       _value = widget.layer.opacity;
     }
   }

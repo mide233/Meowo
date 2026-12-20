@@ -40,9 +40,11 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final media = MediaQuery.sizeOf(context);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
     final wide = media.width >= 760;
     final dialogWidth = (media.width - 48).clamp(280.0, 860.0);
-    final dialogHeight = (media.height - 160).clamp(300.0, 560.0);
+    final availableHeight = media.height - viewInsets.bottom - 160;
+    final dialogHeight = availableHeight.clamp(200.0, 560.0);
 
     final source = TextField(
       controller: _controller,

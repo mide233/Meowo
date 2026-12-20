@@ -404,7 +404,7 @@ class BodyText {
     required this.markdown,
     this.fontSize = 16,
     this.lineHeight = 1.5,
-    this.color = const Color(0xFF222222),
+    this.color = const Color(0xFF2B2A27),
     this.align = TextAlignment.left,
     this.opacity = 1,
     this.x = 48,
@@ -602,7 +602,8 @@ class StrokeElement extends CanvasElement {
       if (o.dx > maxX) maxX = o.dx;
       if (o.dy > maxY) maxY = o.dy;
     }
-    final pad = width * 0.5 + 3;
+    // Peak pressure width reaches 1.3 * width (radius 0.65 * width).
+    final pad = width * 0.65 + 3;
     return Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad);
   }
 
@@ -1511,10 +1512,4 @@ class ImportResult {
     title: readString(json['title'], 'Untitled'),
     pages: readInt(json['pages']),
   );
-}
-
-class BookVectorSvgPage {
-  const BookVectorSvgPage({required this.index, required this.svg});
-  final int index;
-  final String svg;
 }

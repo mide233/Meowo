@@ -31,7 +31,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /// Small platform bridge for files that must leave the app sandbox:
 /// - Storage Access Framework "create document" for exports (PDF/PNG/.meowo)
@@ -43,7 +45,10 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor: ExecutorService = Executors.newCachedThreadPool()
     private val activeCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val activeCopyFutures: MutableMap<String, Future<*>> = ConcurrentHashMap()
     private val cancelledCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val stagedCleanupInFlight = AtomicBoolean(false)
+    private var filesChannel: MethodChannel? = null
 
     private var pendingCreateResult: MethodChannel.Result? = null
     private var pendingOpenResult: MethodChannel.Result? = null
@@ -60,12 +65,14 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scheduleStagedCleanup()
+        (application as? MeowoApplication)?.schedulePickedCacheCleanup()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+        filesChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "createDocument" -> createDocument(
                         call.argument<String>("name"),
@@ -128,12 +135,40 @@ class MainActivity : FlutterActivity() {
             }
         }
         activeCopyUris.clear()
+        for (future in activeCopyFutures.values) {
+            future.cancel(true)
+        }
+        activeCopyFutures.clear()
         cancelledCopyUris.clear()
+        // Detach this Activity from the process-wide FlutterEngine MethodChannel
+        // and hand off orphan SAF cleanup to MeowoApplication so this Activity
+        // is never leaked and post-destroy deleteDocument calls succeed.
+        val channel = filesChannel
+        filesChannel = null
+        if (channel != null) {
+            (application as? MeowoApplication)?.installDetachedFilesChannelHandler(channel)
+                ?: channel.setMethodCallHandler(null)
+        }
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
 
+    private fun runBackgroundCleanup(task: () -> Unit) {
+        val app = application as? MeowoApplication
+        val executor = app?.backgroundCleanupExecutor ?: ioExecutor
+        try {
+            executor.execute {
+                try {
+                    task()
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
     private fun scheduleStagedCleanup() {
+        if (!stagedCleanupInFlight.compareAndSet(false, true)) return
         try {
             ioExecutor.execute {
                 try {
@@ -141,9 +176,12 @@ class MainActivity : FlutterActivity() {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: Exception) {
+                } finally {
+                    stagedCleanupInFlight.set(false)
                 }
             }
         } catch (_: RejectedExecutionException) {
+            stagedCleanupInFlight.set(false)
         }
     }
 
@@ -395,10 +433,14 @@ class MainActivity : FlutterActivity() {
             return
         }
         val uri = Uri.parse(uriText)
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
         pendingAsyncResults.add(result)
         activeCopyUris.add(uriText)
         try {
-            ioExecutor.execute {
+            val future = ioExecutor.submit {
                 var cancelled = false
                 try {
                     val source = File(path)
@@ -423,18 +465,26 @@ class MainActivity : FlutterActivity() {
                             out.flush()
                         }
                     }
+                    if (Thread.currentThread().isInterrupted || cancelledCopyUris.contains(uriText)) {
+                        cancelled = true
+                        throw IOException("Copy cancelled.")
+                    }
                     val displayName = queryDocumentDisplayName(uri)
+                    if (Thread.currentThread().isInterrupted || cancelledCopyUris.contains(uriText)) {
+                        cancelled = true
+                        throw IOException("Copy cancelled.")
+                    }
                     mainHandler.post {
                         if (!pendingAsyncResults.remove(result)) {
                             // Activity was destroyed while copying; remove the
-                            // unclaimed target instead of leaving a file behind.
-                            deleteDocumentBlocking(uri)
+                            // unclaimed target off the main thread.
+                            runBackgroundCleanup { deleteDocumentBlocking(uri) }
                             return@post
                         }
                         try {
                             result.success(hashMapOf<String, Any?>("displayName" to displayName))
                         } catch (_: Exception) {
-                            deleteDocumentBlocking(uri)
+                            runBackgroundCleanup { deleteDocumentBlocking(uri) }
                         }
                     }
                 } catch (error: Exception) {
@@ -449,11 +499,14 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 } finally {
+                    activeCopyFutures.remove(uriText)
                     activeCopyUris.remove(uriText)
                     cancelledCopyUris.remove(uriText)
                 }
             }
+            activeCopyFutures[uriText] = future
         } catch (_: RejectedExecutionException) {
+            activeCopyFutures.remove(uriText)
             activeCopyUris.remove(uriText)
             cancelledCopyUris.remove(uriText)
             finishAsyncResult(result) {
@@ -468,18 +521,26 @@ class MainActivity : FlutterActivity() {
             return
         }
         val uri = Uri.parse(uriText)
-        pendingAsyncResults.add(result)
+        val app = application as? MeowoApplication
+        val executor = app?.backgroundCleanupExecutor ?: ioExecutor
         try {
-            ioExecutor.execute {
+            executor.execute {
                 val deleted = deleteDocumentBlocking(uri)
-                finishAsyncResult(result) { result.success(deleted) }
+                mainHandler.post {
+                    try {
+                        result.success(deleted)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         } catch (_: RejectedExecutionException) {
-            finishAsyncResult(result) { result.success(false) }
+            result.success(false)
         }
     }
 
     private fun deleteDocumentBlocking(uri: Uri): Boolean {
+        val app = application as? MeowoApplication
+        if (app != null) return app.deleteSafDocumentBlocking(uri)
         try {
             if (DocumentsContract.isDocumentUri(this, uri)) {
                 if (DocumentsContract.deleteDocument(contentResolver, uri)) return true
@@ -496,6 +557,7 @@ class MainActivity : FlutterActivity() {
     private fun cancelCopy(uriText: String?, result: MethodChannel.Result) {
         if (!uriText.isNullOrBlank() && activeCopyUris.contains(uriText)) {
             cancelledCopyUris.add(uriText)
+            activeCopyFutures[uriText]?.cancel(true)
         }
         result.success(true)
     }
@@ -569,11 +631,11 @@ class MainActivity : FlutterActivity() {
                     copyFileStream(canonicalSource, dest)
                     mainHandler.post {
                         if (!pendingAsyncResults.remove(result)) {
-                            cleanupStagedDirOnFailure(dir)
+                            runBackgroundCleanup { cleanupStagedDirOnFailure(dir) }
                             return@post
                         }
                         if (isDestroyed || isFinishing) {
-                            cleanupStagedDirOnFailure(dir)
+                            runBackgroundCleanup { cleanupStagedDirOnFailure(dir) }
                             try {
                                 result.error("activity_destroyed", "Activity is no longer available.", null)
                             } catch (_: Exception) {
@@ -606,7 +668,7 @@ class MainActivity : FlutterActivity() {
         val uri = try {
             FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, file)
         } catch (error: Exception) {
-            cleanupStagedDirOnFailure(cleanupDirOnFailure)
+            runBackgroundCleanup { cleanupStagedDirOnFailure(cleanupDirOnFailure) }
             result.error("open_failed", error.message ?: "Unable to share attachment.", null)
             return
         }
@@ -629,10 +691,10 @@ class MainActivity : FlutterActivity() {
                 result.success(true)
                 scheduleStagedCleanup()
             } catch (_: ActivityNotFoundException) {
-                cleanupStagedDirOnFailure(cleanupDirOnFailure)
+                runBackgroundCleanup { cleanupStagedDirOnFailure(cleanupDirOnFailure) }
                 result.error("no_handler", "No application can open this file.", null)
             } catch (error: Exception) {
-                cleanupStagedDirOnFailure(cleanupDirOnFailure)
+                runBackgroundCleanup { cleanupStagedDirOnFailure(cleanupDirOnFailure) }
                 result.error("open_failed", error.message ?: "Unable to open attachment.", null)
             }
             return
@@ -642,10 +704,10 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             scheduleStagedCleanup()
         } catch (_: ActivityNotFoundException) {
-            cleanupStagedDirOnFailure(cleanupDirOnFailure)
+            runBackgroundCleanup { cleanupStagedDirOnFailure(cleanupDirOnFailure) }
             result.error("no_handler", "No application can open this file.", null)
         } catch (error: Exception) {
-            cleanupStagedDirOnFailure(cleanupDirOnFailure)
+            runBackgroundCleanup { cleanupStagedDirOnFailure(cleanupDirOnFailure) }
             result.error("open_failed", error.message ?: "Unable to open attachment.", null)
         }
     }
@@ -736,12 +798,12 @@ class MainActivity : FlutterActivity() {
                     )
                     mainHandler.post {
                         if (pendingOpenResult !== pending) {
-                            dir.deleteRecursively()
+                            runBackgroundCleanup { dir.deleteRecursively() }
                             return@post
                         }
                         pendingOpenResult = null
                         if (isDestroyed || isFinishing) {
-                            dir.deleteRecursively()
+                            runBackgroundCleanup { dir.deleteRecursively() }
                             try {
                                 pending.error("activity_destroyed", "Activity is no longer available.", null)
                             } catch (_: Exception) {
@@ -751,7 +813,7 @@ class MainActivity : FlutterActivity() {
                         try {
                             pending.success(response)
                         } catch (_: Exception) {
-                            dir.deleteRecursively()
+                            runBackgroundCleanup { dir.deleteRecursively() }
                         }
                     }
                 } catch (error: Exception) {

@@ -89,7 +89,10 @@ Future<PickedFile?> pickFileForImport({
       final size = rawSize is num ? rawSize.toInt() : null;
       return PickedFile(path: path, name: name, mime: mime, size: size);
     } on PlatformException catch (error) {
-      throw MeowoException('file_pick_failed', error.message ?? error.code);
+      throw MeowoException(
+        error.code == 'busy' ? 'saf_busy' : 'file_pick_failed',
+        error.message ?? error.code,
+      );
     } on MissingPluginException catch (error) {
       throw MeowoException('file_pick_failed', error.toString());
     }
@@ -370,6 +373,12 @@ Future<void> openFileWithSystem({required String path, required String mime}) as
     try {
       await _filesChannel.invokeMethod<void>('openFile', {'path': path, 'mime': mime});
     } on PlatformException catch (error) {
+      if (error.code == 'no_handler') {
+        throw MeowoException(
+          'attachment_open_unsupported',
+          error.message ?? error.code,
+        );
+      }
       throw MeowoException('attachment_open_failed', error.message ?? error.code);
     } on MissingPluginException catch (error) {
       throw MeowoException('attachment_open_failed', error.toString());
@@ -378,10 +387,9 @@ Future<void> openFileWithSystem({required String path, required String mime}) as
   }
   if (Platform.isLinux) {
     try {
-      final result = await Process.run('xdg-open', [path]);
-      if (result.exitCode != 0) {
-        throw MeowoException('attachment_open_failed', 'xdg-open exited with ${result.exitCode}');
-      }
+      // Launch detached so xdg-open / spawned viewers never hang the UI
+      // isolate by keeping inherited stdout/stderr descriptors open.
+      await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
     } on ProcessException catch (error) {
       throw MeowoException('attachment_open_failed', error.message);
     }

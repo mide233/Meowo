@@ -182,23 +182,44 @@ class AssetImageCache extends ChangeNotifier {
         return;
       }
       final file = File('${_cacheDir.path}${Platform.pathSeparator}$id.bin');
-      if (!await file.exists()) {
-        if (_disposed || _isStale(load)) {
-          _complete(load, null);
-          return;
-        }
+      Future<void> extractFresh() async {
         await _cacheDir.create(recursive: true);
+        if (_disposed || _isStale(load)) return;
+        await repository.extractAssetAsync(documentId, id, file.path);
+      }
+
+      final existedBefore = await file.exists();
+      if (!existedBefore) {
         if (_disposed || _isStale(load)) {
           _complete(load, null);
           return;
         }
-        await repository.extractAssetAsync(documentId, id, file.path);
+        await extractFresh();
       }
       if (_disposed || _isStale(load)) {
         _complete(load, null);
         return;
       }
-      final image = await _decode(file);
+      ui.Image image;
+      try {
+        image = await _decode(file);
+      } catch (_) {
+        if (!existedBefore) rethrow;
+        // Recover once from a stale/corrupt cached .bin left by a prior session.
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+        if (_disposed || _isStale(load)) {
+          _complete(load, null);
+          return;
+        }
+        await extractFresh();
+        if (_disposed || _isStale(load)) {
+          _complete(load, null);
+          return;
+        }
+        image = await _decode(file);
+      }
       decoded = image;
       if (_disposed || _isStale(load)) {
         _complete(load, null);
@@ -405,10 +426,14 @@ class AssetImageCache extends ChangeNotifier {
     }
     _retireTimers.clear();
     for (final entry in _entries.values) {
-      entry.image.dispose();
+      if (entry.pins <= 0) {
+        entry.image.dispose();
+      }
     }
     for (final entry in _retired.values) {
-      entry.image.dispose();
+      if (entry.pins <= 0) {
+        entry.image.dispose();
+      }
     }
     _entries.clear();
     _retired.clear();

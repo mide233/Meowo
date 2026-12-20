@@ -77,7 +77,12 @@ class SaveBatch {
   void deletePage(String id, {Iterable<String> layerIds = const []}) {
     upsertPages.remove(id);
     deletePages.add(id);
-    pageOrder = null;
+    if (pageOrder != null) {
+      pageOrder = [
+        for (final pageId in pageOrder!)
+          if (pageId != id) pageId,
+      ];
+    }
     layerOrder.remove(id);
     final pageLayerIds = <String>{
       for (final entry in upsertLayers.entries)
@@ -118,10 +123,6 @@ class SaveBatch {
 
   void deleteLayer(String id) {
     removeLayerInternal(id);
-    deleteElements.removeWhere((elementId) {
-      final write = upsertElements[elementId];
-      return write?.layerId == id;
-    });
     deleteLayers.add(id);
   }
 

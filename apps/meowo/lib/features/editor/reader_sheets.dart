@@ -625,23 +625,22 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
     if (trimmedQuery.isEmpty) {
       return Text(snippet, style: baseStyle);
     }
-    final lowerSnippet = snippet.toLowerCase();
-    final lowerQuery = trimmedQuery.toLowerCase();
+    // Use RegExp directly on |snippet| so Unicode case-folding length changes
+    // (e.g. Turkish İ -> i\u0307) never produce out-of-bounds substring indices.
+    final pattern = RegExp(RegExp.escape(trimmedQuery), caseSensitive: false);
+    final matches = pattern.allMatches(snippet).toList();
+    if (matches.isEmpty) {
+      return Text(snippet, style: baseStyle);
+    }
     final spans = <InlineSpan>[];
     var start = 0;
-    while (start < snippet.length) {
-      final matchIndex = lowerSnippet.indexOf(lowerQuery, start);
-      if (matchIndex < 0) {
-        spans.add(TextSpan(text: snippet.substring(start)));
-        break;
+    for (final match in matches) {
+      if (match.start > start) {
+        spans.add(TextSpan(text: snippet.substring(start, match.start)));
       }
-      if (matchIndex > start) {
-        spans.add(TextSpan(text: snippet.substring(start, matchIndex)));
-      }
-      final end = matchIndex + trimmedQuery.length;
       spans.add(
         TextSpan(
-          text: snippet.substring(matchIndex, end),
+          text: snippet.substring(match.start, match.end),
           style: TextStyle(
             fontWeight: FontWeight.w700,
             backgroundColor: scheme.tertiaryContainer,
@@ -649,7 +648,10 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
           ),
         ),
       );
-      start = end;
+      start = match.end;
+    }
+    if (start < snippet.length) {
+      spans.add(TextSpan(text: snippet.substring(start)));
     }
     return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
@@ -1297,8 +1299,17 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
               child: ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) {
-                  final bookmarks = controller.bookmarks;
-                  if (bookmarks.isEmpty) {
+                  final resolvedBookmarks = <({BookmarkEntry entry, int pageIndex})>[
+                    for (final entry in controller.bookmarks)
+                      if (controller.pages.indexWhere((p) => p.id == entry.pageId) >= 0)
+                        (
+                          entry: entry,
+                          pageIndex: controller.pages.indexWhere(
+                            (p) => p.id == entry.pageId,
+                          ),
+                        ),
+                  ];
+                  if (resolvedBookmarks.isEmpty) {
                     return _centeredState(
                       icon: Icons.bookmark_border,
                       iconColor: scheme.outline,
@@ -1322,14 +1333,12 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                       Expanded(
                         child: ListView.separated(
                           key: const ValueKey('bookmarks-list'),
-                          itemCount: bookmarks.length,
+                          itemCount: resolvedBookmarks.length,
                           separatorBuilder: (_, _) => const Divider(height: 1, indent: 16),
                           itemBuilder: (context, index) {
-                            final entry = bookmarks[index];
-                            final pageIndex = controller.pages.indexWhere(
-                              (page) => page.id == entry.pageId,
-                            );
-                            if (pageIndex < 0) return const SizedBox.shrink();
+                            final item = resolvedBookmarks[index];
+                            final entry = item.entry;
+                            final pageIndex = item.pageIndex;
                             final page = controller.pages[pageIndex];
                             final pageToken = controller.pageLabelOrNumber(
                               pageIndex,

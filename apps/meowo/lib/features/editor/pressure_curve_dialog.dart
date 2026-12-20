@@ -116,6 +116,8 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
     }
     if (best <= 28) {
       setState(() => _dragging = nearest);
+    } else if (_dragging != -1) {
+      setState(() => _dragging = -1);
     }
   }
 
@@ -170,6 +172,7 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
                           },
                           onPanUpdate: (details) => _updatePoint(details.localPosition, size),
                           onPanEnd: (_) => setState(() => _dragging = -1),
+                          onPanCancel: () => setState(() => _dragging = -1),
                           onTapDown: (details) {
                             _chartFocus.requestFocus();
                             _pickPoint(details.localPosition, size);
@@ -178,9 +181,16 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
                               _updatePoint(details.localPosition, size);
                             }
                           },
+                          onTapUp: (_) => setState(() => _dragging = -1),
+                          onTapCancel: () => setState(() => _dragging = -1),
                           child: CustomPaint(
                             size: size,
-                            painter: _CurvePainter(points: _points, color: widget.color, scheme: scheme),
+                            painter: _CurvePainter(
+                              points: _points,
+                              focusedIndex: focusedIndex,
+                              color: widget.color,
+                              scheme: scheme,
+                            ),
                           ),
                         );
                       },
@@ -209,8 +219,14 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
 }
 
 class _CurvePainter extends CustomPainter {
-  _CurvePainter({required this.points, required this.color, required this.scheme});
+  _CurvePainter({
+    required this.points,
+    required this.focusedIndex,
+    required this.color,
+    required this.scheme,
+  });
   final List<Offset> points;
+  final int focusedIndex;
   final Color color;
   final ColorScheme scheme;
 
@@ -252,6 +268,16 @@ class _CurvePainter extends CustomPainter {
     canvas.drawPath(path, stroke);
     for (var i = 0; i < points.length; i++) {
       final center = Offset(points[i].dx * size.width, (1 - points[i].dy) * size.height);
+      if (i == focusedIndex) {
+        canvas.drawCircle(
+          center,
+          12,
+          Paint()
+            ..color = scheme.primary.withValues(alpha: 0.28)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.5,
+        );
+      }
       canvas.drawCircle(center, 8, Paint()..color = scheme.surface);
       canvas.drawCircle(center, 8, stroke);
       canvas.drawCircle(center, 3.5, Paint()..color = color);
@@ -260,5 +286,8 @@ class _CurvePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CurvePainter oldDelegate) =>
-      oldDelegate.points != points || oldDelegate.color != color || oldDelegate.scheme != scheme;
+      oldDelegate.points != points ||
+      oldDelegate.focusedIndex != focusedIndex ||
+      oldDelegate.color != color ||
+      oldDelegate.scheme != scheme;
 }

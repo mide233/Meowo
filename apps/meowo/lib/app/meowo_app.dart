@@ -37,7 +37,7 @@ class MeowoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: workspace,
+      listenable: workspace.themeLocaleListenable,
       builder: (context, _) => MaterialApp(
         onGenerateTitle: (context) => context.l10n.appTitle,
         debugShowCheckedModeBanner: false,
@@ -84,6 +84,7 @@ class _MeowoShellState extends State<MeowoShell> {
   Timer? _openTempCleanupTimer;
   bool _openTempCleanupInFlight = false;
   DateTime? _lastOpenTempCleanupStartedAt;
+  bool _flushedForBackground = false;
 
   WorkspaceController get workspace => widget.workspace;
 
@@ -93,16 +94,26 @@ class _MeowoShellState extends State<MeowoShell> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-          final tab = workspace.activeTab;
-          if (tab != null) unawaited(tab.flush());
+          if (!_flushedForBackground) {
+            _flushedForBackground = true;
+            final tab = workspace.activeTab;
+            if (tab != null) unawaited(tab.flush());
+          }
         } else if (state == AppLifecycleState.resumed) {
+          _flushedForBackground = false;
           _maybeRunOpenTempCleanupOnResume();
         }
       },
       onExitRequested: () async {
-        final tab = workspace.activeTab;
-        if (tab == null) return AppExitResponse.exit;
-        final saved = await tab.flush();
+        final saved = await workspace.flushAllTabs();
+        if (!saved && mounted) {
+          final l10n = context.l10n;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(content: Text(errorCodeText(l10n, 'save_failed'))),
+            );
+        }
         return saved ? AppExitResponse.exit : AppExitResponse.cancel;
       },
     );
@@ -191,48 +202,52 @@ class _MeowoShellState extends State<MeowoShell> {
       listenable: workspace,
       builder: (context, _) {
         final activeTab = workspace.activeTab;
-        return ListenableBuilder(
-          listenable: activeTab ?? workspace,
-          builder: (context, _) {
-            final currentTab = workspace.activeTab;
-            final importing = workspace.importing;
-            final hideTabs = currentTab != null && currentTab.readerMode;
-            return PopScope(
-              canPop: currentTab == null && !importing,
-              onPopInvokedWithResult: (didPop, _) {
-                if (didPop || importing) return;
-                if (currentTab != null) {
-                  if (_editorKey.currentState?.handleBack() ?? false) return;
-                  unawaited(_guard(workspace.showLibrary));
-                }
-              },
-              child: Scaffold(
-                body: SafeArea(
-                  child: Column(
-                    children: [
-                      if (workspace.tabs.isNotEmpty && !hideTabs)
-                        _TabsBar(
-                          key: const ValueKey('meowo-tabs-bar'),
-                          workspace: workspace,
-                          onShowLibrary: () => _guard(workspace.showLibrary),
-                          onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
-                          onClose: (tab) => _guard(() => workspace.closeTab(tab)),
-                        ),
-                      Expanded(
-                        child: currentTab == null
-                            ? LibraryScreen(workspace: workspace)
-                            : EditorScreen(
-                                key: _editorKey,
-                                controller: currentTab,
-                                workspace: workspace,
-                              ),
+        Widget buildShell(BuildContext context, EditorController? currentTab) {
+          final importing = workspace.importing;
+          final hideTabs = currentTab != null && currentTab.readerMode;
+          return PopScope(
+            canPop: currentTab == null && !importing,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop || importing) return;
+              if (currentTab != null) {
+                if (_editorKey.currentState?.handleBack() ?? false) return;
+                unawaited(_guard(workspace.showLibrary));
+              }
+            },
+            child: Scaffold(
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    if (workspace.tabs.isNotEmpty && !hideTabs)
+                      _TabsBar(
+                        key: const ValueKey('meowo-tabs-bar'),
+                        workspace: workspace,
+                        onShowLibrary: () => _guard(workspace.showLibrary),
+                        onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
+                        onClose: (tab) => _guard(() => workspace.closeTab(tab)),
                       ),
-                    ],
-                  ),
+                    Expanded(
+                      child: currentTab == null
+                          ? LibraryScreen(workspace: workspace)
+                          : EditorScreen(
+                              key: _editorKey,
+                              controller: currentTab,
+                              workspace: workspace,
+                            ),
+                    ),
+                  ],
                 ),
               ),
-            );
-          },
+            ),
+          );
+        }
+
+        if (activeTab == null) {
+          return buildShell(context, null);
+        }
+        return ListenableBuilder(
+          listenable: activeTab,
+          builder: (context, _) => buildShell(context, workspace.activeTab),
         );
       },
     );
@@ -292,8 +307,8 @@ class _TabsBarState extends State<_TabsBar> {
     }
     return Material(
       color: scheme.surfaceContainerLow,
-      child: SizedBox(
-        height: 42,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
         child: Row(
           children: [
             Tooltip(
@@ -307,7 +322,7 @@ class _TabsBarState extends State<_TabsBar> {
                 child: InkWell(
                   onTap: importing ? null : widget.onShowLibrary,
                   child: Container(
-                    height: 42,
+                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                     padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 12),
                     color: workspace.activeTab == null
                         ? scheme.secondaryContainer
@@ -315,7 +330,7 @@ class _TabsBarState extends State<_TabsBar> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.auto_stories_outlined, size: 18),
+                        const Icon(Icons.auto_stories_outlined, size: 18),
                         if (!narrow) ...[
                           const SizedBox(width: 6),
                           ExcludeSemantics(
@@ -328,23 +343,37 @@ class _TabsBarState extends State<_TabsBar> {
                 ),
               ),
             ),
-            const VerticalDivider(width: 1),
+            const SizedBox(height: 28, child: VerticalDivider(width: 1)),
             Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final tab in workspace.tabs)
-                      _buildTab(
-                        context,
-                        tab,
-                        scheme,
-                        active: tab == workspace.activeTab,
-                        importing: importing,
-                        l10n: l10n,
-                      ),
-                  ],
-                ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // On narrow/portrait viewports (including 200% font scale),
+                  // fit up to 2 tabs without clipping the trailing close button.
+                  final count = workspace.tabs.length;
+                  final double tabMaxWidth;
+                  if (narrow && count > 0 && count <= 2 && constraints.maxWidth.isFinite) {
+                    tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 210.0);
+                  } else {
+                    tabMaxWidth = narrow ? 168.0 : 210.0;
+                  }
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final tab in workspace.tabs)
+                          _buildTab(
+                            context,
+                            tab,
+                            scheme,
+                            active: tab == workspace.activeTab,
+                            importing: importing,
+                            l10n: l10n,
+                            maxWidth: tabMaxWidth,
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -360,6 +389,7 @@ class _TabsBarState extends State<_TabsBar> {
     required bool active,
     required bool importing,
     required AppLocalizations l10n,
+    required double maxWidth,
   }) {
     final kindIcon = switch (tab.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
@@ -377,7 +407,7 @@ class _TabsBarState extends State<_TabsBar> {
         child: InkWell(
           onTap: importing ? null : () => widget.onActivate(tab),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 210),
+            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 44),
             padding: const EdgeInsets.only(left: 10, right: 2),
             decoration: BoxDecoration(
               border: Border(
@@ -408,8 +438,8 @@ class _TabsBarState extends State<_TabsBar> {
                 IconButton(
                   tooltip: l10n.closeTab,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  iconSize: 15,
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+                  iconSize: 16,
                   onPressed: importing ? null : () => widget.onClose(tab),
                   icon: const Icon(Icons.close),
                 ),

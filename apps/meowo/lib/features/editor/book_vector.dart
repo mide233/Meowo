@@ -249,27 +249,19 @@ class BookVectorCache {
 
   void _enforceCapacity() {
     while (_pages.length + _retired.length > maxEntries) {
+      // Always evict off-screen retired pages before evicting active visible
+      // pages so continuous-scroll viewports never flicker.
+      final targetMap = _retired.isNotEmpty ? _retired : _pages;
       String? evictKey;
-      var fromPages = false;
       var oldest = 1 << 62;
-      for (final entry in _pages.entries) {
+      for (final entry in targetMap.entries) {
         if (entry.value._lastUsed < oldest) {
           oldest = entry.value._lastUsed;
           evictKey = entry.key;
-          fromPages = true;
-        }
-      }
-      for (final entry in _retired.entries) {
-        if (entry.value._lastUsed < oldest) {
-          oldest = entry.value._lastUsed;
-          evictKey = entry.key;
-          fromPages = false;
         }
       }
       if (evictKey == null) break;
-      final page = fromPages
-          ? _pages.remove(evictKey)
-          : _retired.remove(evictKey);
+      final page = targetMap.remove(evictKey);
       if (page != null) _scheduleDispose(page);
     }
   }

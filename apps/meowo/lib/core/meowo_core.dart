@@ -76,6 +76,9 @@ class MeowoCore {
   }
 
   Map<String, dynamic> call(String op, [Map<String, dynamic>? args]) {
+    if (_closed) {
+      throw MeowoException('invalid_handle', 'Library handle has already been closed.');
+    }
     final request = <String, dynamic>{'op': op, ...?args};
     final payload = jsonEncode(request).toNativeUtf8();
     final error = calloc<Pointer<Utf8>>();
@@ -85,7 +88,12 @@ class MeowoCore {
         throw _parseError(error, _library, fallbackCode: 'core_call_failed');
       }
       try {
-        final decoded = jsonDecode(result.toDartString());
+        final dynamic decoded;
+        try {
+          decoded = jsonDecode(result.toDartString());
+        } on FormatException catch (e) {
+          throw MeowoException('bad_core', 'Core returned invalid JSON for $op: ${e.message}');
+        }
         if (decoded is Map<String, dynamic>) return decoded;
         if (decoded is Map) return decoded.cast<String, dynamic>();
         throw MeowoException('bad_core', 'Core returned a non-object JSON value for $op.');
@@ -113,9 +121,13 @@ class MeowoCore {
     if (value == nullptr) {
       return MeowoException(fallbackCode, 'Native core call failed.');
     }
-    final raw = value.toDartString();
     final free = library.lookupFunction<_FreeNative, _FreeDart>('meowo_free');
-    free(value);
+    final String raw;
+    try {
+      raw = value.toDartString();
+    } finally {
+      free(value);
+    }
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map && decoded['code'] is String) {

@@ -279,45 +279,33 @@ class EditorScreenState extends State<EditorScreen> {
         final actions = _actions();
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 1120;
+        final canEditShortcuts =
+            !controller.readOnly && !controller.readerMode && !_readerScrollActive;
         final shortcuts = <ShortcutActivator, VoidCallback>{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.undo();
-            }
+            if (canEditShortcuts) controller.undo();
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.undo();
-            }
+            if (canEditShortcuts) controller.undo();
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.redo();
-            }
+            if (canEditShortcuts) controller.redo();
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.redo();
-            }
+            if (canEditShortcuts) controller.redo();
           },
           const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.redo();
-            }
+            if (canEditShortcuts) controller.redo();
           },
           const SingleActivator(LogicalKeyboardKey.keyC, control: true):
               _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
               _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.pasteClipboard();
-            }
+            if (canEditShortcuts) controller.pasteClipboard();
           },
           const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
-            if (!controller.readOnly && !_readerScrollActive) {
-              controller.pasteClipboard();
-            }
+            if (canEditShortcuts) controller.pasteClipboard();
           },
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
             unawaited(controller.flush());
@@ -326,29 +314,26 @@ class EditorScreenState extends State<EditorScreen> {
             unawaited(controller.flush());
           },
           const SingleActivator(LogicalKeyboardKey.delete): () {
-            if (!controller.readOnly &&
-                !_readerScrollActive &&
-                controller.hasSelection) {
+            if (canEditShortcuts && controller.hasSelection) {
               controller.deleteSelection();
             }
           },
           const SingleActivator(LogicalKeyboardKey.backspace): () {
-            if (!controller.readOnly &&
-                !_readerScrollActive &&
-                controller.hasSelection) {
+            if (canEditShortcuts && controller.hasSelection) {
               controller.deleteSelection();
             }
           },
           const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
               _handleEscape,
           const SingleActivator(LogicalKeyboardKey.keyP): () {
-            if (!controller.readOnly) controller.setTool(EditorTool.pen);
+            if (canEditShortcuts) controller.setTool(EditorTool.pen);
           },
           const SingleActivator(LogicalKeyboardKey.keyE): () {
-            if (!controller.readOnly) controller.setTool(EditorTool.eraser);
+            if (canEditShortcuts) controller.setTool(EditorTool.eraser);
           },
-          const SingleActivator(LogicalKeyboardKey.keyV): () =>
-              controller.setTool(EditorTool.select),
+          const SingleActivator(LogicalKeyboardKey.keyV): () {
+            if (!controller.readerMode) controller.setTool(EditorTool.select);
+          },
           const SingleActivator(LogicalKeyboardKey.keyT): () {
             if (controller.meta.isBook) unawaited(_selectReaderText());
           },

@@ -2340,9 +2340,10 @@ class ReaderPageTileState extends State<ReaderPageTile> {
 
   Widget _placeholder(BuildContext context, {required bool error}) {
     final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
     final maxWidth = math.max(80.0, widget.pageWidth - 24);
     return ColoredBox(
-      color: Colors.white,
+      color: error ? scheme.surfaceContainerLow : Colors.white,
       child: ClipRect(
         child: Center(
           child: FittedBox(
@@ -2357,7 +2358,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                     Icon(
                       error ? Icons.error_outline : Icons.hourglass_empty,
                       size: 32,
-                      color: Theme.of(context).colorScheme.outline,
+                      color: error ? scheme.error : scheme.outline,
                     ),
                     if (error) ...[
                       const SizedBox(height: 8),
@@ -2366,7 +2367,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                         textAlign: TextAlign.center,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13),
+                        style: TextStyle(fontSize: 13, color: scheme.onSurface),
                       ),
                       const SizedBox(height: 6),
                       OutlinedButton(

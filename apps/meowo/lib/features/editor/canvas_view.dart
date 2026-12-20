@@ -118,6 +118,7 @@ class CanvasViewState extends State<CanvasView> {
   bool _panning = false;
   Offset? _panLast;
   bool _middlePan = false;
+  int _middlePanPointer = -1;
   Offset? _middleLast;
   int _handPointer = -1;
   Offset? _handDownLocal;
@@ -1093,6 +1094,7 @@ class CanvasViewState extends State<CanvasView> {
       setState(() => _panning = false);
       _panLast = null;
       _middlePan = false;
+      _middlePanPointer = -1;
       _middleLast = null;
       _resetHandGesture();
     }
@@ -1122,6 +1124,7 @@ class CanvasViewState extends State<CanvasView> {
         (event.buttons & kMiddleMouseButton) != 0) {
       _cancelActiveGesture();
       _middlePan = true;
+      _middlePanPointer = event.pointer;
       _middleLast = event.localPosition;
       return;
     }
@@ -1323,8 +1326,10 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _onUp(PointerUpEvent event) {
-    if (_middlePan) {
+    if (_middlePan &&
+        (_middlePanPointer == -1 || event.pointer == _middlePanPointer)) {
       _middlePan = false;
+      _middlePanPointer = -1;
       _middleLast = null;
       return;
     }
@@ -1527,8 +1532,16 @@ class CanvasViewState extends State<CanvasView> {
 
   void _cancelPointer(int pointer) {
     _touches.remove(pointer);
-    if (_swipePending || _swiping) {
+    if (_middlePan &&
+        (_middlePanPointer == -1 || pointer == _middlePanPointer)) {
+      _middlePan = false;
+      _middlePanPointer = -1;
+      _middleLast = null;
+      return;
+    }
+    if ((_swipePending || _swiping) && pointer == _swipePointer) {
       _endSwipe(cancelled: true);
+      _resetHandGesture();
       return;
     }
     if (_viewGesture) {
@@ -1537,7 +1550,7 @@ class CanvasViewState extends State<CanvasView> {
       }
       return;
     }
-    if (_panning) {
+    if (_panning && (_handPointer == -1 || pointer == _handPointer)) {
       setState(() => _panning = false);
       _resetHandGesture();
       return;

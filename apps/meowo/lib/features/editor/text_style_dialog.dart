@@ -56,9 +56,13 @@ class TextStyleSpec {
 }
 
 /// Localized accessible name for a color swatch.
-String localizedColorName(AppLocalizations l10n, Color color) {
+String localizedColorName(
+  AppLocalizations l10n,
+  Color color, {
+  String? fallbackLabel,
+}) {
   return switch (color.toARGB32()) {
-    0xFF2B2A27 => l10n.colorBlack,
+    0xFF2B2A27 || 0xFF222222 => l10n.colorBlack,
     0xFFB3261E => l10n.colorRed,
     0xFFB4692A => l10n.colorOrange,
     0xFF2E6B4F => l10n.colorGreen,
@@ -71,7 +75,7 @@ String localizedColorName(AppLocalizations l10n, Color color) {
     0xFFB9E4C9 => l10n.colorMint,
     0xFFD4B8E8 => l10n.colorLavender,
     0xFFFFD6A5 => l10n.colorPeach,
-    _ => l10n.penColor,
+    _ => '${fallbackLabel ?? l10n.penColor} ${colorToHex(color).toUpperCase()}',
   };
 }
 
@@ -189,7 +193,11 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final selected = _color.toARGB32() == color.toARGB32();
-    final name = localizedColorName(l10n, color);
+    final name = localizedColorName(
+      l10n,
+      color,
+      fallbackLabel: l10n.textColor,
+    );
     final checkColor = ThemeData.estimateBrightnessForColor(color) == Brightness.dark
         ? Colors.white
         : Colors.black;
@@ -228,6 +236,9 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final dialogWidth = math.min(360.0, math.max(0.0, screenWidth - 48));
     final palette = <Color>[...AppColors.penPalette];
+    if (!palette.any((c) => c.toARGB32() == widget.initial.color.toARGB32())) {
+      palette.add(widget.initial.color);
+    }
     if (!palette.any((c) => c.toARGB32() == _color.toARGB32())) {
       palette.add(_color);
     }

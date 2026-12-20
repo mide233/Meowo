@@ -710,6 +710,9 @@ class EditorController extends ChangeNotifier {
   void setReaderLayout(ReaderLayout layout) {
     if (_disposed || !_meta.isBook) return;
     if (_readerLayout == layout) return;
+    // Commit any active live gesture before validating pending edits so an
+    // uncommitted drag/erase cannot be silently dropped when entering scroll.
+    _commitLiveGestures();
     // Entering continuous scroll requires a clean flush: callers must flush
     // pending edits first (the screen does this before switching).
     if (layout == ReaderLayout.scroll &&
@@ -1340,12 +1343,15 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
+  int _navigationGeneration = 0;
+
   Future<bool> _navigateToPageIndex(int index) async {
     if (_disposed || index < 0 || index >= _pages.length) return false;
     if (index == _pageIndex) return _page != null;
+    final navGen = ++_navigationGeneration;
     _commitLiveGestures();
     final saved = await flush();
-    if (!saved || _disposed) return false;
+    if (!saved || _disposed || navGen != _navigationGeneration) return false;
     if (index < 0 || index >= _pages.length) return false;
     try {
       _setPageModelFromSource(index);
@@ -1716,11 +1722,17 @@ class EditorController extends ChangeNotifier {
       return false;
     }
     if (!_meta.isBook) return false;
+    final searchGen = _bookSearchGeneration;
     final match = result.matches[index];
     final documentIndex = _sourceToDocumentIndex(match.pageIndex);
     if (documentIndex == null) return false;
     final navigated = await _navigateToPageIndex(documentIndex);
-    if (!navigated || _disposed) return false;
+    if (!navigated ||
+        _disposed ||
+        searchGen != _bookSearchGeneration ||
+        !identical(_bookSearchResult, result)) {
+      return false;
+    }
     _searchNavigationGeneration++;
     _activeSearchMatchIndex = index;
     _notify();
@@ -2171,7 +2183,10 @@ class EditorController extends ChangeNotifier {
       _notify();
       return true;
     } catch (error) {
-      _pending.absorb(snapshot);
+      // Preserve chronological merge order: any edits added while saving
+      // apply on top of the failed snapshot rather than being overwritten.
+      snapshot.absorb(_pending);
+      _pending = snapshot;
       _saveStatus = SaveStatus.failed;
       _saveError = error.toString();
       _maxSaveTimer?.cancel();
@@ -2180,6 +2195,17 @@ class EditorController extends ChangeNotifier {
       _notice('save_failed');
       return false;
     }
+  }
+
+  /// Synchronously commits live gestures and flushes any pending debounced
+  /// edits without suspending on async scroll-anchor page loads. Used by
+  /// synchronous teardown paths like `WorkspaceController.dispose()`.
+  bool flushSync() {
+    if (_disposed) return false;
+    _commitLiveGestures();
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    return _saveNow();
   }
 
   /// Commits pending edits immediately. Returns false when saving failed and
@@ -2738,6 +2764,7 @@ class EditorController extends ChangeNotifier {
 
   bool selectAt(ui.Offset point, {bool additive = false}) {
     if (_disposed) return false;
+    _commitLiveGestures();
     final page = _page;
     if (page == null) return false;
     for (final layer in page.layers.reversed) {
@@ -2767,6 +2794,7 @@ class EditorController extends ChangeNotifier {
 
   void selectByPolygon(List<ui.Offset> polygon, bool rectangle, {bool additive = false}) {
     if (_disposed) return;
+    _commitLiveGestures();
     final page = _page;
     if (page == null || polygon.length < 3) return;
     final bounds = boundsOfPoints(polygon);
@@ -2883,10 +2911,14 @@ class EditorController extends ChangeNotifier {
       return a.element.id.compareTo(b.element.id);
     });
     var totalSize = 0.0;
+    var maxEnd = -double.infinity;
     for (final entry in entries) {
       totalSize += sizeOf(entry.bounds);
+      final e = endOf(entry.bounds);
+      if (e > maxEnd) maxEnd = e;
     }
-    final span = endOf(entries.last.bounds) - startOf(entries.first.bounds);
+    final minStart = startOf(entries.first.bounds);
+    final span = math.max(endOf(entries.last.bounds), maxEnd) - minStart;
     final gap = (span - totalSize) / (entries.length - 1);
     if (!gap.isFinite) return false;
     final replacements = <String, CanvasElement>{};
@@ -3082,6 +3114,7 @@ class EditorController extends ChangeNotifier {
 
   void deleteSelection() {
     if (!_requireWritable()) return;
+    _commitLiveGestures();
     final page = _page;
     if (page == null || _selectedIds.isEmpty) return;
     final after = page.copyWith(
@@ -3188,10 +3221,28 @@ class EditorController extends ChangeNotifier {
     _addElement(layer, element, label: 'text');
   }
 
+  PageLayer? _layerContainingElement(PageModel page, String id) {
+    for (final layer in page.layers) {
+      if (layer.elements.any((e) => e.id == id)) return layer;
+    }
+    return null;
+  }
+
   void editTextElement(String id, String markdown) {
     if (!_requireWritable()) return;
+    _commitLiveGestures();
     final page = _page;
     if (page == null) return;
+    final owner = _layerContainingElement(page, id);
+    if (owner == null) return;
+    if (!owner.visible) {
+      _notice('layer_hidden');
+      return;
+    }
+    if (owner.locked) {
+      _notice('layer_locked');
+      return;
+    }
     final element = page.elementById(id);
     if (element is! TextElement) return;
     final newLayer = page.layers
@@ -3445,7 +3496,7 @@ class EditorController extends ChangeNotifier {
       h: (page.height - 96).clamp(40.0, double.infinity).toDouble(),
       fontSize: page.body?.fontSize ?? 16,
       lineHeight: page.body?.lineHeight ?? 1.5,
-      color: page.body?.color ?? const ui.Color(0xFF222222),
+      color: page.body?.color ?? const ui.Color(0xFF2B2A27),
       align: page.body?.align ?? TextAlignment.left,
       opacity: page.body?.opacity ?? 1,
     );
@@ -3543,8 +3594,19 @@ class EditorController extends ChangeNotifier {
     bool? flipV,
   }) {
     if (!_requireWritable()) return;
+    _commitLiveGestures();
     final page = _page;
     if (page == null) return;
+    final owner = _layerContainingElement(page, id);
+    if (owner == null) return;
+    if (!owner.visible) {
+      _notice('layer_hidden');
+      return;
+    }
+    if (owner.locked) {
+      _notice('layer_locked');
+      return;
+    }
     final newLayers = [
       for (final layer in page.layers)
         if (layer.elements.any((e) => e.id == id))
