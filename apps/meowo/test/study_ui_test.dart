@@ -21,6 +21,7 @@ import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/editor_panels.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
+import 'package:meowo/features/editor/markdown_text.dart';
 import 'package:meowo/features/editor/text_style_dialog.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
@@ -1138,6 +1139,7 @@ void main() {
     expect(find.byTooltip(l10n.clearSelection), findsOneWidget);
     expect(find.byTooltip(l10n.arrangeSelection), findsOneWidget);
     expect(find.byKey(const ValueKey('selection-arrange')), findsOneWidget);
+    expect(find.byKey(const ValueKey('selection-fit-text')), findsNothing);
 
     Future<void> openArrange() async {
       await tester.tap(find.byKey(const ValueKey('selection-arrange')));
@@ -1272,6 +1274,7 @@ void main() {
   ) async {
     final harness = await _newHarness(tester);
     final controller = await _pumpDocument(tester, harness);
+    final l10n = l10nOf(tester);
     final left = _addPagedText(controller, 'left', const Offset(60, 100));
     final right = _addPagedText(controller, 'right', const Offset(60, 320));
     await tester.runAsync(() => controller.flush());
@@ -1325,6 +1328,23 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('selection-text-style')));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+
+    expect(find.byKey(const ValueKey('selection-fit-text')), findsOneWidget);
+    expect(find.byTooltip(l10n.fitTextBox), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('selection-fit-text')))
+          .onPressed,
+      isNull,
+    );
+    final readOnlyHeightBefore =
+        (readOnly.controller.page!.elementById(left.id)! as TextElement).h;
+    await tester.tap(find.byKey(const ValueKey('selection-fit-text')));
+    await tester.pumpAndSettle();
+    expect(
+      (readOnly.controller.page!.elementById(left.id)! as TextElement).h,
+      readOnlyHeightBefore,
+    );
 
     // Additive mode can still be toggled in read-only.
     await tester.tap(find.byKey(const ValueKey('selection-additive')));
@@ -2349,6 +2369,126 @@ void main() {
     expect(find.byKey(const ValueKey('reader-top-bar')), findsNothing);
   });
 
+  testWidgets('selection fit text box resizes to content, undoes and fits 360 at 200% and landscape', (
+    tester,
+  ) async {
+    final harness = await _newHarness(tester);
+    final controller = await _pumpDocument(
+      tester,
+      harness,
+      size: const Size(360, 800),
+      textScale: 2.0,
+    );
+    final l10n = l10nOf(tester);
+    final semantics = tester.ensureSemantics();
+    const markdown =
+        'This is a long text box paragraph with enough words to wrap across '
+        'multiple lines so it needs to grow taller than the default height '
+        'while still fitting on the page. '
+        'This is a long text box paragraph with enough words to wrap across '
+        'multiple lines so it needs to grow taller than the default height '
+        'while still fitting on the page.';
+    controller.addTextBox(markdown, center: Offset.zero, infinite: false);
+    final original = controller.page!.layers.first.elements.single as TextElement;
+    await tester.pumpAndSettle();
+    controller.setTool(EditorTool.select);
+    controller.selectAt(original.bounds.center);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('selection-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('selection-text-style')), findsOneWidget);
+    expect(find.byKey(const ValueKey('selection-fit-text')), findsOneWidget);
+    expect(find.byTooltip(l10n.fitTextBox), findsOneWidget);
+    final fitSemantics = tester.getSemantics(
+      find.byKey(const ValueKey('selection-fit-text')),
+    );
+    expect(fitSemantics.tooltip, l10n.fitTextBox);
+    expect(
+      fitSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    final fitSize = tester.getSize(
+      find.byKey(const ValueKey('selection-fit-text')),
+    );
+    expect(fitSize.width, greaterThanOrEqualTo(44));
+    expect(fitSize.height, greaterThanOrEqualTo(44));
+    final beforeMetrics = measureMarkdownText(
+      markdown: original.markdown,
+      maxWidth: original.w,
+      fontSize: original.fontSize,
+      lineHeight: original.lineHeight,
+      color: original.color,
+      align: original.align,
+      opacity: original.opacity,
+      maxHeight: original.h,
+    );
+    expect(beforeMetrics.overflow, isTrue);
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('selection-fit-text')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('selection-fit-text')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final fitted = controller.page!.layers.first.elements.single as TextElement;
+    final expected = math.max(
+      24.0,
+      measureMarkdownText(
+        markdown: original.markdown,
+        maxWidth: original.w,
+        fontSize: original.fontSize,
+        lineHeight: original.lineHeight,
+        color: original.color,
+        align: original.align,
+        opacity: original.opacity,
+      ).height.ceilToDouble(),
+    );
+    expect(fitted.h, expected);
+    expect(fitted.h, greaterThan(original.h));
+    expect(fitted.h, lessThanOrEqualTo(controller.page!.height - original.y));
+    expect(fitted.x, original.x);
+    expect(fitted.y, original.y);
+    expect(fitted.w, original.w);
+    expect(fitted.markdown, original.markdown);
+    final afterMetrics = measureMarkdownText(
+      markdown: fitted.markdown,
+      maxWidth: fitted.w,
+      fontSize: fitted.fontSize,
+      lineHeight: fitted.lineHeight,
+      color: fitted.color,
+      align: fitted.align,
+      opacity: fitted.opacity,
+      maxHeight: fitted.h,
+    );
+    expect(afterMetrics.overflow, isFalse);
+    expect(controller.canUndo, isTrue);
+
+    await tester.tap(find.byTooltip(l10n.undo));
+    await tester.pumpAndSettle();
+    expect(
+      (controller.page!.layers.first.elements.single as TextElement).h,
+      original.h,
+    );
+    expect(tester.takeException(), isNull);
+
+    controller.selectAt(
+      (controller.page!.layers.first.elements.single as TextElement).bounds.center,
+    );
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(640, 340);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('selection-fit-text')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('selection-fit-text')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      (controller.page!.layers.first.elements.single as TextElement).h,
+      expected,
+    );
+    semantics.dispose();
+  });
+
   testWidgets('selection bar stays unique and fits 360 at 200% with arrange menu', (
     tester,
   ) async {
@@ -2377,6 +2517,7 @@ void main() {
     expect(find.byTooltip(l10n.clearSelection), findsOneWidget);
     expect(find.byTooltip(l10n.delete), findsOneWidget);
     expect(find.byTooltip(l10n.edit), findsNothing);
+    expect(find.byKey(const ValueKey('selection-fit-text')), findsNothing);
     expect(find.text(l10n.selectedCount(2)), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('selection-arrange')));
     await tester.pumpAndSettle();

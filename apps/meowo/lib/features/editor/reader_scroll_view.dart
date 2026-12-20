@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -11,6 +12,7 @@ import '../../l10n/l10n.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'page_painter.dart';
+import 'reader_text_selection.dart';
 
 const double kReaderScrollHorizontalMargin = 16.0;
 const double kReaderScrollMaxContentWidth = 920.0;
@@ -323,6 +325,59 @@ class ReaderScrollMetrics {
       offsetForPage(pageIndex) + pagePoint.dy * scale,
     );
   }
+
+  /// Scroll offset that places a page-local point on [pageIndex] at the
+  /// reading line ([lineFraction] of the viewport height), clamped to the
+  /// scrollable range. Non-finite points or geometry fall back to page top.
+  double offsetForPagePointAtReadingLine(
+    int pageIndex,
+    Offset pagePoint, {
+    double lineFraction = kReaderScrollReadingLineFraction,
+  }) {
+    if (pageIndex < 0 || pageIndex >= pages.length) return 0;
+    final pageTop = offsetForPage(pageIndex)
+        .clamp(0.0, maxScrollExtent)
+        .toDouble();
+    if (!pagePoint.dx.isFinite || !pagePoint.dy.isFinite) return pageTop;
+    final height = viewport.height;
+    if (!height.isFinite || height <= 0) return pageTop;
+    final mapped = offsetForPagePoint(pageIndex, pagePoint);
+    if (!mapped.dx.isFinite || !mapped.dy.isFinite) return pageTop;
+    final fraction = lineFraction.isFinite
+        ? lineFraction.clamp(0.0, 1.0).toDouble()
+        : kReaderScrollReadingLineFraction;
+    final desired = mapped.dy - height * fraction;
+    if (!desired.isFinite) return pageTop;
+    return desired.clamp(0.0, maxScrollExtent).toDouble();
+  }
+}
+
+/// Returns the center of the first valid quad of [match] in page points, or
+/// null when the match has no usable quads (for example stored-text fallback
+/// results or malformed quads).
+Offset? readerSearchMatchPagePoint(BookSearchMatch match) {
+  for (final quad in match.quads) {
+    final points = [quad.ul, quad.ur, quad.ll, quad.lr];
+    var finite = true;
+    for (final point in points) {
+      if (!point.dx.isFinite || !point.dy.isFinite) {
+        finite = false;
+        break;
+      }
+    }
+    if (!finite) continue;
+    final bounds = quad.bounds;
+    if (!bounds.left.isFinite ||
+        !bounds.top.isFinite ||
+        !bounds.right.isFinite ||
+        !bounds.bottom.isFinite) {
+      continue;
+    }
+    if (bounds.width <= 0 || bounds.height <= 0) continue;
+    final center = bounds.center;
+    if (center.dx.isFinite && center.dy.isFinite) return center;
+  }
+  return null;
 }
 
 class ReaderScrollView extends StatefulWidget {
@@ -373,6 +428,28 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   int _debugTileBuildCount = 0;
   final Set<int> _debugBuiltPageIndexes = {};
 
+  // Search target observation and pending active-match jump.
+  int? _pendingSearchTargetIndex;
+  Offset? _pendingSearchTargetPagePoint;
+  BookSearchResult? _observedSearchResult;
+  int _observedActiveSearchMatchIndex = -1;
+  int _observedSearchNavigationGeneration = 0;
+
+  // Single-page continuous-scroll text selection gesture state.
+  int? _textSelectPointer;
+  double _textSelectPointerScale = 1.0;
+  Offset? _textSelectStartPoint;
+  Offset? _textSelectLastPoint;
+  bool _textSelectOutside = false;
+  bool _textSelectMoved = false;
+  int _textSelectHandleIndex = -1;
+  bool _textSelecting = false;
+  bool _textSelectCreatedSelection = false;
+  bool _textSelectPending = false;
+  bool _textSelectReleased = false;
+  int _textPrepGeneration = 0;
+  bool _clearTextSelectionScheduled = false;
+
   EditorController get controller => widget.controller;
 
   @visibleForTesting
@@ -413,6 +490,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   @visibleForTesting
   ScrollController? get scrollController => _scrollController;
 
+  @visibleForTesting
+  int? get debugPendingSearchTargetIndex => _pendingSearchTargetIndex;
+
   @override
   void initState() {
     super.initState();
@@ -422,16 +502,27 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _anchorIndex = controller.pageIndex;
     _lastSyncedAnchorIndex = controller.pageIndex;
     _lastAnchorPageId = _pageIdAt(controller.pageIndex);
+    _observedSearchResult = controller.bookSearchResult;
+    _observedActiveSearchMatchIndex = controller.activeSearchMatchIndex;
+    _observedSearchNavigationGeneration =
+        controller.searchNavigationGeneration;
   }
 
   @override
   void didUpdateWidget(covariant ReaderScrollView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      _commitOutgoingAnchor(oldWidget.controller);
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
+      final outgoing = oldWidget.controller;
+      final incoming = widget.controller;
+      _resetTextSelectionGesture();
+      _commitOutgoingAnchor(outgoing);
+      outgoing.removeListener(_onControllerChanged);
+      incoming.addListener(_onControllerChanged);
       _resetForNewController();
+      scheduleMicrotask(() {
+        if (!outgoing.isDisposed) outgoing.clearTextSelection();
+        if (!incoming.isDisposed) incoming.clearTextSelection();
+      });
     }
   }
 
@@ -507,11 +598,18 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _syncingFromScroll = false;
     _pendingJumpPageIndex = null;
     _pendingControllerJumpIndex = null;
+    _pendingSearchTargetIndex = null;
+    _pendingSearchTargetPagePoint = null;
     _pendingRestoreAnchorId = null;
     _pendingRestoreOffset = null;
     _pendingResizeAnchorIndex = null;
     _pendingActionScheduled = false;
     _pinnedAnchorIndex = clamped != 0 ? clamped : null;
+    _observedSearchResult = controller.bookSearchResult;
+    _observedActiveSearchMatchIndex = controller.activeSearchMatchIndex;
+    _observedSearchNavigationGeneration =
+        controller.searchNavigationGeneration;
+    _resetTextSelectionGesture();
     _scrollSessionId++;
     _mountedTiles.clear();
     _staticPictureRecordCount = 0;
@@ -522,6 +620,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   @override
   void dispose() {
     final outgoing = controller;
+    _resetTextSelectionGesture();
+    _pendingSearchTargetIndex = null;
+    _pendingSearchTargetPagePoint = null;
     if (!outgoing.isDisposed) {
       _commitOutgoingAnchor(outgoing);
     }
@@ -531,6 +632,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     controller.removeListener(_onControllerChanged);
     _scrollController?.removeListener(_onScrollChanged);
     _scrollController?.dispose();
+    if (!outgoing.isDisposed) {
+      scheduleMicrotask(() {
+        if (!outgoing.isDisposed) outgoing.clearTextSelection();
+      });
+    }
     super.dispose();
   }
 
@@ -584,8 +690,446 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         .toInt();
   }
 
+  void _clearPendingSearchTarget() {
+    _pendingSearchTargetIndex = null;
+    _pendingSearchTargetPagePoint = null;
+  }
+
+  int? _documentIndexForSourceIndex(int sourceIndex) {
+    final pages = controller.pages;
+    for (var i = 0; i < pages.length; i++) {
+      final page = pages[i];
+      if (!page.isNotePage && page.sourceIndex == sourceIndex) return i;
+    }
+    return null;
+  }
+
+  bool get _isScrollTextSelectionActive =>
+      !_disposed &&
+      mounted &&
+      !controller.isDisposed &&
+      controller.meta.isBook &&
+      controller.readerMode &&
+      controller.readerLayout == ReaderLayout.scroll &&
+      controller.tool == EditorTool.textSelect;
+
+  void _resetTextSelectionGesture() {
+    _textSelectPointer = null;
+    _textSelectPointerScale = 1.0;
+    _textSelectStartPoint = null;
+    _textSelectLastPoint = null;
+    _textSelectOutside = false;
+    _textSelectMoved = false;
+    _textSelectHandleIndex = -1;
+    _textSelecting = false;
+    _textSelectCreatedSelection = false;
+    _textSelectPending = false;
+    _textSelectReleased = false;
+    _textPrepGeneration++;
+  }
+
+  void _clearTextSelectionForNavigation() {
+    _resetTextSelectionGesture();
+    if (!controller.isDisposed) controller.clearTextSelection();
+  }
+
+  void _pinCurrentPageForTextSelection(int index, String pageId) {
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
+    _pinnedAnchorIndex = index;
+    _anchorIndex = index;
+    _lastAnchorPageId = pageId;
+    _lastSyncedAnchorIndex = index;
+    controller.noteReaderScrollAnchor(index);
+  }
+
+  void _resumeAnchorSyncIfPending() {
+    if (_disposed || controller.isDisposed) return;
+    if (!controller.meta.isBook ||
+        !controller.readerMode ||
+        controller.readerLayout != ReaderLayout.scroll) {
+      return;
+    }
+    final target = _clampedIndex(_anchorIndex);
+    if (controller.pageIndex == target &&
+        target == _lastSyncedAnchorIndex) {
+      return;
+    }
+    _scheduleAnchorSync();
+  }
+
+  void _abortTextSelectionAttempt(EditorController activeController) {
+    _resetTextSelectionGesture();
+    if (!activeController.isDisposed) {
+      activeController.clearTextSelection();
+    }
+    _resumeAnchorSyncIfPending();
+  }
+
+  void _cancelActiveTextGesture() {
+    final created = _textSelecting && _textSelectCreatedSelection;
+    final activeController = controller;
+    _resetTextSelectionGesture();
+    if (created && !activeController.isDisposed) {
+      activeController.clearTextSelection();
+    }
+    _resumeAnchorSyncIfPending();
+  }
+
+  void _cancelTextSelectionForResize() {
+    final activeController = controller;
+    _resetTextSelectionGesture();
+    if (_clearTextSelectionScheduled) return;
+    _clearTextSelectionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clearTextSelectionScheduled = false;
+      if (!mounted || _disposed) return;
+      if (!activeController.isDisposed) activeController.clearTextSelection();
+    });
+  }
+
+  int _hitTextSelectionHandle(Offset pagePoint, double scale) {
+    final activeController = controller;
+    if (!activeController.hasTextSelection) return -1;
+    final start = activeController.selectionStart;
+    final end = activeController.selectionEnd;
+    if (start == null || end == null) return -1;
+    final threshold = 16 / math.max(scale, 0.01);
+    if ((pagePoint - end).distance <= threshold) return 1;
+    if ((pagePoint - start).distance <= threshold) return 0;
+    return -1;
+  }
+
+  void _onTextSelectPointerDown(
+    int index,
+    String pageId,
+    int pointer,
+    Offset pagePoint,
+    double scale,
+    PointerDeviceKind kind,
+    int buttons,
+  ) {
+    if (!_isScrollTextSelectionActive) return;
+    if (kind == PointerDeviceKind.mouse && (buttons & kPrimaryButton) == 0) {
+      return;
+    }
+    if (!pagePoint.dx.isFinite ||
+        !pagePoint.dy.isFinite ||
+        !scale.isFinite ||
+        scale <= 0) {
+      return;
+    }
+    final activePointer = _textSelectPointer;
+    if (activePointer != null) {
+      if (activePointer == pointer) {
+        // A second click with the same mouse pointer may arrive while the
+        // previous async preflight is still waiting for released state.
+        if (!_textSelectReleased) return;
+        _resetTextSelectionGesture();
+      } else if (_textSelectReleased) {
+        _resetTextSelectionGesture();
+      } else {
+        // Another contact while the active gesture is down: keep the first
+        // pointer (and ignore palm touches alongside a stylus/mouse).
+        return;
+      }
+    }
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
+    _requestKeyboardFocus();
+    final activeController = controller;
+    final isCurrentSelectionPage =
+        index == activeController.pageIndex &&
+        index >= 0 &&
+        index < activeController.pages.length &&
+        activeController.pages[index].id == pageId &&
+        activeController.page?.id == pageId;
+    if (isCurrentSelectionPage && activeController.hasTextSelection) {
+      final handle = _hitTextSelectionHandle(pagePoint, scale);
+      if (handle >= 0) {
+        _textSelectPointer = pointer;
+        _textSelectPointerScale = scale;
+        _textSelectHandleIndex = handle;
+        _textSelectStartPoint = pagePoint;
+        _textSelectLastPoint = pagePoint;
+        _textSelectOutside = false;
+        _textSelectMoved = false;
+        _textSelecting = true;
+        _textSelectCreatedSelection = false;
+        _textSelectPending = false;
+        _textSelectReleased = false;
+        _textPrepGeneration++;
+        _pinCurrentPageForTextSelection(index, pageId);
+        return;
+      }
+    }
+    _textSelectPointer = pointer;
+    _textSelectPointerScale = scale;
+    _textSelectHandleIndex = -1;
+    _textSelectStartPoint = pagePoint;
+    _textSelectLastPoint = pagePoint;
+    _textSelectOutside = false;
+    _textSelectMoved = false;
+    _textSelecting = false;
+    _textSelectCreatedSelection = false;
+    _textSelectPending = true;
+    _textSelectReleased = false;
+    final generation = ++_textPrepGeneration;
+    final lines = activeController.readerTextLinesForDocumentPage(index);
+    if (isCurrentSelectionPage && lines.isNotEmpty) {
+      _textSelectPending = false;
+      final began = activeController.beginTextSelection(pagePoint);
+      _textSelecting = began;
+      _textSelectCreatedSelection = began;
+      if (began) {
+        // Keep the selected page as the anchor without scrolling or syncing:
+        // a debounced scroll-anchor commit must not move the selection away.
+        _pinCurrentPageForTextSelection(index, pageId);
+      } else {
+        _resetTextSelectionGesture();
+        _resumeAnchorSyncIfPending();
+      }
+      return;
+    }
+    unawaited(
+      _prepareTextSelection(
+        generation: generation,
+        pointer: pointer,
+        index: index,
+        pageId: pageId,
+        downPoint: pagePoint,
+      ),
+    );
+  }
+
+  void _onTextSelectPointerMove(
+    int pointer,
+    Offset pagePoint,
+    bool outside,
+  ) {
+    if (pointer != _textSelectPointer || _disposed) return;
+    if (!_isScrollTextSelectionActive) {
+      _resetTextSelectionGesture();
+      return;
+    }
+    _textSelectLastPoint = pagePoint;
+    _textSelectOutside = outside;
+    final scale = _textSelectPointerScale;
+    final start = _textSelectStartPoint;
+    if (start != null &&
+        scale.isFinite &&
+        scale > 0 &&
+        (pagePoint - start).distance > 2 / scale) {
+      _textSelectMoved = true;
+    }
+    if (_textSelectPending || !_textSelecting) return;
+    if (_textSelectHandleIndex == 0 || _textSelectHandleIndex == 1) {
+      if (!outside) {
+        controller.setSelectionHandle(
+          start: _textSelectHandleIndex == 0,
+          pagePoint: pagePoint,
+        );
+      }
+      return;
+    }
+    if (!_textSelectMoved || outside) return;
+    controller.extendTextSelection(pagePoint);
+  }
+
+  void _onTextSelectPointerUp(int pointer, Offset pagePoint, bool outside) {
+    if (pointer != _textSelectPointer || _disposed) return;
+    if (!_isScrollTextSelectionActive) {
+      _resetTextSelectionGesture();
+      return;
+    }
+    _textSelectLastPoint = pagePoint;
+    _textSelectOutside = outside;
+    final scale = _textSelectPointerScale;
+    final start = _textSelectStartPoint;
+    if (start != null &&
+        scale.isFinite &&
+        scale > 0 &&
+        (pagePoint - start).distance > 2 / scale) {
+      _textSelectMoved = true;
+    }
+    if (_textSelectPending) {
+      _textSelectReleased = true;
+      return;
+    }
+    if (!_textSelecting) {
+      _resetTextSelectionGesture();
+      return;
+    }
+    if (_textSelectHandleIndex == 0 || _textSelectHandleIndex == 1) {
+      if (!outside) {
+        controller.setSelectionHandle(
+          start: _textSelectHandleIndex == 0,
+          pagePoint: pagePoint,
+        );
+      }
+    } else if (!_textSelectMoved) {
+      controller.selectWordAt(outside ? (start ?? pagePoint) : pagePoint);
+    } else if (!outside) {
+      controller.extendTextSelection(pagePoint);
+    }
+    _resetTextSelectionGesture();
+  }
+
+  void _onTextSelectPointerCancel(int pointer) {
+    if (pointer != _textSelectPointer || _disposed) return;
+    _cancelActiveTextGesture();
+  }
+
+  Future<void> _prepareTextSelection({
+    required int generation,
+    required int pointer,
+    required int index,
+    required String pageId,
+    required Offset downPoint,
+  }) async {
+    final activeController = controller;
+    bool stillValid() =>
+        mounted &&
+        !_disposed &&
+        generation == _textPrepGeneration &&
+        _textSelectPointer == pointer &&
+        identical(controller, activeController) &&
+        !activeController.isDisposed &&
+        _isScrollTextSelectionActive &&
+        index >= 0 &&
+        index < activeController.pages.length &&
+        activeController.pages[index].id == pageId;
+    if (!stillValid()) return;
+    final lines = await activeController.ensureReaderTextLinesForPageIndex(index);
+    if (!stillValid()) return;
+    if (hitTestReaderTextLines(lines, downPoint) == null) {
+      _abortTextSelectionAttempt(activeController);
+      return;
+    }
+    if (index != activeController.pageIndex ||
+        activeController.page?.id != pageId) {
+      PageModel? model = activeController.peekReaderPage(index);
+      if (model == null || model.id != pageId) {
+        model = await activeController.loadReaderPageModel(
+          index,
+          shouldLoad: stillValid,
+        );
+        if (!stillValid()) return;
+      }
+      if (model == null || model.id != pageId) {
+        _abortTextSelectionAttempt(activeController);
+        return;
+      }
+      final pinned = _pinAnchorForTextSelection(index, pageId);
+      if (!pinned) {
+        _abortTextSelectionAttempt(activeController);
+        return;
+      }
+      if (!stillValid()) return;
+      if (activeController.pageIndex != index ||
+          activeController.page?.id != pageId) {
+        _abortTextSelectionAttempt(activeController);
+        return;
+      }
+    }
+    final began = activeController.beginTextSelection(downPoint);
+    if (!began) {
+      _abortTextSelectionAttempt(activeController);
+      return;
+    }
+    if (generation != _textPrepGeneration || _textSelectPointer != pointer) {
+      if (_isScrollTextSelectionActive) {
+        activeController.clearTextSelection();
+      }
+      return;
+    }
+    _textSelectPending = false;
+    _textSelecting = true;
+    _textSelectCreatedSelection = true;
+    final start = _textSelectStartPoint ?? downPoint;
+    final last = _textSelectLastPoint ?? downPoint;
+    final outside = _textSelectOutside;
+    if (_textSelectReleased) {
+      final moved = _textSelectMoved;
+      _resetTextSelectionGesture();
+      if (moved) {
+        if (!outside) activeController.extendTextSelection(last);
+      } else {
+        activeController.selectWordAt(outside ? start : last);
+      }
+      return;
+    }
+    if (_textSelectMoved && !outside) {
+      activeController.extendTextSelection(last);
+    }
+  }
+
+  bool _pinAnchorForTextSelection(int index, String pageId) {
+    final activeController = controller;
+    if (activeController.isDisposed ||
+        index < 0 ||
+        index >= activeController.pages.length ||
+        activeController.pages[index].id != pageId) {
+      return false;
+    }
+    final previousPinned = _pinnedAnchorIndex;
+    final previousAnchor = _anchorIndex;
+    final previousAnchorId = _lastAnchorPageId;
+    final previousSynced = _lastSyncedAnchorIndex;
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
+    _pinnedAnchorIndex = index;
+    _anchorIndex = index;
+    _lastAnchorPageId = pageId;
+    activeController.noteReaderScrollAnchor(index);
+    _syncingFromScroll = true;
+    final ok = activeController.syncReaderScrollPage(index);
+    _observedControllerPageIndex = _clampedIndex(activeController.pageIndex);
+    _syncingFromScroll = false;
+    if (!ok ||
+        activeController.isDisposed ||
+        activeController.pageIndex != index ||
+        activeController.pages.length <= index ||
+        activeController.pages[index].id != pageId ||
+        activeController.page?.id != pageId) {
+      _pinnedAnchorIndex = previousPinned;
+      _anchorIndex = previousAnchor;
+      _lastAnchorPageId = previousAnchorId;
+      _lastSyncedAnchorIndex = previousSynced;
+      if (!activeController.isDisposed) {
+        activeController.noteReaderScrollAnchor(previousAnchor);
+      }
+      _resumeAnchorSyncIfPending();
+      return false;
+    }
+    _lastSyncedAnchorIndex = index;
+    _lastAnchorPageId = pageId;
+    _scheduleWindowUpdate(force: true);
+    return true;
+  }
+
   void _onControllerChanged() {
     if (!mounted || _disposed || controller.isDisposed) return;
+    final activeScroll = controller.meta.isBook &&
+        controller.readerMode &&
+        controller.readerLayout == ReaderLayout.scroll;
+    if (!activeScroll) {
+      if (_textSelectPointer != null || _textSelectPending) {
+        _resetTextSelectionGesture();
+      }
+      _clearPendingSearchTarget();
+    } else if (controller.tool != EditorTool.textSelect) {
+      if (_textSelectPointer != null || _textSelectPending) {
+        _resetTextSelectionGesture();
+        _resumeAnchorSyncIfPending();
+      }
+    }
+    if (_textSelecting &&
+        _textSelectPointer != null &&
+        !_textSelectPending &&
+        !controller.hasTextSelection) {
+      _resetTextSelectionGesture();
+    }
     final pages = controller.pages;
     final nextSignature = _signatureFor(pages);
     final pagesChanged = !listEquals(nextSignature, _pagesSignature);
@@ -597,6 +1141,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         : (_pageIdAt(currentAnchor) ?? _lastAnchorPageId);
     if (pagesChanged) {
       _pagesSignature = nextSignature;
+      _clearPendingSearchTarget();
+      if (_textSelectPointer != null || _textSelectPending) {
+        _resetTextSelectionGesture();
+      }
       if (!pageChanged) {
         _pendingRestoreAnchorId = previousAnchorId;
         _pendingResizeAnchorIndex = null;
@@ -617,8 +1165,44 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         _pendingResizeAnchorIndex = null;
         _schedulePendingAction();
       }
+      if (!_syncingFromScroll &&
+          (_textSelectPointer != null || _textSelectPending)) {
+        _resetTextSelectionGesture();
+      }
     } else if (pagesChanged) {
       _schedulePendingAction();
+    }
+    final searchResult = controller.bookSearchResult;
+    final activeMatch = controller.activeSearchMatchIndex;
+    final searchNavigationGeneration = controller.searchNavigationGeneration;
+    final searchChanged =
+        !identical(searchResult, _observedSearchResult) ||
+        activeMatch != _observedActiveSearchMatchIndex ||
+        searchNavigationGeneration != _observedSearchNavigationGeneration;
+    _observedSearchResult = searchResult;
+    _observedActiveSearchMatchIndex = activeMatch;
+    _observedSearchNavigationGeneration = searchNavigationGeneration;
+    if (activeScroll && searchChanged) {
+      if (searchResult == null ||
+          activeMatch < 0 ||
+          activeMatch >= searchResult.matches.length) {
+        _clearPendingSearchTarget();
+      } else {
+        final match = searchResult.matches[activeMatch];
+        final documentIndex = _documentIndexForSourceIndex(match.pageIndex);
+        if (documentIndex == null) {
+          _clearPendingSearchTarget();
+        } else {
+          _pendingSearchTargetIndex = documentIndex;
+          _pendingSearchTargetPagePoint = readerSearchMatchPagePoint(match);
+          _pendingControllerJumpIndex = null;
+          _pendingJumpPageIndex = null;
+          _pendingRestoreAnchorId = null;
+          _pendingRestoreOffset = null;
+          _pendingResizeAnchorIndex = null;
+          _schedulePendingAction();
+        }
+      }
     }
   }
 
@@ -642,10 +1226,26 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       return;
     }
     var targetIndex = _pendingControllerJumpIndex;
+    Offset? targetPagePoint;
+    var isSearchTarget = false;
     var scheduleSync = false;
     var scheduleWindow = false;
     var pinTarget = false;
-    if (targetIndex != null) {
+    if (_pendingSearchTargetIndex != null) {
+      targetIndex = _pendingSearchTargetIndex;
+      targetPagePoint = _pendingSearchTargetPagePoint;
+      _pendingSearchTargetIndex = null;
+      _pendingSearchTargetPagePoint = null;
+      _pendingControllerJumpIndex = null;
+      _pendingJumpPageIndex = null;
+      _pendingRestoreAnchorId = null;
+      _pendingRestoreOffset = null;
+      _pendingResizeAnchorIndex = null;
+      scheduleSync = true;
+      scheduleWindow = true;
+      pinTarget = true;
+      isSearchTarget = true;
+    } else if (targetIndex != null) {
       _pendingControllerJumpIndex = null;
       _pendingRestoreAnchorId = null;
       _pendingRestoreOffset = null;
@@ -672,10 +1272,14 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       _pendingRestoreOffset = null;
       final resizeAnchor = _pendingResizeAnchorIndex;
       _pendingResizeAnchorIndex = null;
+      _clearTextSelectionForNavigation();
       final clamped = offset.clamp(0.0, metrics.maxScrollExtent).toDouble();
       _programmaticScroll = true;
-      scrollController.jumpTo(clamped);
-      _programmaticScroll = false;
+      try {
+        scrollController.jumpTo(clamped);
+      } finally {
+        _programmaticScroll = false;
+      }
       if (resizeAnchor != null) {
         final clampedAnchor = _clampedIndex(resizeAnchor);
         _pinnedAnchorIndex = clampedAnchor;
@@ -692,14 +1296,26 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       scheduleWindow = true;
     }
     if (targetIndex != null) {
+      _clearTextSelectionForNavigation();
       final clampedIndex = _clampedIndex(targetIndex);
-      final offset = metrics
-          .offsetForPage(clampedIndex)
-          .clamp(0.0, metrics.maxScrollExtent)
-          .toDouble();
+      final double offset;
+      if (isSearchTarget && targetPagePoint != null) {
+        offset = metrics.offsetForPagePointAtReadingLine(
+          clampedIndex,
+          targetPagePoint,
+        );
+      } else {
+        offset = metrics
+            .offsetForPage(clampedIndex)
+            .clamp(0.0, metrics.maxScrollExtent)
+            .toDouble();
+      }
       _programmaticScroll = true;
-      scrollController.jumpTo(offset);
-      _programmaticScroll = false;
+      try {
+        scrollController.jumpTo(offset);
+      } finally {
+        _programmaticScroll = false;
+      }
       if (pinTarget) _pinnedAnchorIndex = clampedIndex;
       _anchorIndex = clampedIndex;
       _lastAnchorPageId = _pageIdAt(clampedIndex);
@@ -741,6 +1357,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       return;
     }
     if (_programmaticScroll) return;
+    _pendingSearchTargetIndex = null;
+    _pendingSearchTargetPagePoint = null;
+    _resetTextSelectionGesture();
+    if (!controller.isDisposed) controller.clearTextSelection();
     _pinnedAnchorIndex = null;
     final offset = scrollController.position.pixels;
     final anchor = _clampedIndex(
@@ -922,6 +1542,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   /// Scrolls the view to the top of [index]. Jumps exactly by default.
   Future<void> scrollToPage(int index, {bool animate = false}) async {
     if (controller.isDisposed || controller.pages.isEmpty) return;
+    _pendingSearchTargetIndex = null;
+    _pendingSearchTargetPagePoint = null;
+    _clearTextSelectionForNavigation();
     final target = _clampedIndex(index);
     final metrics = _metrics;
     final scrollController = _scrollController;
@@ -962,6 +1585,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
   /// Scrolls by a screen-space delta (used by keyboard arrow navigation).
   void scrollBy(double delta) {
+    if (!controller.isDisposed) {
+      _pendingSearchTargetIndex = null;
+      _pendingSearchTargetPagePoint = null;
+      _clearTextSelectionForNavigation();
+    }
     final scrollController = _scrollController;
     if (scrollController == null || !scrollController.hasClients) return;
     final position = scrollController.position;
@@ -1016,6 +1644,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           constraints.maxHeight.isFinite ? constraints.maxHeight : 0,
         );
         final oldMetrics = _metrics;
+        if (oldMetrics != null && oldMetrics.viewport != viewport) {
+          _cancelTextSelectionForResize();
+        }
         var preserveAnchor = _resizeRestoreAnchor;
         var preserveFraction = _resizeRestoreFraction;
         _resizeRestoreAnchor = null;
@@ -1040,30 +1671,47 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         _metrics = metrics;
 
         if (_scrollController == null) {
-          final pendingIndex =
-              _pendingJumpPageIndex ?? _pendingControllerJumpIndex;
+          final hasSearchTarget = _pendingSearchTargetIndex != null;
+          final pendingIndex = _pendingSearchTargetIndex ??
+              _pendingJumpPageIndex ??
+              _pendingControllerJumpIndex;
+          final pendingPagePoint = hasSearchTarget
+              ? _pendingSearchTargetPagePoint
+              : null;
           final initialIndex = _clampedIndex(
             pendingIndex ??
                 (controller.pageIndex.clamp(0, math.max(0, pages.length - 1))
                     .toInt()),
           );
+          _pendingSearchTargetIndex = null;
+          _pendingSearchTargetPagePoint = null;
           _pendingJumpPageIndex = null;
           _pendingControllerJumpIndex = null;
           _pendingRestoreAnchorId = null;
           _pendingRestoreOffset = null;
           _pendingResizeAnchorIndex = null;
-          final initialOffset = pages.isEmpty
-              ? 0.0
-              : metrics
-                  .offsetForPage(initialIndex)
-                  .clamp(0.0, metrics.maxScrollExtent)
-                  .toDouble();
+          final double initialOffset;
+          if (pages.isEmpty) {
+            initialOffset = 0.0;
+          } else if (pendingPagePoint != null) {
+            initialOffset = metrics.offsetForPagePointAtReadingLine(
+              initialIndex,
+              pendingPagePoint,
+            );
+          } else {
+            initialOffset = metrics
+                .offsetForPage(initialIndex)
+                .clamp(0.0, metrics.maxScrollExtent)
+                .toDouble();
+          }
           _scrollController = ScrollController(
             initialScrollOffset: initialOffset,
             keepScrollOffset: false,
           )..addListener(_onScrollChanged);
           _anchorIndex = initialIndex;
-          _pinnedAnchorIndex = initialIndex != 0 ? initialIndex : null;
+          _pinnedAnchorIndex = initialIndex != 0 || hasSearchTarget
+              ? initialIndex
+              : null;
           _lastAnchorPageId = _pageIdAt(initialIndex);
           _lastSyncedAnchorIndex = _clampedIndex(controller.pageIndex);
           _observedControllerPageIndex = _clampedIndex(controller.pageIndex);
@@ -1089,7 +1737,8 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         if (_pendingRestoreAnchorId != null ||
             _pendingControllerJumpIndex != null ||
             _pendingJumpPageIndex != null ||
-            _pendingRestoreOffset != null) {
+            _pendingRestoreOffset != null ||
+            _pendingSearchTargetIndex != null) {
           _schedulePendingAction();
         }
 
@@ -1127,6 +1776,20 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onTileIndexChanged: _onTileIndexChanged,
               onTileDisposed: _onTileDisposed,
               onStaticPictureRecorded: _onStaticPictureRecorded,
+              onTextSelectPointerDown:
+                  (pointer, pagePoint, scale, kind, buttons) =>
+                      _onTextSelectPointerDown(
+                        index,
+                        summary.id,
+                        pointer,
+                        pagePoint,
+                        scale,
+                        kind,
+                        buttons,
+                      ),
+              onTextSelectPointerMove: _onTextSelectPointerMove,
+              onTextSelectPointerUp: _onTextSelectPointerUp,
+              onTextSelectPointerCancel: _onTextSelectPointerCancel,
             );
           },
           childCount: pages.length,
@@ -1288,6 +1951,10 @@ class ReaderPageTile extends StatefulWidget {
     this.onFocusRequested,
     this.onTileIndexChanged,
     this.onStaticPictureRecorded,
+    this.onTextSelectPointerDown,
+    this.onTextSelectPointerMove,
+    this.onTextSelectPointerUp,
+    this.onTextSelectPointerCancel,
   });
 
   final EditorController controller;
@@ -1305,6 +1972,18 @@ class ReaderPageTile extends StatefulWidget {
   final void Function(Object token, int index)? onTileIndexChanged;
   final void Function(Object token) onTileDisposed;
   final VoidCallback? onStaticPictureRecorded;
+  final void Function(
+    int pointer,
+    Offset pagePoint,
+    double scale,
+    PointerDeviceKind kind,
+    int buttons,
+  )? onTextSelectPointerDown;
+  final void Function(int pointer, Offset pagePoint, bool outside)?
+      onTextSelectPointerMove;
+  final void Function(int pointer, Offset pagePoint, bool outside)?
+      onTextSelectPointerUp;
+  final void Function(int pointer)? onTextSelectPointerCancel;
 
   @override
   State<ReaderPageTile> createState() => ReaderPageTileState();
@@ -1533,6 +2212,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       widget.onTapBlank();
       return;
     }
+    // The page box owns pointers in text-selection mode; taps inside it are
+    // handled by the selection listener (links stay active for the hand tool).
+    if (controller.tool == EditorTool.textSelect) return;
     final pagePoint = Offset(
       (localPosition.dx - widget.pageLeft) / scale,
       localPosition.dy / scale,
@@ -1551,6 +2233,66 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       }
     }
     widget.onTapBlank();
+  }
+
+  Widget _wrapTextSelection(Widget child, double scale) {
+    // Eager recognition on the page box keeps selection drags from turning
+    // into scroll drags while textSelect is active. Only the page box is
+    // wrapped: tile gaps, padding, the scrollbar and the hand tool still
+    // scroll normally, and switching Hand restores page drag scrolling.
+    Offset toPagePoint(Offset local) =>
+        Offset(local.dx / scale, local.dy / scale);
+    bool isOutside(Offset local) =>
+        local.dx < 0 ||
+        local.dx > widget.pageWidth ||
+        local.dy < 0 ||
+        local.dy > widget.pageHeight;
+    return MouseRegion(
+      cursor: SystemMouseCursors.text,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          EagerGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                () => EagerGestureRecognizer(),
+                (_) {},
+              ),
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            if (!scale.isFinite || scale <= 0) return;
+            widget.onTextSelectPointerDown?.call(
+              event.pointer,
+              toPagePoint(event.localPosition),
+              scale,
+              event.kind,
+              event.buttons,
+            );
+          },
+          onPointerMove: (event) {
+            if (!scale.isFinite || scale <= 0) return;
+            widget.onTextSelectPointerMove?.call(
+              event.pointer,
+              toPagePoint(event.localPosition),
+              isOutside(event.localPosition),
+            );
+          },
+          onPointerUp: (event) {
+            if (!scale.isFinite || scale <= 0) return;
+            widget.onTextSelectPointerUp?.call(
+              event.pointer,
+              toPagePoint(event.localPosition),
+              isOutside(event.localPosition),
+            );
+          },
+          onPointerCancel: (event) {
+            widget.onTextSelectPointerCancel?.call(event.pointer);
+          },
+          child: child,
+        ),
+      ),
+    );
   }
 
   void _activateLink(BookLink link) {
@@ -1662,6 +2404,15 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       final scale = widget.pageWidth <= 0
           ? 1.0
           : widget.pageWidth / model.width;
+      final isSelectionPage =
+          widget.index == controller.pageIndex &&
+          controller.page?.id == model.id;
+      final hasSelection = isSelectionPage && controller.hasTextSelection;
+      final selectionQuads = hasSelection
+          ? controller.selectedTextQuads
+          : const <TextQuad>[];
+      final selectionStart = hasSelection ? controller.selectionStart : null;
+      final selectionEnd = hasSelection ? controller.selectionEnd : null;
       pageChild = RepaintBoundary(
         child: Stack(
           fit: StackFit.expand,
@@ -1685,11 +2436,17 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                 bookLinks: links,
                 showLinkOverlays:
                     controller.meta.isBook && controller.readerMode,
+                textSelectionQuads: selectionQuads,
+                textSelectionStart: selectionStart,
+                textSelectionEnd: selectionEnd,
               ),
             ),
           ],
         ),
       );
+      if (controller.tool == EditorTool.textSelect) {
+        pageChild = _wrapTextSelection(pageChild, scale);
+      }
     }
 
     return Semantics(
@@ -1800,12 +2557,18 @@ class _ReaderOverlayPainter extends CustomPainter {
     required this.searchHighlights,
     required this.bookLinks,
     required this.showLinkOverlays,
+    this.textSelectionQuads = const <TextQuad>[],
+    this.textSelectionStart,
+    this.textSelectionEnd,
   });
 
   final double scale;
   final List<_ReaderSearchHighlight> searchHighlights;
   final List<BookLink> bookLinks;
   final bool showLinkOverlays;
+  final List<TextQuad> textSelectionQuads;
+  final Offset? textSelectionStart;
+  final Offset? textSelectionEnd;
 
   Path _quadPath(TextQuad quad) {
     return Path()
@@ -1823,6 +2586,7 @@ class _ReaderOverlayPainter extends CustomPainter {
     canvas.scale(scale);
     _paintSearchHighlights(canvas);
     _paintLinkOverlays(canvas);
+    _paintTextSelection(canvas);
     canvas.restore();
   }
 
@@ -1862,11 +2626,39 @@ class _ReaderOverlayPainter extends CustomPainter {
     }
   }
 
+  void _paintTextSelection(Canvas canvas) {
+    if (textSelectionQuads.isEmpty) return;
+    const accent = Color(0xFF275D8C);
+    final fill = Paint()..color = accent.withValues(alpha: 0.26);
+    for (final quad in textSelectionQuads) {
+      canvas.drawPath(_quadPath(quad), fill);
+    }
+    final handles = textSelectionStart != null && textSelectionEnd != null
+        ? (start: textSelectionStart!, end: textSelectionEnd!)
+        : (
+            start: textSelectionQuads.first.ll,
+            end: textSelectionQuads.last.lr,
+          );
+    final radius = 6.5 / scale;
+    final handleFill = Paint()..color = accent;
+    final handleBorder = Paint()
+      ..color = const Color(0xFFFFFCF5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3 / scale;
+    for (final point in [handles.start, handles.end]) {
+      canvas.drawCircle(point, radius, handleFill);
+      canvas.drawCircle(point, radius, handleBorder);
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _ReaderOverlayPainter oldDelegate) {
     return scale != oldDelegate.scale ||
         showLinkOverlays != oldDelegate.showLinkOverlays ||
         !listEquals(searchHighlights, oldDelegate.searchHighlights) ||
-        !listEquals(bookLinks, oldDelegate.bookLinks);
+        !listEquals(bookLinks, oldDelegate.bookLinks) ||
+        !listEquals(textSelectionQuads, oldDelegate.textSelectionQuads) ||
+        textSelectionStart != oldDelegate.textSelectionStart ||
+        textSelectionEnd != oldDelegate.textSelectionEnd;
   }
 }

@@ -604,6 +604,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fitContent => '适应内容';
 
   @override
+  String get fitTextBox => '适应文本框';
+
+  @override
   String get fitPage => '适应页面';
 
   @override

@@ -1,8 +1,9 @@
-import 'dart:ui' show Offset, Size;
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
+import 'package:meowo/features/editor/reader_text_selection.dart';
 
 PageSummary _summary(
   String id,
@@ -295,6 +296,193 @@ void main() {
         expect(metrics.offsetForPagePoint(0, const Offset(double.nan, 0)), Offset.zero);
         expect(metrics.offsetForPagePoint(0, Offset.zero).dx.isFinite, isTrue);
       }
+    });
+
+    test('offsetForPagePointAtReadingLine places points at the reading line and clamps edges', () {
+      final pages = [
+        _summary('p0', 0, width: 300, height: 400),
+        _summary('p1', 1, width: 300, height: 400),
+      ];
+      final metrics = ReaderScrollMetrics(
+        pages: pages,
+        viewport: const Size(800, 900),
+      );
+      final scale = metrics.scaleFor(0);
+      const point = Offset(120, 180);
+      final expected = metrics.offsetForPagePoint(0, point).dy -
+          metrics.viewport.height * kReaderScrollReadingLineFraction;
+      expect(
+        metrics.offsetForPagePointAtReadingLine(0, point),
+        closeTo(expected, 1e-9),
+      );
+      // A point near the top of the first page clamps to zero.
+      expect(
+        metrics.offsetForPagePointAtReadingLine(0, const Offset(50, 0)),
+        0.0,
+      );
+      // A point near the bottom of the last page clamps to maxScrollExtent.
+      expect(
+        metrics.offsetForPagePointAtReadingLine(
+          1,
+          const Offset(50, 400),
+        ),
+        closeTo(metrics.maxScrollExtent, 1e-9),
+      );
+      // Non-finite inputs and time fractions fall back to the page top.
+      expect(
+        metrics.offsetForPagePointAtReadingLine(
+          1,
+          const Offset(double.nan, 10),
+        ),
+        closeTo(metrics.offsetForPage(1), 1e-9),
+      );
+      expect(
+        metrics.offsetForPagePointAtReadingLine(
+          1,
+          const Offset(20, 20),
+          lineFraction: double.nan,
+        ),
+        closeTo(
+          metrics.offsetForPagePoint(1, const Offset(20, 20)).dy -
+              metrics.viewport.height * kReaderScrollReadingLineFraction,
+          1e-9,
+        ),
+      );
+      expect(metrics.offsetForPagePointAtReadingLine(-1, point), 0);
+      expect(metrics.offsetForPagePointAtReadingLine(9, point), 0);
+      expect(scale, greaterThan(0));
+    });
+
+    test('readerSearchMatchPagePoint uses the first valid quad bounds center and rejects invalid quads', () {
+      TextQuad quad(Rect rect) => TextQuad(
+        ul: rect.topLeft,
+        ur: rect.topRight,
+        ll: rect.bottomLeft,
+        lr: rect.bottomRight,
+      );
+      final first = quad(const Rect.fromLTWH(10, 20, 40, 10));
+      final second = quad(const Rect.fromLTWH(100, 200, 30, 20));
+      final match = BookSearchMatch(
+        pageIndex: 0,
+        snippet: 'Alpha',
+        quads: [first, second],
+      );
+      expect(readerSearchMatchPagePoint(match), first.bounds.center);
+      expect(
+        readerSearchMatchPagePoint(
+          BookSearchMatch(pageIndex: 0, snippet: 'stored'),
+        ),
+        isNull,
+      );
+      final invalid = BookSearchMatch(
+        pageIndex: 0,
+        snippet: 'bad',
+        quads: [
+          TextQuad(
+            ul: const Offset(double.nan, 0),
+            ur: const Offset(1, 0),
+            ll: const Offset(0, 1),
+            lr: const Offset(1, 1),
+          ),
+          quad(const Rect.fromLTWH(0, 0, 0, 0)),
+        ],
+      );
+      expect(readerSearchMatchPagePoint(invalid), isNull);
+      // A later valid quad is used when an earlier one is malformed.
+      final mixed = BookSearchMatch(
+        pageIndex: 0,
+        snippet: 'mixed',
+        quads: [
+          TextQuad(
+            ul: const Offset(0, double.infinity),
+            ur: const Offset(1, 0),
+            ll: const Offset(0, 1),
+            lr: const Offset(1, 1),
+          ),
+          second,
+        ],
+      );
+      expect(readerSearchMatchPagePoint(mixed), second.bounds.center);
+    });
+  });
+
+  group('reader text selection hit testing', () {
+    PageTextLine line(
+      String text, {
+      double left = 10,
+      double top = 10,
+      double charWidth = 10,
+      double fontSize = 12,
+    }) {
+      final chars = <PageTextChar>[];
+      var x = left;
+      for (final rune in text.runes) {
+        final c = String.fromCharCode(rune);
+        chars.add(
+          PageTextChar(
+            c: c,
+            quad: TextQuad(
+              ul: Offset(x, top),
+              ur: Offset(x + charWidth, top),
+              ll: Offset(x, top + fontSize),
+              lr: Offset(x + charWidth, top + fontSize),
+            ),
+          ),
+        );
+        x += charWidth;
+      }
+      return PageTextLine(
+        text: text,
+        bbox: Rect.fromLTRB(left, top, x, top + fontSize),
+        fontSize: fontSize,
+        chars: chars,
+      );
+    }
+
+    test('flattens in reading order and matches paged tolerance and scoring', () {
+      final first = line('AB', top: 10);
+      final second = line('CD', top: 30);
+      final lines = [first, second];
+      final flat = flattenReaderTextLines(lines);
+      expect(flat.map((glyph) => glyph.char.c).join(), 'ABCD');
+      expect(flat[2].lineIndex, 1);
+      expect(flat[2].charIndex, 0);
+      expect(readerTextHitTolerance(first), closeTo(9.6, 1e-9));
+      expect(readerTextHitTolerance(line('x', fontSize: 4)), 6.0);
+
+      // Inside a char hits that char.
+      expect(
+        hitTestReaderTextLines(lines, first.chars[0].quad.center),
+        0,
+      );
+      // Within tolerance of the shared edge prefers the closer center.
+      final edgePoint = Offset(20, 16);
+      expect(hitTestReaderTextLines(lines, edgePoint), 0);
+      // Tolerance is max(6, fontSize * 0.8): 8 px from a 10pt line misses.
+      final small = line('A', fontSize: 10);
+      expect(
+        hitTestReaderTextLines(
+          [small],
+          small.chars[0].quad.lr + const Offset(8.1, 0),
+        ),
+        isNull,
+      );
+      expect(
+        hitTestReaderTextLines(
+          [small],
+          small.chars[0].quad.lr + const Offset(7.5, 0),
+        ),
+        isNotNull,
+      );
+      // Nearest boundary wins before center distance.
+      final wide = line('AB', charWidth: 30, fontSize: 20);
+      final nearLeft = Offset(wide.chars[0].quad.lr.dx - 1, 30);
+      expect(hitTestReaderTextLines([wide], nearLeft), 0);
+      expect(
+        hitTestReaderTextLines([wide], const Offset(double.nan, 0)),
+        isNull,
+      );
+      expect(hitTestReaderTextLines(const [], Offset.zero), isNull);
     });
   });
 }

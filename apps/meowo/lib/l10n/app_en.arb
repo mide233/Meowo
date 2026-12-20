@@ -190,6 +190,7 @@
   "infiniteCanvasLabel": "Infinite canvas",
   "resetOrigin": "Reset to origin",
   "fitContent": "Fit content",
+  "fitTextBox": "Fit text box",
   "fitPage": "Fit page",
   "zoom": "Zoom",
   "emptyCanvasNotice": "Nothing to fit yet",

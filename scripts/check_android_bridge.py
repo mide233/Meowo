@@ -16,6 +16,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import xml.etree.ElementTree as ET
+import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
@@ -28,6 +29,24 @@ def read(rel: str) -> str:
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
+
+
+def extract_kotlin_function(source: str, signature: str) -> str:
+    """Return the braced body of the Kotlin function starting at signature."""
+    start = source.find(signature)
+    require(start >= 0, f"MainActivity missing function: {signature}")
+    brace = source.find("{", start)
+    require(brace >= 0, f"MainActivity function has no body: {signature}")
+    depth = 0
+    for index in range(brace, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace + 1:index]
+    raise AssertionError(f"MainActivity function body is unterminated: {signature}")
 
 
 def check_file_provider() -> None:
@@ -152,6 +171,99 @@ def check_engine_lifecycle() -> None:
             "MainActivity must fail in-flight async results when the Activity is destroyed")
 
 
+def check_open_temp_cleanup_invariants() -> None:
+    kotlin = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
+    require('STAGED_DIR_PREFIX = "staged-"' in kotlin,
+            "MainActivity staged cleanup must use the staged- prefix")
+    require('STAGED_DIR_REGEX = Regex(' in kotlin and
+            '^${STAGED_DIR_PREFIX}[0-9a-fA-F]{8}-' in kotlin,
+            "MainActivity staged cleanup must match full staged-<uuid> directory names")
+    require('STAGED_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L' in kotlin,
+            "staged cleanup retention must be 7 days")
+    require('if (modified > now) continue' in kotlin and
+            'if (age < 0 || age < STAGED_RETENTION_MS) continue' in kotlin,
+            "staged cleanup must skip future and too-new entries")
+    require('Files.isSymbolicLink(rawRoot.toPath())' in kotlin and
+            'Files.isSymbolicLink(entry)' in kotlin and
+            'Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)' in kotlin and
+            'Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)' in kotlin,
+            "staged cleanup must reject symlinks and special entries")
+    require('File(cacheDir, OPEN_DIR_NAME)' in kotlin and
+            'val root = rawRoot.canonicalFile' in kotlin and
+            'if (root == cacheRoot || !isInside(root, cacheRoot)) return' in kotlin and
+            'val child = entry.toFile().canonicalFile' in kotlin and
+            'if (!isInside(child, root) || child == root) continue' in kotlin and
+            'child.parentFile?.canonicalPath != root.path' in kotlin,
+            "staged cleanup must canonicalize and contain root/children inside cacheDir")
+    require('cacheOpenRoot.delete' not in kotlin and
+            'cacheRoot.delete' not in kotlin and
+            'root.delete' not in kotlin,
+            "staged cleanup must not delete the meowo-open root or cacheDir")
+    banned_delete = re.compile(
+        r"\b(?:root|rawRoot|cacheRoot|cacheDir|cacheOpenRoot|rawOpenRoot)\b"
+        r"\s*(?:\?\.)?\s*\.\s*(?:delete|deleteRecursively)\s*\("
+        r"|Files\.delete\s*\([^)\n]*(?:\broot\b|\brawRoot\b|\bcacheRoot\b"
+        r"|\bcacheDir\b|\bcacheOpenRoot\b|\brawOpenRoot\b)"
+        r"|File\s*\(\s*cacheDir\s*,\s*OPEN_DIR_NAME\s*\)\s*(?:\?\.)?\s*\.\s*delete"
+    )
+    banned_match = banned_delete.search(kotlin)
+    require(banned_match is None,
+            "MainActivity must not delete meowo-open root/cache variants: "
+            f"{banned_match.group(0) if banned_match else ''}")
+    files_delete_args = re.findall(r"Files\.delete\s*\(([^)]*)\)", kotlin)
+    require(all(arg.strip() in ("file", "directory") for arg in files_delete_args),
+            "Files.delete may only target verified leaf file/directory entries")
+    require('Files.walkFileTree(dir, object : SimpleFileVisitor<Path>()' in kotlin and
+            'FileVisitOption' not in kotlin and
+            'FOLLOW_LINKS' not in kotlin.replace('NOFOLLOW_LINKS', ''),
+            "staged deletion must use NIO walkFileTree without following links")
+    require('openedStagedPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()' in kotlin and
+            'if (openedStagedPaths.contains(child.path)) continue' in kotlin and
+            'openedStagedPaths.add(dir.path)' in kotlin and
+            'openedStagedPaths.remove(key)' in kotlin,
+            "staged cleanup must protect openedStagedPaths for the process lifetime")
+    add_index = kotlin.find('openedStagedPaths.add(dir.path)')
+    copy_index = kotlin.find('copyFileStream(canonicalSource, dest)')
+    require(add_index >= 0 and copy_index >= 0 and add_index < copy_index,
+            "staged path must be registered before copying")
+    require('MAX_CLEANUP_ENTRIES = 512' in kotlin and
+            'MAX_CLEANUP_DELETIONS = 64' in kotlin and
+            'scanned >= MAX_CLEANUP_ENTRIES || deleted >= MAX_CLEANUP_DELETIONS' in kotlin,
+            "staged cleanup must bound scanned entries and deletions per pass")
+    on_create = extract_kotlin_function(
+        kotlin, "override fun onCreate(savedInstanceState: Bundle?)"
+    )
+    require('scheduleStagedCleanup()' in on_create,
+            "onCreate must schedule the staged cleanup pass")
+    require('Thread.currentThread().isInterrupted' not in on_create,
+            "onCreate must not run cleanup inline")
+    scheduler = extract_kotlin_function(kotlin, "private fun scheduleStagedCleanup()")
+    require('ioExecutor.execute' in scheduler and
+            'cleanupStaleStagedDirs()' in scheduler,
+            "scheduleStagedCleanup must run staged cleanup on ioExecutor")
+    require('catch (_: RejectedExecutionException)' in scheduler,
+            "scheduleStagedCleanup must catch RejectedExecutionException")
+    require('Thread.currentThread().interrupt()' in scheduler,
+            "scheduleStagedCleanup must restore interruption")
+    cleanup_scan = extract_kotlin_function(kotlin, "private fun cleanupStaleStagedDirs()")
+    cleanup_delete = extract_kotlin_function(kotlin, "private fun deleteStagedDirSafely(dir: Path)")
+    cleanup_failure = extract_kotlin_function(kotlin, "private fun cleanupStagedDirOnFailure(dir: File?)")
+    for name, body in (
+        ("cleanupStaleStagedDirs", cleanup_scan),
+        ("deleteStagedDirSafely", cleanup_delete),
+        ("cleanupStagedDirOnFailure", cleanup_failure),
+    ):
+        require("deleteRecursively" not in body,
+                f"{name} must use bounded non-following deletion, not deleteRecursively")
+    require('deleteStagedDirSafely(path)' in cleanup_failure and
+            'if (removed)' in cleanup_failure and
+            cleanup_failure.find('deleteStagedDirSafely(path)') <
+            cleanup_failure.find('openedStagedPaths.remove(key)'),
+            "failure cleanup must reuse bounded delete and unregister only after success")
+    require('Thread.currentThread().isInterrupted' in kotlin,
+            "staged cleanup must handle interruption")
+
+
 def check_scripts_invariants() -> None:
     build_mupdf = read("scripts/build_mupdf.sh")
     require("/tmp/opencode" not in build_mupdf, "build_mupdf.sh must not use /tmp/opencode")
@@ -175,6 +287,7 @@ def main() -> int:
         check_android_packaging,
         check_method_channel_contract,
         check_engine_lifecycle,
+        check_open_temp_cleanup_invariants,
         check_scripts_invariants,
     )
     try:

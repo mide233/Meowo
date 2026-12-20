@@ -9,13 +9,30 @@ import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
+import '../platform/open_temp_cleanup.dart';
 import '../ui/theme.dart';
 import 'workspace_controller.dart';
 
 class MeowoApp extends StatelessWidget {
-  const MeowoApp({super.key, required this.workspace});
+  const MeowoApp({
+    super.key,
+    required this.workspace,
+    this.openTempSweep,
+    this.openTempClock,
+  });
 
   final WorkspaceController workspace;
+
+  /// Optional test seam for the bounded `meowo-open` temp cleanup pass.
+  final Future<void> Function()? openTempSweep;
+
+  /// Optional test clock for resume sweep throttling.
+  final DateTime Function()? openTempClock;
+
+  /// Test-only override for the default cleanup callback. Production leaves
+  /// this null and runs `sweepOpenTemp`; widget harnesses set a no-op so
+  /// existing widget tests never mutate the host temp directory.
+  static Future<void> Function()? debugDefaultOpenTempSweep;
 
   @override
   Widget build(BuildContext context) {
@@ -30,16 +47,31 @@ class MeowoApp extends StatelessWidget {
         theme: MeowoTheme.light(),
         darkTheme: MeowoTheme.dark(),
         themeMode: workspace.themeMode,
-        home: MeowoShell(workspace: workspace),
+        home: MeowoShell(
+          workspace: workspace,
+          openTempSweep: openTempSweep,
+          openTempClock: openTempClock,
+        ),
       ),
     );
   }
 }
 
 class MeowoShell extends StatefulWidget {
-  const MeowoShell({super.key, required this.workspace});
+  const MeowoShell({
+    super.key,
+    required this.workspace,
+    this.openTempSweep,
+    this.openTempClock,
+  });
 
   final WorkspaceController workspace;
+
+  /// Optional test seam for the bounded `meowo-open` temp cleanup pass.
+  final Future<void> Function()? openTempSweep;
+
+  /// Optional test clock for resume sweep throttling.
+  final DateTime Function()? openTempClock;
 
   @override
   State<MeowoShell> createState() => _MeowoShellState();
@@ -49,6 +81,9 @@ class _MeowoShellState extends State<MeowoShell> {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   bool _legacyNoticeScheduled = false;
+  Timer? _openTempCleanupTimer;
+  bool _openTempCleanupInFlight = false;
+  DateTime? _lastOpenTempCleanupStartedAt;
 
   WorkspaceController get workspace => widget.workspace;
 
@@ -60,6 +95,8 @@ class _MeowoShellState extends State<MeowoShell> {
         if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
           final tab = workspace.activeTab;
           if (tab != null) unawaited(tab.flush());
+        } else if (state == AppLifecycleState.resumed) {
+          _maybeRunOpenTempCleanupOnResume();
         }
       },
       onExitRequested: () async {
@@ -69,6 +106,14 @@ class _MeowoShellState extends State<MeowoShell> {
         return saved ? AppExitResponse.exit : AppExitResponse.cancel;
       },
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _runOpenTempCleanup();
+    });
+    _openTempCleanupTimer = Timer.periodic(openTempSweepInterval, (_) {
+      if (!mounted) return;
+      _runOpenTempCleanup();
+    });
     if (workspace.legacyBackupPath != null && !_legacyNoticeScheduled) {
       _legacyNoticeScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -87,8 +132,45 @@ class _MeowoShellState extends State<MeowoShell> {
 
   @override
   void dispose() {
+    _openTempCleanupTimer?.cancel();
+    _openTempCleanupTimer = null;
     _lifecycle.dispose();
     super.dispose();
+  }
+
+  DateTime _openTempNow() => (widget.openTempClock ?? DateTime.now)();
+
+  void _maybeRunOpenTempCleanupOnResume() {
+    if (!mounted) return;
+    final last = _lastOpenTempCleanupStartedAt;
+    if (last != null &&
+        _openTempNow().difference(last) < openTempResumeInterval) {
+      return;
+    }
+    _runOpenTempCleanup();
+  }
+
+  void _runOpenTempCleanup() {
+    if (!mounted || _openTempCleanupInFlight) return;
+    _openTempCleanupInFlight = true;
+    _lastOpenTempCleanupStartedAt = _openTempNow();
+    final sweep =
+        widget.openTempSweep ??
+        MeowoApp.debugDefaultOpenTempSweep ??
+        _defaultOpenTempSweep;
+    unawaited(() async {
+      try {
+        await sweep();
+      } catch (_) {
+        // Best-effort OS temp cleanup; never surface errors or block UI.
+      } finally {
+        _openTempCleanupInFlight = false;
+      }
+    }());
+  }
+
+  Future<void> _defaultOpenTempSweep() async {
+    await sweepOpenTemp();
   }
 
   Future<void> _guard(Future<void> Function() action) async {

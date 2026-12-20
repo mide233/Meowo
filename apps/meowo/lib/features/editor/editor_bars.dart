@@ -33,6 +33,7 @@ class EditorScreenActions {
     required this.onFitPage,
     required this.onToggleLayers,
     required this.onEditSelection,
+    required this.onFitTextSelection,
     required this.onOpenSelectionAttachment,
     required this.onToggleLassoRectangle,
     required this.onOpenSearch,
@@ -66,6 +67,7 @@ class EditorScreenActions {
   final VoidCallback onFitPage;
   final VoidCallback onToggleLayers;
   final VoidCallback onEditSelection;
+  final VoidCallback onFitTextSelection;
   final VoidCallback onOpenSelectionAttachment;
   final VoidCallback onToggleLassoRectangle;
   final VoidCallback onOpenSearch;
@@ -414,7 +416,7 @@ class SelectionBar extends StatelessWidget {
                         onPressed: canEdit ? actions.onEditSelection : null,
                         icon: const Icon(Icons.edit_outlined, size: 20),
                       ),
-                    if (single is TextElement)
+                    if (single is TextElement) ...[
                       SizedBox(
                         width: 44,
                         height: 44,
@@ -428,6 +430,18 @@ class SelectionBar extends StatelessWidget {
                           icon: const Icon(Icons.text_format, size: 20),
                         ),
                       ),
+                      SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: IconButton(
+                          key: const ValueKey('selection-fit-text'),
+                          tooltip: l10n.fitTextBox,
+                          padding: EdgeInsets.zero,
+                          onPressed: canEdit ? actions.onFitTextSelection : null,
+                          icon: const Icon(Icons.fit_screen_outlined, size: 20),
+                        ),
+                      ),
+                    ],
                     if (single is AttachmentElement)
                       IconButton(
                         key: const ValueKey('selection-open-attachment'),

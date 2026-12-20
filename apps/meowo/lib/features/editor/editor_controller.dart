@@ -12,13 +12,16 @@ import '../../core/models.dart';
 import '../../data/repository.dart';
 import '../../data/save_batch.dart';
 import '../../platform/export_target.dart';
+import '../../platform/open_temp_cleanup.dart';
 import '../../ui/theme.dart';
 import 'asset_cache.dart';
 import 'book_vector.dart';
 import 'brush_presets.dart';
 import 'ink_geometry.dart';
+import 'markdown_text.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
+import 'reader_text_selection.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape }
 
@@ -34,18 +37,11 @@ class _HistoryEntry {
   final VoidCallback redo;
 }
 
-class _FlatTextChar {
-  const _FlatTextChar({
-    required this.lineIndex,
-    required this.charIndex,
-    required this.line,
-    required this.char,
-  });
+class _ReaderTextLoadEntry {
+  _ReaderTextLoadEntry({required this.generation, required this.future});
 
-  final int lineIndex;
-  final int charIndex;
-  final PageTextLine line;
-  final PageTextChar char;
+  final int generation;
+  final Future<List<PageTextLine>> future;
 }
 
 class _ReaderPageLoadTask {
@@ -175,6 +171,7 @@ class EditorController extends ChangeNotifier {
   final LinkedHashMap<int, BookPageReaderData> _readerPageCache = LinkedHashMap();
   final Set<int> _readerDataFailedIndexes = {};
   final Map<int, String> _readerPageErrors = {};
+  final Map<int, _ReaderTextLoadEntry> _readerTextLoadsInFlight = {};
   bool _readerDataUnavailable = false;
   int _readerDataGeneration = 0;
   String? _readerDataCurrentPageId;
@@ -189,6 +186,7 @@ class EditorController extends ChangeNotifier {
   String? _bookSearchError;
   int _activeSearchMatchIndex = -1;
   int _bookSearchGeneration = 0;
+  int _searchNavigationGeneration = 0;
 
   // Bookmarks.
   final List<BookmarkEntry> _bookmarks = [];
@@ -199,7 +197,7 @@ class EditorController extends ChangeNotifier {
   ui.Offset? _textAnchorPoint;
   ui.Offset? _textFocusPoint;
   List<PageTextLine>? _flatTextLines;
-  List<_FlatTextChar> _flatTextChars = const [];
+  List<ReaderTextGlyph> _flatTextChars = const [];
 
   // Getters.
   DocumentMeta get meta => _meta;
@@ -269,6 +267,8 @@ class EditorController extends ChangeNotifier {
   int get debugReaderAnchorIndex => _scrollAnchorIndex;
   @visibleForTesting
   int get debugReaderPageCacheLength => _pageCache.length;
+  @visibleForTesting
+  int get debugReaderTextCacheLength => _readerPageCache.length;
   @visibleForTesting
   bool debugReaderScrollVectorUnavailable(String pageId) =>
       _scrollVectors.isUnavailable(pageId);
@@ -403,6 +403,10 @@ class EditorController extends ChangeNotifier {
   BookSearchResult? get bookSearchResult => _bookSearchResult;
   String? get bookSearchError => _bookSearchError;
   int get activeSearchMatchIndex => _activeSearchMatchIndex;
+
+  /// Monotonic counter incremented on every successful match navigation,
+  /// including re-selecting the currently active match.
+  int get searchNavigationGeneration => _searchNavigationGeneration;
 
   List<BookSearchMatch> get currentPageSearchMatches {
     final result = _bookSearchResult;
@@ -725,6 +729,7 @@ class EditorController extends ChangeNotifier {
       _scrollWindow.clear();
       _scrollVectors.retain(const {});
       _readerScrollAnchorCandidatePageId = null;
+      _clearTextSelectionState();
       final page = _page;
       if (page != null) {
         _schedulePageResources(page);
@@ -1183,6 +1188,136 @@ class EditorController extends ChangeNotifier {
     return _readerPageCache[sourceIndex]?.links ?? const [];
   }
 
+  /// Cached text lines for the book source page at [documentIndex], if its
+  /// reader data has already been loaded. Note pages, out-of-range indexes and
+  /// unavailable data return an empty list. Promotes the cached entry in the
+  /// bounded reader-data LRU.
+  List<PageTextLine> readerTextLinesForDocumentPage(int documentIndex) {
+    if (_disposed || !_meta.isBook) return const [];
+    if (documentIndex < 0 || documentIndex >= _pages.length) return const [];
+    final summary = _pages[documentIndex];
+    if (summary.isNotePage) return const [];
+    final sourceIndex = summary.sourceIndex;
+    if (sourceIndex == null || sourceIndex < 0) return const [];
+    final book = _meta.book;
+    if (book != null && sourceIndex >= book.pageCount) return const [];
+    return _cachedReaderPage(sourceIndex)?.lines ?? const [];
+  }
+
+  /// Ensures the text lines for the book source page at [documentIndex] are
+  /// loaded, fetching a single source page once and deduplicating concurrent
+  /// callers. Failures and unavailable books resolve to an empty list without
+  /// throwing. Read-only safe: never writes files or settings.
+  Future<List<PageTextLine>> ensureReaderTextLinesForPageIndex(
+    int documentIndex,
+  ) {
+    if (_disposed || !_meta.isBook) return Future.value(const []);
+    if (documentIndex < 0 || documentIndex >= _pages.length) {
+      return Future.value(const []);
+    }
+    final summary = _pages[documentIndex];
+    if (summary.isNotePage) return Future.value(const []);
+    final sourceIndex = summary.sourceIndex;
+    if (sourceIndex == null || sourceIndex < 0) return Future.value(const []);
+    final book = _meta.book;
+    if (book != null && sourceIndex >= book.pageCount) {
+      return Future.value(const []);
+    }
+    final cached = _cachedReaderPage(sourceIndex);
+    if (cached != null) return Future.value(cached.lines);
+    if (_readerDataUnavailable ||
+        _readerDataFailedIndexes.contains(sourceIndex)) {
+      return Future.value(const []);
+    }
+    final generation = _readerDataGeneration;
+    // Reuse an in-flight current-page batch when it already includes this
+    // source page instead of issuing a duplicate reader-data request.
+    final pendingCurrent = _readerDataCurrentFuture;
+    if (pendingCurrent != null &&
+        _readerDataPendingIndexes.contains(sourceIndex)) {
+      final pageId = summary.id;
+      return pendingCurrent.then<List<PageTextLine>>((_) {
+        if (_disposed ||
+            generation != _readerDataGeneration ||
+            !_meta.isBook ||
+            documentIndex < 0 ||
+            documentIndex >= _pages.length ||
+            _pages[documentIndex].id != pageId) {
+          return const [];
+        }
+        return _cachedReaderPage(sourceIndex)?.lines ?? const [];
+      }).catchError((_) => const <PageTextLine>[]);
+    }
+    final existing = _readerTextLoadsInFlight[sourceIndex];
+    if (existing != null && existing.generation == generation) {
+      return existing.future;
+    }
+    late final _ReaderTextLoadEntry entry;
+    final future = _fetchReaderTextLines(
+      sourceIndex,
+      generation,
+    ).whenComplete(() {
+      if (identical(_readerTextLoadsInFlight[sourceIndex], entry)) {
+        _readerTextLoadsInFlight.remove(sourceIndex);
+      }
+    });
+    entry = _ReaderTextLoadEntry(generation: generation, future: future);
+    _readerTextLoadsInFlight[sourceIndex] = entry;
+    return future;
+  }
+
+  Future<List<PageTextLine>> _fetchReaderTextLines(
+    int sourceIndex,
+    int generation,
+  ) async {
+    try {
+      final batch = await repository.getBookPageReaderData(
+        documentId,
+        [sourceIndex],
+      );
+      if (_disposed || generation != _readerDataGeneration) return const [];
+      final pageData = batch.pageAt(sourceIndex);
+      if (pageData != null) {
+        _readerDataFailedIndexes.remove(sourceIndex);
+        _readerPageErrors.remove(sourceIndex);
+        _cacheReaderPage(pageData);
+        return pageData.lines;
+      }
+      final failure = batch.failureFor(sourceIndex);
+      final code = failure == null || failure.error.isEmpty
+          ? 'page_reader_failed'
+          : failure.error;
+      _readerDataFailedIndexes.add(sourceIndex);
+      _readerPageErrors[sourceIndex] = code;
+      _readerPageCache.remove(sourceIndex);
+      return const [];
+    } catch (error) {
+      if (_disposed || generation != _readerDataGeneration) return const [];
+      if (error is MeowoException && error.code == 'vector_unavailable') {
+        _markReaderDataUnavailable();
+        return const [];
+      }
+      _readerDataFailedIndexes.add(sourceIndex);
+      _readerPageErrors[sourceIndex] = _errorCode(error);
+      _readerPageCache.remove(sourceIndex);
+      return const [];
+    }
+  }
+
+  void _markReaderDataUnavailable() {
+    _readerDataUnavailable = true;
+    _readerDataGeneration++;
+    _readerDataCurrentPageId = _page?.id;
+    _readerDataCurrentFuture = null;
+    _readerDataPendingIndexes = {};
+    _readerPageCache.clear();
+    _readerDataFailedIndexes.clear();
+    _readerPageErrors.clear();
+    _textLayerLoading = false;
+    _clearTextSelectionState();
+    _notify();
+  }
+
   Future<bool> _navigateToPageIndex(int index) async {
     if (_disposed || index < 0 || index >= _pages.length) return false;
     if (index == _pageIndex) return _page != null;
@@ -1400,17 +1535,7 @@ class EditorController extends ChangeNotifier {
     } catch (error) {
       if (_disposed || generation != _readerDataGeneration) return;
       if (error is MeowoException && error.code == 'vector_unavailable') {
-        _readerDataUnavailable = true;
-        _readerDataGeneration++;
-        _readerDataCurrentPageId = _page?.id;
-        _readerDataCurrentFuture = null;
-        _readerDataPendingIndexes = {};
-        _readerPageCache.clear();
-        _readerDataFailedIndexes.clear();
-        _readerPageErrors.clear();
-        _textLayerLoading = false;
-        _clearTextSelectionState();
-        _notify();
+        _markReaderDataUnavailable();
       } else {
         final code = _errorCode(error);
         for (final index in requested) {
@@ -1569,6 +1694,7 @@ class EditorController extends ChangeNotifier {
     if (documentIndex == null) return false;
     final navigated = await _navigateToPageIndex(documentIndex);
     if (!navigated || _disposed) return false;
+    _searchNavigationGeneration++;
     _activeSearchMatchIndex = index;
     _notify();
     return true;
@@ -1593,51 +1719,17 @@ class EditorController extends ChangeNotifier {
     return goToSearchMatch(next);
   }
 
-  List<_FlatTextChar> _flatCharsForCurrentLines() {
+  List<ReaderTextGlyph> _flatCharsForCurrentLines() {
     final lines = currentTextLines;
     if (identical(_flatTextLines, lines)) return _flatTextChars;
-    final flat = <_FlatTextChar>[];
-    for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      final line = lines[lineIndex];
-      for (var charIndex = 0; charIndex < line.chars.length; charIndex++) {
-        flat.add(
-          _FlatTextChar(
-            lineIndex: lineIndex,
-            charIndex: charIndex,
-            line: line,
-            char: line.chars[charIndex],
-          ),
-        );
-      }
-    }
+    final flat = flattenReaderTextLines(lines);
     _flatTextLines = lines;
     _flatTextChars = flat;
     return flat;
   }
 
-  int? _hitTestTextIndex(ui.Offset pagePoint) {
-    final flat = _flatCharsForCurrentLines();
-    if (flat.isEmpty) return null;
-    int? bestIndex;
-    var bestScore = double.infinity;
-    var bestCenterDistance = double.infinity;
-    for (var i = 0; i < flat.length; i++) {
-      final item = flat[i];
-      final quad = item.char.quad;
-      final tolerance = math.max(6.0, item.line.fontSize * 0.8);
-      final distance = quad.distanceTo(pagePoint);
-      if (distance > tolerance) continue;
-      final centerDistance = (quad.center - pagePoint).distance;
-      final score = distance / tolerance;
-      if (score < bestScore - 1e-9 ||
-          (score <= bestScore + 1e-9 && centerDistance < bestCenterDistance)) {
-        bestIndex = i;
-        bestScore = score;
-        bestCenterDistance = centerDistance;
-      }
-    }
-    return bestIndex;
-  }
+  int? _hitTestTextIndex(ui.Offset pagePoint) =>
+      hitTestReaderTextGlyphs(_flatCharsForCurrentLines(), pagePoint);
 
   bool _hasTextSelectionState() =>
       _textAnchorIndex != null && _textFocusIndex != null;
@@ -2297,10 +2389,6 @@ class EditorController extends ChangeNotifier {
     if (_meta.isBook && _readerMode && _readerLayout == ReaderLayout.scroll) {
       if (tool != EditorTool.hand && tool != EditorTool.textSelect) {
         return;
-      }
-      if (tool == EditorTool.textSelect) {
-        setReaderLayout(ReaderLayout.paged);
-        if (_disposed) return;
       }
     }
     if (_tool == tool) return;
@@ -3229,6 +3317,89 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
+  /// Explicitly resizes the text box [id] to fit its rendered Markdown
+  /// content while keeping its position, width, Markdown and style fields.
+  bool fitTextElementToContent(String id) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    CanvasElement? found;
+    PageLayer? owner;
+    for (final layer in page.layers) {
+      for (final element in layer.elements) {
+        if (element.id == id) {
+          found = element;
+          owner = layer;
+          break;
+        }
+      }
+      if (found != null) break;
+    }
+    final element = found;
+    if (element is! TextElement || owner == null) return false;
+    if (!owner.visible) {
+      _notice('layer_hidden');
+      return false;
+    }
+    if (owner.locked) {
+      _notice('layer_locked');
+      return false;
+    }
+    final base = _repairedTextGeometry(element, page);
+    if (!base.w.isFinite || base.w <= 0) return false;
+    final metrics = measureMarkdownText(
+      markdown: element.markdown,
+      maxWidth: base.w,
+      fontSize: element.fontSize,
+      lineHeight: element.lineHeight,
+      color: element.color,
+      align: element.align,
+      opacity: element.opacity,
+    );
+    if (!metrics.height.isFinite) return false;
+    const minHeight = 24.0;
+    var targetHeight = math.max(minHeight, metrics.height.ceilToDouble());
+    final double minY;
+    final double maxY;
+    if (_meta.isInfinite) {
+      minY = kInfiniteCanvasBounds.top;
+      maxY = kInfiniteCanvasBounds.bottom;
+    } else {
+      minY = 0;
+      maxY = page.height.isFinite && page.height > 0 ? page.height : 800.0;
+    }
+    if (base.y >= minY && base.y <= maxY) {
+      final available = maxY - base.y;
+      if (available >= minHeight) {
+        targetHeight = targetHeight.clamp(minHeight, available).toDouble();
+      }
+    }
+    if (!targetHeight.isFinite) return false;
+    final geometry = _repairedTextGeometry(
+      element.copyWith(
+        x: base.x,
+        y: base.y,
+        w: base.w,
+        h: targetHeight,
+      ),
+      page,
+    );
+    final updated = element.copyWith(
+      x: geometry.x,
+      y: geometry.y,
+      w: geometry.w,
+      h: geometry.h,
+    );
+    final unchanged = updated.x == element.x &&
+        updated.y == element.y &&
+        updated.w == element.w &&
+        updated.h == element.h;
+    if (unchanged) return false;
+    _applyPageChange(_replaceElements(page, {id: updated}), label: 'text');
+    return true;
+  }
+
   void addBodyText(String markdown) {
     if (!_requireWritable()) return;
     final page = _page;
@@ -3460,6 +3631,7 @@ class EditorController extends ChangeNotifier {
     final dir = Directory(
       '${baseDir.path}${Platform.pathSeparator}${IdGenerator.next()}',
     );
+    protectOpenTempPath(dir.path);
     await dir.create(recursive: true);
     if (_disposed) return;
     final path = '${dir.path}${Platform.pathSeparator}$fileName';
@@ -3764,6 +3936,7 @@ class EditorController extends ChangeNotifier {
     _cachePage(normalized);
     _page = normalized;
     _pageIndex = index;
+    _clearTextSelectionState();
     final active = _activeLayerId;
     if (active == null || normalized.layerById(active) == null) {
       _activeLayerId = normalized.layers.isEmpty ? null : normalized.layers.first.id;
@@ -4098,6 +4271,7 @@ class EditorController extends ChangeNotifier {
     _readerInfoInFlight = null;
     _readerDataCurrentFuture = null;
     _readerDataPendingIndexes = {};
+    _readerTextLoadsInFlight.clear();
     _textLayerLoading = false;
     _assetIdsPage = null;
     _assetIdsCache = const {};

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
@@ -13,6 +14,8 @@ import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/brush_presets.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
+import 'package:meowo/features/editor/markdown_text.dart';
+import 'package:meowo/platform/open_temp_cleanup.dart';
 import 'package:meowo/ui/theme.dart';
 
 class _StudyHarness {
@@ -670,6 +673,7 @@ void main() {
     expect(updated.fontSize, 200);
     expect(updated.lineHeight, 3.0);
     expect(updated.opacity, 0.0);
+    expect(updated.h, original.h);
     expect(await controller.flush(), isTrue);
     savedText =
         ctx.repository
@@ -1060,6 +1064,451 @@ void main() {
     expect(
       overflow.y + overflow.h,
       lessThanOrEqualTo(kInfiniteCanvasBounds.bottom + 1e-6),
+    );
+  });
+
+  test('fitTextElementToContent measures multiline, heading, list and code Markdown', () async {
+    const samples = [
+      (
+        id: 'paragraph',
+        markdown:
+            'This is a long paragraph with **bold** and _emphasis_ words that '
+            'wraps across several lines inside a narrow box.\n'
+            'Second line with more words so the box needs extra height.',
+      ),
+      (
+        id: 'heading',
+        markdown:
+            '# Heading\n\nBody paragraph after the heading with **bold** text '
+            'and enough words to wrap onto another line.',
+      ),
+      (
+        id: 'list',
+        markdown:
+            '- first item\n'
+            '- second item with more text that wraps around\n'
+            '- third item\n'
+            '1. ordered one\n'
+            '2. ordered two',
+      ),
+      (
+        id: 'code',
+        markdown:
+            '~~~dart\nfinal alpha = 1;\nfinal beta = 2;\nfinal gamma = 3;\n~~~',
+      ),
+    ];
+    const align = TextAlignment.right;
+    const color = Color(0xFF1234AB);
+    final ctx = await _createEditorWithLayers(
+      layers: [
+        (
+          visible: true,
+          locked: false,
+          elements: [
+            for (var i = 0; i < samples.length; i++)
+              TextElement(
+                id: samples[i].id,
+                x: 20.0 + i * 10,
+                y: 30.0,
+                w: 180,
+                h: 24,
+                markdown: samples[i].markdown,
+                fontSize: 16,
+                lineHeight: 1.5,
+                color: color,
+                align: align,
+                opacity: 0.75,
+              ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final initialPage = controller.page!;
+    for (final sample in samples) {
+      final before = initialPage.elementById(sample.id)! as TextElement;
+      final expected = math.max(
+        24.0,
+        measureMarkdownText(
+          markdown: before.markdown,
+          maxWidth: before.w,
+          fontSize: before.fontSize,
+          lineHeight: before.lineHeight,
+          color: before.color,
+          align: before.align,
+          opacity: before.opacity,
+        ).height.ceilToDouble(),
+      );
+      expect(expected, greaterThan(24), reason: sample.id);
+      expect(controller.fitTextElementToContent(before.id), isTrue, reason: sample.id);
+      final fitted = controller.page!.elementById(before.id)! as TextElement;
+      expect(fitted.h, expected, reason: sample.id);
+      expect(fitted.x, before.x);
+      expect(fitted.y, before.y);
+      expect(fitted.w, before.w);
+      expect(fitted.markdown, before.markdown);
+      expect(fitted.fontSize, before.fontSize);
+      expect(fitted.lineHeight, before.lineHeight);
+      expect(fitted.color, before.color);
+      expect(fitted.align, before.align);
+      expect(fitted.opacity, before.opacity);
+    }
+    expect(await controller.flush(), isTrue);
+    final saved = ctx.repository.getPage(ctx.docId, pageId: ctx.pageId);
+    for (final sample in samples) {
+      final original = initialPage.elementById(sample.id)! as TextElement;
+      final fitted = saved.elementById(sample.id) as TextElement;
+      expect(
+        fitted.h,
+        math.max(
+          24.0,
+          measureMarkdownText(
+            markdown: original.markdown,
+            maxWidth: original.w,
+            fontSize: original.fontSize,
+            lineHeight: original.lineHeight,
+            color: original.color,
+            align: original.align,
+            opacity: original.opacity,
+          ).height.ceilToDouble(),
+        ),
+        reason: '${sample.id} persisted',
+      );
+      expect(fitted.markdown, original.markdown);
+    }
+  });
+
+  test('fitTextElementToContent clamps height, no-ops and round-trips undo/redo/persistence', () async {
+    final tallMarkdown = List.filled(
+      60,
+      'A long line of text that wraps in a narrow box.',
+    ).join('\n');
+    final ctx = await _createEditorWithLayers(
+      layers: [
+        (
+          visible: true,
+          locked: false,
+          elements: [
+            const TextElement(
+              id: 'tiny',
+              x: 20,
+              y: 20,
+              w: 100,
+              h: 160,
+              markdown: 'x',
+              fontSize: 4,
+              lineHeight: 1,
+            ),
+            TextElement(
+              id: 'tall',
+              x: 20,
+              y: 40,
+              w: 200,
+              h: 160,
+              markdown: tallMarkdown,
+            ),
+            const TextElement(
+              id: 'preserve',
+              x: 50,
+              y: 200,
+              w: 150,
+              h: 300,
+              markdown: 'Short **fitted** text',
+              fontSize: 18,
+              lineHeight: 1.6,
+              color: Color(0xFF2E6B4F),
+              align: TextAlignment.center,
+              opacity: 0.6,
+            ),
+            StrokeElement(
+              id: 'stroke',
+              color: const Color(0xFF000000),
+              width: 2,
+              opacity: 1,
+              highlighter: false,
+              points: const [StrokePoint(Offset(10, 10), 1)],
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final page = controller.page!;
+
+    expect(controller.fitTextElementToContent('tiny'), isTrue);
+    expect((controller.page!.elementById('tiny')! as TextElement).h, 24);
+
+    expect(controller.fitTextElementToContent('tall'), isTrue);
+    final tall = controller.page!.elementById('tall')! as TextElement;
+    expect(tall.h, page.height - 40);
+    expect(tall.x, 20);
+    expect(tall.y, 40);
+    expect(tall.w, 200);
+    expect(tall.markdown, tallMarkdown);
+    expect(tall.y + tall.h, lessThanOrEqualTo(page.height));
+
+    final before = page.elementById('preserve')! as TextElement;
+    final measured = measureMarkdownText(
+      markdown: before.markdown,
+      maxWidth: before.w,
+      fontSize: before.fontSize,
+      lineHeight: before.lineHeight,
+      color: before.color,
+      align: before.align,
+      opacity: before.opacity,
+    );
+    final expectedPreserved = math.max(
+      24.0,
+      measured.height.ceilToDouble(),
+    );
+    expect(expectedPreserved, lessThan(300));
+    expect(controller.fitTextElementToContent('preserve'), isTrue);
+    var preserved = controller.page!.elementById('preserve')! as TextElement;
+    expect(preserved.h, expectedPreserved);
+    expect(preserved.x, before.x);
+    expect(preserved.y, before.y);
+    expect(preserved.w, before.w);
+    expect(preserved.markdown, before.markdown);
+    expect(preserved.fontSize, before.fontSize);
+    expect(preserved.lineHeight, before.lineHeight);
+    expect(preserved.color, before.color);
+    expect(preserved.align, before.align);
+    expect(preserved.opacity, before.opacity);
+
+    // The fit is one history entry and persists through save and reload.
+    controller.undo();
+    expect((controller.page!.elementById('preserve')! as TextElement).h, 300);
+    expect((controller.page!.elementById('tall')! as TextElement).h, page.height - 40);
+    controller.redo();
+    expect(
+      (controller.page!.elementById('preserve')! as TextElement).h,
+      expectedPreserved,
+    );
+    expect(await controller.flush(), isTrue);
+    expect(
+      (ctx.repository.getPage(ctx.docId, pageId: ctx.pageId).elementById('preserve')!
+              as TextElement)
+          .h,
+      expectedPreserved,
+    );
+    expect(controller.fitTextElementToContent('preserve'), isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.fitTextElementToContent('missing'), isFalse);
+    expect(controller.fitTextElementToContent('stroke'), isFalse);
+
+    final reopened = EditorController(
+      repository: ctx.repository,
+      opened: ctx.repository.openDocument(ctx.docId),
+      readOnly: false,
+    );
+    await reopened.initialize();
+    addTearDown(reopened.dispose);
+    final reloaded = reopened.page!.elementById('preserve')! as TextElement;
+    expect(reloaded.h, expectedPreserved);
+    expect(reloaded.x, before.x);
+    expect(reloaded.y, before.y);
+    expect(reloaded.w, before.w);
+    expect(reloaded.markdown, before.markdown);
+    expect(reloaded.fontSize, before.fontSize);
+    expect(reloaded.lineHeight, before.lineHeight);
+    expect(reloaded.color, before.color);
+    expect(reloaded.align, before.align);
+    expect(reloaded.opacity, before.opacity);
+    expect(reopened.fitTextElementToContent('preserve'), isFalse);
+  });
+
+  test('fitTextElementToContent uses infinite canvas bounds instead of paper bounds', () async {
+    final ctx = await _createEditorWithLayers(
+      kind: DocumentKind.infinite,
+      layers: [
+        (
+          visible: true,
+          locked: false,
+          elements: [
+            TextElement(
+              id: 'far',
+              x: -200,
+              y: 900,
+              w: 160,
+              h: 60,
+              markdown: List.filled(
+                6,
+                'Infinite canvas text that wraps to several lines inside this box.',
+              ).join('\n'),
+            ),
+            TextElement(
+              id: 'bottom',
+              x: 0,
+              y: kInfiniteCanvasBounds.bottom - 100,
+              w: 40,
+              h: 24,
+              markdown: List.filled(
+                30,
+                'Long narrow line of text that overflows the available height.',
+              ).join('\n'),
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final farBefore = controller.page!.elementById('far')! as TextElement;
+    final farExpected = math.max(
+      24.0,
+      measureMarkdownText(
+        markdown: farBefore.markdown,
+        maxWidth: farBefore.w,
+        fontSize: farBefore.fontSize,
+        lineHeight: farBefore.lineHeight,
+        color: farBefore.color,
+        align: farBefore.align,
+        opacity: farBefore.opacity,
+      ).height.ceilToDouble(),
+    );
+    expect(farExpected, greaterThan(60));
+    expect(controller.fitTextElementToContent('far'), isTrue);
+    final far = controller.page!.elementById('far')! as TextElement;
+    expect(far.h, farExpected);
+    expect(far.x, farBefore.x);
+    expect(far.y, farBefore.y);
+    expect(far.w, farBefore.w);
+
+    expect(controller.fitTextElementToContent('bottom'), isTrue);
+    final bottom = controller.page!.elementById('bottom')! as TextElement;
+    expect(bottom.h, 100);
+    expect(bottom.x, 0);
+    expect(bottom.y, kInfiniteCanvasBounds.bottom - 100);
+    expect(bottom.w, 40);
+    expect(bottom.y + bottom.h, lessThanOrEqualTo(kInfiniteCanvasBounds.bottom));
+  });
+
+  test('fitTextElementToContent rejects read-only, hidden and locked layers', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = harness.repository;
+    final created = repository.createDocument(
+      title: 'Fit guards',
+      kind: DocumentKind.paged,
+    );
+    final docId = created.document.id;
+    final pageId = created.pages.first.id;
+    final existing = repository.getPage(docId, pageId: pageId);
+    final baseLayerId = existing.layers.first.id;
+    const hiddenText = TextElement(
+      id: 'hidden-text',
+      x: 20,
+      y: 20,
+      w: 200,
+      h: 160,
+      markdown: 'hidden',
+    );
+    const lockedText = TextElement(
+      id: 'locked-text',
+      x: 20,
+      y: 20,
+      w: 200,
+      h: 160,
+      markdown: 'locked',
+    );
+    const visibleText = TextElement(
+      id: 'visible-text',
+      x: 20,
+      y: 20,
+      w: 200,
+      h: 160,
+      markdown: 'visible',
+    );
+    final page = existing.copyWith(
+      layers: [
+        PageLayer(
+          id: baseLayerId,
+          index: 0,
+          name: '',
+          visible: true,
+          locked: false,
+          opacity: 1,
+          elements: const [visibleText],
+        ),
+        PageLayer(
+          id: 'hidden-layer',
+          index: 1,
+          name: '',
+          visible: false,
+          locked: false,
+          opacity: 1,
+          elements: const [hiddenText],
+        ),
+        PageLayer(
+          id: 'locked-layer',
+          index: 2,
+          name: '',
+          visible: true,
+          locked: true,
+          opacity: 1,
+          elements: const [lockedText],
+        ),
+      ],
+    );
+    final batch = SaveBatch()..upsertPage(page);
+    batch.setLayerOrder(page.id, [for (final layer in page.layers) layer.id]);
+    for (final layer in page.layers) {
+      batch.upsertLayer(page.id, layer);
+      batch.setElementOrder(layer.id, [for (final e in layer.elements) e.id]);
+      for (var i = 0; i < layer.elements.length; i++) {
+        batch.upsertElement(layer.id, i, layer.elements[i]);
+      }
+    }
+    repository.saveDocument(docId, batch);
+    final editor = EditorController(
+      repository: repository,
+      opened: repository.openDocument(docId),
+      readOnly: false,
+    );
+    await editor.initialize();
+    addTearDown(editor.dispose);
+
+    expect(editor.fitTextElementToContent('hidden-text'), isFalse);
+    expect(editor.notice.value, 'layer_hidden');
+    expect(editor.fitTextElementToContent('locked-text'), isFalse);
+    expect(editor.notice.value, 'layer_locked');
+    expect(
+      (editor.page!.elementById('hidden-text')! as TextElement).h,
+      160,
+    );
+    expect(
+      (editor.page!.elementById('locked-text')! as TextElement).h,
+      160,
+    );
+    expect(editor.fitTextElementToContent('visible-text'), isTrue);
+    expect(editor.page!.elementById('visible-text')! is TextElement, isTrue);
+    final fitted = editor.page!.elementById('visible-text')! as TextElement;
+    expect(fitted.h, isNot(160));
+    expect(await editor.flush(), isTrue);
+
+    final readOnly = EditorController(
+      repository: repository,
+      opened: repository.openDocument(docId),
+      readOnly: true,
+    );
+    await readOnly.initialize();
+    addTearDown(readOnly.dispose);
+    expect(readOnly.fitTextElementToContent('visible-text'), isFalse);
+    expect(readOnly.notice.value, 'workspace_read_only');
+    expect(
+      (readOnly.page!.elementById('visible-text')! as TextElement).h,
+      fitted.h,
     );
   });
 
@@ -1860,6 +2309,14 @@ void main() {
     expect(
       Directory(firstPath).parent.path,
       isNot(Directory(secondPath).parent.path),
+    );
+    expect(
+      OpenTempRegistry.instance.isProtected(Directory(firstPath).parent.path),
+      isTrue,
+    );
+    expect(
+      OpenTempRegistry.instance.isProtected(Directory(secondPath).parent.path),
+      isTrue,
     );
 
     const attachment = AttachmentElement(

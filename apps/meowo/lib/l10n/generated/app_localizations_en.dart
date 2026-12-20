@@ -613,6 +613,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fitContent => 'Fit content';
 
   @override
+  String get fitTextBox => 'Fit text box';
+
+  @override
   String get fitPage => 'Fit page';
 
   @override

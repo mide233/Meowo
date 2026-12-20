@@ -1238,6 +1238,12 @@ abstract class AppLocalizations {
   /// **'Fit content'**
   String get fitContent;
 
+  /// No description provided for @fitTextBox.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit text box'**
+  String get fitTextBox;
+
   /// No description provided for @fitPage.
   ///
   /// In en, this message translates to:

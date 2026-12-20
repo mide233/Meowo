@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
@@ -20,6 +21,12 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -49,6 +56,11 @@ class MainActivity : FlutterActivity() {
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
     override fun shouldRestoreAndSaveState(): Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        scheduleStagedCleanup()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -119,6 +131,188 @@ class MainActivity : FlutterActivity() {
         cancelledCopyUris.clear()
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun scheduleStagedCleanup() {
+        try {
+            ioExecutor.execute {
+                try {
+                    cleanupStaleStagedDirs()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
+    private fun cleanupStaleStagedDirs() {
+        if (Thread.currentThread().isInterrupted) return
+        try {
+            val cacheRoot = cacheDir.canonicalFile
+            val rawRoot = File(cacheDir, OPEN_DIR_NAME)
+            if (Files.isSymbolicLink(rawRoot.toPath())) return
+            val root = rawRoot.canonicalFile
+            if (root == cacheRoot || !isInside(root, cacheRoot)) return
+            if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+            val now = System.currentTimeMillis()
+            var scanned = 0
+            var deleted = 0
+            try {
+                Files.newDirectoryStream(root.toPath()).use { stream ->
+                    for (entry in stream) {
+                        if (Thread.currentThread().isInterrupted) return
+                        if (scanned >= MAX_CLEANUP_ENTRIES || deleted >= MAX_CLEANUP_DELETIONS) break
+                        scanned++
+                        try {
+                            val name = entry.fileName?.toString() ?: continue
+                            if (!STAGED_DIR_REGEX.matches(name)) continue
+                            if (Files.isSymbolicLink(entry)) continue
+                            if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue
+                            val child = entry.toFile().canonicalFile
+                            if (child.parentFile?.canonicalPath != root.path) continue
+                            if (!isInside(child, root) || child == root) continue
+                            if (openedStagedPaths.contains(child.path)) continue
+                            val modified = try {
+                                Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis()
+                            } catch (_: Exception) {
+                                continue
+                            }
+                            if (modified > now) continue
+                            val age = now - modified
+                            if (age < 0 || age < STAGED_RETENTION_MS) continue
+                            if (deleteStagedDirSafely(entry)) {
+                                deleted++
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: Exception) {
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun deleteStagedDirSafely(dir: Path): Boolean {
+        if (Thread.currentThread().isInterrupted) return false
+        var safe = true
+        var visited = 0
+        try {
+            Files.walkFileTree(dir, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(directory: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (Thread.currentThread().isInterrupted) {
+                        safe = false
+                        return FileVisitResult.TERMINATE
+                    }
+                    visited++
+                    if (visited > MAX_CLEANUP_ENTRIES ||
+                        Files.isSymbolicLink(directory) ||
+                        !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                        safe = false
+                        return FileVisitResult.TERMINATE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (Thread.currentThread().isInterrupted) {
+                        safe = false
+                        return FileVisitResult.TERMINATE
+                    }
+                    visited++
+                    if (visited > MAX_CLEANUP_ENTRIES ||
+                        Files.isSymbolicLink(file) ||
+                        !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                        safe = false
+                        return FileVisitResult.TERMINATE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    safe = false
+                    return FileVisitResult.TERMINATE
+                }
+
+                override fun postVisitDirectory(directory: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) {
+                        safe = false
+                        return FileVisitResult.TERMINATE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        } catch (_: Exception) {
+            safe = false
+        }
+        if (!safe || Thread.currentThread().isInterrupted) return false
+        var deleteVisited = 0
+        return try {
+            Files.walkFileTree(dir, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(directory: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    deleteVisited++
+                    if (deleteVisited > MAX_CLEANUP_ENTRIES ||
+                        Thread.currentThread().isInterrupted) {
+                        throw IOException("Staged cleanup limit reached.")
+                    }
+                    if (Files.isSymbolicLink(directory)) throw IOException("Unsafe staged directory.")
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    deleteVisited++
+                    if (deleteVisited > MAX_CLEANUP_ENTRIES ||
+                        Thread.currentThread().isInterrupted) {
+                        throw IOException("Staged cleanup limit reached.")
+                    }
+                    if (Files.isSymbolicLink(file) ||
+                        !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                        throw IOException("Unsafe staged entry.")
+                    }
+                    Files.delete(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    throw exc
+                }
+
+                override fun postVisitDirectory(directory: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) throw exc
+                    if (Thread.currentThread().isInterrupted) throw IOException("Interrupted.")
+                    if (Files.isSymbolicLink(directory)) throw IOException("Unsafe staged directory.")
+                    Files.delete(directory)
+                    return FileVisitResult.CONTINUE
+                }
+            })
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cleanupStagedDirOnFailure(dir: File?) {
+        if (dir == null) return
+        val key = try {
+            dir.canonicalPath
+        } catch (_: Exception) {
+            dir.absolutePath
+        }
+        val path = try {
+            dir.toPath()
+        } catch (_: Exception) {
+            return
+        }
+        val removed = deleteStagedDirSafely(path)
+        if (removed) {
+            openedStagedPaths.remove(key)
+        }
     }
 
     private fun createDocument(name: String?, mime: String?, result: MethodChannel.Result) {
@@ -315,6 +509,7 @@ class MainActivity : FlutterActivity() {
             result.error("activity_destroyed", "Activity is no longer available.", null)
             return
         }
+        scheduleStagedCleanup()
         val source = File(path)
         if (!source.isFile) {
             result.error("file_not_found", "Attachment file is not readable.", null)
@@ -355,9 +550,18 @@ class MainActivity : FlutterActivity() {
                     if (!cacheOpenRoot.exists() && !cacheOpenRoot.mkdirs() && !cacheOpenRoot.isDirectory) {
                         throw IOException("Unable to create attachment cache directory.")
                     }
-                    val dir = File(cacheOpenRoot, "staged-${UUID.randomUUID()}")
-                    if (!dir.mkdirs()) throw IOException("Unable to create attachment cache directory.")
+                    val rawDir = File(cacheOpenRoot, "staged-${UUID.randomUUID()}")
+                    if (!rawDir.mkdirs()) throw IOException("Unable to create attachment cache directory.")
+                    stagedDir = rawDir
+                    val dir = rawDir.canonicalFile
+                    if (!isInside(dir, cacheOpenRoot) || dir == cacheOpenRoot ||
+                        dir.parentFile?.canonicalPath != cacheOpenRoot.path ||
+                        Files.isSymbolicLink(rawDir.toPath()) ||
+                        !Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        throw IOException("Invalid attachment cache directory.")
+                    }
                     stagedDir = dir
+                    openedStagedPaths.add(dir.path)
                     val dest = File(dir, sanitizeFileName(canonicalSource.name, resolvedMime))
                     if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
                         throw IOException("Invalid attachment file name.")
@@ -365,11 +569,11 @@ class MainActivity : FlutterActivity() {
                     copyFileStream(canonicalSource, dest)
                     mainHandler.post {
                         if (!pendingAsyncResults.remove(result)) {
-                            dir.deleteRecursively()
+                            cleanupStagedDirOnFailure(dir)
                             return@post
                         }
                         if (isDestroyed || isFinishing) {
-                            dir.deleteRecursively()
+                            cleanupStagedDirOnFailure(dir)
                             try {
                                 result.error("activity_destroyed", "Activity is no longer available.", null)
                             } catch (_: Exception) {
@@ -379,7 +583,7 @@ class MainActivity : FlutterActivity() {
                         launchViewChooser(dest, resolvedMime, dir, result)
                     }
                 } catch (error: Exception) {
-                    stagedDir?.deleteRecursively()
+                    stagedDir?.let { cleanupStagedDirOnFailure(it) }
                     val message = error.message ?: "Unable to prepare attachment."
                     finishAsyncResult(result) {
                         result.error("open_failed", message, null)
@@ -402,7 +606,7 @@ class MainActivity : FlutterActivity() {
         val uri = try {
             FileProvider.getUriForFile(this, FILE_PROVIDER_AUTHORITY, file)
         } catch (error: Exception) {
-            cleanupDirOnFailure?.deleteRecursively()
+            cleanupStagedDirOnFailure(cleanupDirOnFailure)
             result.error("open_failed", error.message ?: "Unable to share attachment.", null)
             return
         }
@@ -423,11 +627,12 @@ class MainActivity : FlutterActivity() {
             try {
                 startActivity(intent)
                 result.success(true)
+                scheduleStagedCleanup()
             } catch (_: ActivityNotFoundException) {
-                cleanupDirOnFailure?.deleteRecursively()
+                cleanupStagedDirOnFailure(cleanupDirOnFailure)
                 result.error("no_handler", "No application can open this file.", null)
             } catch (error: Exception) {
-                cleanupDirOnFailure?.deleteRecursively()
+                cleanupStagedDirOnFailure(cleanupDirOnFailure)
                 result.error("open_failed", error.message ?: "Unable to open attachment.", null)
             }
             return
@@ -435,11 +640,12 @@ class MainActivity : FlutterActivity() {
         try {
             startActivity(Intent.createChooser(intent, file.name))
             result.success(true)
+            scheduleStagedCleanup()
         } catch (_: ActivityNotFoundException) {
-            cleanupDirOnFailure?.deleteRecursively()
+            cleanupStagedDirOnFailure(cleanupDirOnFailure)
             result.error("no_handler", "No application can open this file.", null)
         } catch (error: Exception) {
-            cleanupDirOnFailure?.deleteRecursively()
+            cleanupStagedDirOnFailure(cleanupDirOnFailure)
             result.error("open_failed", error.message ?: "Unable to open attachment.", null)
         }
     }
@@ -766,6 +972,14 @@ class MainActivity : FlutterActivity() {
         private const val PICKED_ROOT_NAME = "meowo-picked"
         private const val REQUEST_CREATE_DOCUMENT = 4201
         private const val REQUEST_OPEN_DOCUMENT = 4202
+        private const val STAGED_DIR_PREFIX = "staged-"
+        private const val STAGED_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val MAX_CLEANUP_ENTRIES = 512
+        private const val MAX_CLEANUP_DELETIONS = 64
+        private val STAGED_DIR_REGEX = Regex(
+            "^${STAGED_DIR_PREFIX}[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        )
+        private val openedStagedPaths: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val EXTENSION_MIME_TYPES = mapOf(
             "pdf" to "application/pdf",

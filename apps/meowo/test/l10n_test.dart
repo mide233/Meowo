@@ -15,7 +15,7 @@ void main() {
       expect((en[key] as String).trim(), isNotEmpty, reason: 'empty en[$key]');
       expect((zh[key] as String).trim(), isNotEmpty, reason: 'empty zh[$key]');
     }
-    for (final key in ['readerLayoutScroll', 'readerLayoutPaged']) {
+    for (final key in ['readerLayoutScroll', 'readerLayoutPaged', 'fitTextBox']) {
       expect(en[key], isA<String>(), reason: key);
       expect(zh[key], isA<String>(), reason: key);
     }
@@ -23,5 +23,7 @@ void main() {
     expect(en['readerLayoutPaged'], 'Paged view');
     expect(zh['readerLayoutScroll'], '连续滚动');
     expect(zh['readerLayoutPaged'], '分页阅读');
+    expect(en['fitTextBox'], 'Fit text box');
+    expect(zh['fitTextBox'], '适应文本框');
   });
 }

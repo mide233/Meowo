@@ -1128,6 +1128,45 @@ void main() {
     expect(pagedCtx.controller.bookSearchStatus, BookSearchStatus.idle);
   });
 
+  test('search navigation generation increments on successful navigation and active re-selection', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.searchHandler = (query) async => BookSearchResult(
+      query: query,
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'a'),
+        BookSearchMatch(pageIndex: 1, snippet: 'a'),
+        BookSearchMatch(pageIndex: 2, snippet: 'a'),
+      ],
+    );
+    await controller.initialize();
+    expect(controller.searchNavigationGeneration, 0);
+    await controller.searchInBook('a');
+    expect(controller.searchNavigationGeneration, 0);
+    var expected = 0;
+    expect(await controller.goToSearchMatch(0), isTrue);
+    expect(controller.searchNavigationGeneration, ++expected);
+    expect(controller.activeSearchMatchIndex, 0);
+    // Re-selecting the already-active match still produces a new token.
+    expect(await controller.goToSearchMatch(0), isTrue);
+    expect(controller.searchNavigationGeneration, ++expected);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.searchNavigationGeneration, ++expected);
+    expect(controller.activeSearchMatchIndex, 1);
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.searchNavigationGeneration, ++expected);
+    expect(controller.activeSearchMatchIndex, 2);
+    // Invalid navigation and cleared searches do not advance the token.
+    expect(await controller.goToSearchMatch(99), isFalse);
+    expect(controller.searchNavigationGeneration, expected);
+    controller.clearBookSearch();
+    expect(await controller.goToSearchMatch(0), isFalse);
+    expect(controller.searchNavigationGeneration, expected);
+    expect(controller.activeSearchMatchIndex, -1);
+  });
+
   test('page reorder creates minimal pageOrder batch with undo/redo and save failure', () async {
     final element = const TextElement(
       id: 'text-0',
@@ -2323,14 +2362,17 @@ void main() {
     expect(controller.readerLayout, ReaderLayout.paged);
     expect(ctx.repository.savedBatches, hasLength(1));
 
-    // Selecting text from scroll switches back to paged and activates selection.
+    // Selecting text from scroll stays in scroll without writing the layout.
     controller.setReaderLayout(ReaderLayout.scroll);
+    final layoutWritesBeforeSelect = ctx.repository.settingWrites.length;
     controller.setTool(EditorTool.textSelect);
-    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.readerLayout, ReaderLayout.scroll);
     expect(controller.tool, EditorTool.textSelect);
+    expect(ctx.repository.settingWrites.length, layoutWritesBeforeSelect);
 
     // Save failures block entering scroll until the batch commits.
     controller.setReaderLayout(ReaderLayout.paged);
+    controller.setTool(EditorTool.hand);
     controller.addStroke(
       const [Offset(1, 1), Offset(12, 12)],
       const [1, 1],
@@ -2349,6 +2391,557 @@ void main() {
     expect(controller.saveStatus, SaveStatus.saved);
     controller.setReaderLayout(ReaderLayout.scroll);
     expect(controller.readerLayout, ReaderLayout.scroll);
+  });
+
+  test('scroll text select stays in scroll, supports selection handles and clears on state changes', () async {
+    final line1 = _line('Hello', top: 10);
+    final line2 = _line('World', top: 30);
+    final page2Line = _line('Second', top: 12);
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: [
+        _pageModel('source-0', 0, sourceIndex: 0),
+        _pageModel('source-1', 1, sourceIndex: 1),
+      ],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: index == 0 ? [line1, line2] : [page2Line],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setReaderLayout(ReaderLayout.scroll);
+    final writesBeforeSelect = ctx.repository.settingWrites.length;
+    final batchesBeforeSelect = ctx.repository.savedBatches.length;
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(ctx.repository.settingWrites.length, writesBeforeSelect);
+
+    // Other tools stay rejected in continuous scroll.
+    controller.setTool(EditorTool.pen);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+
+    expect(controller.beginTextSelection(_charCenter(line1, 1)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+    expect(controller.selectedText, 'e');
+    expect(controller.selectionAnchor, isNotNull);
+    expect(controller.selectionFocus, isNotNull);
+    expect(controller.extendTextSelection(_charCenter(line2, 1)), isTrue);
+    expect(controller.selectedText, 'ello\nWo');
+    expect(controller.selectedTextQuads.length, 6);
+
+    // Reverse drag produces the same reading order.
+    expect(controller.beginTextSelection(_charCenter(line2, 1)), isTrue);
+    expect(controller.extendTextSelection(_charCenter(line1, 1)), isTrue);
+    expect(controller.selectedText, 'ello\nWo');
+    expect(controller.selectedTextQuads.length, 6);
+
+    expect(controller.selectWordAt(_charCenter(line1, 1)), isTrue);
+    expect(controller.selectedText, 'Hello');
+    expect(controller.selectionStart, isNotNull);
+    expect(controller.selectionEnd, isNotNull);
+    expect(
+      controller.setSelectionHandle(
+        start: true,
+        pagePoint: _charCenter(line1, 0),
+      ),
+      isTrue,
+    );
+    expect(
+      controller.setSelectionHandle(
+        start: false,
+        pagePoint: _charCenter(line1, 1),
+      ),
+      isTrue,
+    );
+    expect(controller.selectedText, 'He');
+
+    expect(ctx.repository.savedBatches.length, batchesBeforeSelect);
+    expect(ctx.repository.settingWrites.length, writesBeforeSelect);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.canUndo, isFalse);
+    expect(controller.canRedo, isFalse);
+
+    controller.setTool(EditorTool.hand);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.hand);
+    expect(ctx.repository.settingWrites.length, writesBeforeSelect);
+
+    // Page navigation clears the selection while staying in scroll.
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line1, 0)), isTrue);
+    await controller.goToPage(1);
+    expect(controller.pageIndex, 1);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+
+    await controller.goToPage(0);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line1, 0)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+
+    // Switching layouts clears the selection in both directions.
+    controller.setReaderLayout(ReaderLayout.paged);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.beginTextSelection(_charCenter(line1, 0)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.hand);
+    expect(controller.hasTextSelection, isFalse);
+  });
+
+  test('scroll text selection is read-only safe and writes nothing', () async {
+    final line = _line('Readonly');
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(2),
+      readOnly: true,
+      settings: {readerLayoutSettingKey: 'scroll'},
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: index == 0 ? [line] : const [],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    expect(controller.readOnly, isTrue);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.textSelect);
+    controller.setTool(EditorTool.pen);
+    expect(controller.tool, EditorTool.textSelect);
+
+    expect(controller.selectWordAt(_charCenter(line, 1)), isTrue);
+    expect(controller.selectedText, 'Readonly');
+    expect(controller.selectedTextQuads, hasLength(8));
+    expect(
+      controller.setSelectionHandle(
+        start: false,
+        pagePoint: _charCenter(line, 1),
+      ),
+      isTrue,
+    );
+    expect(controller.selectedText, 'Re');
+    expect(
+      (await controller.ensureReaderTextLinesForPageIndex(1)),
+      isEmpty,
+    );
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.readerTextLinesForDocumentPage(0).single.text, 'Readonly');
+
+    await controller.goToPage(1);
+    expect(controller.pageIndex, 1);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    controller.setReaderLayout(ReaderLayout.paged);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(ctx.repository.settingWrites, isEmpty);
+    expect(ctx.repository.savedBatches, isEmpty);
+  });
+
+  test('ensureReaderTextLinesForPageIndex loads once, caches, bounds and handles failures', () async {
+    final pages = <PageModel>[
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      for (var i = 1; i <= 14; i++)
+        _pageModel('source-$i', i + 1, sourceIndex: i),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final requests = <List<int>>[];
+    final held = <int, Completer<BookPageReaderBatch>>{};
+    final holdSources = <int>{};
+    final batchFailureSources = <int>{};
+    final errorSources = <int>{};
+    ctx.repository.readerDataHandler = (requested) async {
+      requests.add(List<int>.of(requested));
+      if (requested.length == 1) {
+        final index = requested.single;
+        if (holdSources.contains(index)) {
+          final completer = Completer<BookPageReaderBatch>();
+          held[index] = completer;
+          return completer.future;
+        }
+        if (batchFailureSources.contains(index)) {
+          return BookPageReaderBatch(
+            pages: const [],
+            failures: [
+              BookPageFailure(index: index, error: 'page_reader_failed'),
+            ],
+          );
+        }
+        if (errorSources.contains(index)) {
+          throw StateError('boom $index');
+        }
+      }
+      return BookPageReaderBatch(
+        pages: [
+          for (final index in requested)
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: [_line('Source $index')],
+            ),
+        ],
+      );
+    };
+    await controller.initialize();
+    await _pump();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    expect(controller.readerTextLinesForDocumentPage(0).single.text, 'Source 0');
+    requests.clear();
+
+    // Note pages, bounds and source count bounds are skipped safely.
+    expect(controller.readerTextLinesForDocumentPage(1), isEmpty);
+    expect(await controller.ensureReaderTextLinesForPageIndex(1), isEmpty);
+    expect(await controller.ensureReaderTextLinesForPageIndex(-1), isEmpty);
+    expect(await controller.ensureReaderTextLinesForPageIndex(99), isEmpty);
+    expect(controller.readerTextLinesForDocumentPage(99), isEmpty);
+    expect(requests, isEmpty);
+
+    // Concurrent calls share a single in-flight request and cache the result.
+    holdSources.add(6);
+    final first = controller.ensureReaderTextLinesForPageIndex(7);
+    final second = controller.ensureReaderTextLinesForPageIndex(7);
+    expect(requests, [
+      [6],
+    ]);
+    expect(first, same(second));
+    held[6]!.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(
+            index: 6,
+            width: 300,
+            height: 400,
+            lines: [_line('Source 6')],
+          ),
+        ],
+      ),
+    );
+    final results = await Future.wait([first, second]);
+    expect(results[0].single.text, 'Source 6');
+    expect(results[1].single.text, 'Source 6');
+    expect(controller.readerTextLinesForDocumentPage(7).single.text, 'Source 6');
+    expect(await controller.ensureReaderTextLinesForPageIndex(7), hasLength(1));
+    expect(requests, hasLength(1));
+    holdSources.remove(6);
+
+    // Batch failures and thrown errors are marked failed and not retried.
+    batchFailureSources.add(7);
+    expect(await controller.ensureReaderTextLinesForPageIndex(8), isEmpty);
+    expect(requests.last, [7]);
+    expect(await controller.ensureReaderTextLinesForPageIndex(8), isEmpty);
+    expect(requests, hasLength(2));
+    expect(controller.readerTextLinesForDocumentPage(8), isEmpty);
+
+    errorSources.add(8);
+    expect(await controller.ensureReaderTextLinesForPageIndex(9), isEmpty);
+    expect(requests.last, [8]);
+    expect(await controller.ensureReaderTextLinesForPageIndex(9), isEmpty);
+    expect(requests, hasLength(3));
+    expect(controller.readerTextLinesForDocumentPage(9), isEmpty);
+
+    // The reader text cache stays bounded while protecting the current page.
+    for (final documentIndex in [2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15]) {
+      await controller.ensureReaderTextLinesForPageIndex(documentIndex);
+    }
+    expect(controller.debugReaderTextCacheLength, lessThanOrEqualTo(12));
+    expect(controller.readerTextLinesForDocumentPage(0).single.text, 'Source 0');
+  });
+
+  test('ensureReaderTextLinesForPageIndex reuses an in-flight current-page batch', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    final gate = Completer<BookPageReaderBatch>();
+    final requests = <List<int>>[];
+    ctx.repository.readerDataHandler = (requested) {
+      requests.add(List<int>.of(requested));
+      if (requests.length == 1) return gate.future;
+      return Future.value(
+        BookPageReaderBatch(
+          pages: [
+            for (final index in requested)
+              BookPageReaderData(
+                index: index,
+                width: 300,
+                height: 400,
+                lines: [_line('Fresh $index')],
+              ),
+          ],
+        ),
+      );
+    };
+    await controller.initialize();
+    expect(requests, [
+      [0, 1],
+    ]);
+    expect(controller.textLayerLoading, isTrue);
+    final ensure0 = controller.ensureReaderTextLinesForPageIndex(0);
+    final ensure1 = controller.ensureReaderTextLinesForPageIndex(1);
+    expect(requests, hasLength(1));
+    expect(controller.readerTextLinesForDocumentPage(0), isEmpty);
+    gate.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(
+            index: 0,
+            width: 300,
+            height: 400,
+            lines: [_line('Batch 0')],
+          ),
+          BookPageReaderData(
+            index: 1,
+            width: 300,
+            height: 400,
+            lines: [_line('Batch 1')],
+          ),
+        ],
+      ),
+    );
+    final results = await Future.wait([ensure0, ensure1]);
+    expect(results[0].single.text, 'Batch 0');
+    expect(results[1].single.text, 'Batch 1');
+    expect(requests, hasLength(1));
+    expect(controller.readerTextLinesForDocumentPage(0).single.text, 'Batch 0');
+    expect(controller.readerTextLinesForDocumentPage(1).single.text, 'Batch 1');
+    expect(
+      (await controller.ensureReaderTextLinesForPageIndex(0)).single.text,
+      'Batch 0',
+    );
+    expect(requests, hasLength(1));
+  });
+
+  test('ensureReaderTextLinesForPageIndex discards stale generations and is dispose safe', () async {
+    final genCtx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(4),
+    );
+    addTearDown(genCtx.controller.dispose);
+    final genController = genCtx.controller;
+    final genRequests = <List<int>>[];
+    final held = <int, Completer<BookPageReaderBatch>>{};
+    genCtx.repository.readerDataHandler = (requested) {
+      genRequests.add(List<int>.of(requested));
+      if (requested.length == 1 && held.containsKey(requested.single)) {
+        return held[requested.single]!.future;
+      }
+      return Future.value(
+        BookPageReaderBatch(
+          pages: [
+            for (final index in requested)
+              BookPageReaderData(
+                index: index,
+                width: 300,
+                height: 400,
+                lines: [_line('Gen $index')],
+              ),
+          ],
+        ),
+      );
+    };
+    await genController.initialize();
+    await _pump();
+    await genController.loadCurrentPageReaderData();
+    await _pump();
+    genRequests.clear();
+    held[3] = Completer<BookPageReaderBatch>();
+    final stale = genController.ensureReaderTextLinesForPageIndex(3);
+    expect(genRequests, [
+      [3],
+    ]);
+    await genController.goToPage(1);
+    held[3]!.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(
+            index: 3,
+            width: 300,
+            height: 400,
+            lines: [_line('Stale 3')],
+          ),
+        ],
+      ),
+    );
+    expect(await stale, isEmpty);
+    expect(genController.readerTextLinesForDocumentPage(3), isEmpty);
+    held.clear();
+    expect(
+      (await genController.ensureReaderTextLinesForPageIndex(3)).single.text,
+      'Gen 3',
+    );
+
+    final disposeCtx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(4),
+    );
+    final disposeController = disposeCtx.controller;
+    final completer = Completer<BookPageReaderBatch>();
+    disposeCtx.repository.readerDataHandler = (requested) {
+      if (requested.length == 1 && requested.single == 3) {
+        return completer.future;
+      }
+      return Future.value(
+        BookPageReaderBatch(
+          pages: [
+            for (final index in requested)
+              BookPageReaderData(
+                index: index,
+                width: 300,
+                height: 400,
+                lines: [_line('Dispose $index')],
+              ),
+          ],
+        ),
+      );
+    };
+    await disposeController.initialize();
+    await _pump();
+    await disposeController.loadCurrentPageReaderData();
+    await _pump();
+    final pending = disposeController.ensureReaderTextLinesForPageIndex(3);
+    var notifications = 0;
+    disposeController.addListener(() => notifications++);
+    disposeController.dispose();
+    completer.complete(
+      BookPageReaderBatch(
+        pages: [
+          BookPageReaderData(
+            index: 3,
+            width: 300,
+            height: 400,
+            lines: [_line('Late')],
+          ),
+        ],
+      ),
+    );
+    expect(await pending, isEmpty);
+    expect(notifications, 0);
+    expect(await disposeController.ensureReaderTextLinesForPageIndex(2), isEmpty);
+  });
+
+  test('ensureReaderTextLinesForPageIndex handles vector_unavailable by clearing selection and disabling retries', () async {
+    final line = _line('Current');
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(4),
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async {
+      if (requested.length == 1 && requested.single == 3) {
+        throw MeowoException('vector_unavailable', 'no text');
+      }
+      return BookPageReaderBatch(
+        pages: [
+          for (final index in requested)
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: index == 0 ? [line] : [_line('Page $index')],
+            ),
+        ],
+      );
+    };
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line, 1)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    expect(await controller.ensureReaderTextLinesForPageIndex(3), isEmpty);
+    expect(notifications, greaterThan(0));
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.currentTextLines, isEmpty);
+    expect(controller.readerTextLinesForDocumentPage(0), isEmpty);
+    final requestsBefore = ctx.repository.readerDataRequests.length;
+    expect(await controller.ensureReaderTextLinesForPageIndex(2), isEmpty);
+    expect(ctx.repository.readerDataRequests.length, requestsBefore);
+  });
+
+  test('scroll text selection clears on reader mode and page structure changes', () async {
+    final line = _line('Structure');
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+      _pageModel('note-2', 3, note: true),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: index == 0 ? [line] : const [],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.selectWordAt(_charCenter(line, 1)), isTrue);
+
+    controller.setReaderMode(false);
+    expect(controller.hasTextSelection, isFalse);
+    controller.setReaderMode(true);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.selectWordAt(_charCenter(line, 1)), isTrue);
+
+    expect(controller.reorderPage(1, 2), isTrue);
+    expect(controller.hasTextSelection, isFalse);
+    controller.undo();
+    expect(controller.hasTextSelection, isFalse);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.selectWordAt(_charCenter(line, 1)), isTrue);
+
+    expect(controller.addPageAfterCurrent(), isTrue);
+    expect(controller.hasTextSelection, isFalse);
+    await controller.goToPage(0);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line, 0)), isTrue);
+    controller.dispose();
+    expect(controller.hasTextSelection, isFalse);
   });
 
   test('syncReaderScrollPage updates anchor without saves, async loads missing pages and retains page on failure', () async {

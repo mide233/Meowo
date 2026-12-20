@@ -59,7 +59,10 @@ class TestHarness {
   }
 }
 
+Future<void> _noopOpenTempSweep() async {}
+
 Future<TestHarness> createHarness() async {
+  MeowoApp.debugDefaultOpenTempSweep = _noopOpenTempSweep;
   final dir = await Directory.systemTemp.createTemp('meowo-test-');
   final core = await MeowoCore.open(dir.path);
   final repository = SyncCatalogRepository(core: core, libraryRoot: dir.path);
@@ -83,7 +86,9 @@ void setTestSurface(WidgetTester tester, Size size) {
 }
 
 Future<void> pumpMeowoApp(WidgetTester tester, TestHarness harness) async {
-  await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+  await tester.pumpWidget(
+    MeowoApp(workspace: harness.workspace, openTempSweep: _noopOpenTempSweep),
+  );
   await tester.pumpAndSettle();
 }
 

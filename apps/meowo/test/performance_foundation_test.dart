@@ -128,6 +128,7 @@ class _ScrollPerfRepository extends MeowoRepository {
   int svgRequests = 0;
   int saveCalls = 0;
   int getPageCalls = 0;
+  BookSearchResult? searchResult;
 
   @override
   String? getSetting(String key) => settings[key];
@@ -181,9 +182,39 @@ class _ScrollPerfRepository extends MeowoRepository {
       BookPageReaderBatch(
         pages: [
           for (final index in pageIndexes)
-            BookPageReaderData(index: index, width: 300, height: 400),
+            BookPageReaderData(
+              index: index,
+              width: 300,
+              height: 400,
+              lines: [
+                PageTextLine(
+                  text: 'Text',
+                  bbox: ui.Rect.fromLTWH(10, 10, 60, 18),
+                  fontSize: 16,
+                  chars: [
+                    for (var i = 0; i < 4; i++)
+                      PageTextChar(
+                        c: 'Text'[i],
+                        quad: TextQuad(
+                          ul: ui.Offset(10 + i * 15, 10),
+                          ur: ui.Offset(25 + i * 15, 10),
+                          ll: ui.Offset(10 + i * 15, 28),
+                          lr: ui.Offset(25 + i * 15, 28),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
         ],
       );
+
+  @override
+  Future<BookSearchResult> searchBookText(
+    String documentId,
+    String query,
+  ) async =>
+      searchResult ?? BookSearchResult(query: query);
 }
 
 Future<_AssetFixture> _assetFixture(
@@ -1896,6 +1927,100 @@ void main() {
     );
     expect(restoredState.debugAnchorIndex, 400);
     expect(find.byType(ReaderPageTile).evaluate().length, lessThan(10));
+
+    // Text selection stays live-only with no extra page loads, saves or
+    // static picture re-records.
+    final recordsBeforeText = restoredState.debugStaticPictureRecordCount;
+    final getPagesBeforeText = repo.getPageCalls;
+    final pageLoadsBeforeText = restoredController.debugReaderPageLoads;
+    final savesBeforeText = repo.saveCalls;
+    expect(
+      await tester.runAsync(
+        () => restoredController.ensureReaderTextLinesForPageIndex(400),
+      ),
+      isNotEmpty,
+    );
+    restoredController.setTool(EditorTool.textSelect);
+    await tester.pumpAndSettle();
+    expect(restoredController.readerLayout, ReaderLayout.scroll);
+    expect(restoredController.tool, EditorTool.textSelect);
+    final lines = restoredController.readerTextLinesForDocumentPage(400);
+    expect(lines, isNotEmpty);
+    final glyphs = lines.first.chars;
+    expect(
+      restoredController.beginTextSelection(glyphs.first.quad.center),
+      isTrue,
+    );
+    expect(
+      restoredController.extendTextSelection(glyphs.last.quad.center),
+      isTrue,
+    );
+    expect(restoredController.selectedText, 'Text');
+    expect(
+      restoredController.setSelectionHandle(
+        start: false,
+        pagePoint: glyphs[2].quad.center,
+      ),
+      isTrue,
+    );
+    expect(restoredController.selectedText, 'Tex');
+    await tester.pumpAndSettle();
+    expect(restoredState.debugStaticPictureRecordCount, recordsBeforeText);
+    expect(repo.getPageCalls, getPagesBeforeText);
+    expect(restoredController.debugReaderPageLoads, pageLoadsBeforeText);
+    expect(repo.saveCalls, savesBeforeText);
+    expect(restoredState.debugMountedTileCount, lessThan(10));
+    expect(restoredController.hasUnsavedChanges, isFalse);
+
+    // Active search match navigation repositions within the page without
+    // re-recording static pictures, loading pages or saving.
+    restoredController.clearTextSelection();
+    restoredController.setTool(EditorTool.hand);
+    await tester.pumpAndSettle();
+    final recordsBeforeSearch = restoredState.debugStaticPictureRecordCount;
+    final builtBeforeSearch = Set<int>.of(restoredState.debugBuiltPageIndexes);
+    final getPagesBeforeSearch = repo.getPageCalls;
+    final loadsBeforeSearch = restoredController.debugReaderPageLoads;
+    final savesBeforeSearch = repo.saveCalls;
+    final svgRequestsBeforeSearch = repo.svgRequests;
+    final restoredMetrics = restoredState.debugMetrics!;
+    final searchMatch = BookSearchMatch(
+      pageIndex: 400,
+      snippet: 'Text',
+      quads: [
+        TextQuad(
+          ul: const ui.Offset(20, 100),
+          ur: const ui.Offset(120, 100),
+          ll: const ui.Offset(20, 120),
+          lr: const ui.Offset(120, 120),
+        ),
+      ],
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'Text',
+      matches: [searchMatch],
+    );
+    await restoredController.searchInBook('Text');
+    expect(restoredController.bookSearchStatus, BookSearchStatus.ready);
+    expect(await restoredController.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(restoredController.activeSearchMatchIndex, 0);
+    expect(restoredController.pageIndex, 400);
+    final targetOffset = restoredMetrics.offsetForPagePointAtReadingLine(
+      400,
+      readerSearchMatchPagePoint(searchMatch)!,
+    );
+    expect(restoredState.debugScrollOffset, closeTo(targetOffset, 0.5));
+    expect(restoredState.debugStaticPictureRecordCount, recordsBeforeSearch);
+    expect(
+      restoredState.debugBuiltPageIndexes.difference(builtBeforeSearch),
+      isEmpty,
+    );
+    expect(repo.getPageCalls, getPagesBeforeSearch);
+    expect(restoredController.debugReaderPageLoads, loadsBeforeSearch);
+    expect(repo.saveCalls, savesBeforeSearch);
+    expect(repo.svgRequests, svgRequestsBeforeSearch);
+    expect(restoredState.debugMountedTileCount, lessThan(10));
 
     debugPrint(
       'reader_scroll_perf: metrics_500=${metricsMicros}us '

@@ -214,6 +214,7 @@ class EditorScreenState extends State<EditorScreen> {
       onFitPage: () => _canvasKey.currentState?.resetToFit(),
       onToggleLayers: _toggleLayers,
       onEditSelection: _editSelection,
+      onFitTextSelection: _fitSelectionTextToContent,
       onOpenSelectionAttachment: _openSelectionAttachment,
       onToggleLassoRectangle: _toggleLasso,
       onOpenSearch: () => unawaited(_openSearch()),
@@ -612,6 +613,10 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _selectReaderText() async {
     if (controller.isDisposed) return;
+    if (controller.tool == EditorTool.textSelect) {
+      _requestReaderSurfaceFocus();
+      return;
+    }
     if (_readerScrollActive) {
       await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;
@@ -1338,6 +1343,15 @@ class EditorScreenState extends State<EditorScreen> {
         flipV: result.flipV,
       );
     }
+  }
+
+  void _fitSelectionTextToContent() {
+    if (!mounted || controller.isDisposed || controller.readOnly) return;
+    final page = controller.page;
+    final element = controller.singleSelectedElement;
+    if (page == null || element is! TextElement) return;
+    if (page.elementById(element.id) is! TextElement) return;
+    controller.fitTextElementToContent(element.id);
   }
 
   Future<void> _openSelectionAttachment() async {

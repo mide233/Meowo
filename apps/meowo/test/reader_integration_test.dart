@@ -682,6 +682,24 @@ void main() {
 
     controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
     await controller.loadCurrentPageReaderData();
+    expect(controller.readerTextLinesForDocumentPage(0), isNotEmpty);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(repo.getSetting(readerLayoutSettingKey), 'scroll');
+    final scrollGlyph = controller
+        .readerTextLinesForDocumentPage(0)
+        .first
+        .chars
+        .first;
+    expect(controller.beginTextSelection(scrollGlyph.quad.center), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+    expect(controller.selectedText, isNotEmpty);
+    expect(await controller.ensureReaderTextLinesForPageIndex(0), isNotEmpty);
+    expect(controller.hasUnsavedChanges, isFalse);
+    controller.clearTextSelection();
+    controller.setTool(EditorTool.hand);
+    expect(controller.readerLayout, ReaderLayout.scroll);
     await _waitFor(
       () => controller.readerLinksForDocumentPage(0).isNotEmpty,
       reason: 'links page 0',
@@ -773,6 +791,26 @@ void main() {
       repo.getSetting(readingSettingKey(docId)),
     );
     expect(stillReading?.pageIndex, 1);
+    expect(repo.getSetting(readerLayoutSettingKey), 'scroll');
+
+    // Read-only scroll selection via real FFI loads lines and writes nothing.
+    readOnly.setTool(EditorTool.textSelect);
+    expect(readOnly.readerLayout, ReaderLayout.scroll);
+    expect(readOnly.tool, EditorTool.textSelect);
+    final readOnlyLines = await readOnly.ensureReaderTextLinesForPageIndex(0);
+    expect(readOnlyLines, isNotEmpty);
+    expect(
+      readOnly.beginTextSelection(readOnlyLines.first.chars.first.quad.center),
+      isTrue,
+    );
+    expect(readOnly.selectedText, isNotEmpty);
+    expect(readOnly.hasUnsavedChanges, isFalse);
+    readOnly.clearTextSelection();
+    readOnly.setTool(EditorTool.hand);
+    expect(
+      decodeReadingPosition(repo.getSetting(readingSettingKey(docId)))?.pageIndex,
+      1,
+    );
     expect(repo.getSetting(readerLayoutSettingKey), 'scroll');
   });
 

@@ -190,6 +190,7 @@
   "infiniteCanvasLabel": "无极画布",
   "resetOrigin": "回到原点",
   "fitContent": "适应内容",
+  "fitTextBox": "适应文本框",
   "fitPage": "适应页面",
   "zoom": "缩放",
   "emptyCanvasNotice": "画布暂无可适应内容",
