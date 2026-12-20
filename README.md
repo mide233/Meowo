@@ -3,7 +3,7 @@
 本地优先的手写笔记、文档与 PDF/EPUB 阅读批注应用。  
 Flutter（Material 3 UI）+ C++23 核心 + SQLite + MuPDF，支持 Android（arm64-v8a，Android 12+）与 Linux x64。
 
-当前版本：**1.0.0-alpha.17**（`1.0.0-alpha.17+17`，核心 `1.0.0-alpha.17`；分支 `feat/alpha11-reading-studio`，基线 Alpha.16 `f1f1f4c`）。Alpha.17 已交付并验证：**书内搜索闭环**（搜索结果面板活动行自动滚动；阅读器持久搜索命中条 `ReaderSearchMatchBar` 状态/上一处/下一处/清除与已存文本信息图标 + SnackBar 边距适配；分页画布 `revealPagePoint` 按活动命中 ≥2× 居中缩放且不重录静态 Picture）、**书签“复制为 Markdown”**（文档页序、跳过孤儿、重复保留首次、Markdown 转义/换行规范化、成功/失败内联状态与编辑/删除后重置）、**只读 Markdown 笔记导出 `export_markdown`**（原生加性只读 op，加入只读白名单但不在 Dart `_workerWriteOps`；严格请求/目标安全/独占临时文件+原子发布；确定性 Markdown v1 仅投影标题、书籍元数据、每页可见正文/文本框/标注计数与带可见标注的书籍源页已存文本；Dart worker/仓库/控制器/顶部与阅读器菜单/保存流程接入）。**schema v2 与既有设置严格不变**（无新表/列/索引/FTS/迁移/持久缓存/sidecar/元素 kind/文档字段/设置键），**无新增 C ABI 函数/错误码/worker 方法**，原生仅新增只读 op `export_markdown` 并升级核心版本 `1.0.0-alpha.17`，新增 ARB 仅 2 键 `copyBookmarksMarkdown`、`exportMarkdown`。Alpha.16 的资料库搜索片段/PDF 页码标签/导出范围、Alpha.15 的滚动单页文本选择/搜索定位/`meowo-open` 与 Android staged 有界 7 天清理/文本框适应、Alpha.14 富 Markdown 共享绘制与连续滚动、Alpha.13 已存文本搜索回退/笔刷预设与最近颜色/异步附件、Alpha.12 形状/样式/多选/背景/异步资产与目录、Alpha.11 阅读工作台均作为历史交付保留并回归。
+当前版本：**1.0.0-alpha.17**（`1.0.0-alpha.17+17`，核心 `1.0.0-alpha.17`；分支 `dev-agent`，已合并 `feat/alpha11-reading-studio`，基线 Alpha.16 `f1f1f4c`）。Alpha.17 已交付并验证：**书内搜索闭环**（搜索结果面板活动行自动滚动；阅读器持久搜索命中条 `ReaderSearchMatchBar` 状态/上一处/下一处/清除与已存文本信息图标 + SnackBar 边距适配；分页画布 `revealPagePoint` 按活动命中 ≥2× 居中缩放且不重录静态 Picture）、**书签“复制为 Markdown”**（文档页序、跳过孤儿、重复保留首次、Markdown 转义/换行规范化、成功/失败内联状态与编辑/删除后重置）、**只读 Markdown 笔记导出 `export_markdown`**（原生加性只读 op，加入只读白名单但不在 Dart `_workerWriteOps`；严格请求/目标安全/独占临时文件+原子发布；确定性 Markdown v1 仅投影标题、书籍元数据、每页可见正文/文本框/标注计数与带可见标注的书籍源页已存文本；Dart worker/仓库/控制器/顶部与阅读器菜单/保存流程接入）。**schema v2 与既有设置严格不变**（无新表/列/索引/FTS/迁移/持久缓存/sidecar/元素 kind/文档字段/设置键），**无新增 C ABI 函数/错误码/worker 方法**，原生仅新增只读 op `export_markdown` 并升级核心版本 `1.0.0-alpha.17`，新增 ARB 仅 2 键 `copyBookmarksMarkdown`、`exportMarkdown`。Alpha.16 的资料库搜索片段/PDF 页码标签/导出范围、Alpha.15 的滚动单页文本选择/搜索定位/`meowo-open` 与 Android staged 有界 7 天清理/文本框适应、Alpha.14 富 Markdown 共享绘制与连续滚动、Alpha.13 已存文本搜索回退/笔刷预设与最近颜色/异步附件、Alpha.12 形状/样式/多选/背景/异步资产与目录、Alpha.11 阅读工作台均作为历史交付保留并回归。
 本地代码提交：`998e4b7`（core：`feat(core): add read-only Markdown notes export and bump core to Alpha.17`，7 文件 +1,797/-3，新建 `markdown_export.h/.cpp` 与 `tests/markdown_export_test.cpp`）、`eac1240`（app：`feat(app): complete Alpha.17 search follow-through and Markdown export`，23 文件 +2,754/-51，新建 `bookmarks_markdown.dart`/`bookmarks_markdown_test.dart`/`export_markdown_test.dart`/`export_markdown_menu_test.dart`）；docs/release 为随后分支 HEAD 本地提交，**不 push、不发布**。`dist/` 已覆盖为 Alpha.17 产物（旧 Alpha.16 二进制已移除，`dist/SHA256SUMS` 已更新且 `sha256sum -c` 通过，`dist/README.md` 由 main 重写为 Alpha.17；二进制被 `.gitignore` 忽略，发布提交只跟踪 `dist/README.md` 与 `dist/SHA256SUMS`）。
 
 > 最终验证（2026-12-20，Linux x64 本机）：`scripts/verify.sh --bench` **exit 0**（日志 `/tmp/opencode/alpha17-verify.log`）——Android bridge 静态校验与脚本 `bash -n` 通过；C++ Debug 构建成功；CTest wrapper **1/1**；直接 GTest **123/123（9 套件）**（Workspace 26/DocumentStore 7/AssetStore 6/BookImport 11/BookExport 11/MupdfImport 3/MupdfExport 7/BookReader 37/**MarkdownExport 15**）；`flutter gen-l10n` 成功；`flutter analyze` **No issues found**；Flutter **513/513 tests passed（31 个测试文件）**（新增 `bookmarks_markdown_test.dart`/`export_markdown_test.dart`/`export_markdown_menu_test.dart`，扩展 `export_scope_test.dart`/`l10n_test.dart`/`reader_controller_test.dart`/`reader_ui_test.dart`）。Release 基准与压力测试已跑完并记录在 [testing.md](docs/agent/testing.md) §2 与 [Alpha.17 报告](docs/agent/reports/2026-12-20-alpha17-search-followthrough.md)；Linux 8 秒冒烟 `exit 124` 正常超时无崩溃。**Alpha.17 已在 Google Pixel 3 XL（Android 15 / API 35，arm64-v8a）真实设备安装 `dist/` 的 arm64 APK 并完成两轮真机 E2E 验证及后续补验**（第一轮核心：搜索闭环/持久搜索条/分页定位/连续滚动选择/书签复制/`export_markdown` 与 Android SQLite JSON1 运行期/富 Markdown/笔迹矩形形状撤销重做与冷启动持久化/附件 FileProvider/1 页 PDF 导出/历史资料库片段；第二轮 exhaustive：内部/外部链接与安全复制弹窗、书签编辑/移除/空态、6-chip PDF 导出范围 UI 与 Current 页导出、PNG/.meowo 导出、页面导航器跳转/过滤/插入笔记页/背景/复制/删除确认/笔记页拖拽重排、矩形/荧光笔/颜色预设/最近颜色/压感曲线设置对话框/橡皮擦除与撤销、文本框与正文插入/样式/适应文本框、200% 字体+横屏/竖屏人工回归；后续补验：受控 2 页 `/PageLabels` PDF 自定义页码标签 `i`→`Ch.5`、资料库 Recently opened 3 文档排序与默认最近修改恢复、收藏 `alpha17-labels-test` 后 Favorites 过滤 `收藏 · 1 个文档`、新建 `DeviceFolder` 并移动文档/回收站移入与恢复（folder chip 0→1、Trash `回收站 · 1 个文档` 与空态、All 3 文档）、设置 English/Dark 即时切换并恢复跟随系统中文界面；证据见 [真机验证报告](docs/agent/reports/2026-12-20-alpha17-real-device-verification.md)）；**x86_64 Android 模拟器未运行 Alpha.17**（Alpha.11 模拟器 E2E 仅历史）；其它品牌/OEM/Android 版本（含 Android 16/API 36）**未验证**；Android 端 7 天清理 Kotlin 仍仅静态校验 + Dart 侧测试、未运行期验证；`dist/` arm64 APK 为 Android Debug 签名（内部测试用，不能用于商店），真机验证后仍安装并留存测试数据；Linux 仅 8 秒冒烟，非完整人工交互验收。Alpha.16 历史为 GTest 108/108（8 套件）、Flutter 486/486（28 文件）；Alpha.15 历史为 97/97、442/442（27 文件）；Alpha.14 历史为 393/393、26 文件；Alpha.13 为 309/309、24 文件；Alpha.12 为 278/278、23 文件；Alpha.11 为 218/218、实际 20 文件；历史记录不覆盖 Alpha.17。仍保留的未验证项与两条次要观察（200% 竖屏资料库双标签最右关闭按钮轻微裁切、正文样式自定义色块 a11y 命名）见 [真机验证报告](docs/agent/reports/2026-12-20-alpha17-real-device-verification.md) §2.1/§4。详情与交接见 [docs/agent/HANDOFF.md](docs/agent/HANDOFF.md) 与 [Alpha.17 报告](docs/agent/reports/2026-12-20-alpha17-search-followthrough.md)。
@@ -30,6 +30,24 @@ scripts/build_linux_app.sh     # -> apps/meowo/build/linux/x64/release/bundle
 scripts/build_android_apk.sh   # -> apps/meowo/build/app/outputs/flutter-apk/app-release.apk（构建后自动静态校验 APK）
 scripts/build_android_apk.sh --verify-only <apk>   # 单独校验已有 APK
 ```
+
+### 开发容器（可选）
+
+仓库提供 `.devcontainer/`（Ubuntu 24.04，uid/gid 1000）：zsh + Oh My Zsh（`af-magic` 主题与常用插件，历史持久化在 `.devcontainer/.zsh_history`）、Flutter 3.47.7 / Dart 3.13.5、GCC 14 / CMake / Ninja / SQLite3 / GTest、Java 21 + Android SDK（平台 35/36、build-tools 36.0.0）/ NDK 28.2.13676358、MuPDF 1.26.3（Linux 与 Android arm64 静态库）、Node 24.21.0 + OpenCode 2.6.4。宿主机 Docker 可用时在仓库根目录：
+
+```bash
+bash .devcontainer/scripts/generate-local-override.sh
+bash .devcontainer/scripts/probe-host-tools.sh
+docker compose -f .devcontainer/docker-compose.yml \
+  -f .devcontainer/.generated/docker-compose.local.override.yml build
+docker compose -f .devcontainer/docker-compose.yml \
+  -f .devcontainer/.generated/docker-compose.local.override.yml up -d
+docker compose -f .devcontainer/docker-compose.yml \
+  -f .devcontainer/.generated/docker-compose.local.override.yml \
+  exec meowo-develop zsh
+```
+
+VS Code Dev Containers 会自动运行 `initializeCommand` 与 `postCreateCommand`。挂载、首次容器初始化、Android `local.properties` 生成与限制见 [.devcontainer/README.md](.devcontainer/README.md) 和 [开发容器环境报告](docs/agent/reports/2026-12-20-devcontainer-environment.md)。
 
 ### 前置依赖
 
@@ -117,6 +135,7 @@ packages/meowo_core/native/     C++23 核心
   src/mupdf_reader.*            阅读器 outline/结构化文本/链接/搜索只读提取（Alpha.16 历史 PDF 页码标签与有界 /PageLabels 预检）
   tests/                        GTest 123 用例/9 套件（Alpha.17 新增 MarkdownExport 15；Workspace 26/BookReader 37；CTest wrapper 1/1）；基准、大 PDF 压力工具
 scripts/                        构建、验证、Android 静态校验（含 staged 清理断言）、基准、压力、MuPDF 引导
+.devcontainer/                  Ubuntu 24.04 开发容器（Dockerfile、compose、zsh/Oh My Zsh、宿主机挂载与工具版本对齐脚本）
 docs/agent/                     架构/格式/协议/UX/测试、计划、交付/审计报告、HANDOFF/决策
 dist/                           Alpha.17 打包产物与 SHA256SUMS（旧 Alpha.16 二进制已移除；见 dist/README.md）
 ```

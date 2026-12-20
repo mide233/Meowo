@@ -1,6 +1,6 @@
 # Meowo 文档中心（当前事实来源）
 
-- 当前分支/基线：`feat/alpha11-reading-studio`（基线 Alpha.16 `f1f1f4c`）；**Alpha.17 已交付并本地提交**：`998e4b7`（core：`feat(core): add read-only Markdown notes export and bump core to Alpha.17`，7 文件 +1,797/-3）、`eac1240`（app：`feat(app): complete Alpha.17 search follow-through and Markdown export`，23 文件 +2,754/-51，新建 `bookmarks_markdown.dart`、`bookmarks_markdown_test.dart`、`export_markdown_test.dart`、`export_markdown_menu_test.dart`）；docs/release 为随后分支 HEAD 本地提交（未 push、不发布）。Alpha.16 历史代码提交 `12c1d5d`（core）、`1bd00ff`（app，基线 Alpha.15 `9e5c794`）。
+- 当前分支/基线：`dev-agent`（已合并 `feat/alpha11-reading-studio`，基线 Alpha.16 `f1f1f4c`）；**Alpha.17 已交付并本地提交**：`998e4b7`（core：`feat(core): add read-only Markdown notes export and bump core to Alpha.17`，7 文件 +1,797/-3）、`eac1240`（app：`feat(app): complete Alpha.17 search follow-through and Markdown export`，23 文件 +2,754/-51，新建 `bookmarks_markdown.dart`、`bookmarks_markdown_test.dart`、`export_markdown_test.dart`、`export_markdown_menu_test.dart`）；docs/release 为随后分支 HEAD 本地提交（未 push、不发布）。Alpha.16 历史代码提交 `12c1d5d`（core）、`1bd00ff`（app，基线 Alpha.15 `9e5c794`）。
 - 当前版本：**`1.0.0-alpha.17+17`**（核心 `1.0.0-alpha.17`）；`dist/` 已覆盖为 Alpha.17 产物（旧 Alpha.16 二进制已移除，`dist/SHA256SUMS` 已更新且 `sha256sum -c` 通过，`dist/README.md` 由 main 重写为 Alpha.17；二进制由 `.gitignore` 忽略，发布提交只跟踪 `dist/README.md` 与 `dist/SHA256SUMS`）。
 - 覆盖平台：Android arm64-v8a（Android 12+）、Linux x64；Windows 工程未实现
 - 状态：**Alpha.17 Search Follow-through & Read-only Markdown Export 已交付并完成最终验证（`scripts/verify.sh --bench` exit 0），并已在 Pixel 3 XL Android 15 真机完成两轮（核心 + exhaustive）验证及后续补验（受控 PDF 自定义页码标签、Recently opened 排序、收藏/文件夹/回收站、设置语言/主题）（见真机报告）；x86_64 模拟器未运行 Alpha.17，其它设备/版本未验证**。已交付：
@@ -43,6 +43,7 @@
 | 17 | [reports/2026-12-19-parallel-audit-hardening.md](reports/2026-12-19-parallel-audit-hardening.md) | 历史：8 路并行审计发现、修复、当时门禁/基准/压力/构建结果与未复测项 |
 | 18 | [reports/2026-12-19-alpha10-packaging-and-emulator-retest.md](reports/2026-12-19-alpha10-packaging-and-emulator-retest.md) | 历史：Alpha.10 打包产物与 x86_64 模拟器复测记录 |
 | 19 | [plans/2026-12-18-full-rewrite-v2.md](plans/2026-12-18-full-rewrite-v2.md) / [reports/2026-12-19-full-rewrite-delivery.md](reports/2026-12-19-full-rewrite-delivery.md) | 历史：全面重写计划与 Alpha.9 交付证据 |
+| 20 | [reports/2026-12-20-devcontainer-environment.md](reports/2026-12-20-devcontainer-environment.md) | 开发容器环境：`.devcontainer/` 配置、zsh/Oh My Zsh、宿主机挂载、工具链、验证结果与限制 |
 
 ## 2. 权威顺序
 
@@ -57,6 +58,7 @@
 ## 3. 仓库入口
 
 - 构建/运行/依赖：[根目录 README](../../README.md)
+- 开发容器：[.devcontainer/README.md](../../.devcontainer/README.md)（配置/构建/进入容器/限制），验证记录见 [开发容器环境报告](reports/2026-12-20-devcontainer-environment.md)
 - AI/协作者规则：[AGENTS.md](../../AGENTS.md)
 - 第三方许可证清单：[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)（Alpha.14 已把 `markdown` 标为直接依赖 rich layout/preview）
 - 计划模板与历史计划：`plans/`、`archive/plans/`

@@ -1,0 +1,41 @@
+# Managed by the Meowo devcontainer (see .devcontainer/README.md).
+export ZSH="$HOME/.oh-my-zsh"
+
+ZSH_THEME="af-magic"
+DISABLE_AUTO_UPDATE=true
+zstyle ':omz:update' mode disabled
+
+plugins=(
+  git
+  z
+  sudo
+  colored-man-pages
+  extract
+  history
+  flutter
+  zsh-autosuggestions
+  zsh-completions
+  zsh-syntax-highlighting
+)
+
+source "$ZSH/oh-my-zsh.sh"
+
+# Persistent shell history: setup-shell-history.sh links ~/.zsh_history into the
+# repository at .devcontainer/.zsh_history (ignored by git).
+export HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
+HISTSIZE=200000
+SAVEHIST=200000
+setopt HIST_IGNORE_ALL_DUPS HIST_REDUCE_BLANKS HIST_VERIFY SHARE_HISTORY
+
+# Keep the container toolchain on PATH and allow user-local binaries.
+path=("$HOME/.local/bin" $path)
+typeset -U path
+export PATH
+
+export EDITOR="${EDITOR:-nano}"
+
+alias ll='ls -alF'
+alias la='ls -A'
+alias l='ls -CF'
+alias gs='git status'
+alias gd='git diff'

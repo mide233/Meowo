@@ -1,7 +1,7 @@
 # HANDOFF · Alpha.17 Search Follow-through, Bookmarks Markdown & Read-only Markdown Notes Export（交付/接手入口）
 
 - 更新日期：2026-12-20
-- 分支：`feat/alpha11-reading-studio`（基线 Alpha.16 `f1f1f4c`；本地提交，未 push、未发布）
+- 分支：`dev-agent`（已合并 `feat/alpha11-reading-studio`；基线 Alpha.16 `f1f1f4c`；本地提交，未 push、未发布）
 - 工作目录：`/home/mide/local_playground/Meowo`
 - 当前版本：**`1.0.0-alpha.17+17`**（核心 `1.0.0-alpha.17`）
 - 代码提交：`998e4b7`（core：`feat(core): add read-only Markdown notes export and bump core to Alpha.17`，7 文件 +1,797/-3）、`eac1240`（app：`feat(app): complete Alpha.17 search follow-through and Markdown export`，23 文件 +2,754/-51，新建 `bookmarks_markdown.dart`、`bookmarks_markdown_test.dart`、`export_markdown_test.dart`、`export_markdown_menu_test.dart`）；docs/release 为随后分支 HEAD 本地提交（未 push、不发布）
@@ -177,7 +177,7 @@
 
 ## 8. 新窗口/接手开始清单
 
-1. `git status --short`、`git branch --show-current`（`feat/alpha11-reading-studio`）、`git log --oneline -8`（应见 `eac1240`、`998e4b7`、`f1f1f4c`、`42e9d2a`、`1bd00ff`、`12c1d5d` 及后续 docs/release 提交）；不修改旧 hash/历史记录。
+1. `git status --short`、`git branch --show-current`（`dev-agent`，已合并 `feat/alpha11-reading-studio`）、`git log --oneline -8`（应见 `eac1240`、`998e4b7`、`f1f1f4c`、`42e9d2a`、`1bd00ff`、`12c1d5d` 及后续 docs/release 提交）；不修改旧 hash/历史记录。
 2. 检查 README.md、AGENTS.md、docs/agent 下 Alpha.17 状态/计数/产物/提交一致，且无未填的 Alpha.17 占位符或旧版本当前状态残留。
 3. 阅读 `README.md`、`AGENTS.md`、本文件、`docs/agent/reports/2026-12-20-alpha17-search-followthrough.md`、`docs/agent/plans/2026-12-21-alpha17-search-followthrough.md`、`docs/agent/testing.md` §1–§6。
 4. 不把 Alpha.16/Alpha.15/Alpha.14/Alpha.13/Alpha.12/Alpha.11/Alpha.10 历史数字、模拟器 E2E、旧 dist 哈希当作 Alpha.17 结果；不 push/不发布；不新开窗口/模拟器；不改生成 l10n；schema v2 不变；Alpha.17 Pixel 3 XL Android 15 两轮真机核心+exhaustive 及后续补验（标签/排序/收藏/文件夹/回收站/设置）已完成（§4.5/真机报告），其它 Android 设备/版本与真机未覆盖项、x86_64 Alpha.17 模拟器、Linux 完整交互验收、Android 清理 Kotlin 运行期仍属未验证/待负责人决定后续。

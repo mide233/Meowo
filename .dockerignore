@@ -1,0 +1,25 @@
+# Keep the Docker build context limited to the few files the Dockerfile copies.
+.git
+.tools
+.meowo-agent
+**/.dart_tool
+**/build
+**/build-*
+**/cmake-build-*
+**/compile_commands.json
+**/__pycache__
+**/.pytest_cache
+apps/meowo/.flutter-plugins
+apps/meowo/.flutter-plugins-dependencies
+apps/meowo/android/.gradle
+apps/meowo/android/local.properties
+apps/meowo/android/gradlew
+apps/meowo/android/gradlew.bat
+apps/meowo/android/app/src/main/java
+apps/meowo/android/app/src/main/jniLibs
+apps/meowo/linux/flutter/ephemeral
+dist/*.apk
+dist/*.tar.gz
+.devcontainer/.generated
+.devcontainer/.zsh_history
+.devcontainer/.bash_history

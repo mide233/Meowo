@@ -1,0 +1,54 @@
+services:
+  meowo-develop:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+      network: host
+      args:
+        OPENCODE_VERSION: "2.6.4"
+    image: meowo-develop:latest
+    user: "1000:1000"
+    privileged: true
+    init: true
+    network_mode: host
+    ipc: host
+    shm_size: "8gb"
+    working_dir: /workspaces/Meowo
+    command: /bin/sh -c "while sleep 1000; do :; done"
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp=unconfined
+    environment:
+      HOME: "/home/ubuntu"
+      DISPLAY: "${DISPLAY:-:0}"
+      XDG_RUNTIME_DIR: "/tmp/runtime-ubuntu"
+      FLUTTER: "/opt/flutter/bin/flutter"
+      FLUTTER_ROOT: "/opt/flutter"
+      PUB_CACHE: "/home/ubuntu/.pub-cache"
+      ANDROID_HOME: "/opt/android-sdk"
+      ANDROID_SDK_ROOT: "/opt/android-sdk"
+      ANDROID_NDK_HOME: "/opt/android-sdk/ndk/28.2.13676358"
+      JAVA_HOME: "/usr/lib/jvm/java-21-openjdk-amd64"
+      GRADLE_USER_HOME: "/home/ubuntu/.gradle"
+      MEOWO_MUPDF_ROOT: "/opt/mupdf/mupdf-1.26.3-source"
+    volumes:
+      - type: bind
+        source: ..
+        target: /workspaces/Meowo
+      - type: bind
+        source: /tmp/.X11-unix
+        target: /tmp/.X11-unix
+      - type: bind
+        source: /dev
+        target: /dev
+      - type: volume
+        source: meowo-pub-cache
+        target: /home/ubuntu/.pub-cache
+      - type: volume
+        source: meowo-gradle-cache
+        target: /home/ubuntu/.gradle
+
+volumes:
+  meowo-pub-cache:
+  meowo-gradle-cache:
