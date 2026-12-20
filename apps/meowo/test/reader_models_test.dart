@@ -235,10 +235,13 @@ void main() {
         jsonDecode(jsonEncode(search.toJson())),
       );
       expect(restoredSearch.query, 'Hi');
+      expect(restoredSearch.mode, BookSearchMode.vector);
+      expect(restoredSearch.textOnly, isFalse);
       expect(restoredSearch.truncated, isTrue);
       expect(restoredSearch.matches.single.pageIndex, 2);
       expect(restoredSearch.matches.single.snippet, 'Hi there');
       expect(restoredSearch.matches.single.quads.single, _quad());
+      expect(search.toJson()['mode'], 'vector');
     });
 
     test('missing optional fields use defaults', () {
@@ -276,8 +279,59 @@ void main() {
 
       final search = BookSearchResult.fromJson(const {});
       expect(search.query, '');
+      expect(search.mode, BookSearchMode.vector);
+      expect(search.textOnly, isFalse);
       expect(search.matches, isEmpty);
       expect(search.truncated, isFalse);
+      expect(
+        BookSearchResult.fromJson(const {'mode': null}).mode,
+        BookSearchMode.vector,
+      );
+    });
+
+    test('search modes parse strictly and text-only results allow empty quads', () {
+      final stored = BookSearchResult.fromJson(const {
+        'query': 'Hi',
+        'mode': 'stored_text',
+        'matches': [
+          {'index': 0, 'snippet': 'Hi there', 'quads': []},
+          {'index': 1, 'snippet': 'Hi again'},
+        ],
+        'truncated': false,
+      });
+      expect(stored.mode, BookSearchMode.storedText);
+      expect(stored.textOnly, isTrue);
+      expect(stored.matches, hasLength(2));
+      expect(stored.matches.every((match) => match.quads.isEmpty), isTrue);
+      expect(stored.toJson()['mode'], 'stored_text');
+      expect(
+        BookSearchResult.fromJson(jsonDecode(jsonEncode(stored.toJson())))
+            .mode,
+        BookSearchMode.storedText,
+      );
+
+      final vector = BookSearchResult.fromJson(const {'mode': 'vector'});
+      expect(vector.mode, BookSearchMode.vector);
+      expect(vector.textOnly, isFalse);
+      expect(BookSearchResult().mode, BookSearchMode.vector);
+      expect(BookSearchResult(mode: BookSearchMode.storedText).textOnly, isTrue);
+
+      expect(
+        () => BookSearchResult.fromJson(const {'mode': 'storedText'}),
+        throwsFormatException,
+      );
+      expect(
+        () => BookSearchResult.fromJson(const {'mode': 'auto'}),
+        throwsFormatException,
+      );
+      expect(
+        () => BookSearchResult.fromJson(const {'mode': 1}),
+        throwsFormatException,
+      );
+      expect(
+        () => BookSearchResult.fromJson(const {'mode': true}),
+        throwsFormatException,
+      );
     });
 
     test('rejects malformed types and out-of-range values', () {

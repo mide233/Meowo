@@ -159,6 +159,15 @@ class _ControlledVectorRepository extends MeowoRepository {
   }
 }
 
+class _UnavailableSearchRepository extends MeowoRepository {
+  _UnavailableSearchRepository({required super.core, required super.libraryRoot});
+
+  @override
+  Future<BookSearchResult> searchBookText(String documentId, String query) async {
+    throw MeowoException('vector_unavailable', 'Book has no stored searchable text');
+  }
+}
+
 Future<EditorController> _openTestBook(
   WidgetTester tester,
   TestHarness harness, {
@@ -531,6 +540,7 @@ void main() {
     expect(controller.bookSearchQuery, 'Hello');
     expect(controller.bookSearchResult!.matches, hasLength(1));
     expect(find.byKey(const ValueKey('search-match-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsNothing);
     expect(find.text(l10n.oneSearchMatch), findsOneWidget);
     expect(find.text(l10n.searchResultsCount(1)), findsNothing);
 
@@ -566,18 +576,133 @@ void main() {
     expect(find.byIcon(Icons.my_location), findsOneWidget);
   });
 
-  testWidgets('search sheet explains unavailable text layer without claiming OCR', (tester) async {
+  testWidgets('encrypted book search uses stored text with notice and empty quads safely', (tester) async {
     _setSurface(tester, const Size(900, 900));
     final harness = (await tester.runAsync(createHarness))!;
     addTearDown(() async => harness.dispose());
     final controller = await _openTestBook(tester, harness, encryptedFixture: true);
     final l10n = l10nOf(tester);
     expect(controller.readerInfo?.available, isFalse);
+    final sourceText = controller.page?.textContent ?? '';
+    expect(sourceText.trim(), isNotEmpty);
+    final query = sourceText.trim().split(RegExp(r'\s+')).first;
+
     await tester.tap(find.byKey(const ValueKey('reader-search')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('book-search-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('book-search-unavailable')), findsNothing);
+
+    await tester.enterText(find.byKey(const ValueKey('book-search-field')), query);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _pumpUntil(tester, () => controller.bookSearchStatus == BookSearchStatus.ready);
+    expect(controller.bookSearchResult?.textOnly, isTrue);
+    expect(controller.bookSearchResult!.matches, isNotEmpty);
+    expect(
+      controller.bookSearchResult!.matches.every((match) => match.quads.isEmpty),
+      isTrue,
+    );
+    expect(find.byKey(const ValueKey('search-match-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('book-search-text-only-notice')))
+          .data,
+      l10n.searchTextOnlyNotice,
+    );
+    expect(find.textContaining(l10n.sourcePageLabel), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('book-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('search-match-0')));
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      if (find.byKey(const ValueKey('book-search-sheet')).evaluate().isEmpty) {
+        break;
+      }
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsNothing);
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsNothing);
+    expect(find.text(l10n.searchTextOnlyNotice), findsOneWidget);
+    expect(controller.currentPageSearchMatches, isNotEmpty);
+    expect(
+      controller.currentPageSearchMatches.every((match) => match.quads.isEmpty),
+      isTrue,
+    );
+    expect(find.byKey(const ValueKey('meowo-canvas')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('search sheet still shows unavailable state when book has no stored text', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _UnavailableSearchRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final workspace = WorkspaceController(repository: repo);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final imported = await repo.importBook('test/fixtures/encrypted.pdf', password: 'secret');
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+      final active = workspace.activeTab!;
+      await active.loadReaderInfo();
+      await active.loadCurrentPageReaderData();
+    });
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final controller = workspace.activeTab!;
+    final l10n = l10nOf(tester);
+    expect(controller.readerInfo?.available, isFalse);
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('book-search-unavailable')), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('book-search-field')), 'missing');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _pumpUntil(tester, () => controller.bookSearchStatus == BookSearchStatus.error);
     expect(find.byKey(const ValueKey('book-search-unavailable')), findsOneWidget);
     expect(find.text(l10n.searchUnavailable), findsOneWidget);
     expect(find.textContaining('OCR'), findsWidgets);
+  });
+
+  testWidgets('stored-text search notice fits 360 width at 200% text scale', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness, encryptedFixture: true);
+    final l10n = l10nOf(tester);
+    final sourceText = controller.page?.textContent ?? '';
+    expect(sourceText.trim(), isNotEmpty);
+    final query = sourceText.trim().split(RegExp(r'\s+')).first;
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-field')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('book-search-field')), query);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _pumpUntil(tester, () => controller.bookSearchStatus == BookSearchStatus.ready);
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('book-search-text-only-notice')))
+          .data,
+      l10n.searchTextOnlyNotice,
+    );
+    expect(tester.takeException(), isNull);
+    final noticeRect = tester.getRect(
+      find.byKey(const ValueKey('book-search-text-only-notice')),
+    );
+    expect(noticeRect.left, greaterThanOrEqualTo(0));
+    expect(noticeRect.right, lessThanOrEqualTo(360.5));
   });
 
   testWidgets('outline sheet expands, navigates, and external links are copy-only; canvas links navigate and show safe dialog', (tester) async {
@@ -1131,6 +1256,7 @@ void main() {
       'errorTextLayerTooLarge',
       'errorPageReaderFailed',
       'moveToEnd',
+      'searchTextOnlyNotice',
     ]) {
       expect(en[key], isA<String>(), reason: key);
       expect(zh[key], isA<String>(), reason: key);

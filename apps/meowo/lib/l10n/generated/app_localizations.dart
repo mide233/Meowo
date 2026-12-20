@@ -872,6 +872,42 @@ abstract class AppLocalizations {
   /// **'Stroke width'**
   String get strokeWidth;
 
+  /// No description provided for @brushPresets.
+  ///
+  /// In en, this message translates to:
+  /// **'Brush presets'**
+  String get brushPresets;
+
+  /// No description provided for @brushPresetFine.
+  ///
+  /// In en, this message translates to:
+  /// **'Fine'**
+  String get brushPresetFine;
+
+  /// No description provided for @brushPresetStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get brushPresetStandard;
+
+  /// No description provided for @brushPresetBold.
+  ///
+  /// In en, this message translates to:
+  /// **'Bold'**
+  String get brushPresetBold;
+
+  /// No description provided for @brushPresetHighlighter.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlighter'**
+  String get brushPresetHighlighter;
+
+  /// No description provided for @recentColors.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent colors'**
+  String get recentColors;
+
   /// No description provided for @eraserPixel.
   ///
   /// In en, this message translates to:
@@ -2311,6 +2347,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Showing the first 200 matches.'**
   String get searchTruncated;
+
+  /// No description provided for @searchTextOnlyNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Matches use saved page text. Highlights are not available for this book.'**
+  String get searchTextOnlyNotice;
 
   /// No description provided for @searchUnavailable.
   ///

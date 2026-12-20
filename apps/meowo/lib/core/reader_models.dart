@@ -565,19 +565,34 @@ class BookSearchMatch {
   }
 }
 
+enum BookSearchMode {
+  vector,
+  storedText;
+
+  String get wire => switch (this) {
+    BookSearchMode.vector => 'vector',
+    BookSearchMode.storedText => 'stored_text',
+  };
+}
+
 class BookSearchResult {
   BookSearchResult({
     this.query = '',
+    this.mode = BookSearchMode.vector,
     List<BookSearchMatch> matches = const [],
     this.truncated = false,
   }) : matches = List.unmodifiable(matches);
 
   final String query;
+  final BookSearchMode mode;
   final List<BookSearchMatch> matches;
   final bool truncated;
 
+  bool get textOnly => mode == BookSearchMode.storedText;
+
   Map<String, dynamic> toJson() => {
     'query': query,
+    'mode': mode.wire,
     'matches': [for (final match in matches) match.toJson()],
     'truncated': truncated,
   };
@@ -596,10 +611,26 @@ class BookSearchResult {
     }
     return BookSearchResult(
       query: _optionalString(map, 'query', 'BookSearchResult'),
+      mode: _parseBookSearchMode(map),
       matches: matches,
       truncated: _optionalBool(map, 'truncated', 'BookSearchResult'),
     );
   }
+}
+
+BookSearchMode _parseBookSearchMode(Map<String, dynamic> map) {
+  if (!map.containsKey('mode') || map['mode'] == null) {
+    return BookSearchMode.vector;
+  }
+  final raw = map['mode'];
+  if (raw is! String) {
+    throw const FormatException('Invalid BookSearchResult.mode');
+  }
+  return switch (raw) {
+    'vector' => BookSearchMode.vector,
+    'stored_text' => BookSearchMode.storedText,
+    _ => throw const FormatException('Invalid BookSearchResult.mode'),
+  };
 }
 
 enum BookSearchStatus { idle, loading, ready, error }

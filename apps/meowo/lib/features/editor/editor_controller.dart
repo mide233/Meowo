@@ -15,6 +15,7 @@ import '../../platform/export_target.dart';
 import '../../ui/theme.dart';
 import 'asset_cache.dart';
 import 'book_vector.dart';
+import 'brush_presets.dart';
 import 'ink_geometry.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
@@ -83,6 +84,7 @@ class EditorController extends ChangeNotifier {
   double _penWidth = 2.5;
   ui.Color _highlighterColor = AppColors.highlighterPalette.first;
   double _highlighterWidth = 14;
+  final List<ui.Color> _recentColors = [];
   EraserMode _eraserMode = EraserMode.pixel;
   bool _eraseAllLayers = false;
   bool _lassoRectangle = false;
@@ -177,6 +179,7 @@ class EditorController extends ChangeNotifier {
   double get penWidth => _penWidth;
   ui.Color get highlighterColor => _highlighterColor;
   double get highlighterWidth => _highlighterWidth;
+  List<ui.Color> get recentColors => List.unmodifiable(_recentColors);
   EraserMode get eraserMode => _eraserMode;
   bool get eraseAllLayers => _eraseAllLayers;
   bool get lassoRectangle => _lassoRectangle;
@@ -434,6 +437,7 @@ class EditorController extends ChangeNotifier {
       _tool = EditorTool.hand;
     }
     _loadBookmarksFromStorage();
+    _loadRecentColorsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
       _setPageModelFromSource(startIndex);
@@ -1666,12 +1670,60 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
+  void _loadRecentColorsFromStorage() {
+    _recentColors.clear();
+    try {
+      final raw = repository.getSetting(editorRecentColorsKey);
+      _recentColors.addAll(decodeRecentColors(raw));
+    } catch (_) {
+      _recentColors.clear();
+    }
+  }
+
+  void _recordRecentColor(ui.Color color) {
+    final argb = color.toARGB32();
+    if (((argb >> 24) & 0xff) != 0xff) return;
+    if (_recentColors.isNotEmpty &&
+        _recentColors.first.toARGB32() == argb) {
+      return;
+    }
+    _recentColors.removeWhere((existing) => existing.toARGB32() == argb);
+    _recentColors.insert(0, color);
+    if (_recentColors.length > maxRecentColors) {
+      _recentColors.removeRange(maxRecentColors, _recentColors.length);
+    }
+    if (readOnly) return;
+    try {
+      final encoded = encodeRecentColors(_recentColors);
+      if (encoded != null) {
+        repository.setSetting(editorRecentColorsKey, encoded);
+      }
+    } catch (_) {
+      // Recent color persistence is best effort and never affects editing.
+    }
+  }
+
   void setActiveColor(ui.Color color) {
     if (_disposed) return;
     if (_tool == EditorTool.highlighter) {
       _highlighterColor = color;
     } else {
       _penColor = color;
+    }
+    _recordRecentColor(color);
+    _notify();
+  }
+
+  void applyBrushPreset(BrushPreset preset) {
+    if (_disposed) return;
+    final color = preset.color;
+    final width = preset.width;
+    if (_tool == EditorTool.highlighter) {
+      _highlighterColor = color;
+      _highlighterWidth = width;
+    } else {
+      _penColor = color;
+      _penWidth = width;
     }
     _notify();
   }

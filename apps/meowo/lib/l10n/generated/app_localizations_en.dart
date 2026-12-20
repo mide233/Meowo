@@ -419,6 +419,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get strokeWidth => 'Stroke width';
 
   @override
+  String get brushPresets => 'Brush presets';
+
+  @override
+  String get brushPresetFine => 'Fine';
+
+  @override
+  String get brushPresetStandard => 'Standard';
+
+  @override
+  String get brushPresetBold => 'Bold';
+
+  @override
+  String get brushPresetHighlighter => 'Highlighter';
+
+  @override
+  String get recentColors => 'Recent colors';
+
+  @override
   String get eraserPixel => 'Pixel eraser';
 
   @override
@@ -1223,6 +1241,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchTruncated => 'Showing the first 200 matches.';
+
+  @override
+  String get searchTextOnlyNotice =>
+      'Matches use saved page text. Highlights are not available for this book.';
 
   @override
   String get searchUnavailable => 'Search is unavailable for this book';

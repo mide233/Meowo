@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -10,9 +11,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
+import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
@@ -193,6 +196,134 @@ Uint8List? _tileThumbnailBytes(WidgetTester tester, String pageId) {
   if (images.evaluate().isEmpty) return null;
   final provider = tester.widget<Image>(images.first).image;
   return provider is MemoryImage ? provider.bytes : null;
+}
+
+AssetInfo _testAsset(
+  String id, {
+  String? name,
+  String mime = 'application/pdf',
+  int size = 1024,
+  bool referenced = false,
+  List<AssetReference> references = const [],
+}) {
+  return AssetInfo(
+    id: id,
+    name: name ?? '$id.pdf',
+    mime: mime,
+    kind: 'attachment',
+    size: size,
+    referenced: referenced,
+    referenceCount: references.length,
+    references: references,
+  );
+}
+
+class _AttachmentsTestRepository extends SyncCatalogRepository {
+  _AttachmentsTestRepository({required super.core, required super.libraryRoot});
+
+  Future<List<AssetInfo>> Function(String documentId)? listAssetsHandler;
+  Future<void> Function(String documentId, String assetId)? deleteAssetHandler;
+  Future<({String path, int size, String mime})> Function(
+    String documentId,
+    String assetId,
+    String targetPath,
+  )?
+  extractAssetHandler;
+  bool failSave = false;
+  int listCalls = 0;
+  int deleteCalls = 0;
+  int extractCalls = 0;
+  final List<({String documentId, String assetId})> deletions = [];
+
+  @override
+  Future<List<AssetInfo>> listAssetsAsync(String documentId) {
+    listCalls++;
+    final handler = listAssetsHandler;
+    if (handler != null) return handler(documentId);
+    return Future.value(const <AssetInfo>[]);
+  }
+
+  @override
+  Future<void> deleteAssetAsync(String documentId, String assetId) {
+    deleteCalls++;
+    deletions.add((documentId: documentId, assetId: assetId));
+    final handler = deleteAssetHandler;
+    if (handler != null) return handler(documentId, assetId);
+    return Future.value();
+  }
+
+  @override
+  Future<({String path, int size, String mime})> extractAssetAsync(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) {
+    extractCalls++;
+    final handler = extractAssetHandler;
+    if (handler != null) return handler(documentId, assetId, targetPath);
+    return Future.value((
+      path: targetPath,
+      size: 0,
+      mime: 'application/octet-stream',
+    ));
+  }
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    if (failSave) {
+      throw MeowoException('storage_failed', 'disk full');
+    }
+    return super.saveDocument(documentId, batch);
+  }
+}
+
+Future<
+  ({
+    TestHarness harness,
+    _AttachmentsTestRepository repository,
+    WorkspaceController workspace,
+    EditorController controller,
+  })
+>
+_createAttachmentsSetup(WidgetTester tester) async {
+  final harness = await _newHarness(tester);
+  final repository = _AttachmentsTestRepository(
+    core: harness.core,
+    libraryRoot: harness.dir.path,
+  );
+  final workspace = WorkspaceController(repository: repository);
+  addTearDown(workspace.dispose);
+  await tester.runAsync(() async {
+    await workspace.initialize();
+    await workspace.createDocument(title: 'Attachments', kind: DocumentKind.paged);
+  });
+  final controller = workspace.activeTab!;
+  return (
+    harness: harness,
+    repository: repository,
+    workspace: workspace,
+    controller: controller,
+  );
+}
+
+Future<void> _pumpAttachmentsSheet(
+  WidgetTester tester, {
+  required EditorController controller,
+  Future<void> Function()? onAdd,
+}) async {
+  _setSurface(tester, const Size(800, 900));
+  await tester.pumpWidget(
+    _localizedApp(
+      Scaffold(
+        body: AttachmentsSheet(
+          controller: controller,
+          onAdd: onAdd ?? () async {},
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
 }
 
 void main() {
@@ -2259,6 +2390,706 @@ void main() {
     expect(find.byKey(const ValueKey('selection-additive')), findsOneWidget);
   });
 
+  testWidgets('color dialog shows brush presets, recent colors and applies without editing state', (
+    tester,
+  ) async {
+    final harness = await _newHarness(tester);
+    final controller = await _pumpDocument(tester, harness);
+    final l10n = l10nOf(tester);
+    final curveBefore = controller.meta.brushes.penCurve;
+    final semantics = tester.ensureSemantics();
+
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dialog.scrollable, isTrue);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(l10n.penColor),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.brushPresets), findsOneWidget);
+    expect(find.text(l10n.brushPresetFine), findsOneWidget);
+    expect(find.text(l10n.brushPresetStandard), findsOneWidget);
+    expect(find.text(l10n.brushPresetBold), findsOneWidget);
+    expect(find.text(l10n.brushPresetHighlighter), findsNothing);
+    expect(find.byKey(const ValueKey('brush-preset-fine')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-standard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-bold')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-highlighter')), findsNothing);
+    expect(find.text(l10n.recentColors), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining(' pt'),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining(' pt'), findsOneWidget);
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(const ValueKey('brush-preset-fine')),
+        (p) =>
+            p.button == true &&
+            p.label == l10n.brushPresetFine &&
+            p.value == '1.5 pt',
+      ),
+      isTrue,
+    );
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(const ValueKey('brush-preset-standard')),
+        (p) =>
+            p.button == true &&
+            p.label == l10n.brushPresetStandard &&
+            p.value == '2.5 pt',
+      ),
+      isTrue,
+    );
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(const ValueKey('brush-preset-bold')),
+        (p) =>
+            p.button == true &&
+            p.label == l10n.brushPresetBold &&
+            p.value == '5.0 pt',
+      ),
+      isTrue,
+    );
+    const red = Color(0xFFB3261E);
+    final redSwatch = ValueKey('color-swatch-${colorToHex(red)}');
+    expect(find.byKey(redSwatch), findsOneWidget);
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(redSwatch),
+        (p) =>
+            p.button == true &&
+            p.selected == false &&
+            p.label == l10n.colorRed,
+      ),
+      isTrue,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('brush-preset-bold')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(controller.tool, EditorTool.pen);
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 5.0);
+    expect(controller.meta.brushes.penCurve, curveBefore);
+    expect(controller.canUndo, isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(controller.recentColors, isEmpty);
+    expect(find.text('5.0 pt'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.recentColors), findsNothing);
+    await tester.tap(find.byKey(redSwatch));
+    await tester.pumpAndSettle();
+    expect(controller.penColor.toARGB32(), red.toARGB32());
+    expect(controller.recentColors.first.toARGB32(), red.toARGB32());
+    expect(controller.tool, EditorTool.pen);
+    expect(controller.canUndo, isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.recentColors), findsOneWidget);
+    final recentSwatch = ValueKey('recent-color-${colorToHex(red)}');
+    expect(find.byKey(recentSwatch), findsOneWidget);
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(recentSwatch),
+        (p) =>
+            p.button == true &&
+            p.selected == true &&
+            p.label == l10n.colorRed,
+      ),
+      isTrue,
+    );
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(redSwatch),
+        (p) =>
+            p.button == true &&
+            p.selected == true &&
+            p.label == l10n.colorRed,
+      ),
+      isTrue,
+    );
+    await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
+    await tester.pumpAndSettle();
+    semantics.dispose();
+  });
+
+  testWidgets('highlighter shows only highlighter preset and shape keeps tool with pen presets', (
+    tester,
+  ) async {
+    final harness = await _newHarness(tester);
+    final controller = await _pumpDocument(tester, harness);
+    final l10n = l10nOf(tester);
+    final curveBefore = controller.meta.brushes.highlighterCurve;
+
+    controller.setTool(EditorTool.highlighter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('brush-preset-highlighter')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('brush-preset-fine')), findsNothing);
+    expect(find.byKey(const ValueKey('brush-preset-standard')), findsNothing);
+    expect(find.byKey(const ValueKey('brush-preset-bold')), findsNothing);
+    expect(find.text(l10n.brushPresetHighlighter), findsOneWidget);
+    expect(find.text(l10n.brushPresetFine), findsNothing);
+    final semantics = tester.ensureSemantics();
+    expect(
+      _hasSemantics(
+        tester,
+        find.byKey(const ValueKey('brush-preset-highlighter')),
+        (p) =>
+            p.button == true &&
+            p.label == l10n.brushPresetHighlighter &&
+            p.value == '14.0 pt',
+      ),
+      isTrue,
+    );
+    semantics.dispose();
+    await tester.tap(find.byKey(const ValueKey('brush-preset-highlighter')));
+    await tester.pumpAndSettle();
+    expect(controller.tool, EditorTool.highlighter);
+    expect(controller.highlighterColor, AppColors.highlighterPalette.first);
+    expect(controller.highlighterWidth, 14.0);
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 2.5);
+    expect(controller.meta.brushes.highlighterCurve, curveBefore);
+    expect(controller.canUndo, isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    controller.setTool(EditorTool.shape);
+    controller.setShapeKind(ShapeKind.rectangle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shape-color-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brush-preset-fine')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-standard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-bold')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-preset-highlighter')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('brush-preset-fine')));
+    await tester.pumpAndSettle();
+    expect(controller.tool, EditorTool.shape);
+    expect(controller.shapeKind, ShapeKind.rectangle);
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 1.5);
+    expect(controller.highlighterColor, AppColors.highlighterPalette.first);
+    expect(controller.highlighterWidth, 14.0);
+    expect(controller.canUndo, isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+  });
+
+  testWidgets('color dialog with presets and recent colors fits 360 at 200%', (
+    tester,
+  ) async {
+    final harness = await _newHarness(tester);
+    final controller = await _pumpDocument(
+      tester,
+      harness,
+      size: const Size(360, 800),
+      textScale: 2.0,
+    );
+    final l10n = l10nOf(tester);
+    await tester.ensureVisible(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable,
+      isTrue,
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('brush-preset-bold')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    const red = Color(0xFFB3261E);
+    final redKey = find.byKey(ValueKey('color-swatch-${colorToHex(red)}'));
+    await tester.ensureVisible(redKey);
+    await tester.pumpAndSettle();
+    await tester.tap(redKey);
+    await tester.pumpAndSettle();
+    expect(controller.penColor.toARGB32(), red.toARGB32());
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.penColor));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.recentColors), findsOneWidget);
+    final recentKey = find.byKey(ValueKey('recent-color-${colorToHex(red)}'));
+    await tester.ensureVisible(recentKey);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(TextButton, l10n.cancel));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('read-only color controls do not open the dialog or persist settings', (
+    tester,
+  ) async {
+    final harness = await _newHarness(tester);
+    final controller = await _pumpDocument(tester, harness);
+    const red = Color(0xFFB3261E);
+    controller.setActiveColor(red);
+    await tester.runAsync(() => controller.flush());
+    final docId = controller.documentId;
+    final settingBefore = harness.repository.getSetting(editorRecentColorsKey);
+    await tester.runAsync(() => harness.workspace.showLibrary());
+    await tester.pumpAndSettle();
+    final readOnly = await _openReadOnly(tester, harness, docId);
+    final l10n = l10nOf(tester);
+    expect(readOnly.controller.readOnly, isTrue);
+    expect(readOnly.controller.recentColors.first.toARGB32(), red.toARGB32());
+    expect(find.byTooltip(l10n.penColor), findsOneWidget);
+    await tester.tap(find.byTooltip(l10n.penColor), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    readOnly.controller.setActiveColor(const Color(0xFF2E6B4F));
+    expect(
+      harness.repository.getSetting(editorRecentColorsKey),
+      settingBefore,
+    );
+  });
+
+  testWidgets('attachments sheet loads asynchronously and discards stale reloads', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    final pending = <Completer<List<AssetInfo>>>[];
+    setup.repository.listAssetsHandler = (_) {
+      final completer = Completer<List<AssetInfo>>();
+      pending.add(completer);
+      return completer.future;
+    };
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    await _pumpUntil(tester, () => pending.length == 1);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(setup.repository.listCalls, 1);
+
+    await tester.tap(find.byKey(const ValueKey('attachment-add')));
+    await tester.pump();
+    await _pumpUntil(tester, () => pending.length == 2);
+    pending[0].complete([_testAsset('stale')]);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('attachment-stale')), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    pending[1].complete([_testAsset('fresh')]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-fresh')), findsOneWidget);
+    expect(find.byKey(const ValueKey('attachment-stale')), findsNothing);
+    expect(setup.repository.listCalls, 2);
+  });
+
+  testWidgets('attachments sheet surfaces reload errors and retry keeps rows visible', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    final pending = <Completer<List<AssetInfo>>>[];
+    setup.repository.listAssetsHandler = (_) {
+      final completer = Completer<List<AssetInfo>>();
+      pending.add(completer);
+      return completer.future;
+    };
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    final l10n = l10nOf(tester);
+    await _pumpUntil(tester, () => pending.length == 1);
+    pending[0].completeError(MeowoException('storage_failed', 'disk full'));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.errorStorage), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, l10n.retry), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, l10n.retry));
+    await tester.pump();
+    await _pumpUntil(tester, () => pending.length == 2);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    pending[1].complete([_testAsset('a1')]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-a1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('attachment-add')));
+    await tester.pump();
+    await _pumpUntil(tester, () => pending.length == 3);
+    pending[2].completeError(MeowoException('storage_failed', 'disk full'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-a1')), findsOneWidget);
+    expect(find.text(l10n.errorStorage), findsOneWidget);
+    expect(find.widgetWithText(TextButton, l10n.retry), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, l10n.retry));
+    await tester.pump();
+    await _pumpUntil(tester, () => pending.length == 4);
+    pending[3].complete([_testAsset('a1'), _testAsset('a2')]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-a2')), findsOneWidget);
+    expect(find.text(l10n.errorStorage), findsNothing);
+  });
+
+  testWidgets('attachments sheet add guards busy, disables actions and reloads', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    var listCall = 0;
+    setup.repository.listAssetsHandler = (_) async {
+      listCall++;
+      return listCall == 1
+          ? [_testAsset('a1')]
+          : [_testAsset('a1'), _testAsset('a2')];
+    };
+    final addCompleter = Completer<void>();
+    var addCalls = 0;
+    await _pumpAttachmentsSheet(
+      tester,
+      controller: setup.controller,
+      onAdd: () {
+        addCalls++;
+        return addCompleter.future;
+      },
+    );
+    await _pumpUntil(tester, () => setup.repository.listCalls == 1);
+    await _pumpUntil(
+      tester,
+      () => find.byKey(const ValueKey('attachment-a1')).evaluate().isNotEmpty,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('attachment-add')));
+    await tester.tap(
+      find.byKey(const ValueKey('attachment-add')),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(addCalls, 1);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('attachment-add')))
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<ListTile>(find.byKey(const ValueKey('attachment-a1')))
+          .onTap,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-a1')),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    addCompleter.complete();
+    await tester.pump();
+    await _pumpUntil(tester, () => setup.repository.listCalls == 2);
+    await _pumpUntil(
+      tester,
+      () => find.byKey(const ValueKey('attachment-a2')).evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('attachment-add')))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('attachments sheet ignores add completion after unmount', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    setup.repository.listAssetsHandler = (_) async => [_testAsset('a1')];
+    final addCompleter = Completer<void>();
+    await _pumpAttachmentsSheet(
+      tester,
+      controller: setup.controller,
+      onAdd: () => addCompleter.future,
+    );
+    await _pumpUntil(tester, () => setup.repository.listCalls == 1);
+    await tester.tap(find.byKey(const ValueKey('attachment-add')));
+    await tester.pump();
+    await tester.pumpWidget(_localizedApp(const Scaffold(body: SizedBox())));
+    await tester.pump();
+    addCompleter.complete();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(setup.repository.listCalls, 1);
+  });
+
+  testWidgets('attachments sheet delete confirms, respects references and refreshes', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    final referenced = _testAsset(
+      'ref',
+      referenced: true,
+      references: const [
+        AssetReference(
+          pageIndex: 0,
+          type: 'attachment',
+          elementId: 'element-1',
+          layerId: 'layer-1',
+        ),
+      ],
+    );
+    final free = _testAsset('free');
+    var listCall = 0;
+    setup.repository.listAssetsHandler = (_) async {
+      listCall++;
+      return listCall == 1 ? [referenced, free] : [referenced];
+    };
+    final deleteCompleter = Completer<void>();
+    setup.repository.deleteAssetHandler = (documentId, assetId) {
+      expect(documentId, setup.controller.documentId);
+      expect(assetId, 'free');
+      return deleteCompleter.future;
+    };
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    await _pumpUntil(
+      tester,
+      () => find.byKey(const ValueKey('attachment-free')).evaluate().isNotEmpty,
+    );
+    final l10n = l10nOf(tester);
+    final refDelete = tester.widget<IconButton>(
+      find.byKey(const ValueKey('attachment-delete-ref')),
+    );
+    expect(refDelete.onPressed, isNull);
+    expect(find.byTooltip(l10n.attachmentDeleteBlocked), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('attachment-delete-free')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(free.name),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(setup.repository.deleteCalls, 0);
+
+    await tester.tap(find.byKey(const ValueKey('attachment-delete-free')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, l10n.delete));
+    await tester.pump();
+    await _pumpUntil(tester, () => setup.repository.deleteCalls == 1);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('attachment-add')))
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-free')),
+          )
+          .onPressed,
+      isNull,
+    );
+    deleteCompleter.complete();
+    await tester.pump();
+    await _pumpUntil(tester, () => setup.repository.listCalls == 2);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-free')), findsNothing);
+    expect(find.byKey(const ValueKey('attachment-ref')), findsOneWidget);
+  });
+
+  testWidgets('attachments sheet delete failure keeps row and re-enables actions', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    setup.repository.listAssetsHandler = (_) async => [_testAsset('free')];
+    setup.repository.deleteAssetHandler = (_, _) async {
+      throw MeowoException('asset_in_use', 'still referenced');
+    };
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    await _pumpUntil(
+      tester,
+      () => find.byKey(const ValueKey('attachment-free')).evaluate().isNotEmpty,
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(const ValueKey('attachment-delete-free')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, l10n.delete));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-free')), findsOneWidget);
+    expect(find.text(l10n.errorAssetInUse), findsOneWidget);
+    expect(setup.repository.listCalls, 1);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-free')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('attachment-add')))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('attachments sheet stops reload and delete when flush fails', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    setup.repository.listAssetsHandler = (_) async => [_testAsset('free')];
+    setup.controller.addStroke(
+      const [Offset(10, 10), Offset(60, 60)],
+      const [1, 1],
+      false,
+    );
+    expect(setup.controller.hasUnsavedChanges, isTrue);
+    setup.repository.failSave = true;
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    expect(setup.repository.listCalls, 0);
+    expect(find.text(l10n.saveFailedBody), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, l10n.retry), findsOneWidget);
+
+    setup.repository.failSave = false;
+    await tester.tap(find.widgetWithText(OutlinedButton, l10n.retry));
+    await tester.pumpAndSettle();
+    expect(setup.repository.listCalls, 1);
+    expect(find.byKey(const ValueKey('attachment-free')), findsOneWidget);
+
+    setup.controller.addStroke(
+      const [Offset(20, 20), Offset(70, 70)],
+      const [1, 1],
+      false,
+    );
+    expect(setup.controller.hasUnsavedChanges, isTrue);
+    setup.repository.failSave = true;
+    await tester.tap(find.byKey(const ValueKey('attachment-delete-free')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, l10n.delete));
+    await tester.pumpAndSettle();
+    expect(setup.repository.deleteCalls, 0);
+    expect(find.byKey(const ValueKey('attachment-free')), findsOneWidget);
+    expect(find.text(l10n.saveFailedBody), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-free')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    setup.repository.failSave = false;
+    await tester.runAsync(() => setup.controller.flush());
+    await tester.pump();
+  });
+
+  testWidgets('attachments sheet open guards repeated taps and recovers from errors', (
+    tester,
+  ) async {
+    final setup = await _createAttachmentsSetup(tester);
+    setup.repository.listAssetsHandler = (_) async => [_testAsset('free')];
+    final extractCompleter = Completer<({String path, int size, String mime})>();
+    setup.repository.extractAssetHandler = (_, _, targetPath) {
+      return extractCompleter.future;
+    };
+    await _pumpAttachmentsSheet(tester, controller: setup.controller);
+    await _pumpUntil(
+      tester,
+      () => find.byKey(const ValueKey('attachment-free')).evaluate().isNotEmpty,
+    );
+    final l10n = l10nOf(tester);
+    await tester.tap(find.byKey(const ValueKey('attachment-free')));
+    await tester.pump();
+    expect(
+      tester
+          .widget<ListTile>(find.byKey(const ValueKey('attachment-free')))
+          .onTap,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-free')),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('attachment-free')),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    await _pumpUntil(tester, () => setup.repository.extractCalls == 1);
+    expect(setup.repository.extractCalls, 1);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attachment-free')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+
+    extractCompleter.completeError(
+      MeowoException('attachment_open_failed', 'viewer failed'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attachment-free')), findsOneWidget);
+    expect(find.text(l10n.openAttachmentFailed('viewer failed')), findsOneWidget);
+    expect(
+      tester
+          .widget<ListTile>(find.byKey(const ValueKey('attachment-free')))
+          .onTap,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('attachment-delete-free')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attachment-free')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+  });
+
   test('study localization keys exist in both ARB files', () {
     final en =
         jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
@@ -2295,6 +3126,12 @@ void main() {
       'bringToFront',
       'sendToBack',
       'pageBackground',
+      'brushPresets',
+      'brushPresetFine',
+      'brushPresetStandard',
+      'brushPresetBold',
+      'brushPresetHighlighter',
+      'recentColors',
     ];
     for (final key in keys) {
       expect((en[key] as String?)?.trim(), isNotEmpty, reason: 'en[$key]');

@@ -1,5 +1,6 @@
 import 'dart:ui' show Color, Offset, Rect, Size;
 
+export 'editor_preferences.dart';
 export 'reader_models.dart';
 export 'reading_preferences.dart';
 

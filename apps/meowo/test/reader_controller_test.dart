@@ -358,7 +358,15 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  Future<List<AssetInfo>> listAssetsAsync(String documentId) async =>
+      throw UnimplementedError();
+
+  @override
   void deleteAsset(String documentId, String assetId) {}
+
+  @override
+  Future<void> deleteAssetAsync(String documentId, String assetId) async =>
+      throw UnimplementedError();
 
   @override
   Future<ExportDocumentResult> exportDocument(
@@ -1014,6 +1022,69 @@ void main() {
     expect(okController.activeSearchMatchIndex, -1);
     expect(okController.saveStatus, SaveStatus.failed);
     expect(okController.hasUnsavedChanges, isTrue);
+  });
+
+  test('stored-text search results with empty quads navigate and respect save failures', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.searchHandler = (query) async => BookSearchResult(
+      query: query,
+      mode: BookSearchMode.storedText,
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'Hello ...'),
+        BookSearchMatch(pageIndex: 1, snippet: '... Hello'),
+      ],
+    );
+    await controller.initialize();
+    await controller.searchInBook('Hello');
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(controller.bookSearchResult?.mode, BookSearchMode.storedText);
+    expect(controller.bookSearchResult?.textOnly, isTrue);
+    expect(controller.bookSearchResult?.matches, hasLength(2));
+    expect(
+      controller.bookSearchResult!.matches.every((match) => match.quads.isEmpty),
+      isTrue,
+    );
+    expect(controller.currentPageSearchMatches, hasLength(1));
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 1);
+    expect(controller.pageIndex, 2);
+    expect(controller.page!.id, 'source-1');
+    expect(controller.currentPageSearchMatches, hasLength(1));
+    expect(await controller.nextSearchMatch(), isTrue);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(await controller.nextSearchMatch(forward: false), isTrue);
+    expect(controller.activeSearchMatchIndex, 1);
+    expect(controller.pageIndex, 2);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    // Navigating back with pending edits still flushes; a failed save blocks it.
+    expect(await controller.goToSearchMatch(0), isTrue);
+    expect(controller.pageIndex, 0);
+    controller.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    ctx.repository.failSave = true;
+    expect(await controller.goToSearchMatch(1), isFalse);
+    expect(controller.pageIndex, 0);
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
   });
 
   test('search dispose safety and non-book handling', () async {

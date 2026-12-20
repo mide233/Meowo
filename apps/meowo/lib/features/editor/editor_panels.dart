@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../data/export_models.dart';
 import '../../l10n/count_text.dart';
@@ -1209,6 +1210,8 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
   Object? _error;
   bool _busy = false;
   bool _loading = true;
+  int _reloadGeneration = 0;
+  final Set<String> _openingIds = {};
 
   @override
   void initState() {
@@ -1216,20 +1219,73 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
     _reload();
   }
 
+  @override
+  void dispose() {
+    _reloadGeneration++;
+    super.dispose();
+  }
+
+  bool _isControllerCurrent(EditorController controller, String documentId) {
+    return mounted &&
+        !controller.isDisposed &&
+        identical(controller, widget.controller) &&
+        controller.documentId == documentId;
+  }
+
+  bool _isCurrent(
+    int generation,
+    EditorController controller,
+    String documentId,
+  ) {
+    return generation == _reloadGeneration &&
+        _isControllerCurrent(controller, documentId);
+  }
+
+  MeowoException _saveFailedError() => MeowoException(
+    'save_failed',
+    'Unable to save the current document.',
+  );
+
   Future<void> _reload() async {
+    final controller = widget.controller;
+    final documentId = controller.documentId;
+    final generation = ++_reloadGeneration;
+    if (!mounted || controller.isDisposed) return;
     setState(() {
       _error = null;
       _loading = true;
     });
+    if (!controller.readOnly) {
+      bool saved;
+      try {
+        saved = await controller.flush();
+      } catch (error) {
+        if (!_isCurrent(generation, controller, documentId)) return;
+        setState(() {
+          _loading = false;
+          _error = error;
+        });
+        return;
+      }
+      if (!_isCurrent(generation, controller, documentId)) return;
+      if (!saved) {
+        setState(() {
+          _loading = false;
+          _error = _saveFailedError();
+        });
+        return;
+      }
+    }
+    if (!_isCurrent(generation, controller, documentId)) return;
     try {
-      final assets = widget.controller.repository.listAssets(widget.controller.documentId);
-      if (!mounted) return;
+      final assets = await controller.repository.listAssetsAsync(documentId);
+      if (!_isCurrent(generation, controller, documentId)) return;
       setState(() {
         _assets = assets;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!_isCurrent(generation, controller, documentId)) return;
       setState(() {
         _loading = false;
         _error = error;
@@ -1238,43 +1294,72 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
   }
 
   Future<void> _add() async {
-    if (_busy) return;
+    final controller = widget.controller;
+    if (_busy || controller.readOnly || controller.isDisposed || !mounted) {
+      return;
+    }
+    final documentId = controller.documentId;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       await widget.onAdd();
+      if (!_isControllerCurrent(controller, documentId)) return;
       await _reload();
     } catch (error) {
-      if (mounted) {
-        setState(() => _error = error);
-      }
+      if (!_isControllerCurrent(controller, documentId)) return;
+      setState(() => _error = error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _open(AssetInfo asset) async {
-    setState(() => _error = null);
+    final controller = widget.controller;
+    if (_busy || _openingIds.contains(asset.id) || controller.isDisposed) {
+      return;
+    }
+    final documentId = controller.documentId;
+    setState(() {
+      _openingIds.add(asset.id);
+      _error = null;
+    });
     try {
-      await widget.controller.openAsset(asset.id, asset.name, mime: asset.mime);
+      await controller.openAsset(asset.id, asset.name, mime: asset.mime);
     } catch (error) {
-      if (!mounted) return;
+      if (!_isControllerCurrent(controller, documentId)) return;
       setState(() => _error = error);
+    } finally {
+      if (mounted) {
+        setState(() => _openingIds.remove(asset.id));
+      }
     }
   }
 
   Future<void> _delete(AssetInfo asset) async {
-    if (widget.controller.readOnly || asset.referenced) return;
+    final controller = widget.controller;
+    if (controller.readOnly ||
+        asset.referenced ||
+        _busy ||
+        _openingIds.contains(asset.id) ||
+        controller.isDisposed) {
+      return;
+    }
+    final documentId = controller.documentId;
+    final assetId = asset.id;
+    final assetName = asset.name;
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.delete),
-        content: Text(asset.name),
+        content: Text(assetName),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(l10n.delete),
@@ -1283,13 +1368,55 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _error = null);
+    if (!_isControllerCurrent(controller, documentId) ||
+        controller.readOnly) {
+      return;
+    }
+    AssetInfo? currentAsset;
+    final currentAssets = _assets;
+    if (currentAssets != null) {
+      for (final candidate in currentAssets) {
+        if (candidate.id == assetId) {
+          currentAsset = candidate;
+          break;
+        }
+      }
+    }
+    if (currentAsset == null ||
+        currentAsset.referenced ||
+        _busy ||
+        _openingIds.contains(assetId)) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
-      widget.controller.repository.deleteAsset(widget.controller.documentId, asset.id);
+      final saved = await controller.flush();
+      if (!_isControllerCurrent(controller, documentId)) return;
+      if (!saved) {
+        setState(() => _error = _saveFailedError());
+        return;
+      }
+      await controller.repository.deleteAssetAsync(documentId, assetId);
+      if (!_isControllerCurrent(controller, documentId)) return;
+      setState(() {
+        final assets = _assets;
+        if (assets != null) {
+          _assets = [
+            for (final candidate in assets)
+              if (candidate.id != assetId) candidate,
+          ];
+        }
+      });
+      if (!_isControllerCurrent(controller, documentId)) return;
       await _reload();
     } catch (error) {
-      if (!mounted) return;
+      if (!_isControllerCurrent(controller, documentId)) return;
       setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1310,7 +1437,9 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
             Text(errorText ?? l10n.errorGeneric, textAlign: TextAlign.center),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: _loading ? null : _reload,
+              onPressed: _loading || _busy || widget.controller.isDisposed
+                  ? null
+                  : _reload,
               icon: const Icon(Icons.refresh, size: 18),
               label: Text(l10n.retry),
             ),
@@ -1365,17 +1494,44 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                     : '${l10n.attachmentReferenced} · ${l10n.attachmentRefPage(refPage)}')
                 : l10n.attachmentUnreferenced,
           ].join(' · ');
+          final opening = _openingIds.contains(asset.id);
+          final disposed = widget.controller.isDisposed;
+          final rowDisabled = _busy || opening || disposed;
+          final deleteDisabled =
+              widget.controller.readOnly ||
+              asset.referenced ||
+              _busy ||
+              opening ||
+              disposed;
           return ListTile(
+            key: ValueKey('attachment-${asset.id}'),
             leading: Icon(icon, color: scheme.primary),
             title: Text(asset.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => _open(asset),
+            onTap: rowDisabled ? null : () => _open(asset),
             trailing: widget.controller.readOnly
                 ? null
-                : IconButton(
-                    tooltip: asset.referenced ? l10n.attachmentDeleteBlocked : l10n.delete,
-                    onPressed: asset.referenced ? null : () => _delete(asset),
-                    icon: const Icon(Icons.delete_outline),
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (opening)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      IconButton(
+                        key: ValueKey('attachment-delete-${asset.id}'),
+                        tooltip: asset.referenced
+                            ? l10n.attachmentDeleteBlocked
+                            : l10n.delete,
+                        onPressed: deleteDisabled ? null : () => _delete(asset),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
                   ),
           );
         },
@@ -1397,7 +1553,12 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                   ),
                   FilledButton.icon(
                     key: const ValueKey('attachment-add'),
-                    onPressed: _busy || widget.controller.readOnly ? null : _add,
+                    onPressed:
+                        _busy ||
+                            widget.controller.readOnly ||
+                            widget.controller.isDisposed
+                        ? null
+                        : _add,
                     icon: const Icon(Icons.add, size: 18),
                     label: Text(l10n.attachmentAdd),
                   ),
@@ -1414,7 +1575,9 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                       child: Text(errorText, style: TextStyle(color: scheme.error)),
                     ),
                     TextButton(
-                      onPressed: _loading ? null : _reload,
+                      onPressed: _loading || _busy || widget.controller.isDisposed
+                          ? null
+                          : _reload,
                       child: Text(l10n.retry),
                     ),
                   ],

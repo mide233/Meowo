@@ -157,9 +157,13 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
 
   Future<void> _openMatch(int index) async {
     setState(() => _actionError = null);
+    final textOnly = controller.bookSearchResult?.textOnly ?? false;
     final navigated = await controller.goToSearchMatch(index);
     if (!mounted) return;
     if (navigated) {
+      if (textOnly) {
+        showReaderSnack(context, context.l10n.searchTextOnlyNotice);
+      }
       Navigator.of(context).pop();
       return;
     }
@@ -252,10 +256,6 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
     AppLocalizations l10n,
     ColorScheme scheme,
   ) {
-    final info = controller.readerInfo;
-    if (info != null && !info.available) {
-      return _unavailableState(context, l10n, scheme, info.reason);
-    }
     final status = controller.bookSearchStatus;
     final query = controller.bookSearchQuery;
     if (status == BookSearchStatus.idle && query.isEmpty) {
@@ -410,6 +410,18 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
             ],
           ),
         ),
+        if (result.textOnly)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                l10n.searchTextOnlyNotice,
+                key: const ValueKey('book-search-text-only-notice'),
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
+          ),
         if (result.truncated)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),

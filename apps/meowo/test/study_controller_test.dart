@@ -10,8 +10,10 @@ import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/features/editor/brush_presets.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
+import 'package:meowo/ui/theme.dart';
 
 class _StudyHarness {
   _StudyHarness({
@@ -288,6 +290,86 @@ class _OpenAssetRepository extends MeowoRepository {
     syncCalls++;
     throw StateError('sync extractAsset must not be called');
   }
+}
+
+class _SettingsProbeRepository extends MeowoRepository {
+  _SettingsProbeRepository({required super.core, required super.libraryRoot});
+
+  bool throwGet = false;
+  bool throwSet = false;
+  String? throwingKey;
+  int getCalls = 0;
+  int setCalls = 0;
+  final Map<String, int> writesByKey = {};
+
+  @override
+  String? getSetting(String key) {
+    getCalls++;
+    if (throwGet && (throwingKey == null || throwingKey == key)) {
+      throw MeowoException('storage_failed', 'read failed');
+    }
+    return super.getSetting(key);
+  }
+
+  @override
+  void setSetting(String key, String? value) {
+    setCalls++;
+    if (throwSet && (throwingKey == null || throwingKey == key)) {
+      throw MeowoException('storage_failed', 'write failed');
+    }
+    writesByKey[key] = (writesByKey[key] ?? 0) + 1;
+    super.setSetting(key, value);
+  }
+}
+
+Future<
+  ({
+    _StudyHarness harness,
+    _SettingsProbeRepository repository,
+    EditorController controller,
+    String docId,
+    String pageId,
+  })
+>
+_createProbeEditor({
+  bool readOnly = false,
+  String? recentRaw,
+  bool throwGet = false,
+  bool throwSet = false,
+  String? throwingKey,
+}) async {
+  final harness = await _createHarness();
+  final repository = _SettingsProbeRepository(
+    core: harness.core,
+    libraryRoot: harness.dir.path,
+  );
+  if (recentRaw != null) {
+    repository.setSetting(editorRecentColorsKey, recentRaw);
+  }
+  repository
+    ..getCalls = 0
+    ..setCalls = 0
+    ..writesByKey.clear()
+    ..throwGet = throwGet
+    ..throwSet = throwSet
+    ..throwingKey = throwingKey;
+  final created = repository.createDocument(
+    title: 'Prefs',
+    kind: DocumentKind.paged,
+  );
+  final controller = EditorController(
+    repository: repository,
+    opened: created,
+    readOnly: readOnly,
+  );
+  await controller.initialize();
+  return (
+    harness: harness,
+    repository: repository,
+    controller: controller,
+    docId: created.document.id,
+    pageId: created.pages.first.id,
+  );
 }
 
 void main() {
@@ -1843,5 +1925,281 @@ void main() {
       mime: 'application/octet-stream',
     ));
     await future;
+  });
+
+  test('recent colors load, move to front, dedupe, cap and persist', () async {
+    const c1 = Color(0xFFB3261E);
+    const c2 = Color(0xFF2E6B4F);
+    const c3 = Color(0xFF275D8C);
+    final ctx = await _createProbeEditor(
+      recentRaw: encodeRecentColors(const [c1, c2, c1, c3]),
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final repository = ctx.repository;
+    expect(controller.recentColors, const [c1, c2, c3]);
+    expect(repository.writesByKey[editorRecentColorsKey], isNull);
+
+    controller.setActiveColor(c2);
+    expect(controller.penColor, c2);
+    expect(controller.recentColors, const [c2, c1, c3]);
+    expect(
+      decodeRecentColors(repository.getSetting(editorRecentColorsKey)),
+      const [c2, c1, c3],
+    );
+    expect(repository.writesByKey[editorRecentColorsKey], 1);
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(controller.canUndo, isFalse);
+    expect(controller.tool, EditorTool.pen);
+
+    // Already at the front: no settings write and no state change.
+    controller.setActiveColor(c2);
+    expect(repository.writesByKey[editorRecentColorsKey], 1);
+
+    final colors = [
+      for (var i = 0; i < 10; i++) Color(0xFF100000 + i),
+    ];
+    for (final color in colors) {
+      controller.setActiveColor(color);
+    }
+    expect(controller.recentColors.length, maxRecentColors);
+    expect(controller.recentColors, colors.reversed.take(maxRecentColors).toList());
+    expect(
+      decodeRecentColors(repository.getSetting(editorRecentColorsKey)),
+      controller.recentColors,
+    );
+    expect(repository.writesByKey[editorRecentColorsKey], 11);
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+  });
+
+  test('recent colors tolerate missing, corrupt and unreadable settings', () async {
+    final missing = await _createProbeEditor();
+    addTearDown(() async {
+      missing.controller.dispose();
+      await missing.harness.dispose();
+    });
+    expect(missing.controller.recentColors, isEmpty);
+
+    final corrupt = await _createProbeEditor(recentRaw: '{not json');
+    addTearDown(() async {
+      corrupt.controller.dispose();
+      await corrupt.harness.dispose();
+    });
+    expect(corrupt.controller.recentColors, isEmpty);
+    corrupt.controller.setActiveColor(const Color(0xFF112233));
+    expect(corrupt.controller.recentColors, const [Color(0xFF112233)]);
+
+    final failing = await _createProbeEditor(
+      throwGet: true,
+      throwingKey: editorRecentColorsKey,
+    );
+    addTearDown(() async {
+      failing.controller.dispose();
+      await failing.harness.dispose();
+    });
+    final controller = failing.controller;
+    expect(controller.recentColors, isEmpty);
+    expect(controller.loadError, isNull);
+    expect(controller.loading, isFalse);
+    controller.setActiveColor(const Color(0xFF445566));
+    expect(controller.penColor, const Color(0xFF445566));
+    expect(controller.recentColors, const [Color(0xFF445566)]);
+    expect(failing.repository.writesByKey[editorRecentColorsKey], 1);
+    expect(controller.notice.value, isNull);
+  });
+
+  test('read-only controllers read recents but never persist color changes', () async {
+    const c1 = Color(0xFFB3261E);
+    const c2 = Color(0xFF275D8C);
+    final ctx = await _createProbeEditor(
+      readOnly: true,
+      recentRaw: encodeRecentColors(const [c1]),
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final repository = ctx.repository;
+    expect(controller.recentColors, const [c1]);
+
+    controller.setActiveColor(c2);
+    expect(controller.penColor, c2);
+    expect(controller.recentColors, const [c2, c1]);
+    controller.applyBrushPreset(BrushPreset.bold);
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 5.0);
+    expect(controller.tool, EditorTool.pen);
+    expect(repository.writesByKey[editorRecentColorsKey], isNull);
+    expect(
+      repository.getSetting(editorRecentColorsKey),
+      encodeRecentColors(const [c1]),
+    );
+    expect(controller.notice.value, isNull);
+  });
+
+  test('recent color persistence failures never affect editing state', () async {
+    final ctx = await _createProbeEditor(
+      throwSet: true,
+      throwingKey: editorRecentColorsKey,
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final repository = ctx.repository;
+    const color = Color(0xFF123456);
+    controller.setActiveColor(color);
+    expect(controller.penColor, color);
+    expect(controller.recentColors, const [color]);
+    expect(repository.writesByKey[editorRecentColorsKey], isNull);
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(controller.saveError, isNull);
+    expect(controller.canUndo, isFalse);
+    expect(controller.canRedo, isFalse);
+    expect(controller.tool, EditorTool.pen);
+    expect(controller.meta.brushes.penCurve, BrushSettings.defaultCurve);
+
+    const other = Color(0xFF654321);
+    controller.setActiveColor(other);
+    expect(controller.recentColors, const [other, color]);
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(await controller.flush(), isTrue);
+    expect(controller.notice.value, isNull);
+  });
+
+  test('non-opaque colors never enter recent colors or block persistence', () async {
+    const existing = Color(0xFFB3261E);
+    const translucent = Color(0x80123456);
+    const faint = Color(0x00FFFFFF);
+    const opaque = Color(0xFF275D8C);
+    final ctx = await _createProbeEditor(
+      recentRaw: encodeRecentColors(const [existing]),
+    );
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final repository = ctx.repository;
+    expect(controller.recentColors, const [existing]);
+
+    controller.setActiveColor(translucent);
+    expect(controller.penColor, translucent);
+    expect(controller.recentColors, const [existing]);
+    expect(repository.writesByKey[editorRecentColorsKey], isNull);
+    expect(
+      repository.getSetting(editorRecentColorsKey),
+      encodeRecentColors(const [existing]),
+    );
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+
+    controller.setActiveColor(opaque);
+    expect(controller.penColor, opaque);
+    expect(controller.recentColors, const [opaque, existing]);
+    final persisted = repository.getSetting(editorRecentColorsKey);
+    expect(decodeRecentColors(persisted), const [opaque, existing]);
+    expect(persisted, encodeRecentColors(const [opaque, existing]));
+    final json = jsonDecode(persisted!) as Map<String, dynamic>;
+    expect(json['colors'], ['#275d8c', '#b3261e']);
+    expect(repository.writesByKey[editorRecentColorsKey], 1);
+
+    controller.setActiveColor(faint);
+    expect(controller.penColor, faint);
+    expect(controller.recentColors, const [opaque, existing]);
+    expect(repository.writesByKey[editorRecentColorsKey], 1);
+    expect(repository.getSetting(editorRecentColorsKey), persisted);
+    expect(controller.notice.value, isNull);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.saveStatus, SaveStatus.saved);
+  });
+
+  test('brush presets adjust the active slot without changing tool or history', () async {
+    final ctx = await _createProbeEditor();
+    addTearDown(() async {
+      ctx.controller.dispose();
+      await ctx.harness.dispose();
+    });
+    final controller = ctx.controller;
+    final repository = ctx.repository;
+    final curveBefore = controller.meta.brushes.penCurve;
+    controller.setActiveColor(const Color(0xFF123456));
+    final writesBefore = repository.writesByKey[editorRecentColorsKey];
+    expect(writesBefore, 1);
+
+    for (final preset in penBrushPresets) {
+      controller.applyBrushPreset(preset);
+      expect(controller.tool, EditorTool.pen);
+      expect(controller.penColor, preset.color);
+      expect(controller.penWidth, preset.width);
+      expect(controller.activeColor, preset.color);
+      expect(controller.activeWidth, preset.width);
+      expect(controller.highlighterColor, AppColors.highlighterPalette.first);
+      expect(controller.highlighterWidth, 14.0);
+      expect(controller.notice.value, isNull);
+      expect(controller.hasUnsavedChanges, isFalse);
+      expect(controller.saveStatus, SaveStatus.saved);
+      expect(controller.canUndo, isFalse);
+      expect(controller.meta.brushes.penCurve, curveBefore);
+      expect(repository.writesByKey[editorRecentColorsKey], writesBefore);
+    }
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 5.0);
+
+    controller.setTool(EditorTool.highlighter);
+    const green = Color(0xFF00FF00);
+    controller.setActiveColor(green);
+    controller.setActiveWidth(20);
+    final writesBeforeHighlighter =
+        repository.writesByKey[editorRecentColorsKey];
+    final penColor = controller.penColor;
+    final penWidth = controller.penWidth;
+    controller.applyBrushPreset(BrushPreset.highlighter);
+    expect(controller.tool, EditorTool.highlighter);
+    expect(controller.highlighterColor, AppColors.highlighterPalette.first);
+    expect(controller.highlighterWidth, 14.0);
+    expect(controller.penColor, penColor);
+    expect(controller.penWidth, penWidth);
+    expect(repository.writesByKey[editorRecentColorsKey], writesBeforeHighlighter);
+
+    controller.setTool(EditorTool.shape);
+    controller.setShapeKind(ShapeKind.rectangle);
+    controller.applyBrushPreset(BrushPreset.fine);
+    expect(controller.tool, EditorTool.shape);
+    expect(controller.shapeKind, ShapeKind.rectangle);
+    expect(controller.penColor, AppColors.ink);
+    expect(controller.penWidth, 1.5);
+    expect(controller.highlighterColor, AppColors.highlighterPalette.first);
+    expect(controller.highlighterWidth, 14.0);
+    expect(repository.writesByKey[editorRecentColorsKey], writesBeforeHighlighter);
+    expect(controller.canUndo, isFalse);
+    expect(
+      controller.addShape(
+        kind: ShapeKind.rectangle,
+        start: const Offset(10, 10),
+        end: const Offset(60, 50),
+      ),
+      isTrue,
+    );
+    final shape = controller.page!.layers.first.elements.single as StrokeElement;
+    expect(shape.color, AppColors.ink);
+    expect(shape.width, 1.5);
+    expect(shape.highlighter, isFalse);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(controller.canUndo, isTrue);
   });
 }

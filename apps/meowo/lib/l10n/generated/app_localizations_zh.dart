@@ -415,6 +415,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get strokeWidth => '粗细';
 
   @override
+  String get brushPresets => '笔刷预设';
+
+  @override
+  String get brushPresetFine => '细';
+
+  @override
+  String get brushPresetStandard => '标准';
+
+  @override
+  String get brushPresetBold => '粗';
+
+  @override
+  String get brushPresetHighlighter => '荧光笔';
+
+  @override
+  String get recentColors => '最近颜色';
+
+  @override
   String get eraserPixel => '像素擦除';
 
   @override
@@ -1195,6 +1213,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get searchTruncated => '仅显示前 200 个匹配项。';
+
+  @override
+  String get searchTextOnlyNotice => '匹配来自已保存的页面文本，此书不支持页内高亮。';
 
   @override
   String get searchUnavailable => '此书不支持文本搜索';

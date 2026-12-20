@@ -373,14 +373,18 @@ void main() {
 
     final search = await repo.searchBookText(docId, 'Hello');
     expect(search.query, 'Hello');
+    expect(search.mode, BookSearchMode.vector);
+    expect(search.textOnly, isFalse);
     expect(search.truncated, isFalse);
     expect(search.matches, isNotEmpty);
     expect(search.matches.first.pageIndex, 0);
     expect(search.matches.first.snippet, contains('Hello'));
     expect(search.matches.first.quads, isNotEmpty);
     final lowercase = await repo.searchBookText(docId, 'hello vector');
+    expect(lowercase.mode, BookSearchMode.vector);
     expect(lowercase.matches, isNotEmpty);
     final noMatch = await repo.searchBookText(docId, 'zzzz-not-found');
+    expect(noMatch.mode, BookSearchMode.vector);
     expect(noMatch.matches, isEmpty);
     await expectLater(
       repo.searchBookText(docId, '   '),
@@ -437,6 +441,7 @@ void main() {
     final roBatch = await readOnly.getBookPageReaderData(docId, const [0]);
     expect(roBatch.pages.single.lines, isNotEmpty);
     final roSearch = await readOnly.searchBookText(docId, 'Page');
+    expect(roSearch.mode, BookSearchMode.vector);
     expect(roSearch.matches, isNotEmpty);
     final roSettings = await readOnly.listSettings(prefix: 'a.');
     expect(roSettings, {'a.one': '1'});
@@ -483,7 +488,7 @@ void main() {
     }
   });
 
-  test('encrypted raster book reader ops return stable unavailability errors', () async {
+  test('encrypted raster book search falls back to stored text including read-only', () async {
     final ctx = await _createRepo();
     addTearDown(() => _disposeRepo(ctx));
     final repo = ctx.repository;
@@ -491,6 +496,8 @@ void main() {
     expect(fixture.existsSync(), isTrue);
     final imported = await repo.importBook(fixture.path, password: 'secret');
     final docId = imported.id;
+    final opened = repo.openDocument(docId);
+    expect(opened.document.book?.vector, 'raster');
     final info = await repo.getBookReaderInfo(docId);
     expect(info.available, isFalse);
     expect(info.reason, 'encrypted_pdf');
@@ -500,8 +507,44 @@ void main() {
       repo.getBookPageReaderData(docId, const [0]),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
     );
+
+    final storedText =
+        repo.getPage(docId, pageId: opened.pages.first.id).textContent;
+    expect(storedText.trim(), isNotEmpty);
+    final query = storedText.trim().split(RegExp(r'\s+')).first;
+    final search = await repo.searchBookText(docId, query);
+    expect(search.query, query);
+    expect(search.mode, BookSearchMode.storedText);
+    expect(search.textOnly, isTrue);
+    expect(search.truncated, isFalse);
+    expect(search.matches, isNotEmpty);
+    expect(search.matches.first.pageIndex, 0);
+    expect(
+      search.matches.first.snippet.toLowerCase(),
+      contains(query.toLowerCase()),
+    );
+    expect(search.matches.every((match) => match.quads.isEmpty), isTrue);
+    final noMatch = await repo.searchBookText(docId, 'zzzz-not-found');
+    expect(noMatch.mode, BookSearchMode.storedText);
+    expect(noMatch.matches, isEmpty);
+    expect(noMatch.truncated, isFalse);
     await expectLater(
-      repo.searchBookText(docId, 'hello'),
+      repo.searchBookText(docId, '   '),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'bad_request')),
+    );
+
+    final secondCore = await MeowoCore.open(ctx.dir.path);
+    addTearDown(secondCore.close);
+    final readOnly = MeowoRepository(core: secondCore, libraryRoot: ctx.dir.path);
+    expect(readOnly.readOnly, isTrue);
+    expect((await readOnly.getBookReaderInfo(docId)).available, isFalse);
+    final roSearch = await readOnly.searchBookText(docId, query);
+    expect(roSearch.mode, BookSearchMode.storedText);
+    expect(roSearch.textOnly, isTrue);
+    expect(roSearch.matches, isNotEmpty);
+    expect(roSearch.matches.every((match) => match.quads.isEmpty), isTrue);
+    await expectLater(
+      readOnly.getBookPageReaderData(docId, const [0]),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
     );
   });
@@ -550,6 +593,8 @@ void main() {
     await controller.searchInBook('Hello');
     expect(controller.bookSearchStatus, BookSearchStatus.ready);
     expect(controller.bookSearchError, isNull);
+    expect(controller.bookSearchResult?.mode, BookSearchMode.vector);
+    expect(controller.bookSearchResult?.textOnly, isFalse);
     expect(controller.bookSearchResult?.matches, isNotEmpty);
     expect(controller.currentPageSearchMatches, isNotEmpty);
     expect(await controller.nextSearchMatch(), isTrue);

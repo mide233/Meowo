@@ -27,6 +27,8 @@ import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/theme.dart';
+import 'brush_presets.dart';
+import 'text_style_dialog.dart';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.controller, required this.workspace});
@@ -750,50 +752,186 @@ class EditorScreenState extends State<EditorScreen> {
   // Editing actions
   // ---------------------------------------------------------------------------
 
+  String _brushPresetName(AppLocalizations l10n, BrushPreset preset) {
+    return switch (preset) {
+      BrushPreset.fine => l10n.brushPresetFine,
+      BrushPreset.standard => l10n.brushPresetStandard,
+      BrushPreset.bold => l10n.brushPresetBold,
+      BrushPreset.highlighter => l10n.brushPresetHighlighter,
+    };
+  }
+
+  Widget _brushPresetButton(
+    BuildContext dialogContext,
+    AppLocalizations l10n,
+    BrushPreset preset,
+  ) {
+    final label = _brushPresetName(l10n, preset);
+    final scheme = Theme.of(dialogContext).colorScheme;
+    void select() => Navigator.pop(dialogContext, preset);
+    return Semantics(
+      button: true,
+      label: label,
+      value: '${preset.width.toStringAsFixed(1)} pt',
+      onTap: select,
+      child: ExcludeSemantics(
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: InkWell(
+            key: ValueKey('brush-preset-${preset.name}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: select,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: preset.color,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.outline, width: 1),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(dialogContext).textTheme.labelLarge,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _colorSwatchButton(
+    BuildContext dialogContext,
+    AppLocalizations l10n, {
+    required Color color,
+    required Color current,
+    required String keyName,
+  }) {
+    final selected = color.toARGB32() == current.toARGB32();
+    final scheme = Theme.of(dialogContext).colorScheme;
+    void select() => Navigator.pop(dialogContext, color);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: localizedColorName(l10n, color),
+      onTap: select,
+      child: ExcludeSemantics(
+        child: InkWell(
+          key: ValueKey(keyName),
+          customBorder: const CircleBorder(),
+          onTap: select,
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? scheme.primary : scheme.outlineVariant,
+                width: selected ? 3 : 1,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickColor() async {
-    final highlighter = controller.tool == EditorTool.highlighter;
-    final palette = highlighter ? AppColors.highlighterPalette : AppColors.penPalette;
-    final current = controller.activeColor;
-    final result = await showDialog<Color>(
+    final activeController = controller;
+    if (activeController.readOnly) return;
+    final highlighter = activeController.tool == EditorTool.highlighter;
+    final palette = highlighter
+        ? AppColors.highlighterPalette
+        : AppColors.penPalette;
+    final presets = highlighter ? highlighterBrushPresets : penBrushPresets;
+    final current = activeController.activeColor;
+    final recentColors = activeController.recentColors;
+    final result = await showDialog<Object>(
       context: context,
       builder: (dialogContext) {
         final dialogL10n = dialogContext.l10n;
+        final theme = Theme.of(dialogContext);
         return AlertDialog(
+          scrollable: true,
           title: Text(dialogL10n.penColor),
-          content: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final color in palette)
-                Builder(
-                  builder: (_) {
-                    final selected = color.toARGB32() == current.toARGB32();
-                    return Semantics(
-                      button: true,
-                      selected: selected,
-                      label: _colorName(dialogL10n, color),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => Navigator.pop(dialogContext, color),
-                        child: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: selected
-                                  ? Theme.of(dialogContext).colorScheme.primary
-                                  : Theme.of(dialogContext).colorScheme.outlineVariant,
-                              width: selected ? 3 : 1,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  dialogL10n.brushPresets,
+                  style: theme.textTheme.labelLarge,
                 ),
-            ],
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in presets)
+                      _brushPresetButton(dialogContext, dialogL10n, preset),
+                  ],
+                ),
+                if (recentColors.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    dialogL10n.recentColors,
+                    style: theme.textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final color in recentColors)
+                        _colorSwatchButton(
+                          dialogContext,
+                          dialogL10n,
+                          color: color,
+                          current: current,
+                          keyName: 'recent-color-${colorToHex(color)}',
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final color in palette)
+                      _colorSwatchButton(
+                        dialogContext,
+                        dialogL10n,
+                        color: color,
+                        current: current,
+                        keyName: 'color-swatch-${colorToHex(color)}',
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -804,26 +942,12 @@ class EditorScreenState extends State<EditorScreen> {
         );
       },
     );
-    if (result != null) controller.setActiveColor(result);
-  }
-
-  String _colorName(AppLocalizations l10n, Color color) {
-    return switch (color.toARGB32()) {
-      0xFF2B2A27 => l10n.colorBlack,
-      0xFFB3261E => l10n.colorRed,
-      0xFFB4692A => l10n.colorOrange,
-      0xFF2E6B4F => l10n.colorGreen,
-      0xFF275D8C => l10n.colorBlue,
-      0xFF6B4C9A => l10n.colorPurple,
-      0xFFD8A21B || 0xFFF4D35E => l10n.colorYellow,
-      0xFF767676 => l10n.colorGray,
-      0xFFFFB4A2 => l10n.colorCoral,
-      0xFFA8DADC => l10n.colorCyan,
-      0xFFB9E4C9 => l10n.colorMint,
-      0xFFD4B8E8 => l10n.colorLavender,
-      0xFFFFD6A5 => l10n.colorPeach,
-      _ => l10n.penColor,
-    };
+    if (result == null || !mounted || activeController.isDisposed) return;
+    if (result is BrushPreset) {
+      activeController.applyBrushPreset(result);
+    } else if (result is Color) {
+      activeController.setActiveColor(result);
+    }
   }
 
   Future<void> _pickWidth() async {

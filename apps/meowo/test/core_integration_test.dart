@@ -11,6 +11,26 @@ import 'package:meowo/data/save_batch.dart';
 
 import 'test_helpers.dart';
 
+Map<String, dynamic> _assetJson(
+  String id, {
+  String name = 'a.bin',
+  String mime = 'application/octet-stream',
+  String kind = 'attachment',
+  int size = 4,
+  List<dynamic> references = const [],
+  Object? referenced,
+  Object? referenceCount,
+}) => {
+  'id': id,
+  'name': name,
+  'mime': mime,
+  'kind': kind,
+  'size': size,
+  'referenced': referenced ?? references.isNotEmpty,
+  'referenceCount': referenceCount ?? references.length,
+  'references': references,
+};
+
 void main() {
   test('repository manages document lifecycle, folders and search', () async {
     final harness = await createHarness();
@@ -232,12 +252,53 @@ void main() {
     expect(listed.referenced, isTrue);
     expect(listed.referenceCount, 1);
     expect(listed.references.single.pageIndex, 0);
+    expect(listed.name, 'notes.bin');
+    expect(listed.size, bytes.length);
+
+    final listedAsync = (await repo.listAssetsAsync(id)).single;
+    expect(listedAsync.id, listed.id);
+    expect(listedAsync.name, listed.name);
+    expect(listedAsync.mime, listed.mime);
+    expect(listedAsync.kind, listed.kind);
+    expect(listedAsync.size, listed.size);
+    expect(listedAsync.referenced, isTrue);
+    expect(listedAsync.referenceCount, 1);
+    expect(listedAsync.references.single.type, listed.references.single.type);
+    expect(listedAsync.references.single.pageIndex, 0);
+    expect(listedAsync.references.single.elementId, 'att-1');
+
     expect(
       () => repo.deleteAsset(id, asset.id),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_in_use')),
     );
+    await expectLater(
+      repo.deleteAssetAsync(id, asset.id),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_in_use')),
+    );
+    expect(await repo.listAssetsAsync(id), hasLength(1));
+
     repo.saveDocument(id, SaveBatch()..deleteElement('att-1'));
-    repo.deleteAsset(id, asset.id);
+    final unreferenced = (await repo.listAssetsAsync(id)).single;
+    expect(unreferenced.referenced, isFalse);
+    expect(unreferenced.referenceCount, 0);
+    expect(unreferenced.references, isEmpty);
+    await repo.deleteAssetAsync(id, asset.id);
+    expect(await repo.listAssetsAsync(id), isEmpty);
+    await expectLater(
+      repo.deleteAssetAsync(id, asset.id),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_not_found')),
+    );
+
+    // Sync deletion remains available for callers that still use it.
+    final secondSource = File('${harness.dir.path}/second.bin')
+      ..writeAsBytesSync([4, 5, 6]);
+    final secondAsset = await repo.addAssetFromFile(
+      id,
+      secondSource.path,
+      name: 'second.bin',
+    );
+    expect((await repo.listAssetsAsync(id)).single.id, secondAsset.id);
+    repo.deleteAsset(id, secondAsset.id);
     expect(repo.listAssets(id), isEmpty);
   });
 
@@ -277,6 +338,8 @@ void main() {
       contains('Hello Vector'),
     );
     final bookSearch = await repo.searchBookText(imported.id, 'Hello');
+    expect(bookSearch.mode, BookSearchMode.vector);
+    expect(bookSearch.textOnly, isFalse);
     expect(bookSearch.matches.first.pageIndex, 0);
     expect(bookSearch.matches.first.quads, isNotEmpty);
     repo.setSetting('reader.test', 'ok');
@@ -385,6 +448,16 @@ void main() {
     expect(second.openDocument(id).document.title, 'Shared');
     final source = File('${harness.dir.path}/ro.bin')..writeAsBytesSync([1, 2, 3]);
     final asset = await first.addAssetFromFile(id, source.path, name: 'ro.bin');
+    final roAssets = await second.listAssetsAsync(id);
+    expect(roAssets.single.id, asset.id);
+    expect(roAssets.single.name, 'ro.bin');
+    await expectLater(
+      second.deleteAssetAsync(id, asset.id),
+      throwsA(
+        isA<MeowoException>().having((e) => e.code, 'code', 'workspace_read_only'),
+      ),
+    );
+    expect((await first.listAssetsAsync(id)).single.id, asset.id);
     final roTarget = File('${harness.dir.path}/ro-extract.bin');
     final roExtracted = await second.extractAssetAsync(id, asset.id, roTarget.path);
     expect(roExtracted.size, 3);
@@ -407,5 +480,223 @@ void main() {
     );
     expect(first.toggleFavorite(id), isTrue);
     expect(second.listDocuments().single.favorite, isTrue);
+  });
+
+  group('asset response parsers', () {
+    test('parseAssetListResponse accepts consistent assets and references', () {
+      final parsed = parseAssetListResponse({
+        'assets': [
+          _assetJson(
+            'a1',
+            name: 'notes.bin',
+            mime: 'application/octet-stream',
+            kind: 'attachment',
+            size: 3,
+            references: [
+              {
+                'type': 'attachment',
+                'pageId': 'p1',
+                'pageIndex': 0,
+                'layerId': 'l1',
+                'elementId': 'e1',
+              },
+            ],
+          ),
+          _assetJson('a2', references: [
+            {'type': 'book'},
+          ]),
+          _assetJson('a3'),
+        ],
+      });
+      expect(parsed, hasLength(3));
+      expect(parsed[0].id, 'a1');
+      expect(parsed[0].name, 'notes.bin');
+      expect(parsed[0].size, 3);
+      expect(parsed[0].referenced, isTrue);
+      expect(parsed[0].referenceCount, 1);
+      expect(parsed[0].references.single.type, 'attachment');
+      expect(parsed[0].references.single.pageIndex, 0);
+      expect(parsed[0].references.single.layerId, 'l1');
+      expect(parsed[0].references.single.elementId, 'e1');
+      expect(parsed[1].referenced, isTrue);
+      expect(parsed[1].references.single.type, 'book');
+      expect(parsed[1].references.single.pageIndex, isNull);
+      expect(parsed[1].references.single.layerId, isNull);
+      expect(parsed[1].references.single.elementId, isNull);
+      expect(parsed[2].referenced, isFalse);
+      expect(parsed[2].referenceCount, 0);
+      expect(parsed[2].references, isEmpty);
+    });
+
+    test('parseAssetListResponse rejects malformed envelopes and fields', () {
+      expect(() => parseAssetListResponse(null), throwsFormatException);
+      expect(() => parseAssetListResponse([]), throwsFormatException);
+      expect(() => parseAssetListResponse({}), throwsFormatException);
+      expect(() => parseAssetListResponse({'assets': {}}), throwsFormatException);
+      expect(() => parseAssetListResponse({'assets': ['bad']}), throwsFormatException);
+      expect(
+        () => parseAssetListResponse({
+          'assets': [_assetJson('a1'), _assetJson('a1')],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => parseAssetListResponse({
+          'assets': [_assetJson('')],
+        }),
+        throwsFormatException,
+      );
+
+      final badAssets = <Map<String, dynamic>>[
+        {..._assetJson('a1'), 'id': 5},
+        {..._assetJson('a1'), 'id': null},
+        {..._assetJson('a1'), 'name': 5},
+        {..._assetJson('a1'), 'mime': null},
+        {..._assetJson('a1'), 'kind': true},
+        {..._assetJson('a1'), 'size': -1},
+        {..._assetJson('a1'), 'size': 1.5},
+        {..._assetJson('a1'), 'size': '4'},
+        {..._assetJson('a1'), 'size': null},
+        {..._assetJson('a1'), 'referenced': 1},
+        {..._assetJson('a1'), 'referenced': null},
+        {..._assetJson('a1'), 'referenceCount': -1},
+        {..._assetJson('a1'), 'referenceCount': 0.0},
+        {..._assetJson('a1'), 'referenceCount': '0'},
+        {..._assetJson('a1'), 'references': {}},
+        {..._assetJson('a1'), 'references': ['bad']},
+      ];
+      for (final bad in badAssets) {
+        expect(
+          () => parseAssetListResponse({'assets': [bad]}),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+      for (final key in [
+        'id',
+        'name',
+        'mime',
+        'kind',
+        'size',
+        'referenced',
+        'referenceCount',
+        'references',
+      ]) {
+        final missing = Map<String, dynamic>.of(_assetJson('a1'))..remove(key);
+        expect(
+          () => parseAssetListResponse({'assets': [missing]}),
+          throwsFormatException,
+          reason: key,
+        );
+      }
+    });
+
+    test('parseAssetListResponse validates references and consistency', () {
+      final badReferences = <Object?>[
+        null,
+        'bad',
+        5,
+        {},
+        {'type': ''},
+        {'type': 5},
+        {'type': 'element', 'pageIndex': -1},
+        {'type': 'element', 'pageIndex': 1.5},
+        {'type': 'element', 'pageIndex': '0'},
+        {'type': 'element', 'elementId': 5},
+        {'type': 'element', 'layerId': false},
+        {'type': 'element', 'pageId': 7},
+      ];
+      for (final ref in badReferences) {
+        expect(
+          () => parseAssetListResponse({
+            'assets': [
+              _assetJson('a1', references: [ref]),
+            ],
+          }),
+          throwsFormatException,
+          reason: '$ref',
+        );
+      }
+      expect(
+        () => parseAssetListResponse({
+          'assets': [_assetJson('a1', referenced: true)],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => parseAssetListResponse({
+          'assets': [
+            _assetJson('a1', referenced: false, references: [
+              {'type': 'book'},
+            ]),
+          ],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => parseAssetListResponse({
+          'assets': [_assetJson('a1', referenceCount: 1)],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => parseAssetListResponse({
+          'assets': [
+            _assetJson('a1', referenceCount: 2, references: [
+              {'type': 'book'},
+            ]),
+          ],
+        }),
+        throwsFormatException,
+      );
+      final parsed = parseAssetListResponse({
+        'assets': [
+          _assetJson('a1', references: [
+            {
+              'type': 'book',
+              'pageIndex': null,
+              'elementId': null,
+              'layerId': null,
+              'pageId': null,
+            },
+          ]),
+        ],
+      });
+      expect(parsed.single.references.single.pageIndex, isNull);
+      expect(parsed.single.references.single.elementId, isNull);
+      expect(parsed.single.references.single.layerId, isNull);
+    });
+
+    test('validateDeleteAssetResponse checks id and deleted flag strictly', () {
+      expect(
+        () => validateDeleteAssetResponse({'id': 'a1', 'deleted': true}, 'a1'),
+        returnsNormally,
+      );
+      expect(
+        () => validateDeleteAssetResponse(
+          {'id': 'a1', 'deleted': true, 'extra': 1},
+          'a1',
+        ),
+        returnsNormally,
+      );
+      for (final bad in <Object?>[
+        null,
+        [],
+        {},
+        {'id': 'a1'},
+        {'id': 'a1', 'deleted': false},
+        {'id': 'a1', 'deleted': 1},
+        {'id': 'a1', 'deleted': 'true'},
+        {'id': 'a2', 'deleted': true},
+        {'id': 5, 'deleted': true},
+        {'deleted': true},
+      ]) {
+        expect(
+          () => validateDeleteAssetResponse(bad, 'a1'),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
   });
 }

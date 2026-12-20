@@ -103,6 +103,185 @@ Future<Map<String, String>> collectListSettingsPages(
   return (items: items, truncated: rawTruncated);
 }
 
+/// Strictly parses a `list_assets` response.
+///
+/// Throws [FormatException] when the envelope, required asset fields,
+/// references, reference counts or duplicate ids are inconsistent.
+List<AssetInfo> parseAssetListResponse(dynamic result) {
+  if (result is! Map) {
+    throw const FormatException('response must be an object');
+  }
+  final rawAssets = result['assets'];
+  if (rawAssets is! List) {
+    throw const FormatException('assets must be a list');
+  }
+  final assets = <AssetInfo>[];
+  final seenIds = <String>{};
+  for (final rawAsset in rawAssets) {
+    if (rawAsset is! Map) {
+      throw const FormatException('asset must be an object');
+    }
+    final id = _requireAssetString(rawAsset, 'id', 'asset');
+    if (id.isEmpty) {
+      throw const FormatException('Invalid asset.id');
+    }
+    if (!seenIds.add(id)) {
+      throw const FormatException('Duplicate asset id');
+    }
+    final name = _requireAssetString(rawAsset, 'name', 'asset');
+    final mime = _requireAssetString(rawAsset, 'mime', 'asset');
+    final kind = _requireAssetString(rawAsset, 'kind', 'asset');
+    final size = _requireAssetNonNegativeInt(rawAsset, 'size', 'asset');
+    final referenced = _requireAssetBool(rawAsset, 'referenced', 'asset');
+    final referenceCount = _requireAssetNonNegativeInt(
+      rawAsset,
+      'referenceCount',
+      'asset',
+    );
+    final rawReferences = rawAsset['references'];
+    if (rawReferences is! List) {
+      throw const FormatException('asset.references must be a list');
+    }
+    final references = <AssetReference>[];
+    for (final rawReference in rawReferences) {
+      if (rawReference is! Map) {
+        throw const FormatException('reference must be an object');
+      }
+      final type = _requireAssetString(rawReference, 'type', 'reference');
+      if (type.isEmpty) {
+        throw const FormatException('Invalid reference.type');
+      }
+      final pageIndex = _optionalAssetNonNegativeInt(
+        rawReference,
+        'pageIndex',
+        'reference',
+      );
+      final elementId = _optionalAssetNullableString(
+        rawReference,
+        'elementId',
+        'reference',
+      );
+      final layerId = _optionalAssetNullableString(
+        rawReference,
+        'layerId',
+        'reference',
+      );
+      _optionalAssetNullableString(rawReference, 'pageId', 'reference');
+      references.add(
+        AssetReference(
+          pageIndex: pageIndex,
+          type: type,
+          elementId: elementId,
+          layerId: layerId,
+        ),
+      );
+    }
+    if (referenceCount != references.length) {
+      throw const FormatException('asset.referenceCount does not match references');
+    }
+    if (referenced != references.isNotEmpty) {
+      throw const FormatException('asset.referenced does not match references');
+    }
+    assets.add(
+      AssetInfo(
+        id: id,
+        name: name,
+        mime: mime,
+        kind: kind,
+        size: size,
+        referenced: referenced,
+        referenceCount: referenceCount,
+        references: List.unmodifiable(references),
+      ),
+    );
+  }
+  return List.unmodifiable(assets);
+}
+
+/// Strictly validates a `delete_asset` response.
+///
+/// Throws [FormatException] unless `id` matches [assetId] and `deleted` is
+/// exactly `true`.
+void validateDeleteAssetResponse(dynamic result, String assetId) {
+  if (result is! Map) {
+    throw const FormatException('response must be an object');
+  }
+  final id = _requireAssetString(result, 'id', 'delete_asset');
+  if (id != assetId) {
+    throw const FormatException('delete_asset id mismatch');
+  }
+  final deleted = result['deleted'];
+  if (deleted is! bool) {
+    throw const FormatException('Invalid delete_asset.deleted');
+  }
+  if (!deleted) {
+    throw const FormatException('delete_asset did not delete an asset');
+  }
+}
+
+String _requireAssetString(Map<dynamic, dynamic> map, String key, String where) {
+  if (!map.containsKey(key)) {
+    throw FormatException('Missing $where.$key');
+  }
+  final value = map[key];
+  if (value is! String) {
+    throw FormatException('Invalid $where.$key');
+  }
+  return value;
+}
+
+String? _optionalAssetNullableString(
+  Map<dynamic, dynamic> map,
+  String key,
+  String where,
+) {
+  if (!map.containsKey(key) || map[key] == null) return null;
+  final value = map[key];
+  if (value is! String) {
+    throw FormatException('Invalid $where.$key');
+  }
+  return value;
+}
+
+bool _requireAssetBool(Map<dynamic, dynamic> map, String key, String where) {
+  if (!map.containsKey(key)) {
+    throw FormatException('Missing $where.$key');
+  }
+  final value = map[key];
+  if (value is! bool) {
+    throw FormatException('Invalid $where.$key');
+  }
+  return value;
+}
+
+int _requireAssetNonNegativeInt(
+  Map<dynamic, dynamic> map,
+  String key,
+  String where,
+) {
+  if (!map.containsKey(key)) {
+    throw FormatException('Missing $where.$key');
+  }
+  final value = map[key];
+  if (value is! int || value < 0) {
+    throw FormatException('Invalid $where.$key');
+  }
+  return value;
+}
+
+int? _optionalAssetNonNegativeInt(
+  Map<dynamic, dynamic> map,
+  String key,
+  String where,
+) {
+  if (!map.containsKey(key) || map[key] == null) return null;
+  final value = map[key];
+  if (value is! int || value < 0) {
+    throw FormatException('Invalid $where.$key');
+  }
+  return value;
+}
+
 /// Typed application-facing API over [MeowoCore].
 ///
 /// Fast local operations run synchronously so page edits remain simple and
@@ -123,6 +302,7 @@ class MeowoRepository {
 
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
+    'delete_asset',
     'import_book',
     'import_markdown',
   };
@@ -453,8 +633,31 @@ class MeowoRepository {
     ];
   }
 
+  /// Lists attachments in a short-lived worker isolate. Read-only workspaces
+  /// are allowed because this operation only reads document metadata.
+  Future<List<AssetInfo>> listAssetsAsync(String documentId) async {
+    final result = await _worker('list_assets', {'documentId': documentId});
+    return _parseResponse(
+      'list_assets',
+      () => parseAssetListResponse(result),
+    );
+  }
+
   void deleteAsset(String documentId, String assetId) =>
       _call('delete_asset', {'documentId': documentId, 'assetId': assetId});
+
+  /// Deletes an attachment in a short-lived worker isolate. Rejected up front
+  /// on read-only workspaces; read-write workspaces rely on the native
+  /// reference and protection checks.
+  Future<void> deleteAssetAsync(String documentId, String assetId) async {
+    final result = await _worker('delete_asset', {
+      'documentId': documentId,
+      'assetId': assetId,
+    });
+    _parseResponse<void>('delete_asset', () {
+      validateDeleteAssetResponse(result, assetId);
+    });
+  }
 
   Future<ExportDocumentResult> exportDocument(
     String id,
@@ -550,6 +753,7 @@ class MeowoRepository {
     final result = await _worker('search_book_text', {
       'documentId': documentId,
       'query': query,
+      'mode': 'auto',
     });
     return _parseResponse(
       'search_book_text',
