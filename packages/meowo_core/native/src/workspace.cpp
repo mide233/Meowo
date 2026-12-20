@@ -3,6 +3,7 @@
 #include "asset_store.h"
 #include "common/error.h"
 #include "document_store.h"
+#include "markdown_export.h"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -1017,8 +1018,8 @@ json Workspace::invoke(const json& request) {
   static const std::unordered_set<std::string> kAllowedWhenReadOnly = {
       "workspace_info", "list_documents", "search", "open_document", "get_page",
       "list_folders",  "get_setting",    "list_settings", "asset_info",
-      "list_assets",   "extract_asset",  "export_document", "statistics",
-      "probe_book",    "render_book_pages_svg", "export_pdf",
+      "list_assets",   "extract_asset",  "export_document", "export_markdown",
+      "statistics",    "probe_book",     "render_book_pages_svg", "export_pdf",
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
@@ -1056,6 +1057,7 @@ json Workspace::invoke(const json& request) {
   if (op == "list_assets") return list_assets(request);
   if (op == "delete_asset") return delete_asset(request);
   if (op == "export_document") return export_document(request);
+  if (op == "export_markdown") return export_markdown(request);
   if (op == "probe_book") return probe_book(request);
   if (op == "import_book") return import_book(request);
   if (op == "import_markdown") return import_markdown(request);
@@ -1728,6 +1730,42 @@ json Workspace::export_document(const json& request) {
   validate_export_target(target_path, overwrite);
   copy_document_snapshot(source, target_path, overwrite);
   return json{{"path", target_path.string()}, {"size", file_size_or_zero(target_path)}};
+}
+
+json Workspace::export_markdown(const json& request) {
+  // Strict request shape: only the documented fields are accepted, with strict
+  // JSON types for each (invalid/missing/unknown fields -> bad_request).
+  for (const auto& item : request.items()) {
+    const std::string& key = item.key();
+    if (key != "op" && key != "documentId" && key != "targetPath" &&
+        key != "overwrite") {
+      throw CoreError("bad_request", "Unknown field: " + key);
+    }
+  }
+  const std::string id = require_string_field(request, "documentId");
+  const std::string target = require_path_field(request, "targetPath");
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
+  const fs::path source = document_path(id);
+  if (!path_entry_exists(source)) throw CoreError("document_not_found", "Document not found");
+  const fs::path target_path(target);
+  validate_export_target(target_path, overwrite);
+  const fs::path temp = target_path.string() + ".tmp-" + new_id();
+  // The writer exclusively creates the temp file and removes it on its own
+  // failures; only after it succeeds do we arm cleanup for publish failures.
+  const int64_t size = write_markdown_notes_export(source, temp);
+  TempPath cleanup(temp);
+  std::string publish_message;
+  const PublishStatus published =
+      publish_temp_file(temp, target_path, overwrite, publish_message);
+  if (published == PublishStatus::kExists) {
+    throw CoreError("target_exists", "Target file already exists");
+  }
+  if (published == PublishStatus::kFailed) {
+    throw CoreError("storage_export_failed",
+                    "Unable to finalize Markdown export: " + publish_message);
+  }
+  cleanup.release();
+  return json{{"path", target}, {"size", size}};
 }
 
 }  // namespace meowo

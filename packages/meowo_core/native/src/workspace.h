@@ -101,6 +101,7 @@ class Workspace {
   json list_assets(const json& request);
   json delete_asset(const json& request);
   json export_document(const json& request);
+  json export_markdown(const json& request);
 
   // Book / PDF ops (implemented in book_ops.cpp).
   json probe_book(const json& request);

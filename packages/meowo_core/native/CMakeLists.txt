@@ -23,6 +23,7 @@ set(MEOWO_CORE_SOURCES
   src/core.cpp
   src/workspace.cpp
   src/book_ops.cpp
+  src/markdown_export.cpp
   src/document_store.cpp
   src/asset_store.cpp
   src/common/sqlite.cpp
@@ -101,6 +102,7 @@ if(NOT ANDROID)
     tests/mupdf_import_test.cpp
     tests/mupdf_export_test.cpp
     tests/book_reader_test.cpp
+    tests/markdown_export_test.cpp
   )
   target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE
