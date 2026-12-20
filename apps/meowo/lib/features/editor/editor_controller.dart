@@ -106,6 +106,8 @@ class EditorController extends ChangeNotifier {
   final List<ui.Color> _recentColors = [];
   EraserMode _eraserMode = EraserMode.pixel;
   bool _eraseAllLayers = false;
+  bool _eraserHighlighterOnly = false;
+  double _eraserRadius = 14.0;
   bool _lassoRectangle = false;
   String? _activeLayerId;
 
@@ -193,6 +195,10 @@ class EditorController extends ChangeNotifier {
   // Bookmarks.
   final List<BookmarkEntry> _bookmarks = [];
 
+  // Navigation jump-back stack (document page indexes, pure UI state).
+  final List<int> _jumpBackStack = [];
+  static const int _maxJumpBackEntries = 16;
+
   // Text selection (pure UI state, never persisted into PageModel/history).
   int? _textAnchorIndex;
   int? _textFocusIndex;
@@ -219,6 +225,8 @@ class EditorController extends ChangeNotifier {
   List<ui.Color> get recentColors => List.unmodifiable(_recentColors);
   EraserMode get eraserMode => _eraserMode;
   bool get eraseAllLayers => _eraseAllLayers;
+  bool get eraserHighlighterOnly => _eraserHighlighterOnly;
+  double get eraserRadius => _eraserRadius;
   bool get lassoRectangle => _lassoRectangle;
   String? get activeLayerId => _activeLayerId;
   SaveStatus get saveStatus => _saveStatus;
@@ -447,6 +455,11 @@ class EditorController extends ChangeNotifier {
       _bookmarks.any((entry) => entry.pageId == pageId);
   bool get isCurrentPageBookmarked =>
       _page != null && isPageBookmarked(_page!.id);
+
+  // Jump-back navigation getters.
+  bool get canJumpBack => _jumpBackStack.isNotEmpty;
+  int? get jumpBackPageIndex =>
+      _jumpBackStack.isEmpty ? null : _jumpBackStack.last;
 
   ui.Color get activeColor =>
       _tool == EditorTool.highlighter ? _highlighterColor : _penColor;
@@ -1366,6 +1379,57 @@ class EditorController extends ChangeNotifier {
 
   Future<bool> goToPage(int index) => _navigateToPageIndex(index);
 
+  /// Records a jump origin page index so the user can return with [jumpBack].
+  void recordJumpOrigin(int fromIndex) {
+    if (_disposed || fromIndex < 0 || fromIndex >= _pages.length) return;
+    if (_jumpBackStack.isNotEmpty && _jumpBackStack.last == fromIndex) return;
+    _jumpBackStack.add(fromIndex);
+    while (_jumpBackStack.length > _maxJumpBackEntries) {
+      _jumpBackStack.removeAt(0);
+    }
+    _notify();
+  }
+
+  /// Jumps to [index] while recording the current page on the jump-back stack
+  /// when navigating away from the current page.
+  Future<bool> jumpToPage(int index) async {
+    if (_disposed || index < 0 || index >= _pages.length) return false;
+    final origin = _pageIndex;
+    if (index == origin) return _page != null;
+    final ok = await _navigateToPageIndex(index);
+    if (ok && !_disposed && origin != _pageIndex) {
+      recordJumpOrigin(origin);
+    }
+    return ok;
+  }
+
+  /// Navigates back to the most recent jump origin without pushing onto the
+  /// stack again. Restores the entry if navigation fails (e.g. save failure).
+  Future<bool> jumpBack() async {
+    if (_disposed || _jumpBackStack.isEmpty) return false;
+    final target = _jumpBackStack.removeLast();
+    if (target < 0 || target >= _pages.length) {
+      _notify();
+      return false;
+    }
+    if (target == _pageIndex) {
+      _notify();
+      return true;
+    }
+    final ok = await _navigateToPageIndex(target);
+    if (!ok && !_disposed) {
+      _jumpBackStack.add(target);
+      _notify();
+      return false;
+    }
+    _notify();
+    return ok;
+  }
+
+  void _pruneJumpBackStack() {
+    _jumpBackStack.removeWhere((i) => i < 0 || i >= _pages.length);
+  }
+
   Future<bool> turnPage(int delta) async {
     if (_meta.isInfinite) return false;
     return goToPage(_pageIndex + delta);
@@ -1398,7 +1462,9 @@ class EditorController extends ChangeNotifier {
     if (_disposed || !_meta.isBook || link.external) return false;
     final sourceIndex = link.pageIndex;
     if (sourceIndex == null || sourceIndex < 0) return false;
-    return goToSourcePage(sourceIndex);
+    final targetIndex = _sourceToDocumentIndex(sourceIndex);
+    if (targetIndex == null) return false;
+    return jumpToPage(targetIndex);
   }
 
   BookPageReaderData? _cachedReaderPage(int index) {
@@ -1726,12 +1792,16 @@ class EditorController extends ChangeNotifier {
     final match = result.matches[index];
     final documentIndex = _sourceToDocumentIndex(match.pageIndex);
     if (documentIndex == null) return false;
+    final origin = _pageIndex;
     final navigated = await _navigateToPageIndex(documentIndex);
     if (!navigated ||
         _disposed ||
         searchGen != _bookSearchGeneration ||
         !identical(_bookSearchResult, result)) {
       return false;
+    }
+    if (origin != documentIndex) {
+      recordJumpOrigin(origin);
     }
     _searchNavigationGeneration++;
     _activeSearchMatchIndex = index;
@@ -1879,6 +1949,152 @@ class EditorController extends ChangeNotifier {
     if (!_hasTextSelectionState()) return;
     _clearTextSelectionState();
     _notify();
+  }
+
+  /// Converts the active PDF/book text selection into clean per-line
+  /// highlighter [StrokeElement] annotations on the active editable layer.
+  /// Returns `true` when at least one highlight stroke was created.
+  bool highlightSelectedText({ui.Color? color}) {
+    if (!_requireWritable()) return false;
+    if (!hasTextSelection) return false;
+    final page = _page;
+    final layer = _editableLayer();
+    if (page == null || layer == null) return false;
+    final flat = _flatCharsForCurrentLines();
+    if (flat.isEmpty) return false;
+    var start = _textAnchorIndex!;
+    var end = _textFocusIndex!;
+    if (start > end) {
+      final tmp = start;
+      start = end;
+      end = tmp;
+    }
+    // Group selected glyphs by lineIndex to emit one clean highlighter band per line.
+    final byLine = <int, List<TextQuad>>{};
+    for (var i = start; i <= end; i++) {
+      final glyph = flat[i];
+      if (glyph.char.c.trim().isEmpty && i != start && i != end) {
+        // Still include interior spaces so the highlight band stays continuous.
+      }
+      byLine.putIfAbsent(glyph.lineIndex, () => <TextQuad>[]).add(glyph.char.quad);
+    }
+    final strokes = <StrokeElement>[];
+    final strokeColor = color ?? _highlighterColor;
+    final lineIndexes = byLine.keys.toList()..sort();
+    for (final lineIndex in lineIndexes) {
+      final quads = byLine[lineIndex]!;
+      if (quads.isEmpty) continue;
+      var minX = double.infinity;
+      var maxX = -double.infinity;
+      var minY = double.infinity;
+      var maxY = -double.infinity;
+      for (final q in quads) {
+        final b = q.bounds;
+        if (!b.left.isFinite || !b.top.isFinite || !b.right.isFinite || !b.bottom.isFinite) {
+          continue;
+        }
+        if (b.left < minX) minX = b.left;
+        if (b.right > maxX) maxX = b.right;
+        if (b.top < minY) minY = b.top;
+        if (b.bottom > maxY) maxY = b.bottom;
+      }
+      if (!minX.isFinite || !maxX.isFinite || !minY.isFinite || !maxY.isFinite) {
+        continue;
+      }
+      final midY = (minY + maxY) * 0.5;
+      final height = (maxY - minY).clamp(8.0, 48.0).toDouble();
+      final x0 = minX;
+      final x1 = maxX > minX + 1.0 ? maxX : minX + 1.0;
+      strokes.add(
+        StrokeElement(
+          id: IdGenerator.next(),
+          color: strokeColor,
+          width: height,
+          opacity: 1,
+          highlighter: true,
+          points: [
+            StrokePoint(ui.Offset(x0, midY), 1.0),
+            StrokePoint(ui.Offset(x1, midY), 1.0),
+          ],
+        ),
+      );
+    }
+    if (strokes.isEmpty) return false;
+    final newLayer = layer.copyWith(elements: [...layer.elements, ...strokes]);
+    _clearTextSelectionState();
+    _applyPageChange(
+      page.copyWith(
+        layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
+      ),
+      label: 'highlight',
+    );
+    return true;
+  }
+
+  /// Creates a Markdown blockquote [TextElement] from the active PDF/book text
+  /// selection, positioned neatly beside the selection within page bounds.
+  bool quoteSelectedTextToNote() {
+    if (!_requireWritable()) return false;
+    if (!hasTextSelection) return false;
+    final page = _page;
+    final layer = _editableLayer();
+    if (page == null || layer == null) return false;
+    final raw = selectedText.trim();
+    if (raw.isEmpty) return false;
+    final quoteLines = raw
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .map((line) => '> $line')
+        .join('\n');
+    if (quoteLines.isEmpty) return false;
+    final quads = selectedTextQuads;
+    ui.Rect? union;
+    for (final q in quads) {
+      final b = q.bounds;
+      if (!b.left.isFinite || !b.top.isFinite || !b.right.isFinite || !b.bottom.isFinite) {
+        continue;
+      }
+      union = union == null ? b : union.expandToInclude(b);
+    }
+    final pageW = page.width.isFinite && page.width > 0 ? page.width : 600.0;
+    final pageH = page.height.isFinite && page.height > 0 ? page.height : 800.0;
+    const margin = 16.0;
+    final boxW = (pageW * 0.52).clamp(160.0, math.max(160.0, pageW - margin * 2)).toDouble();
+    final measured = measureMarkdownText(
+      markdown: quoteLines,
+      maxWidth: boxW,
+      fontSize: 14,
+      lineHeight: 1.45,
+      color: _penColor,
+      align: TextAlignment.left,
+      opacity: 1,
+    );
+    final boxH = (measured.height + 16)
+        .clamp(48.0, math.max(48.0, pageH - margin * 2))
+        .toDouble();
+    final anchorLeft = union?.left ?? margin;
+    final anchorBottom = (union?.bottom ?? margin) + 12.0;
+    final x = anchorLeft.clamp(margin, math.max(margin, pageW - margin - boxW)).toDouble();
+    var y = anchorBottom;
+    if (y + boxH > pageH - margin && union != null && union.top - 12.0 - boxH >= margin) {
+      y = union.top - 12.0 - boxH;
+    }
+    y = y.clamp(margin, math.max(margin, pageH - margin - boxH)).toDouble();
+    final element = TextElement(
+      id: IdGenerator.next(),
+      x: x,
+      y: y,
+      w: boxW,
+      h: boxH,
+      markdown: quoteLines,
+      fontSize: 14,
+      lineHeight: 1.45,
+      color: _penColor,
+    );
+    _clearTextSelectionState();
+    _addElement(layer, element, label: 'quote');
+    return true;
   }
 
   void setReaderMode(bool enabled) {
@@ -2560,6 +2776,21 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
+  void setEraserHighlighterOnly(bool value) {
+    if (_disposed) return;
+    if (_eraserHighlighterOnly == value) return;
+    _eraserHighlighterOnly = value;
+    _notify();
+  }
+
+  void setEraserRadius(double radius) {
+    if (_disposed) return;
+    final clamped = radius.clamp(4.0, 48.0).toDouble();
+    if (_eraserRadius == clamped) return;
+    _eraserRadius = clamped;
+    _notify();
+  }
+
   void setLassoRectangle(bool value) {
     if (_disposed) return;
     _lassoRectangle = value;
@@ -2671,7 +2902,11 @@ class EditorController extends ChangeNotifier {
     if (page != null) _syncSummaryAnnotationCount(page);
   }
 
-  void eraseAt(ui.Offset point) {
+  void eraseAt(ui.Offset point) => eraseSegment(point, point);
+
+  /// Sweeps the eraser along the capsule from [from] to [to] so fast pointer
+  /// drags never tunnel through thin strokes.
+  void eraseSegment(ui.Offset from, ui.Offset to) {
     if (!_requireWritable()) return;
     final page = _page;
     if (page == null) return;
@@ -2697,6 +2932,7 @@ class EditorController extends ChangeNotifier {
     var changed = false;
     var totalDelta = 0;
     final newLayers = <PageLayer>[];
+    final singlePoint = (to - from).distanceSquared <= 1e-6;
     for (final layer in page.layers) {
       if (!candidates.any((candidate) => candidate.id == layer.id)) {
         newLayers.add(layer);
@@ -2707,13 +2943,19 @@ class EditorController extends ChangeNotifier {
       for (var i = elements.length - 1; i >= 0; i--) {
         final element = elements[i];
         if (element is! StrokeElement) continue;
-        final radius = element.width * 0.5 + 8;
-        if (!strokeTouches(element, point, radius)) continue;
+        if (_eraserHighlighterOnly && !element.highlighter) continue;
+        final radius = element.width * 0.5 + _eraserRadius;
+        final hits = singlePoint
+            ? strokeTouches(element, to, radius)
+            : strokeTouchesSegment(element, from, to, radius);
+        if (!hits) continue;
         changed = true;
         if (_eraserMode == EraserMode.stroke) {
           elements.removeAt(i);
         } else {
-          final parts = splitStroke(element, point, radius);
+          final parts = singlePoint
+              ? splitStroke(element, to, radius)
+              : splitStrokeBySegment(element, from, to, radius);
           elements.removeAt(i);
           elements.insertAll(i, parts);
         }
@@ -2770,7 +3012,10 @@ class EditorController extends ChangeNotifier {
     for (final layer in page.layers.reversed) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements.reversed) {
-        if (element.visualBounds.inflate(4).contains(point)) {
+        final hit = element is StrokeElement
+            ? strokeTouches(element, point, math.max(8.0, element.width * 0.5 + 6.0))
+            : element.visualBounds.inflate(4).contains(point);
+        if (hit) {
           if (!additive) {
             _selectedIds
               ..clear()
@@ -2802,10 +3047,17 @@ class EditorController extends ChangeNotifier {
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
-        final rect = element.visualBounds;
-        final hit = rectangle
-            ? rect.overlaps(bounds)
-            : rectIntersectsPolygon(rect, polygon);
+        final bool hit;
+        if (element is StrokeElement) {
+          hit = rectangle
+              ? strokeIntersectsRect(element, bounds)
+              : strokeIntersectsPolygon(element, polygon);
+        } else {
+          final rect = element.visualBounds;
+          hit = rectangle
+              ? rect.overlaps(bounds)
+              : rectIntersectsPolygon(rect, polygon);
+        }
         if (hit) hits.add(element.id);
       }
     }
@@ -3918,6 +4170,7 @@ class EditorController extends ChangeNotifier {
     _resetTransformState();
     _resetEraseState();
     _pending.absorb(forwardBatch);
+    _pruneJumpBackStack();
     var removedByForward = _pruneOrphanBookmarksBestEffort();
     _thumbnails.invalidateKeys(affectedThumbnailIds);
     _schedulePageResources(afterPage);

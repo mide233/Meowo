@@ -436,6 +436,12 @@ class EditorScreenState extends State<EditorScreen> {
                               controller: controller,
                               onCopy: () => unawaited(_copySelectedText()),
                               onClear: controller.clearTextSelection,
+                              onHighlight: controller.readOnly
+                                  ? null
+                                  : _highlightSelectedText,
+                              onQuote: controller.readOnly
+                                  ? null
+                                  : _quoteSelectedText,
                             )
                           else if (controller.hasSelection)
                             SelectionBar(controller: controller, actions: actions),
@@ -537,6 +543,12 @@ class EditorScreenState extends State<EditorScreen> {
                   controller: controller,
                   onCopy: () => unawaited(_copySelectedText()),
                   onClear: controller.clearTextSelection,
+                  onHighlight: controller.readOnly
+                      ? null
+                      : _highlightSelectedText,
+                  onQuote: controller.readOnly
+                      ? null
+                      : _quoteSelectedText,
                 ),
               _chromeVisibility(
                 visible: visible,
@@ -561,6 +573,9 @@ class EditorScreenState extends State<EditorScreen> {
                       },
                       onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
                       onNext: () => unawaited(_turnPageWithFeedback(1)),
+                      onJumpToPage: (index) =>
+                          unawaited(_navigateToPage(index, recordJump: true)),
+                      onJumpBack: () => unawaited(_jumpBackWithFeedback()),
                     ),
                   ],
                 ),
@@ -673,17 +688,40 @@ class EditorScreenState extends State<EditorScreen> {
     _showSnack(ok ? l10n.copied : l10n.copyFailed);
   }
 
+  void _highlightSelectedText() {
+    if (controller.isDisposed || controller.readOnly) return;
+    final ok = controller.highlightSelectedText();
+    if (!mounted || !ok) return;
+    _showSnack(
+      context.l10n.readerHighlightedNotice,
+      bottomMargin: controller.readerMode ? 118.0 : null,
+    );
+  }
+
+  void _quoteSelectedText() {
+    if (controller.isDisposed || controller.readOnly) return;
+    final ok = controller.quoteSelectedTextToNote();
+    if (!mounted || !ok) return;
+    _showSnack(
+      context.l10n.readerQuotedNotice,
+      bottomMargin: controller.readerMode ? 118.0 : null,
+    );
+  }
+
   void _showSnack(
     String message, {
     SnackBarAction? action,
     Duration duration = const Duration(seconds: 2),
+    double? bottomMargin,
   }) {
     if (!mounted) return;
-    final bottomMargin = controller.readerMode
-        ? 72.0 +
-              (controller.hasTextSelection ? 44.0 : 0.0) +
-              (_readerSearchBarVisible ? 56.0 : 0.0)
-        : (controller.hasTextSelection ? 158.0 : 116.0);
+    final effectiveBottomMargin =
+        bottomMargin ??
+        (controller.readerMode
+            ? 72.0 +
+                  (controller.hasTextSelection ? 44.0 : 0.0) +
+                  (_readerSearchBarVisible ? 56.0 : 0.0)
+            : (controller.hasTextSelection ? 158.0 : 116.0));
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -691,7 +729,7 @@ class EditorScreenState extends State<EditorScreen> {
           content: Text(message),
           action: action,
           behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
+          margin: EdgeInsets.fromLTRB(16, 0, 16, effectiveBottomMargin),
           duration: duration,
         ),
       );
@@ -901,10 +939,10 @@ class EditorScreenState extends State<EditorScreen> {
       builder: (sheetContext) => BookmarksSheet(controller: controller),
     );
     if (index == null || !mounted) return;
-    await _navigateToPage(index);
+    await _navigateToPage(index, recordJump: true);
   }
 
-  Future<bool> _navigateToPage(int index) async {
+  Future<bool> _navigateToPage(int index, {bool recordJump = false}) async {
     if (controller.isDisposed) return false;
     if (_readerScrollActive) {
       await _commitReaderScrollAnchor();
@@ -912,12 +950,26 @@ class EditorScreenState extends State<EditorScreen> {
     }
     var ok = false;
     await _runGuarded(() async {
-      ok = await controller.goToPage(index);
+      ok = recordJump
+          ? await controller.jumpToPage(index)
+          : await controller.goToPage(index);
     });
     if (!ok && mounted && controller.saveStatus == SaveStatus.failed) {
       _notifySaveFailure();
     }
     return ok;
+  }
+
+  Future<void> _jumpBackWithFeedback() async {
+    if (controller.isDisposed) return;
+    if (_readerScrollActive) {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+    }
+    final ok = await controller.jumpBack();
+    if (!ok && mounted && controller.saveStatus == SaveStatus.failed) {
+      _notifySaveFailure();
+    }
   }
 
   Future<void> _turnPageWithFeedback(int direction) async {

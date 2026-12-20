@@ -460,6 +460,25 @@
   "exportAnnotatedPages": "有标注的页面（{n}）",
   "exportNotePages": "笔记页（{n}）",
   "exportBookmarkedPages": "已加书签的页面（{n}）",
+  "eraserHighlighterOnly": "仅擦除荧光笔",
+  "eraserSizeSmall": "小号橡皮",
+  "eraserSizeMedium": "中号橡皮",
+  "eraserSizeLarge": "大号橡皮",
+  "readerHighlightSelection": "高亮",
+  "readerQuoteSelection": "摘录",
+  "readerHighlightedNotice": "已高亮所选文本",
+  "readerQuotedNotice": "已摘录到当前页",
+  "readerJumpBack": "返回 {page}",
+  "@readerJumpBack": {
+    "description": "通过目录、链接、搜索或书签跳转后返回先前阅读页。",
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineFilterHint": "筛选目录",
+  "quickShapeSnapped": "已吸附为标准图形",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

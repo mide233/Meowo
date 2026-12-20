@@ -1486,4 +1486,39 @@ class AppLocalizationsZh extends AppLocalizations {
   String exportBookmarkedPages(Object n) {
     return '已加书签的页面（$n）';
   }
+
+  @override
+  String get eraserHighlighterOnly => '仅擦除荧光笔';
+
+  @override
+  String get eraserSizeSmall => '小号橡皮';
+
+  @override
+  String get eraserSizeMedium => '中号橡皮';
+
+  @override
+  String get eraserSizeLarge => '大号橡皮';
+
+  @override
+  String get readerHighlightSelection => '高亮';
+
+  @override
+  String get readerQuoteSelection => '摘录';
+
+  @override
+  String get readerHighlightedNotice => '已高亮所选文本';
+
+  @override
+  String get readerQuotedNotice => '已摘录到当前页';
+
+  @override
+  String readerJumpBack(String page) {
+    return '返回 $page';
+  }
+
+  @override
+  String get outlineFilterHint => '筛选目录';
+
+  @override
+  String get quickShapeSnapped => '已吸附为标准图形';
 }

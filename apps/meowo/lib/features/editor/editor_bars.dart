@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/theme.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'text_style_dialog.dart';
@@ -574,11 +575,15 @@ class TextSelectionBar extends StatelessWidget {
     required this.controller,
     required this.onCopy,
     required this.onClear,
+    this.onHighlight,
+    this.onQuote,
   });
 
   final EditorController controller;
   final VoidCallback onCopy;
   final VoidCallback onClear;
+  final VoidCallback? onHighlight;
+  final VoidCallback? onQuote;
 
   @override
   Widget build(BuildContext context) {
@@ -602,6 +607,20 @@ class TextSelectionBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 4),
+            if (!controller.readOnly && onHighlight != null)
+              IconButton(
+                key: const ValueKey('text-selection-highlight'),
+                tooltip: l10n.readerHighlightSelection,
+                onPressed: controller.selectedTextQuads.isEmpty ? null : onHighlight,
+                icon: const Icon(Icons.border_color_outlined, size: 19),
+              ),
+            if (!controller.readOnly && onQuote != null)
+              IconButton(
+                key: const ValueKey('text-selection-quote'),
+                tooltip: l10n.readerQuoteSelection,
+                onPressed: controller.selectedText.trim().isEmpty ? null : onQuote,
+                icon: const Icon(Icons.format_quote_outlined, size: 20),
+              ),
             IconButton(
               key: const ValueKey('text-selection-copy'),
               tooltip: l10n.copy,
@@ -985,6 +1004,16 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                      for (final quickColor in _quickBrushColors(controller))
+                        _QuickColorDot(
+                          color: quickColor,
+                          selected:
+                              quickColor.toARGB32() ==
+                              controller.activeColor.toARGB32(),
+                          enabled: !controller.readOnly,
+                          label: localizedColorName(l10n, quickColor),
+                          onTap: () => controller.setActiveColor(quickColor),
+                        ),
                       Semantics(
                         button: true,
                         enabled: !controller.readOnly,
@@ -1052,6 +1081,16 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                      for (final quickColor in _quickBrushColors(controller))
+                        _QuickColorDot(
+                          color: quickColor,
+                          selected:
+                              quickColor.toARGB32() ==
+                              controller.activeColor.toARGB32(),
+                          enabled: !controller.readOnly,
+                          label: localizedColorName(l10n, quickColor),
+                          onTap: () => controller.setActiveColor(quickColor),
+                        ),
                       Semantics(
                         button: true,
                         enabled: !controller.readOnly,
@@ -1087,6 +1126,7 @@ class EditorBottomBar extends StatelessWidget {
                     ],
                     if (controller.tool == EditorTool.eraser)
                       PopupMenuButton<String>(
+                        key: const ValueKey('eraser-options-menu'),
                         tooltip: l10n.toolEraser,
                         icon: const Icon(Icons.tune, size: 20),
                         padding: EdgeInsets.zero,
@@ -1100,6 +1140,16 @@ class EditorBottomBar extends StatelessWidget {
                               controller.setEraseAllLayers(false);
                             case 'all':
                               controller.setEraseAllLayers(true);
+                            case 'highlighterOnly':
+                              controller.setEraserHighlighterOnly(
+                                !controller.eraserHighlighterOnly,
+                              );
+                            case 'sizeSmall':
+                              controller.setEraserRadius(8.0);
+                            case 'sizeMedium':
+                              controller.setEraserRadius(14.0);
+                            case 'sizeLarge':
+                              controller.setEraserRadius(24.0);
                           }
                         },
                         itemBuilder: (context) => [
@@ -1112,6 +1162,33 @@ class EditorBottomBar extends StatelessWidget {
                             value: 'stroke',
                             checked: controller.eraserMode == EraserMode.stroke,
                             child: Text(l10n.eraserStroke),
+                          ),
+                          CheckedPopupMenuItem(
+                            key: const ValueKey('eraser-highlighter-only'),
+                            value: 'highlighterOnly',
+                            checked: controller.eraserHighlighterOnly,
+                            child: Text(l10n.eraserHighlighterOnly),
+                          ),
+                          const PopupMenuDivider(),
+                          CheckedPopupMenuItem(
+                            key: const ValueKey('eraser-size-small'),
+                            value: 'sizeSmall',
+                            checked: controller.eraserRadius <= 10.0,
+                            child: Text(l10n.eraserSizeSmall),
+                          ),
+                          CheckedPopupMenuItem(
+                            key: const ValueKey('eraser-size-medium'),
+                            value: 'sizeMedium',
+                            checked:
+                                controller.eraserRadius > 10.0 &&
+                                controller.eraserRadius <= 18.0,
+                            child: Text(l10n.eraserSizeMedium),
+                          ),
+                          CheckedPopupMenuItem(
+                            key: const ValueKey('eraser-size-large'),
+                            value: 'sizeLarge',
+                            checked: controller.eraserRadius > 18.0,
+                            child: Text(l10n.eraserSizeLarge),
                           ),
                           const PopupMenuDivider(),
                           CheckedPopupMenuItem(
@@ -1332,6 +1409,79 @@ class _ToolButton extends StatelessWidget {
                   icon,
                   size: 21,
                   color: enabled ? null : scheme.onSurface.withValues(alpha: 0.32),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+List<Color> _quickBrushColors(EditorController controller) {
+  final defaults = controller.tool == EditorTool.highlighter
+      ? AppColors.highlighterPalette
+      : AppColors.penPalette;
+  final result = <Color>[];
+  final seen = <int>{};
+  for (final color in [...controller.recentColors, ...defaults]) {
+    if (seen.add(color.toARGB32())) {
+      result.add(color);
+      if (result.length >= 4) break;
+    }
+  }
+  return result;
+}
+
+class _QuickColorDot extends StatelessWidget {
+  const _QuickColorDot({
+    required this.color,
+    required this.selected,
+    required this.enabled,
+    required this.label,
+    required this.onTap,
+  });
+
+  final Color color;
+  final bool selected;
+  final bool enabled;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hex = color.toARGB32().toRadixString(16).padLeft(8, '0');
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: selected,
+      label: label,
+      onTap: enabled ? onTap : null,
+      child: ExcludeSemantics(
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: InkWell(
+            key: ValueKey('quick-color-$hex'),
+            borderRadius: BorderRadius.circular(18),
+            onTap: enabled ? onTap : null,
+            child: SizedBox(
+              width: 32,
+              height: 44,
+              child: Center(
+                child: Container(
+                  width: selected ? 20 : 16,
+                  height: selected ? 20 : 16,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected ? scheme.primary : scheme.outline,
+                      width: selected ? 2.2 : 1.0,
+                    ),
+                  ),
                 ),
               ),
             ),

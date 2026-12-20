@@ -460,6 +460,25 @@
   "exportAnnotatedPages": "Annotated pages ({n})",
   "exportNotePages": "Note pages ({n})",
   "exportBookmarkedPages": "Bookmarked pages ({n})",
+  "eraserHighlighterOnly": "Erase highlighter only",
+  "eraserSizeSmall": "Small eraser",
+  "eraserSizeMedium": "Medium eraser",
+  "eraserSizeLarge": "Large eraser",
+  "readerHighlightSelection": "Highlight",
+  "readerQuoteSelection": "Quote",
+  "readerHighlightedNotice": "Highlighted selection",
+  "readerQuotedNotice": "Added quote to page",
+  "readerJumpBack": "Back to {page}",
+  "@readerJumpBack": {
+    "description": "Jump back to the previous reading page after following a link, search hit, bookmark or outline entry.",
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "outlineFilterHint": "Filter contents",
+  "quickShapeSnapped": "Snapped to shape",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

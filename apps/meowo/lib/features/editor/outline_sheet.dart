@@ -30,6 +30,8 @@ class _OutlineRow {
 
 class _OutlineSheetState extends State<OutlineSheet> {
   final Set<String> _expanded = {};
+  final TextEditingController _filterController = TextEditingController();
+  String _filterQuery = '';
   String? _actionError;
 
   EditorController get controller => widget.controller;
@@ -40,17 +42,34 @@ class _OutlineSheetState extends State<OutlineSheet> {
     unawaited(controller.loadReaderInfo());
   }
 
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
+
+  bool _nodeOrDescendantMatches(BookOutlineNode node, String lowerQuery) {
+    if (node.title.toLowerCase().contains(lowerQuery)) return true;
+    for (final child in node.children) {
+      if (_nodeOrDescendantMatches(child, lowerQuery)) return true;
+    }
+    return false;
+  }
+
   List<_OutlineRow> _flatten(
     List<BookOutlineNode> nodes, {
     String prefix = '',
     int depth = 0,
+    String lowerQuery = '',
   }) {
     final rows = <_OutlineRow>[];
+    final filtering = lowerQuery.isNotEmpty;
     for (var i = 0; i < nodes.length; i++) {
       final node = nodes[i];
+      if (filtering && !_nodeOrDescendantMatches(node, lowerQuery)) continue;
       final path = '$prefix$i';
       final hasChildren = node.children.isNotEmpty;
-      final expanded = _expanded.contains(path);
+      final expanded = filtering ? hasChildren : _expanded.contains(path);
       rows.add(
         _OutlineRow(
           path: path,
@@ -61,7 +80,14 @@ class _OutlineSheetState extends State<OutlineSheet> {
         ),
       );
       if (hasChildren && expanded) {
-        rows.addAll(_flatten(node.children, prefix: '$path/', depth: depth + 1));
+        rows.addAll(
+          _flatten(
+            node.children,
+            prefix: '$path/',
+            depth: depth + 1,
+            lowerQuery: lowerQuery,
+          ),
+        );
       }
     }
     return rows;
@@ -70,9 +96,13 @@ class _OutlineSheetState extends State<OutlineSheet> {
   Future<void> _activate(BookOutlineNode node) async {
     setState(() => _actionError = null);
     if (node.pageIndex != null) {
+      final origin = controller.pageIndex;
       final navigated = await controller.goToSourcePage(node.pageIndex!);
       if (!mounted) return;
       if (navigated) {
+        if (controller.pageIndex != origin) {
+          controller.recordJumpOrigin(origin);
+        }
         Navigator.of(context).pop();
       } else {
         setState(() {
@@ -149,10 +179,41 @@ class _OutlineSheetState extends State<OutlineSheet> {
                       body: l10n.outlineEmptyBody,
                     );
                   }
-                  final rows = _flatten(info.outline);
+                  final lowerQuery = _filterQuery.trim().toLowerCase();
+                  final rows = _flatten(
+                    info.outline,
+                    lowerQuery: lowerQuery,
+                  );
                   final currentSource = controller.currentSourceIndex;
                   return Column(
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                        child: TextField(
+                          key: const ValueKey('outline-filter-field'),
+                          controller: _filterController,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            hintText: l10n.outlineFilterHint,
+                            suffixIcon: _filterQuery.isEmpty
+                                ? null
+                                : IconButton(
+                                    key: const ValueKey('outline-filter-clear'),
+                                    tooltip: l10n.searchClear,
+                                    onPressed: () {
+                                      _filterController.clear();
+                                      setState(() => _filterQuery = '');
+                                    },
+                                    icon: const Icon(Icons.clear, size: 18),
+                                  ),
+                          ),
+                          onChanged: (value) {
+                            setState(() => _filterQuery = value);
+                          },
+                        ),
+                      ),
                       if (_actionError != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -164,6 +225,16 @@ class _OutlineSheetState extends State<OutlineSheet> {
                             ),
                           ),
                         ),
+                      if (rows.isEmpty && lowerQuery.isNotEmpty)
+                        Expanded(
+                          child: _centeredState(
+                            icon: Icons.search_off,
+                            iconColor: scheme.outline,
+                            title: l10n.searchNoResults,
+                            body: '',
+                          ),
+                        )
+                      else
                       Expanded(
                         child: ListView.builder(
                           key: const ValueKey('outline-list'),

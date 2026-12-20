@@ -34,6 +34,81 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     super.dispose();
   }
 
+  void _wrapSelection(String prefix, String suffix, String placeholder) {
+    final value = _controller.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(start, text.length) : text.length;
+    final selected = text.substring(start, end);
+    final inner = selected.isEmpty ? placeholder : selected;
+    final nextText = '${text.substring(0, start)}$prefix$inner$suffix${text.substring(end)}';
+    final selStart = start + prefix.length;
+    final selEnd = selStart + inner.length;
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection(baseOffset: selStart, extentOffset: selEnd),
+    );
+    setState(() {});
+  }
+
+  void _prefixLine(String prefix) {
+    final value = _controller.value;
+    final text = value.text;
+    final sel = value.selection;
+    final cursor = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final lineStart = cursor == 0 ? 0 : (text.lastIndexOf('\n', cursor - 1) + 1);
+    final nextText = '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}';
+    final nextCursor = cursor + prefix.length;
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    setState(() {});
+  }
+
+  Widget _buildFormatBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget btn(String keyId, String label, VoidCallback onTap) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: ActionChip(
+          key: ValueKey('md-fmt-$keyId'),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          label: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+          onPressed: onTap,
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      key: const ValueKey('markdown-format-bar'),
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          btn('h1', 'H1', () => _prefixLine('# ')),
+          btn('h2', 'H2', () => _prefixLine('## ')),
+          btn('bold', 'B', () => _wrapSelection('**', '**', 'bold')),
+          btn('italic', 'I', () => _wrapSelection('*', '*', 'italic')),
+          btn('code', '</>', () => _wrapSelection('`', '`', 'code')),
+          btn('quote', '>', () => _prefixLine('> ')),
+          btn('list', '•', () => _prefixLine('- ')),
+          btn('task', '☑', () => _prefixLine('- [ ] ')),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -46,23 +121,31 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     final availableHeight = media.height - viewInsets.bottom - 160;
     final dialogHeight = availableHeight.clamp(200.0, 560.0);
 
-    final source = TextField(
-      controller: _controller,
-      expands: true,
-      maxLines: null,
-      minLines: null,
-      autofocus: true,
-      textAlignVertical: TextAlignVertical.top,
-      style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.45),
-      decoration: InputDecoration(
-        labelText: l10n.markdownSource,
-        hintText: l10n.markdownHint,
-        alignLabelWithHint: true,
-      ),
-      onChanged: (_) {
-        // Rebuild preview in wide side-by-side mode and in narrow preview mode.
-        if (wide || _showPreviewOnly) setState(() {});
-      },
+    final source = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildFormatBar(context),
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            expands: true,
+            maxLines: null,
+            minLines: null,
+            autofocus: true,
+            textAlignVertical: TextAlignVertical.top,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.45),
+            decoration: InputDecoration(
+              labelText: l10n.markdownSource,
+              hintText: l10n.markdownHint,
+              alignLabelWithHint: true,
+            ),
+            onChanged: (_) {
+              // Rebuild preview in wide side-by-side mode and in narrow preview mode.
+              if (wide || _showPreviewOnly) setState(() {});
+            },
+          ),
+        ),
+      ],
     );
     final preview = Container(
       decoration: BoxDecoration(

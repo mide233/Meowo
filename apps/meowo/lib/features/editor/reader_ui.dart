@@ -369,6 +369,8 @@ class ReaderBottomChrome extends StatefulWidget {
     required this.onAnnotate,
     this.onPrevious,
     this.onNext,
+    this.onJumpToPage,
+    this.onJumpBack,
   });
 
   final EditorController controller;
@@ -376,6 +378,8 @@ class ReaderBottomChrome extends StatefulWidget {
   final VoidCallback onAnnotate;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
+  final ValueChanged<int>? onJumpToPage;
+  final VoidCallback? onJumpBack;
 
   @override
   State<ReaderBottomChrome> createState() => _ReaderBottomChromeState();
@@ -383,12 +387,31 @@ class ReaderBottomChrome extends StatefulWidget {
 
 class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
   bool _disposed = false;
+  int? _scrubPageIndex;
 
   EditorController get controller => widget.controller;
   VoidCallback get onOpenPages => widget.onOpenPages;
   VoidCallback get onAnnotate => widget.onAnnotate;
   VoidCallback? get onPrevious => widget.onPrevious;
   VoidCallback? get onNext => widget.onNext;
+
+  int _indexForLocalDx(double dx, double width, int total) {
+    if (total <= 1 || width <= 0) return 0;
+    final t = (dx / width).clamp(0.0, 1.0);
+    return (t * (total - 1)).round().clamp(0, total - 1);
+  }
+
+  void _commitScrub() {
+    final target = _scrubPageIndex;
+    if (target == null) return;
+    setState(() => _scrubPageIndex = null);
+    if (target == controller.pageIndex) return;
+    if (widget.onJumpToPage != null) {
+      widget.onJumpToPage!(target);
+    } else {
+      unawaited(controller.jumpToPage(target));
+    }
+  }
 
   @override
   void initState() {
@@ -422,76 +445,158 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final total = controller.pages.length;
-    final current = controller.pageIndex + 1;
-    final pageToken = controller.pageLabelOrNumber(controller.pageIndex);
+    final displayIndex = (_scrubPageIndex ?? controller.pageIndex)
+        .clamp(0, math.max(0, total - 1))
+        .toInt();
+    final current = displayIndex + 1;
+    final pageToken = total > 0
+        ? controller.pageLabelOrNumber(displayIndex)
+        : '0';
     final fraction = total <= 0 ? 0.0 : (current / total).clamp(0.0, 1.0);
+    final backIndex = controller.jumpBackPageIndex;
+    final showJumpBack =
+        backIndex != null &&
+        backIndex >= 0 &&
+        backIndex < total &&
+        backIndex != controller.pageIndex;
     return Material(
       key: const ValueKey('reader-bottom-bar'),
       color: scheme.surface.withValues(alpha: 0.94),
       elevation: 3,
       child: SafeArea(
         top: false,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 54),
-          child: Row(
-            children: [
-              IconButton(
-                key: const ValueKey('reader-prev'),
-                tooltip: l10n.previousPage,
-                onPressed: controller.previousSummary != null
-                    ? (onPrevious ?? () => controller.turnPage(-1))
-                    : null,
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  label: l10n.pageOverview,
-                  child: InkWell(
-                    key: const ValueKey('reader-page-button'),
-                    onTap: onOpenPages,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            l10n.readingProgressFormat(pageToken, total),
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelLarge,
-                          ),
-                          const SizedBox(height: 4),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(2),
-                            child: LinearProgressIndicator(
-                              value: fraction,
-                              minHeight: 3,
-                            ),
-                          ),
-                        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showJumpBack)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    key: const ValueKey('reader-jump-back'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    avatar: const Icon(Icons.undo, size: 15),
+                    label: Text(
+                      l10n.readerJumpBack(
+                        controller.pageLabelOrNumber(backIndex),
                       ),
                     ),
+                    onPressed:
+                        widget.onJumpBack ?? () => unawaited(controller.jumpBack()),
                   ),
                 ),
               ),
-              IconButton(
-                key: const ValueKey('reader-next'),
-                tooltip: l10n.nextPage,
-                onPressed: controller.nextSummary != null
-                    ? (onNext ?? () => controller.turnPage(1))
-                    : null,
-                icon: const Icon(Icons.chevron_right),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 54),
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const ValueKey('reader-prev'),
+                    tooltip: l10n.previousPage,
+                    onPressed: controller.previousSummary != null
+                        ? (onPrevious ?? () => controller.turnPage(-1))
+                        : null,
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final trackWidth = constraints.maxWidth;
+                        return GestureDetector(
+                          key: const ValueKey('reader-page-scrubber'),
+                          behavior: HitTestBehavior.translucent,
+                          onHorizontalDragStart: total > 1
+                              ? (details) {
+                                  setState(() {
+                                    _scrubPageIndex = _indexForLocalDx(
+                                      details.localPosition.dx,
+                                      trackWidth,
+                                      total,
+                                    );
+                                  });
+                                }
+                              : null,
+                          onHorizontalDragUpdate: total > 1
+                              ? (details) {
+                                  final next = _indexForLocalDx(
+                                    details.localPosition.dx,
+                                    trackWidth,
+                                    total,
+                                  );
+                                  if (next != _scrubPageIndex) {
+                                    setState(() => _scrubPageIndex = next);
+                                  }
+                                }
+                              : null,
+                          onHorizontalDragEnd: total > 1
+                              ? (_) => _commitScrub()
+                              : null,
+                          onHorizontalDragCancel: () {
+                            if (_scrubPageIndex != null) {
+                              setState(() => _scrubPageIndex = null);
+                            }
+                          },
+                          child: Semantics(
+                            button: true,
+                            label: l10n.pageOverview,
+                            child: InkWell(
+                              key: const ValueKey('reader-page-button'),
+                              onTap: onOpenPages,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 6,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      l10n.readingProgressFormat(
+                                        pageToken,
+                                        total,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context).textTheme.labelLarge,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(2),
+                                      child: LinearProgressIndicator(
+                                        value: fraction,
+                                        minHeight: _scrubPageIndex != null ? 5 : 3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('reader-next'),
+                    tooltip: l10n.nextPage,
+                    onPressed: controller.nextSummary != null
+                        ? (onNext ?? () => controller.turnPage(1))
+                        : null,
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                  IconButton(
+                    key: const ValueKey('reader-annotate'),
+                    tooltip: controller.readOnly ? l10n.readerTools : l10n.readerAnnotate,
+                    onPressed: onAnnotate,
+                    icon: Icon(controller.readOnly ? Icons.build_outlined : Icons.edit_outlined),
+                  ),
+                ],
               ),
-              IconButton(
-                key: const ValueKey('reader-annotate'),
-                tooltip: controller.readOnly ? l10n.readerTools : l10n.readerAnnotate,
-                onPressed: onAnnotate,
-                icon: Icon(controller.readOnly ? Icons.build_outlined : Icons.edit_outlined),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

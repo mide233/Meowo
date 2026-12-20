@@ -159,6 +159,188 @@ bool strokeTouches(StrokeElement stroke, Offset point, double radius) {
   return false;
 }
 
+double distanceBetweenSegments(Offset a, Offset b, Offset c, Offset d) {
+  if (_segmentsIntersect(a, b, c, d)) return 0.0;
+  return math.min(
+    math.min(distanceToSegment(a, c, d), distanceToSegment(b, c, d)),
+    math.min(distanceToSegment(c, a, b), distanceToSegment(d, a, b)),
+  );
+}
+
+/// Swept-capsule hit test so fast eraser drags never tunnel across thin strokes.
+bool strokeTouchesSegment(
+  StrokeElement stroke,
+  Offset from,
+  Offset to,
+  double radius,
+) {
+  final points = stroke.points;
+  if (points.isEmpty) return false;
+  if ((to - from).distanceSquared < 1e-6) {
+    return strokeTouches(stroke, to, radius);
+  }
+  if (points.length == 1) {
+    return distanceToSegment(points.first.offset, from, to) <= radius;
+  }
+  for (var i = 1; i < points.length; i++) {
+    if (distanceBetweenSegments(points[i - 1].offset, points[i].offset, from, to) <=
+        radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Narrow-phase hit test for selecting strokes with a rectangle.
+bool strokeIntersectsRect(StrokeElement stroke, Rect rect) {
+  final points = stroke.points;
+  if (points.isEmpty) return false;
+  final pad = stroke.width * 0.5 + 2.0;
+  final expanded = rect.inflate(pad);
+  if (!stroke.visualBounds.overlaps(rect)) return false;
+  for (final p in points) {
+    if (expanded.contains(p.offset)) return true;
+  }
+  final corners = [
+    expanded.topLeft,
+    expanded.topRight,
+    expanded.bottomRight,
+    expanded.bottomLeft,
+  ];
+  for (var i = 1; i < points.length; i++) {
+    final a = points[i - 1].offset;
+    final b = points[i].offset;
+    for (var j = 0; j < 4; j++) {
+      if (_segmentsIntersect(a, b, corners[j], corners[(j + 1) % 4])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Narrow-phase hit test for selecting strokes with a freehand lasso polygon.
+bool strokeIntersectsPolygon(StrokeElement stroke, List<Offset> polygon) {
+  final points = stroke.points;
+  if (points.isEmpty || polygon.length < 3) return false;
+  final polyBounds = boundsOfPoints(polygon);
+  if (!stroke.visualBounds.overlaps(polyBounds)) return false;
+  for (final p in points) {
+    if (pointInPolygon(p.offset, polygon)) return true;
+  }
+  for (var i = 1; i < points.length; i++) {
+    final a = points[i - 1].offset;
+    final b = points[i].offset;
+    for (var j = 0; j < polygon.length; j++) {
+      if (_segmentsIntersect(a, b, polygon[j], polygon[(j + 1) % polygon.length])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Recognizes a hand-drawn straight line, rectangle, or circle/ellipse when
+/// the user pauses at the end of a pen or highlighter stroke (QuickShape).
+///
+/// Returns null if the stroke does not closely match a clean geometric shape.
+List<Offset>? recognizeQuickShape(
+  List<Offset> rawPoints, {
+  bool lineOnly = false,
+}) {
+  if (rawPoints.length < 4) return null;
+  var pathLength = 0.0;
+  for (var i = 1; i < rawPoints.length; i++) {
+    final seg = (rawPoints[i] - rawPoints[i - 1]).distance;
+    if (!seg.isFinite) return null;
+    pathLength += seg;
+  }
+  if (pathLength < 24.0) return null;
+
+  final first = rawPoints.first;
+  final last = rawPoints.last;
+  final chord = (last - first).distance;
+  final bounds = boundsOfPoints(rawPoints);
+  final maxDim = math.max(bounds.width, bounds.height);
+
+  // 1. Straight line recognition (with gentle 5-degree horizontal/vertical snap).
+  if (chord >= 24.0) {
+    var maxDev = 0.0;
+    for (final p in rawPoints) {
+      final dev = distanceToSegment(p, first, last);
+      if (dev > maxDev) maxDev = dev;
+    }
+    final tol = lineOnly
+        ? math.max(12.0, chord * 0.14)
+        : math.max(8.0, chord * 0.09);
+    final lengthRatio = lineOnly ? 1.35 : 1.22;
+    if (maxDev <= tol && pathLength <= chord * lengthRatio) {
+      var snappedEnd = last;
+      final dx = (last.dx - first.dx).abs();
+      final dy = (last.dy - first.dy).abs();
+      final angle = math.atan2(dy, dx);
+      const snapRad = 5.0 * math.pi / 180.0;
+      if (angle <= snapRad) {
+        snappedEnd = Offset(last.dx, first.dy);
+      } else if ((math.pi / 2 - angle).abs() <= snapRad) {
+        snappedEnd = Offset(first.dx, last.dy);
+      }
+      return [first, snappedEnd];
+    }
+  }
+  if (lineOnly) return null;
+
+  // 2. Closed shape recognition (rectangle or circle/ellipse).
+  if (bounds.width < 20.0 || bounds.height < 20.0) return null;
+  final closeTolerance = math.max(28.0, maxDim * 0.35);
+  if (chord > closeTolerance) return null;
+
+  final cx = bounds.center.dx;
+  final cy = bounds.center.dy;
+  final rx = bounds.width * 0.5;
+  final ry = bounds.height * 0.5;
+  if (rx <= 1e-3 || ry <= 1e-3) return null;
+
+  // Compute average normalized error to bounding rectangle vs bounding ellipse.
+  var rectErrSum = 0.0;
+  var ellipseErrSum = 0.0;
+  for (final p in rawPoints) {
+    final dLeft = (p.dx - bounds.left).abs();
+    final dRight = (p.dx - bounds.right).abs();
+    final dTop = (p.dy - bounds.top).abs();
+    final dBottom = (p.dy - bounds.bottom).abs();
+    final dRect = math.min(math.min(dLeft, dRight), math.min(dTop, dBottom));
+    rectErrSum += dRect;
+
+    final nx = (p.dx - cx) / rx;
+    final ny = (p.dy - cy) / ry;
+    final radial = math.sqrt(nx * nx + ny * ny);
+    ellipseErrSum += (radial - 1.0).abs();
+  }
+  final avgRectErr = rectErrSum / rawPoints.length;
+  final avgEllipseErr = ellipseErrSum / rawPoints.length;
+  final minDim = math.min(bounds.width, bounds.height);
+  final normRectErr = avgRectErr / (minDim * 0.5);
+
+  if (normRectErr <= avgEllipseErr && normRectErr <= 0.24) {
+    return shapePolyline(ShapeKind.rectangle, bounds.topLeft, bounds.bottomRight);
+  }
+  if (avgEllipseErr <= 0.24) {
+    // Gently snap nearly-circular loops into an exact circle.
+    final aspect = bounds.width / bounds.height;
+    if (aspect >= 0.85 && aspect <= 1.18) {
+      final r = (rx + ry) * 0.5;
+      return shapePolyline(
+        ShapeKind.ellipse,
+        Offset(cx - r, cy - r),
+        Offset(cx + r, cy + r),
+      );
+    }
+    return shapePolyline(ShapeKind.ellipse, bounds.topLeft, bounds.bottomRight);
+  }
+  return null;
+}
+
 Rect boundsOfPoints(Iterable<Offset> points) {
   var minX = double.infinity, minY = double.infinity;
   var maxX = -double.infinity, maxY = -double.infinity;
@@ -232,59 +414,160 @@ bool rectIntersectsPolygon(Rect rect, List<Offset> polygon) {
   return false;
 }
 
-/// Removes the disk around [point] from a stroke, returning the remaining
-/// zero, one or many stroke pieces. Keeps pressure and style attributes.
+/// Removes the disk around [point] from a stroke using exact analytical
+/// segment-circle intersections, returning the remaining zero, one, or many
+/// stroke pieces without inflating point counts. Keeps pressure and style.
 List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radius) {
-  final samples = <StrokePoint>[];
   final rawPoints = stroke.points;
-  if (rawPoints.length == 1) {
-    samples.add(rawPoints.first);
-  } else {
-    for (var i = 1; i < rawPoints.length; i++) {
-      final a = rawPoints[i - 1];
-      final b = rawPoints[i];
-      final length = (b.offset - a.offset).distance;
-      final steps = math.max(1, (length / 1.5).ceil()).clamp(1, 4000);
-      for (var step = 0; step < steps; step++) {
-        final t = step / steps;
-        samples.add(
-          StrokePoint(
-            Offset.lerp(a.offset, b.offset, t)!,
-            a.pressure + (b.pressure - a.pressure) * t,
-          ),
-        );
-      }
-    }
-    samples.add(rawPoints.last);
+  if (rawPoints.isEmpty) return const [];
+  final r2 = radius * radius;
+  bool inside(Offset o) {
+    final dx = o.dx - point.dx;
+    final dy = o.dy - point.dy;
+    return dx * dx + dy * dy <= r2;
   }
 
-  final segments = <List<StrokePoint>>[];
-  var current = <StrokePoint>[];
-  final radiusSquared = radius * radius;
-  for (final sample in samples) {
-    final dx = sample.offset.dx - point.dx;
-    final dy = sample.offset.dy - point.dy;
-    if (dx * dx + dy * dy <= radiusSquared) {
-      if (current.isNotEmpty) {
-        segments.add(current);
-        current = <StrokePoint>[];
-      }
-    } else {
-      current.add(sample);
-    }
-  }
-  if (current.isNotEmpty) segments.add(current);
-  return [
-    for (final segment in segments)
+  if (rawPoints.length == 1) {
+    if (inside(rawPoints.first.offset)) return const [];
+    return [
       StrokeElement(
         id: IdGenerator.next(),
         color: stroke.color,
         width: stroke.width,
         opacity: stroke.opacity,
         highlighter: stroke.highlighter,
-        points: segment,
+        points: rawPoints,
       ),
+    ];
+  }
+
+  StrokePoint lerpPoint(StrokePoint a, StrokePoint b, double t) => StrokePoint(
+    Offset.lerp(a.offset, b.offset, t)!,
+    a.pressure + (b.pressure - a.pressure) * t,
+  );
+
+  final segments = <List<StrokePoint>>[];
+  var current = <StrokePoint>[];
+
+  void appendPoint(StrokePoint p) {
+    if (current.isEmpty || (current.last.offset - p.offset).distanceSquared > 1e-6) {
+      current.add(p);
+    }
+  }
+
+  void flushSegment() {
+    if (current.isNotEmpty) {
+      segments.add(current);
+      current = <StrokePoint>[];
+    }
+  }
+
+  for (var i = 1; i < rawPoints.length; i++) {
+    final a = rawPoints[i - 1];
+    final b = rawPoints[i];
+    final ax = a.offset.dx - point.dx;
+    final ay = a.offset.dy - point.dy;
+    final dx = b.offset.dx - a.offset.dx;
+    final dy = b.offset.dy - a.offset.dy;
+    final qa = dx * dx + dy * dy;
+
+    if (qa < 1e-9) {
+      if (!inside(a.offset)) {
+        appendPoint(a);
+      } else {
+        flushSegment();
+      }
+      continue;
+    }
+
+    final qb = 2.0 * (ax * dx + ay * dy);
+    final qc = ax * ax + ay * ay - r2;
+    final disc = qb * qb - 4.0 * qa * qc;
+
+    if (disc <= 0) {
+      // Segment never enters the eraser disk.
+      appendPoint(a);
+      appendPoint(b);
+      continue;
+    }
+
+    final sqrtDisc = math.sqrt(disc);
+    final t1 = (-qb - sqrtDisc) / (2.0 * qa);
+    final t2 = (-qb + sqrtDisc) / (2.0 * qa);
+
+    if (t2 <= 0.0 || t1 >= 1.0) {
+      // Intersection lies completely outside [0, 1].
+      appendPoint(a);
+      appendPoint(b);
+      continue;
+    }
+
+    if (t1 <= 0.0 && t2 >= 1.0) {
+      // Entire segment is inside the eraser disk.
+      flushSegment();
+      continue;
+    }
+
+    if (t1 > 0.0 && t1 < 1.0) {
+      // Segment enters the disk at t1.
+      appendPoint(a);
+      appendPoint(lerpPoint(a, b, t1));
+      flushSegment();
+    } else {
+      // Starts inside the disk.
+      flushSegment();
+    }
+
+    if (t2 > 0.0 && t2 < 1.0) {
+      // Segment exits the disk at t2.
+      appendPoint(lerpPoint(a, b, t2));
+      appendPoint(b);
+    }
+  }
+  flushSegment();
+
+  return [
+    for (final segment in segments)
+      if (segment.length >= 2 ||
+          (segment.length == 1 && !inside(segment.first.offset)))
+        StrokeElement(
+          id: IdGenerator.next(),
+          color: stroke.color,
+          width: stroke.width,
+          opacity: stroke.opacity,
+          highlighter: stroke.highlighter,
+          points: segment,
+        ),
   ];
+}
+
+/// Sweeps a circular eraser along segment [from] -> [to] and returns the
+/// remaining stroke pieces without tunneling on fast drags.
+List<StrokeElement> splitStrokeBySegment(
+  StrokeElement stroke,
+  Offset from,
+  Offset to,
+  double radius,
+) {
+  final dist = (to - from).distance;
+  if (!dist.isFinite || dist <= radius * 0.35 || radius <= 0) {
+    return splitStroke(stroke, to, radius);
+  }
+  final steps = (dist / math.max(1.0, radius * 0.45)).ceil().clamp(1, 64);
+  var pieces = <StrokeElement>[stroke];
+  for (var step = 1; step <= steps && pieces.isNotEmpty; step++) {
+    final center = Offset.lerp(from, to, step / steps)!;
+    final next = <StrokeElement>[];
+    for (final piece in pieces) {
+      if (strokeTouches(piece, center, radius)) {
+        next.addAll(splitStroke(piece, center, radius));
+      } else {
+        next.add(piece);
+      }
+    }
+    pieces = next;
+  }
+  return pieces;
 }
 
 Rect normalizeImageCrop(ImageElement element) {

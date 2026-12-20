@@ -1522,4 +1522,39 @@ class AppLocalizationsEn extends AppLocalizations {
   String exportBookmarkedPages(Object n) {
     return 'Bookmarked pages ($n)';
   }
+
+  @override
+  String get eraserHighlighterOnly => 'Erase highlighter only';
+
+  @override
+  String get eraserSizeSmall => 'Small eraser';
+
+  @override
+  String get eraserSizeMedium => 'Medium eraser';
+
+  @override
+  String get eraserSizeLarge => 'Large eraser';
+
+  @override
+  String get readerHighlightSelection => 'Highlight';
+
+  @override
+  String get readerQuoteSelection => 'Quote';
+
+  @override
+  String get readerHighlightedNotice => 'Highlighted selection';
+
+  @override
+  String get readerQuotedNotice => 'Added quote to page';
+
+  @override
+  String readerJumpBack(String page) {
+    return 'Back to $page';
+  }
+
+  @override
+  String get outlineFilterHint => 'Filter contents';
+
+  @override
+  String get quickShapeSnapped => 'Snapped to shape';
 }

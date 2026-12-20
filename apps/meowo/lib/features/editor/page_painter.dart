@@ -140,58 +140,156 @@ void _paintStrokeData(
   required List<Offset> curve,
 }) {
   if (count <= 0 || opacity <= 0 || width <= 0) return;
-  // Use plain source-over compositing for highlighters as well. Per-segment
-  // BlendMode.multiply paths caused severe rasterizer stalls/ghosting on
-  // Android GLES/Impeller; a translucent source-over stroke keeps highlighting
-  // readable across platforms.
-  final paint = Paint()
-    ..color = highlighter
-        ? color.withValues(alpha: (0.38 * opacity).clamp(0.0, 1.0))
-        : color.withValues(alpha: opacity.clamp(0.0, 1.0))
-    ..style = PaintingStyle.stroke
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
+  final effectiveAlpha = highlighter
+      ? (0.38 * opacity).clamp(0.0, 1.0)
+      : opacity.clamp(0.0, 1.0);
+  if (effectiveAlpha <= 0) return;
+
+  Offset pointAt(int index) =>
+      strokePoints != null ? strokePoints[index].offset : points![index];
+  double rawPressureAt(int index) {
+    if (strokePoints != null) return strokePoints[index].pressure;
+    final list = pressures!;
+    return list.length > index ? list[index] : 1.0;
+  }
+
   final normalizedCurve = _normalizeStrokeCurve(curve);
   if (count == 1) {
-    final raw = strokePoints != null
-        ? strokePoints.first.pressure
-        : (pressures!.isNotEmpty ? pressures.first : 1.0);
-    final pressure = _applyNormalizedPressureCurve(raw, normalizedCurve);
-    final first = strokePoints != null
-        ? strokePoints.first.offset
-        : points!.first;
+    final pressure = _applyNormalizedPressureCurve(
+      rawPressureAt(0),
+      normalizedCurve,
+    );
     canvas.drawCircle(
-      first,
+      pointAt(0),
       width * (0.45 + pressure * 0.85) * 0.5,
-      paint..style = PaintingStyle.fill,
+      Paint()
+        ..color = color.withValues(alpha: effectiveAlpha)
+        ..style = PaintingStyle.fill,
     );
     return;
   }
-  for (var i = 1; i < count; i++) {
-    final double p;
-    final double start;
-    if (strokePoints != null) {
-      p = strokePoints[i].pressure;
-      start = strokePoints[i - 1].pressure;
-    } else {
-      final pressuresList = pressures!;
-      final pressuresLength = pressuresList.length;
-      p = pressuresLength > i ? pressuresList[i] : 1.0;
-      start = pressuresLength > i - 1 ? pressuresList[i - 1] : p;
+
+  // Check whether stroke width is effectively uniform (always true for
+  // highlighters, shapes, mouse/finger strokes, and steady stylus strokes).
+  // Uniform strokes render as one smooth quadratic-midpoint Bezier path:
+  // zero alpha-beading on highlighters/semi-transparent layers and 1 draw call.
+  var minWidth = double.infinity;
+  var maxWidth = -double.infinity;
+  if (!highlighter) {
+    for (var i = 0; i < count; i++) {
+      final p = _applyNormalizedPressureCurve(rawPressureAt(i), normalizedCurve)
+          .clamp(0.05, 1.0)
+          .toDouble();
+      final w = width * (0.45 + p * 0.85);
+      if (w < minWidth) minWidth = w;
+      if (w > maxWidth) maxWidth = w;
+      if (maxWidth - minWidth > 0.2) break;
     }
-    final pressure =
-        ((_applyNormalizedPressureCurve(p, normalizedCurve) +
-                    _applyNormalizedPressureCurve(start, normalizedCurve)) /
-                2)
-            .clamp(0.05, 1.0)
-            .toDouble();
-    paint.strokeWidth = width * (0.45 + pressure * 0.85);
-    final previous = strokePoints != null
-        ? strokePoints[i - 1].offset
-        : points![i - 1];
-    final current = strokePoints != null ? strokePoints[i].offset : points![i];
-    canvas.drawLine(previous, current, paint);
   }
+  final uniform = highlighter || (maxWidth - minWidth <= 0.2);
+
+  if (uniform) {
+    final p0 = _applyNormalizedPressureCurve(rawPressureAt(0), normalizedCurve)
+        .clamp(0.05, 1.0)
+        .toDouble();
+    final strokeWidth = highlighter
+        ? width * (0.45 + p0 * 0.85)
+        : (minWidth + maxWidth) * 0.5;
+    final path = _smoothStrokePath(count, pointAt);
+    final paint = Paint()
+      ..color = color.withValues(alpha: effectiveAlpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, paint);
+    return;
+  }
+
+  // Variable-pressure stylus stroke: render smooth quadratic sub-segments with
+  // interpolated widths. Wrap translucent strokes in a single saveLayer so
+  // segment caps never alpha-bead.
+  final needsLayer = effectiveAlpha < 0.995;
+  if (needsLayer) {
+    var minX = double.infinity, minY = double.infinity;
+    var maxX = -double.infinity, maxY = -double.infinity;
+    for (var i = 0; i < count; i++) {
+      final o = pointAt(i);
+      if (o.dx < minX) minX = o.dx;
+      if (o.dy < minY) minY = o.dy;
+      if (o.dx > maxX) maxX = o.dx;
+      if (o.dy > maxY) maxY = o.dy;
+    }
+    final pad = width * 0.75 + 2;
+    canvas.saveLayer(
+      Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad),
+      Paint()..color = Color.fromRGBO(255, 255, 255, effectiveAlpha),
+    );
+  }
+  final paint = Paint()
+    ..color = needsLayer ? color.withValues(alpha: 1.0) : color.withValues(alpha: effectiveAlpha)
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  var prevAnchor = pointAt(0);
+  var prevPressure =
+      _applyNormalizedPressureCurve(rawPressureAt(0), normalizedCurve);
+  for (var i = 1; i < count; i++) {
+    final current = pointAt(i);
+    final currPressure =
+        _applyNormalizedPressureCurve(rawPressureAt(i), normalizedCurve);
+    final avgPressure = ((prevPressure + currPressure) * 0.5)
+        .clamp(0.05, 1.0)
+        .toDouble();
+    paint.strokeWidth = width * (0.45 + avgPressure * 0.85);
+    if (i == count - 1) {
+      canvas.drawLine(prevAnchor, current, paint);
+    } else {
+      final next = pointAt(i + 1);
+      final mid = Offset((current.dx + next.dx) * 0.5, (current.dy + next.dy) * 0.5);
+      final seg = Path()
+        ..moveTo(prevAnchor.dx, prevAnchor.dy)
+        ..quadraticBezierTo(current.dx, current.dy, mid.dx, mid.dy);
+      canvas.drawPath(seg, paint);
+      prevAnchor = mid;
+    }
+    prevPressure = currPressure;
+  }
+  if (needsLayer) canvas.restore();
+}
+
+/// Builds a smooth quadratic-midpoint Bezier path through [count] >= 2 points.
+/// Sharp corners on geometric shapes (e.g. 5-point rectangles, arrows) keep
+/// crisp vertices when segment lengths are long and point count is small.
+Path _smoothStrokePath(int count, Offset Function(int index) pointAt) {
+  final path = Path();
+  final first = pointAt(0);
+  path.moveTo(first.dx, first.dy);
+  if (count == 2) {
+    final second = pointAt(1);
+    path.lineTo(second.dx, second.dy);
+    return path;
+  }
+  // Preserve crisp polygon corners for synthetic geometric shapes (3-5 vertices
+  // with sharp angles such as arrows and rectangles).
+  if (count <= 5) {
+    for (var i = 1; i < count; i++) {
+      final p = pointAt(i);
+      path.lineTo(p.dx, p.dy);
+    }
+    return path;
+  }
+  for (var i = 1; i < count - 1; i++) {
+    final curr = pointAt(i);
+    final next = pointAt(i + 1);
+    final midX = (curr.dx + next.dx) * 0.5;
+    final midY = (curr.dy + next.dy) * 0.5;
+    path.quadraticBezierTo(curr.dx, curr.dy, midX, midY);
+  }
+  final last = pointAt(count - 1);
+  path.lineTo(last.dx, last.dy);
+  return path;
 }
 
 void paintStrokeElement(

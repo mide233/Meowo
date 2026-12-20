@@ -89,12 +89,33 @@ class CanvasViewState extends State<CanvasView> {
   final List<Offset> _lasso = [];
   bool _drawing = false;
   bool _erasing = false;
+  bool _invertedEraser = false;
   Offset? _eraseLast;
+  Offset? _eraserCursor;
   bool _drawingHighlighter = false;
   Color _drawingColor = const Color(0xFF2B2A27);
   double _drawingWidth = 2.5;
   int? _toolPointer;
   PointerDeviceKind? _toolKind;
+
+  // Draw-and-hold QuickShape state.
+  Timer? _quickShapeTimer;
+  List<Offset>? _snappedShapePoints;
+  Offset? _quickShapeHoldOrigin;
+  Offset? _quickShapeLastLocal;
+
+  // Palm-before-stylus preemption & multi-finger tap Undo/Redo.
+  DateTime? _touchStrokeStartTime;
+  DateTime? _touchTapDownTime;
+  final Map<int, Offset> _touchTapStarts = {};
+  int _touchTapMaxCount = 0;
+  bool _touchTapMoved = false;
+
+  // Hand-mode long-press PDF text selection & double-tap zoom.
+  Timer? _handLongPressTimer;
+  bool _handLongPressTriggered = false;
+  DateTime? _lastHandTapTime;
+  Offset? _lastHandTapPos;
 
   bool _shaping = false;
   Offset? _shapeStart;
@@ -437,6 +458,13 @@ class CanvasViewState extends State<CanvasView> {
     _swipeSamples.clear();
     _drawing = false;
     _erasing = false;
+    _invertedEraser = false;
+    _eraserCursor = null;
+    _cancelQuickShapeTimer();
+    _snappedShapePoints = null;
+    _quickShapeHoldOrigin = null;
+    _quickShapeLastLocal = null;
+    _touchStrokeStartTime = null;
     _selecting = false;
     _selectAdditive = false;
     _toolPointer = null;
@@ -461,10 +489,74 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _resetHandGesture() {
+    _cancelHandLongPress();
+    _handLongPressTriggered = false;
     _handPointer = -1;
     _handDownLocal = null;
     _handMovedEnough = false;
     _panLast = null;
+  }
+
+  void _cancelQuickShapeTimer() {
+    _quickShapeTimer?.cancel();
+    _quickShapeTimer = null;
+  }
+
+  void _cancelHandLongPress() {
+    _handLongPressTimer?.cancel();
+    _handLongPressTimer = null;
+  }
+
+  void _scheduleQuickShapeTimer() {
+    _cancelQuickShapeTimer();
+    _quickShapeTimer = Timer(const Duration(milliseconds: 420), _trySnapQuickShape);
+  }
+
+  void _trySnapQuickShape() {
+    _quickShapeTimer = null;
+    if (!mounted || !_drawing || _points.length < 4) return;
+    final snapped = recognizeQuickShape(
+      _points,
+      lineOnly: _drawingHighlighter,
+    );
+    if (snapped == null || snapped.length < 2) return;
+    _snappedShapePoints = snapped;
+    _quickShapeHoldOrigin = _points.last;
+    _notifyLiveInk();
+    unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _onHandLongPress(Offset localPosition) {
+    _handLongPressTimer = null;
+    if (!mounted || controller.isDisposed) return;
+    if (controller.tool != EditorTool.hand ||
+        !controller.readerMode ||
+        !controller.meta.isBook ||
+        _handMovedEnough ||
+        _viewGesture ||
+        _swiping) {
+      return;
+    }
+    _handLongPressTriggered = true;
+    _swipePending = false;
+    if (_panning) setState(() => _panning = false);
+    final pagePoint = _toPage(localPosition);
+    if (controller.currentTextLines.isNotEmpty) {
+      if (controller.selectWordAt(pagePoint)) {
+        unawaited(HapticFeedback.selectionClick());
+      }
+      return;
+    }
+    unawaited(_loadAndSelectWordAt(pagePoint));
+  }
+
+  Future<void> _loadAndSelectWordAt(Offset pagePoint) async {
+    await controller.loadCurrentPageReaderData();
+    if (!mounted || controller.isDisposed) return;
+    if (controller.tool != EditorTool.hand || !controller.readerMode) return;
+    if (controller.selectWordAt(pagePoint)) {
+      unawaited(HapticFeedback.selectionClick());
+    }
   }
 
   void _clearShapeGesture() {
@@ -561,14 +653,19 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _syncLiveInkFields() {
-    _liveInk.points = _shaping ? _shapePreview : _points;
-    _liveInk.pressures = _shaping
-        ? List<double>.filled(_shapePreview.length, 1.0)
+    final activePoints = _shaping
+        ? _shapePreview
+        : (_snappedShapePoints ?? _points);
+    _liveInk.points = activePoints;
+    _liveInk.pressures = (_shaping || _snappedShapePoints != null)
+        ? List<double>.filled(activePoints.length, 1.0)
         : _pressures;
     _liveInk.color = _drawingColor;
     _liveInk.width = _drawingWidth;
     _liveInk.highlighter = _shaping ? false : _drawingHighlighter;
     _liveInk.lasso = _lasso;
+    _liveInk.eraserCursor = _eraserCursor;
+    _liveInk.eraserRadius = controller.eraserRadius;
   }
 
   void _notifyLiveInk() {
@@ -578,6 +675,8 @@ class CanvasViewState extends State<CanvasView> {
 
   @override
   void dispose() {
+    _cancelQuickShapeTimer();
+    _cancelHandLongPress();
     _liveInk.dispose();
     _staticPicture?.dispose();
     controller.removeListener(_onControllerChanged);
@@ -1073,6 +1172,12 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _cancelActiveGesture() {
+    _cancelQuickShapeTimer();
+    _cancelHandLongPress();
+    _snappedShapePoints = null;
+    _quickShapeHoldOrigin = null;
+    _quickShapeLastLocal = null;
+    _touchStrokeStartTime = null;
     if (_swipePending || _swiping) {
       _endSwipe(cancelled: true);
       _resetHandGesture();
@@ -1089,7 +1194,10 @@ class CanvasViewState extends State<CanvasView> {
     }
     if (_erasing) {
       _erasing = false;
+      _invertedEraser = false;
       _eraseLast = null;
+      _eraserCursor = null;
+      _notifyLiveInk();
       controller.eraseEnd();
     }
     if (_selecting) {
@@ -1129,10 +1237,45 @@ class CanvasViewState extends State<CanvasView> {
         return;
       }
       _touches[event.pointer] = event.localPosition;
+      if (_touches.length == 1) {
+        _touchTapDownTime = DateTime.now();
+        _touchTapStarts
+          ..clear()
+          ..[event.pointer] = event.localPosition;
+        _touchTapMaxCount = 1;
+        _touchTapMoved = false;
+      } else {
+        _touchTapStarts[event.pointer] = event.localPosition;
+        if (_touches.length > _touchTapMaxCount) {
+          _touchTapMaxCount = _touches.length;
+        }
+      }
       if (_touches.length >= 2) {
         if (!_viewGesture) _startViewGesture();
         return;
       }
+    }
+    // Palm-before-stylus preemption: if a stylus touches down within 120ms of
+    // a stray touch stroke, cancel the stray touch stroke cleanly.
+    if ((event.kind == PointerDeviceKind.stylus ||
+            event.kind == PointerDeviceKind.invertedStylus) &&
+        _drawing &&
+        _toolKind == PointerDeviceKind.touch &&
+        _touchStrokeStartTime != null &&
+        DateTime.now().difference(_touchStrokeStartTime!) <=
+            const Duration(milliseconds: 120)) {
+      _cancelQuickShapeTimer();
+      _drawing = false;
+      _points.clear();
+      _pressures.clear();
+      _snappedShapePoints = null;
+      _quickShapeHoldOrigin = null;
+      _quickShapeLastLocal = null;
+      _touchStrokeStartTime = null;
+      _toolPointer = null;
+      _toolKind = null;
+      _touches.clear();
+      _notifyLiveInk();
     }
     if (event.kind == PointerDeviceKind.mouse &&
         (event.buttons & kMiddleMouseButton) != 0) {
@@ -1151,10 +1294,38 @@ class CanvasViewState extends State<CanvasView> {
       }
       return;
     }
+    // Inverted stylus end acts as a temporary eraser without changing tool.
+    if (event.kind == PointerDeviceKind.invertedStylus &&
+        controller.tool != EditorTool.eraser &&
+        !controller.readerMode) {
+      if (!controller.requestDrawingAllowed()) return;
+      final point = _toPage(event.localPosition);
+      _toolPointer = event.pointer;
+      _toolKind = event.kind;
+      _invertedEraser = true;
+      _erasing = true;
+      _eraseLast = point;
+      _eraserCursor = point;
+      controller.eraseBegin();
+      controller.eraseAt(point);
+      _notifyLiveInk();
+      return;
+    }
     if (controller.tool == EditorTool.hand) {
+      _cancelHandLongPress();
+      _handLongPressTriggered = false;
       _handPointer = event.pointer;
       _handDownLocal = event.localPosition;
       _handMovedEnough = false;
+      if (controller.readerMode &&
+          controller.meta.isBook &&
+          controller.currentSourceIndex != null) {
+        final downPos = event.localPosition;
+        _handLongPressTimer = Timer(
+          const Duration(milliseconds: 450),
+          () => _onHandLongPress(downPos),
+        );
+      }
       if (_canSwipePage(event)) {
         _swipePending = true;
         _swiping = false;
@@ -1184,15 +1355,24 @@ class CanvasViewState extends State<CanvasView> {
         if (!controller.requestDrawingAllowed()) return;
         _toolPointer = event.pointer;
         _toolKind = event.kind;
+        _invertedEraser = false;
         _erasing = true;
         _eraseLast = point;
+        _eraserCursor = point;
         controller.eraseBegin();
         controller.eraseAt(point);
+        _notifyLiveInk();
       case EditorTool.pen:
       case EditorTool.highlighter:
         if (!controller.requestDrawingAllowed()) return;
         _toolPointer = event.pointer;
         _toolKind = event.kind;
+        _cancelQuickShapeTimer();
+        _snappedShapePoints = null;
+        _quickShapeHoldOrigin = null;
+        _quickShapeLastLocal = event.localPosition;
+        _touchStrokeStartTime =
+            event.kind == PointerDeviceKind.touch ? DateTime.now() : null;
         setState(() {
           _drawing = true;
           _drawingHighlighter = controller.tool == EditorTool.highlighter;
@@ -1240,6 +1420,11 @@ class CanvasViewState extends State<CanvasView> {
   void _onMove(PointerMoveEvent event) {
     if (_touches.containsKey(event.pointer)) {
       _touches[event.pointer] = event.localPosition;
+      final startPos = _touchTapStarts[event.pointer];
+      if (startPos != null &&
+          (event.localPosition - startPos).distance > 14.0) {
+        _touchTapMoved = true;
+      }
     }
     if (_middlePan) {
       final last = _middleLast;
@@ -1253,11 +1438,24 @@ class CanvasViewState extends State<CanvasView> {
       }
       return;
     }
+    if (_invertedEraser) {
+      if (!_erasing || event.pointer != _toolPointer) return;
+      final point = _toPage(event.localPosition);
+      final prev = _eraseLast ?? point;
+      if ((point - prev).distance > 1.0 / math.max(_lastScale, 0.01)) {
+        _eraseLast = point;
+        controller.eraseSegment(prev, point);
+      }
+      _eraserCursor = point;
+      _notifyLiveInk();
+      return;
+    }
     if (_swipePending || _swiping) {
       if (event.pointer != _swipePointer) return;
       final delta = event.localPosition - _swipeStart;
       if (_swipePending) {
         if (delta.distance < 8) return;
+        _cancelHandLongPress();
         _handMovedEnough = true;
         if (delta.dx.abs() >= delta.dy.abs() * 1.15) {
           _swipePending = false;
@@ -1284,6 +1482,7 @@ class CanvasViewState extends State<CanvasView> {
         if (down != null && (event.localPosition - down).distance <= 8) {
           return;
         }
+        _cancelHandLongPress();
         _handMovedEnough = true;
         _panLast = down ?? _panLast;
       }
@@ -1302,15 +1501,32 @@ class CanvasViewState extends State<CanvasView> {
         _pointerTextSelectMove(point, event.localPosition);
       case EditorTool.eraser:
         if (!_erasing || event.pointer != _toolPointer) return;
-        if (_eraseLast == null || (point - _eraseLast!).distance > 2 / _lastScale) {
+        final prev = _eraseLast ?? point;
+        if ((point - prev).distance > 1.0 / math.max(_lastScale, 0.01)) {
           _eraseLast = point;
-          controller.eraseAt(point);
+          controller.eraseSegment(prev, point);
         }
+        _eraserCursor = point;
+        _notifyLiveInk();
       case EditorTool.pen:
       case EditorTool.highlighter:
         if (!_drawing || event.pointer != _toolPointer) return;
+        if (_snappedShapePoints != null && _quickShapeHoldOrigin != null) {
+          if ((point - _quickShapeHoldOrigin!).distance >
+              14.0 / math.max(_lastScale, 0.25)) {
+            _snappedShapePoints = null;
+            _quickShapeHoldOrigin = null;
+          } else {
+            return;
+          }
+        }
         _points.add(point);
         _pressures.add(_pressureOf(event));
+        if (_quickShapeLastLocal == null ||
+            (event.localPosition - _quickShapeLastLocal!).distance > 6.0) {
+          _quickShapeLastLocal = event.localPosition;
+          _scheduleQuickShapeTimer();
+        }
         _notifyLiveInk();
       case EditorTool.shape:
         if (!_shaping || event.pointer != _toolPointer) return;
@@ -1345,7 +1561,7 @@ class CanvasViewState extends State<CanvasView> {
       _middleLast = null;
       return;
     }
-    _touches.remove(event.pointer);
+    final wasTouch = _touches.remove(event.pointer) != null;
     if (_viewGesture) {
       if (_touches.length < 2) {
         // Keep any remaining touch tracked so a subsequent second finger can
@@ -1353,16 +1569,36 @@ class CanvasViewState extends State<CanvasView> {
         // gesture.
         _viewGesture = false;
       }
+      if (wasTouch && _touches.isEmpty) {
+        _maybeHandleMultiFingerTap();
+      }
+      return;
+    }
+    if (wasTouch && _touches.isEmpty) {
+      _maybeHandleMultiFingerTap();
+    }
+    if (_invertedEraser && event.pointer == _toolPointer) {
+      _toolPointer = null;
+      _toolKind = null;
+      _invertedEraser = false;
+      if (_erasing) {
+        _erasing = false;
+        _eraseLast = null;
+        _eraserCursor = null;
+        _notifyLiveInk();
+        controller.eraseEnd();
+      }
       return;
     }
     if (_swipePending || _swiping) {
       if (event.pointer == _swipePointer) {
+        final suppressed = _handLongPressTriggered;
         if (_swipePending) {
           final isHand = controller.tool == EditorTool.hand;
           final localPosition = event.localPosition;
           _endSwipe(cancelled: true);
           _resetHandGesture();
-          if (isHand) _handleHandTap(localPosition);
+          if (isHand && !suppressed) _handleHandTap(localPosition);
         } else {
           _swipePending = false;
           _finishSwipe(_toPageDelta(event.localPosition - _swipeStart), event.timeStamp);
@@ -1372,7 +1608,9 @@ class CanvasViewState extends State<CanvasView> {
       return;
     }
     if (_panning) {
+      final suppressed = _handLongPressTriggered;
       final wasTap = !_handMovedEnough &&
+          !suppressed &&
           (_handPointer == -1 || event.pointer == _handPointer);
       final localPosition = event.localPosition;
       setState(() => _panning = false);
@@ -1380,6 +1618,10 @@ class CanvasViewState extends State<CanvasView> {
       if (wasTap && controller.tool == EditorTool.hand) {
         _handleHandTap(localPosition);
       }
+      return;
+    }
+    if (_handLongPressTriggered && event.pointer == _handPointer) {
+      _resetHandGesture();
       return;
     }
     final point = _toPage(event.localPosition);
@@ -1401,6 +1643,8 @@ class CanvasViewState extends State<CanvasView> {
         if (_erasing) {
           _erasing = false;
           _eraseLast = null;
+          _eraserCursor = null;
+          _notifyLiveInk();
           controller.eraseEnd();
         }
       case EditorTool.pen:
@@ -1408,10 +1652,20 @@ class CanvasViewState extends State<CanvasView> {
         if (event.pointer != _toolPointer) return;
         _toolPointer = null;
         _toolKind = null;
+        _cancelQuickShapeTimer();
+        _touchStrokeStartTime = null;
         if (!_drawing) return;
-        final points = List<Offset>.from(_points);
-        final pressures = List<double>.from(_pressures);
+        final snapped = _snappedShapePoints;
+        final points = snapped != null
+            ? List<Offset>.from(snapped)
+            : List<Offset>.from(_points);
+        final pressures = snapped != null
+            ? List<double>.filled(snapped.length, 1.0)
+            : List<double>.from(_pressures);
         final highlighter = _drawingHighlighter;
+        _snappedShapePoints = null;
+        _quickShapeHoldOrigin = null;
+        _quickShapeLastLocal = null;
         setState(() {
           _drawing = false;
           _points.clear();
@@ -1445,8 +1699,36 @@ class CanvasViewState extends State<CanvasView> {
     }
   }
 
+  void _maybeHandleMultiFingerTap() {
+    final downAt = _touchTapDownTime;
+    final maxCount = _touchTapMaxCount;
+    final moved = _touchTapMoved;
+    _touchTapDownTime = null;
+    _touchTapMaxCount = 0;
+    _touchTapMoved = false;
+    _touchTapStarts.clear();
+    if (moved || downAt == null || maxCount < 2 || maxCount > 3) return;
+    if (controller.isDisposed || controller.readOnly || controller.readerMode) {
+      return;
+    }
+    if (DateTime.now().difference(downAt) > const Duration(milliseconds: 260)) {
+      return;
+    }
+    if (maxCount == 2 && controller.canUndo) {
+      controller.undo();
+      unawaited(HapticFeedback.selectionClick());
+    } else if (maxCount == 3 && controller.canRedo) {
+      controller.redo();
+      unawaited(HapticFeedback.selectionClick());
+    }
+  }
+
   void _handleHandTap(Offset localPosition) {
     if (controller.tool != EditorTool.hand) return;
+    if (controller.hasTextSelection) {
+      controller.clearTextSelection();
+      return;
+    }
     final pagePoint = _toPage(localPosition);
     if (controller.meta.isBook && controller.readerMode) {
       final links = controller.currentBookLinks;
@@ -1460,7 +1742,28 @@ class CanvasViewState extends State<CanvasView> {
         }
       }
     }
-    if (!controller.readerMode || _isInfinite) return;
+    if (!controller.readerMode) {
+      final now = DateTime.now();
+      final prevTime = _lastHandTapTime;
+      final prevPos = _lastHandTapPos;
+      if (prevTime != null &&
+          prevPos != null &&
+          now.difference(prevTime) <= const Duration(milliseconds: 280) &&
+          (localPosition - prevPos).distance <= 24.0) {
+        _lastHandTapTime = null;
+        _lastHandTapPos = null;
+        if (_atFitZoom) {
+          _zoomAt(localPosition, 2.0);
+        } else {
+          resetToFit();
+        }
+        return;
+      }
+      _lastHandTapTime = now;
+      _lastHandTapPos = localPosition;
+      return;
+    }
+    if (_isInfinite) return;
     final width = _viewportSize.width;
     if (width > 0) {
       final edge = (width * 0.18).clamp(64.0, 120.0).toDouble();
@@ -1570,9 +1873,17 @@ class CanvasViewState extends State<CanvasView> {
     if (_toolPointer != null && pointer != _toolPointer) return;
     _toolPointer = null;
     _toolKind = null;
+    _cancelQuickShapeTimer();
+    _snappedShapePoints = null;
+    _quickShapeHoldOrigin = null;
+    _quickShapeLastLocal = null;
+    _touchStrokeStartTime = null;
     if (_erasing) {
       _erasing = false;
+      _invertedEraser = false;
       _eraseLast = null;
+      _eraserCursor = null;
+      _notifyLiveInk();
       controller.eraseEnd();
     }
     if (_drawing) {
@@ -1907,6 +2218,8 @@ class _CanvasLiveInk extends ChangeNotifier {
   double width = 2.5;
   bool highlighter = false;
   List<Offset> lasso = const [];
+  Offset? eraserCursor;
+  double eraserRadius = 14.0;
 
   void bump() => notifyListeners();
 }
@@ -1996,6 +2309,23 @@ class _CanvasPainter extends CustomPainter {
         highlighter: liveInk.highlighter,
         opacity: 1,
         curve: brushes.curveFor(liveInk.highlighter),
+      );
+    }
+    if (liveInk.eraserCursor != null) {
+      final center = liveInk.eraserCursor!;
+      final radius = liveInk.eraserRadius;
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()..color = const Color(0x1657534E),
+      );
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = const Color(0xCC57534E)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / math.max(scale, 0.01),
       );
     }
     _paintSelection(canvas);

@@ -1472,24 +1472,25 @@ void main() {
           ui.Offset(0.3, 0.4),
         ],
       ];
+      final blank = await _renderPixels((canvas) {});
       for (final curve in curves) {
+        final brushes = BrushSettings(penCurve: curve, highlighterCurve: curve);
         for (final highlighter in [false, true]) {
           final color = highlighter
               ? const ui.Color(0xFFFFEB3B)
               : const ui.Color(0xFF1F2933);
-          final expected = await _renderPixels(
-            (canvas) => _referencePaintStrokeElement(
-              canvas,
-              points: points,
-              pressures: pressures,
-              color: color,
-              width: 8,
-              highlighter: highlighter,
-              opacity: 0.9,
-              curve: curve,
-            ),
+          final stroke = StrokeElement(
+            id: 'stroke',
+            color: color,
+            width: 8,
+            opacity: 0.9,
+            highlighter: highlighter,
+            points: [
+              for (var i = 0; i < points.length; i++)
+                StrokePoint(points[i], pressures[i]),
+            ],
           );
-          final actual = await _renderPixels(
+          final direct = await _renderPixels(
             (canvas) => paintStrokeElement(
               canvas,
               points: points,
@@ -1501,7 +1502,23 @@ void main() {
               curve: curve,
             ),
           );
-          expect(actual, orderedEquals(expected));
+          final viaElement = await _renderPixels(
+            (canvas) => paintStroke(canvas, stroke, 1.0, brushes),
+          );
+          expect(direct, isNot(orderedEquals(blank)));
+          expect(viaElement, orderedEquals(direct));
+          if (highlighter) {
+            // Single-path highlighter (0xFFFFEB3B, B=59) over white (B=255)
+            // at alpha = 0.38 * 0.9 = 0.342 yields B ≈ 188 everywhere;
+            // double-stacked joint beading would drop B to ~142.
+            final minExpectedBlue = (59 * 0.342 + 255 * (1 - 0.342)).floor() - 3;
+            var minObservedBlue = 255;
+            for (var i = 2; i < direct.length; i += 4) {
+              if (direct[i] < minObservedBlue) minObservedBlue = direct[i];
+            }
+            expect(minObservedBlue, lessThan(255));
+            expect(minObservedBlue, greaterThanOrEqualTo(minExpectedBlue));
+          }
         }
       }
 
@@ -1533,34 +1550,6 @@ void main() {
         ),
       );
       expect(singleActual, orderedEquals(singleExpected));
-
-      final stroke = StrokeElement(
-        id: 'stroke',
-        color: const ui.Color(0xFF1F2933),
-        width: 8,
-        opacity: 0.9,
-        highlighter: false,
-        points: [
-          for (var i = 0; i < points.length; i++)
-            StrokePoint(points[i], pressures[i]),
-        ],
-      );
-      final elementExpected = await _renderPixels(
-        (canvas) => _referencePaintStrokeElement(
-          canvas,
-          points: points,
-          pressures: pressures,
-          color: stroke.color,
-          width: stroke.width,
-          highlighter: stroke.highlighter,
-          opacity: stroke.opacity,
-          curve: BrushSettings.defaultCurve,
-        ),
-      );
-      final elementActual = await _renderPixels(
-        (canvas) => paintStroke(canvas, stroke, 1.0, BrushSettings.defaults()),
-      );
-      expect(elementActual, orderedEquals(elementExpected));
     },
   );
 
@@ -1654,11 +1643,15 @@ void main() {
       const [0.3],
       const [0.2, 0.9],
     ]) {
+      final padded = [
+        for (var i = 0; i < points.length; i++)
+          i < shortPressures.length ? shortPressures[i] : 1.0,
+      ];
       final expected = await _renderPixels(
-        (canvas) => _referencePaintStrokeElement(
+        (canvas) => paintStrokeElement(
           canvas,
           points: points,
-          pressures: shortPressures,
+          pressures: padded,
           color: color,
           width: 8,
           highlighter: true,

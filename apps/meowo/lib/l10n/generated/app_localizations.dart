@@ -2857,6 +2857,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Bookmarked pages ({n})'**
   String exportBookmarkedPages(Object n);
+
+  /// No description provided for @eraserHighlighterOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Erase highlighter only'**
+  String get eraserHighlighterOnly;
+
+  /// No description provided for @eraserSizeSmall.
+  ///
+  /// In en, this message translates to:
+  /// **'Small eraser'**
+  String get eraserSizeSmall;
+
+  /// No description provided for @eraserSizeMedium.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium eraser'**
+  String get eraserSizeMedium;
+
+  /// No description provided for @eraserSizeLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Large eraser'**
+  String get eraserSizeLarge;
+
+  /// No description provided for @readerHighlightSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight'**
+  String get readerHighlightSelection;
+
+  /// No description provided for @readerQuoteSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote'**
+  String get readerQuoteSelection;
+
+  /// No description provided for @readerHighlightedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlighted selection'**
+  String get readerHighlightedNotice;
+
+  /// No description provided for @readerQuotedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Added quote to page'**
+  String get readerQuotedNotice;
+
+  /// Jump back to the previous reading page after following a link, search hit, bookmark or outline entry.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to {page}'**
+  String readerJumpBack(String page);
+
+  /// No description provided for @outlineFilterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter contents'**
+  String get outlineFilterHint;
+
+  /// No description provided for @quickShapeSnapped.
+  ///
+  /// In en, this message translates to:
+  /// **'Snapped to shape'**
+  String get quickShapeSnapped;
 }
 
 class _AppLocalizationsDelegate
