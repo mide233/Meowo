@@ -20,6 +20,7 @@ import 'markdown_dialog.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pressure_curve_dialog.dart';
+import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
@@ -43,6 +44,10 @@ class EditorScreen extends StatefulWidget {
 class EditorScreenState extends State<EditorScreen> {
   final _canvasKey = GlobalKey<CanvasViewState>();
   final _canvasFocusNode = FocusNode(debugLabel: 'meowo-canvas-focus');
+  final _readerScrollKey = GlobalKey<ReaderScrollViewState>();
+  final _readerScrollFocusNode = FocusNode(
+    debugLabel: 'meowo-reader-scroll-focus',
+  );
   final _zoomNotifier = ValueNotifier<double>(1.0);
   bool _layersPanelOpen = true;
   bool _exportBusy = false;
@@ -71,13 +76,20 @@ class EditorScreenState extends State<EditorScreen> {
   void dispose() {
     controller.notice.removeListener(_onNotice);
     _canvasFocusNode.dispose();
+    _readerScrollFocusNode.dispose();
     _zoomNotifier.dispose();
     super.dispose();
   }
 
+  bool get _readerScrollActive =>
+      controller.readerMode &&
+      controller.meta.kind == DocumentKind.book &&
+      controller.readerLayout == ReaderLayout.scroll;
+
   /// Handles the Android/system back gesture. Returns true when the editor
-  /// consumed the event (clearing a text selection or search, or revealing
-  /// hidden reader chrome) so the shell should not leave the document.
+  /// consumed the event (clearing a text selection or search, revealing
+  /// hidden reader chrome, or coordinating the async scroll-anchor commit
+  /// before leaving) so the shell should not leave the document.
   bool handleBack() {
     if (controller.hasTextSelection) {
       controller.clearTextSelection();
@@ -92,7 +104,37 @@ class EditorScreenState extends State<EditorScreen> {
       setState(() => _readerChromeVisible = true);
       return true;
     }
+    if (_readerScrollActive) {
+      unawaited(_handleScrollBack());
+      return true;
+    }
     return false;
+  }
+
+  Future<void> _handleScrollBack() async {
+    final activeController = controller;
+    final committed = await _commitReaderScrollAnchor();
+    if (!mounted || activeController.isDisposed) return;
+    if (!committed) {
+      if (activeController.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+      } else {
+        _showErrorSnackText(context.l10n.errorPageLoadFailed);
+      }
+      return;
+    }
+    await _runGuarded(() => widget.workspace.showLibrary());
+  }
+
+  void _requestReaderSurfaceFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || controller.isDisposed) return;
+      if (_readerScrollActive) {
+        _readerScrollFocusNode.requestFocus();
+      } else if (controller.readerMode) {
+        _canvasFocusNode.requestFocus();
+      }
+    });
   }
 
   void _onNotice() {
@@ -177,7 +219,9 @@ class EditorScreenState extends State<EditorScreen> {
       onOpenSearch: () => unawaited(_openSearch()),
       onOpenOutline: () => unawaited(_openOutline()),
       onOpenPageText: () => unawaited(_openPageText()),
-      onToggleBookmark: _toggleBookmark,
+      onToggleBookmark: () {
+        unawaited(_toggleBookmark());
+      },
       onOpenBookmarks: () => unawaited(_openBookmarks()),
       onEnterReadingMode: _enterReaderMode,
     );
@@ -224,29 +268,43 @@ class EditorScreenState extends State<EditorScreen> {
         final wide = width >= 1120;
         final shortcuts = <ShortcutActivator, VoidCallback>{
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-            if (!controller.readOnly) controller.undo();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.undo();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
-            if (!controller.readOnly) controller.undo();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.undo();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
-            if (!controller.readOnly) controller.redo();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.redo();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): () {
-            if (!controller.readOnly) controller.redo();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.redo();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-            if (!controller.readOnly) controller.redo();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.redo();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyC, control: true):
               _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
               _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
-            if (!controller.readOnly) controller.pasteClipboard();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.pasteClipboard();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
-            if (!controller.readOnly) controller.pasteClipboard();
+            if (!controller.readOnly && !_readerScrollActive) {
+              controller.pasteClipboard();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
             unawaited(controller.flush());
@@ -255,10 +313,18 @@ class EditorScreenState extends State<EditorScreen> {
             unawaited(controller.flush());
           },
           const SingleActivator(LogicalKeyboardKey.delete): () {
-            if (!controller.readOnly && controller.hasSelection) controller.deleteSelection();
+            if (!controller.readOnly &&
+                !_readerScrollActive &&
+                controller.hasSelection) {
+              controller.deleteSelection();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.backspace): () {
-            if (!controller.readOnly && controller.hasSelection) controller.deleteSelection();
+            if (!controller.readOnly &&
+                !_readerScrollActive &&
+                controller.hasSelection) {
+              controller.deleteSelection();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
               _handleEscape,
@@ -271,7 +337,7 @@ class EditorScreenState extends State<EditorScreen> {
           const SingleActivator(LogicalKeyboardKey.keyV): () =>
               controller.setTool(EditorTool.select),
           const SingleActivator(LogicalKeyboardKey.keyT): () {
-            if (controller.meta.isBook) controller.setTool(EditorTool.textSelect);
+            if (controller.meta.isBook) unawaited(_selectReaderText());
           },
           const SingleActivator(LogicalKeyboardKey.keyH): () => controller.setTool(EditorTool.hand),
           const SingleActivator(
@@ -405,24 +471,39 @@ class EditorScreenState extends State<EditorScreen> {
 
   Widget _buildReaderMode(BuildContext context, EditorScreenActions actions) {
     final visible = _readerChromeVisible;
+    final useScroll = _readerScrollActive;
     return Stack(
       children: [
         Positioned.fill(
           child: Container(
             color: Theme.of(context).colorScheme.surfaceContainerLowest,
-            child: Focus(
-              autofocus: true,
-              focusNode: _canvasFocusNode,
-              onKeyEvent: _handleCanvasKeyEvent,
-              child: CanvasView(
-                key: _canvasKey,
-                controller: controller,
-                zoomNotifier: _zoomNotifier,
-                onReaderChromeToggle: _toggleReaderChrome,
-                onExternalLinkTap: _openExternalLink,
-                onSaveFailure: _notifySaveFailure,
-              ),
-            ),
+            child: useScroll
+                ? Focus(
+                    autofocus: true,
+                    focusNode: _readerScrollFocusNode,
+                    onKeyEvent: _handleCanvasKeyEvent,
+                    child: ReaderScrollView(
+                      key: _readerScrollKey,
+                      controller: controller,
+                      keyboardFocusNode: _readerScrollFocusNode,
+                      onReaderChromeToggle: _toggleReaderChrome,
+                      onExternalLinkTap: _openExternalLink,
+                      onSaveFailure: _notifySaveFailure,
+                    ),
+                  )
+                : Focus(
+                    autofocus: true,
+                    focusNode: _canvasFocusNode,
+                    onKeyEvent: _handleCanvasKeyEvent,
+                    child: CanvasView(
+                      key: _canvasKey,
+                      controller: controller,
+                      zoomNotifier: _zoomNotifier,
+                      onReaderChromeToggle: _toggleReaderChrome,
+                      onExternalLinkTap: _openExternalLink,
+                      onSaveFailure: _notifySaveFailure,
+                    ),
+                  ),
           ),
         ),
         Positioned(
@@ -434,7 +515,15 @@ class EditorScreenState extends State<EditorScreen> {
             child: ReaderTopChrome(
               controller: controller,
               actions: actions,
-              onExitReadingMode: _exitReaderMode,
+              onExitReadingMode: () {
+                unawaited(_exitReaderMode());
+              },
+              onSelectText: () {
+                unawaited(_selectReaderText());
+              },
+              onToggleReaderLayout: () {
+                unawaited(_toggleReaderLayout());
+              },
             ),
           ),
         ),
@@ -456,7 +545,9 @@ class EditorScreenState extends State<EditorScreen> {
                 child: ReaderBottomChrome(
                   controller: controller,
                   onOpenPages: () => unawaited(_openPagePicker()),
-                  onAnnotate: _exitReaderMode,
+                  onAnnotate: () {
+                    unawaited(_exitReaderMode());
+                  },
                   onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
                   onNext: () => unawaited(_turnPageWithFeedback(1)),
                 ),
@@ -488,6 +579,45 @@ class EditorScreenState extends State<EditorScreen> {
   void _toggleReaderChrome() {
     if (!mounted) return;
     setState(() => _readerChromeVisible = !_readerChromeVisible);
+  }
+
+  Future<bool> _commitReaderScrollAnchor() async {
+    if (!_readerScrollActive) return true;
+    final state = _readerScrollKey.currentState;
+    if (state == null) return true;
+    return state.commitCurrentPage();
+  }
+
+  Future<void> _toggleReaderLayout() async {
+    if (controller.isDisposed || !controller.meta.isBook) return;
+    if (controller.readerLayout == ReaderLayout.paged) {
+      final saved = await controller.flush();
+      if (!mounted || controller.isDisposed) return;
+      if (!saved) {
+        _notifySaveFailure();
+        return;
+      }
+      if (controller.hasUnsavedChanges) {
+        _notifySaveFailure();
+        return;
+      }
+      controller.setReaderLayout(ReaderLayout.scroll);
+    } else {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+      controller.setReaderLayout(ReaderLayout.paged);
+    }
+    _requestReaderSurfaceFocus();
+  }
+
+  Future<void> _selectReaderText() async {
+    if (controller.isDisposed) return;
+    if (_readerScrollActive) {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+    }
+    if (controller.meta.isBook) controller.setTool(EditorTool.textSelect);
+    _requestReaderSurfaceFocus();
   }
 
   void _handleEscape() {
@@ -548,9 +678,19 @@ class EditorScreenState extends State<EditorScreen> {
       );
   }
 
-  void _toggleBookmark() {
+  Future<void> _toggleBookmark() async {
     if (!controller.meta.isBook || controller.page == null) return;
-    final code = controller.toggleBookmark(controller.page!.id);
+    if (_readerScrollActive) {
+      final committed = await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+      if (!committed && controller.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
+    }
+    final page = controller.page;
+    if (page == null) return;
+    final code = controller.toggleBookmark(page.id);
     if (!mounted) return;
     final l10n = context.l10n;
     if (code != null) {
@@ -564,20 +704,38 @@ class EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  void _enterReaderMode() {
+  Future<void> _enterReaderMode() async {
     if (!controller.meta.isBook) return;
+    if (controller.readerLayout == ReaderLayout.scroll) {
+      final saved = await controller.flush();
+      if (!mounted || controller.isDisposed) return;
+      if (!saved) {
+        _notifySaveFailure();
+        return;
+      }
+    }
     controller.setReaderMode(true);
     controller.setTool(EditorTool.hand);
     if (!mounted) return;
     setState(() => _readerChromeVisible = true);
+    _requestReaderSurfaceFocus();
   }
 
-  void _exitReaderMode() {
+  Future<void> _exitReaderMode() async {
     if (!controller.readerMode) return;
+    if (_readerScrollActive) {
+      final committed = await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+      if (!committed && controller.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
+    }
     controller.setReaderMode(false);
     controller.setTool(controller.readOnly ? EditorTool.hand : EditorTool.pen);
     if (!mounted) return;
     setState(() => _readerChromeVisible = true);
+    _requestReaderSurfaceFocus();
   }
 
   void _openExternalLink(BookLink link) {
@@ -587,6 +745,8 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openSearch() async {
     if (!controller.meta.isBook) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -598,6 +758,8 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openOutline() async {
     if (!controller.meta.isBook) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -609,6 +771,8 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openPageText() async {
     if (!controller.meta.isBook) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -620,6 +784,8 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openBookmarks() async {
     if (!controller.meta.isBook) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
     final index = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
@@ -633,6 +799,10 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<bool> _navigateToPage(int index) async {
     if (controller.isDisposed) return false;
+    if (_readerScrollActive) {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return false;
+    }
     var ok = false;
     await _runGuarded(() async {
       ok = await controller.goToPage(index);
@@ -645,6 +815,10 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _turnPageWithFeedback(int direction) async {
     if (controller.isDisposed) return;
+    if (_readerScrollActive) {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+    }
     final ok = await controller.turnPage(direction);
     if (!ok && mounted && controller.saveStatus == SaveStatus.failed) {
       _notifySaveFailure();
@@ -668,21 +842,35 @@ class EditorScreenState extends State<EditorScreen> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final canvas = _canvasKey.currentState;
-    if (canvas == null) return KeyEventResult.ignored;
+    final scrollView = _readerScrollActive ? _readerScrollKey.currentState : null;
+    final canvas = scrollView == null ? _canvasKey.currentState : null;
+    if (scrollView == null && canvas == null) {
+      return KeyEventResult.ignored;
+    }
     const panStep = 40.0;
+    const scrollStep = 120.0;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft:
-        canvas.panByScreen(const Offset(panStep, 0));
+        if (scrollView != null) return KeyEventResult.handled;
+        canvas!.panByScreen(const Offset(panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
-        canvas.panByScreen(const Offset(-panStep, 0));
+        if (scrollView != null) return KeyEventResult.handled;
+        canvas!.panByScreen(const Offset(-panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowUp:
-        canvas.panByScreen(const Offset(0, panStep));
+        if (scrollView != null) {
+          scrollView.scrollBy(-scrollStep);
+          return KeyEventResult.handled;
+        }
+        canvas!.panByScreen(const Offset(0, panStep));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
-        canvas.panByScreen(const Offset(0, -panStep));
+        if (scrollView != null) {
+          scrollView.scrollBy(scrollStep);
+          return KeyEventResult.handled;
+        }
+        canvas!.panByScreen(const Offset(0, -panStep));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.pageDown:
         if (event is! KeyDownEvent) return KeyEventResult.handled;
@@ -709,13 +897,16 @@ class EditorScreenState extends State<EditorScreen> {
       case LogicalKeyboardKey.equal ||
             LogicalKeyboardKey.add ||
             LogicalKeyboardKey.numpadAdd:
-        canvas.zoomBy(1.25);
+        if (scrollView != null) return KeyEventResult.handled;
+        canvas!.zoomBy(1.25);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
-        canvas.zoomBy(0.8);
+        if (scrollView != null) return KeyEventResult.handled;
+        canvas!.zoomBy(0.8);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
-        canvas.resetToFit();
+        if (scrollView != null) return KeyEventResult.handled;
+        canvas!.resetToFit();
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -727,6 +918,10 @@ class EditorScreenState extends State<EditorScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _back() async {
+    if (_readerScrollActive) {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+    }
     await widget.workspace.showLibrary();
   }
 
@@ -1178,6 +1373,8 @@ class EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openPagePicker() async {
     if (controller.kind == DocumentKind.infinite) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
     final selected = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,

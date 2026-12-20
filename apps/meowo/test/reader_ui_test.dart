@@ -20,6 +20,7 @@ import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/page_render.dart';
+import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/editor/reader_ui.dart';
 import 'package:meowo/l10n/count_text.dart';
 import 'package:meowo/l10n/error_text.dart';
@@ -166,6 +167,137 @@ class _UnavailableSearchRepository extends MeowoRepository {
   Future<BookSearchResult> searchBookText(String documentId, String query) async {
     throw MeowoException('vector_unavailable', 'Book has no stored searchable text');
   }
+}
+
+class _SaveCountingRepository extends MeowoRepository {
+  _SaveCountingRepository({required super.core, required super.libraryRoot});
+
+  int saveCalls = 0;
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    saveCalls++;
+    return super.saveDocument(documentId, batch);
+  }
+}
+
+class _FailingPageRepository extends MeowoRepository {
+  _FailingPageRepository({required super.core, required super.libraryRoot});
+
+  final Set<String> failingPageIds = {};
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
+    if (pageId != null && failingPageIds.contains(pageId)) {
+      throw MeowoException('invalid_document_format', 'Corrupt page');
+    }
+    return super.getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+  }
+}
+
+class _FailingVectorRepository extends MeowoRepository {
+  _FailingVectorRepository({required super.core, required super.libraryRoot});
+
+  @override
+  Future<Map<int, String>> renderBookPagesSvg(
+    String documentId,
+    List<int> pageIndexes,
+  ) async {
+    throw MeowoException('storage_failed', 'vector render failed');
+  }
+}
+
+void _writeManyPagePdf(
+  File file,
+  int count, {
+  double width = 300,
+  double height = 400,
+}) {
+  final fontObj = 3 + count * 2;
+  final kids = [for (var i = 0; i < count; i++) '${3 + i * 2} 0 R'].join(' ');
+  final objects = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [$kids] /Count $count >>',
+  ];
+  for (var i = 0; i < count; i++) {
+    final content =
+        'BT /F1 20 Tf 40 ${height - 60} Td (Page ${i + 1} text) Tj ET\n';
+    objects.add(
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width.toInt()} ${height.toInt()}] '
+      '/Resources << /Font << /F1 $fontObj 0 R >> >> /Contents ${4 + i * 2} 0 R >>',
+    );
+    objects.add('<< /Length ${content.length} >>\nstream\n${content}endstream');
+  }
+  objects.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  _writePdf(file, objects);
+}
+
+Future<EditorController> _openBookWithRepository(
+  WidgetTester tester,
+  TestHarness harness,
+  MeowoRepository repository, {
+  void Function(File file)? writer,
+  bool loadReader = true,
+  bool encrypted = false,
+}) async {
+  final workspace = WorkspaceController(repository: repository);
+  addTearDown(workspace.dispose);
+  final controller = (await tester.runAsync(() async {
+    await workspace.initialize();
+    final file = File(
+      '${harness.dir.path}/book-${DateTime.now().microsecondsSinceEpoch}.pdf',
+    );
+    if (encrypted) {
+      File('test/fixtures/encrypted.pdf').copySync(file.path);
+    } else {
+      (writer ?? writeTestPdf)(file);
+    }
+    final imported = await repository.importBook(
+      file.path,
+      password: encrypted ? 'secret' : '',
+    );
+    await workspace.refresh();
+    await workspace.openDocument(imported.id);
+    final active = workspace.activeTab!;
+    if (loadReader) {
+      await active.loadReaderInfo();
+      await active.loadCurrentPageReaderData();
+    }
+    return active;
+  }))!;
+  await tester.pumpWidget(MeowoApp(workspace: workspace));
+  await tester.pumpAndSettle();
+  return controller;
+}
+
+Future<void> _enableScrollLayout(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('reader-more')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+  await tester.pumpAndSettle();
+}
+
+ReaderScrollViewState _scrollState(WidgetTester tester) =>
+    tester.state<ReaderScrollViewState>(find.byType(ReaderScrollView));
+
+Offset _scrollPageToGlobal(
+  WidgetTester tester,
+  EditorController controller,
+  int index,
+  Offset pagePoint,
+) {
+  final state = _scrollState(tester);
+  final metrics = state.debugMetrics!;
+  final tile = find.byKey(
+    ValueKey('reader-page-${controller.documentId}-${controller.pages[index].id}'),
+  );
+  final tileTopLeft = tester.getTopLeft(tile);
+  final scale = metrics.scaleFor(index);
+  return tileTopLeft +
+      Offset(
+        metrics.pageLeft + pagePoint.dx * scale,
+        pagePoint.dy * scale,
+      );
 }
 
 Future<EditorController> _openTestBook(
@@ -1257,6 +1389,8 @@ void main() {
       'errorPageReaderFailed',
       'moveToEnd',
       'searchTextOnlyNotice',
+      'readerLayoutScroll',
+      'readerLayoutPaged',
     ]) {
       expect(en[key], isA<String>(), reason: key);
       expect(zh[key], isA<String>(), reason: key);
@@ -2264,5 +2398,1540 @@ void main() {
     controller.clearBookSearch();
     await tester.pumpAndSettle();
     await tester.runAsync(() => controller.flush());
+  });
+
+  testWidgets('continuous scroll is opt-in per book, toggles both ways and persists layout', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) => _writeManyPagePdf(file, 5),
+    );
+    final l10n = l10nOf(tester);
+
+    // Default stays paged.
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(find.byType(ReaderScrollView), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-layout-toggle')), findsOneWidget);
+    expect(find.text(l10n.readerLayoutScroll), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+    await tester.pumpAndSettle();
+
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(find.byType(CanvasView), findsNothing);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), 'scroll');
+    expect(find.byKey(const ValueKey('reader-scroll-list')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-scrollbar')), findsOneWidget);
+    expect(find.text(l10n.readingProgressFormat(1, 5)), findsOneWidget);
+    final state = _scrollState(tester);
+    expect(state.debugMetrics, isNotNull);
+    expect(state.debugAnchorIndex, 0);
+    expect(state.debugMountedTileCount, lessThan(5));
+    expect(state.debugMountedTileCount, greaterThan(0));
+    expect(find.byType(ReaderPageTile), findsWidgets);
+    expect(state.debugStaticPictureRecordCount, greaterThan(0));
+
+    // Focus lands on the scroll surface after the menu closes, so keyboard
+    // scrolling works immediately without an extra tap.
+    final beforeFocusScroll = state.debugScrollOffset;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(state.debugScrollOffset, greaterThan(beforeFocusScroll));
+
+    // The menu now offers returning to paged view.
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.readerLayoutPaged), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+    await tester.pumpAndSettle();
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(find.byType(ReaderScrollView), findsNothing);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), 'paged');
+
+    // Paged docs keep paged layout and do not offer the toggle in reader menus.
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.setReaderMode(false);
+    await tester.pumpAndSettle();
+    expect(find.byType(CanvasView), findsOneWidget);
+    await tester.runAsync(() async {
+      final paged = harness.repository.createDocument(
+        title: 'Paged doc',
+        kind: DocumentKind.paged,
+      );
+      await harness.workspace.refresh();
+      await harness.workspace.openDocument(paged.document.id);
+    });
+    await tester.pumpAndSettle();
+    expect(harness.workspace.activeTab!.readerLayout, ReaderLayout.paged);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(find.byType(ReaderScrollView), findsNothing);
+  });
+
+  testWidgets('continuous scroll restores saved layout and reading position without flash', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final docId = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/saved-scroll.pdf');
+      _writeManyPagePdf(file, 5);
+      final imported = await harness.repository.importBook(file.path);
+      final opened = harness.repository.openDocument(imported.id);
+      harness.repository.setSetting(readerLayoutSettingKey, 'scroll');
+      harness.repository.setSetting(
+        readingSettingKey(imported.id),
+        jsonEncode({
+          'v': 1,
+          'pageId': opened.pages[2].id,
+          'pageIndex': 2,
+        }),
+      );
+      await harness.workspace.refresh();
+      await harness.workspace.openDocument(imported.id);
+      final active = harness.workspace.activeTab!;
+      await active.loadReaderInfo();
+      await active.loadCurrentPageReaderData();
+      return imported.id;
+    }))!;
+    await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+    await tester.pumpAndSettle();
+    final controller = harness.workspace.activeTab!;
+    expect(controller.documentId, docId);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.pageIndex, 2);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      closeTo(metrics.offsetForPage(2), 0.5),
+    );
+    expect(state.debugAnchorIndex, 2);
+    expect(find.text(l10nOf(tester).readingProgressFormat(3, 5)), findsOneWidget);
+  });
+
+  testWidgets('continuous scroll drag and wheel update anchor/progress/setting with zero document saves', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SaveCountingRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 5),
+    );
+    final l10n = l10nOf(tester);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    expect(repo.saveCalls, 0);
+    expect(controller.pageIndex, 0);
+
+    final scrollRect = tester.getRect(find.byType(ReaderScrollView));
+    expect(state.debugMetrics!.maxScrollExtent, greaterThan(1000));
+    await tester.drag(
+      find.byKey(const ValueKey('reader-scroll-list')),
+      const Offset(0, -900),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugScrollOffset, greaterThan(700));
+    expect(state.debugAnchorIndex, 1);
+    expect(controller.pageIndex, 1);
+    expect(find.text(l10n.readingProgressFormat(2, 5)), findsOneWidget);
+    final saved = decodeReadingPosition(
+      repo.getSetting(readingSettingKey(controller.documentId)),
+    );
+    expect(saved?.pageIndex, 1);
+    expect(saved?.pageId, controller.pages[1].id);
+    expect(repo.saveCalls, 0);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    // Return to the top and verify mouse wheel scrolling also moves the anchor.
+    await state.scrollToPage(0);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.pageIndex, 0);
+    final pointer = TestPointer(9, PointerDeviceKind.mouse);
+    final center = scrollRect.center;
+    tester.binding.handlePointerEvent(pointer.hover(center));
+    tester.binding.handlePointerEvent(pointer.scroll(const Offset(0, 900)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugScrollOffset, greaterThan(700));
+    expect(controller.pageIndex, 1);
+    expect(find.text(l10n.readingProgressFormat(2, 5)), findsOneWidget);
+    expect(repo.saveCalls, 0);
+  });
+
+  testWidgets('continuous scroll disables edge/swipe turns, toggles chrome and hits links per tile', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: _writeOutlinePdf,
+    );
+    final l10n = l10nOf(tester);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final pageLinkRect = tester.getRect(find.byType(ReaderScrollView));
+
+    // Edge taps only toggle chrome; they never turn pages in scroll mode.
+    await tester.tapAt(
+      Offset(pageLinkRect.left + 12, pageLinkRect.center.dy),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    final hidden = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(hidden.ignoring, isTrue);
+    final blankPoint = _scrollPageToGlobal(
+      tester,
+      controller,
+      0,
+      const Offset(150, 200),
+    );
+    await tester.tapAt(blankPoint);
+    await tester.pumpAndSettle();
+    final visible = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(visible.ignoring, isFalse);
+
+    // Horizontal swipe does not turn pages or change vertical offset.
+    final beforeSwipeOffset = state.debugScrollOffset;
+    await tester.drag(
+      find.byKey(const ValueKey('reader-scroll-list')),
+      const Offset(-300, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    expect(state.debugScrollOffset, closeTo(beforeSwipeOffset, 0.5));
+
+    final links = controller.readerLinksForDocumentPage(0);
+    final external = links.firstWhere((link) => link.external);
+    final metricsForLinks = state.debugMetrics!;
+    final linkContentY = metricsForLinks.offsetForPage(0) +
+        external.rect.center.dy * metricsForLinks.scaleFor(0);
+    final targetOffset = (linkContentY - 450)
+        .clamp(0.0, metricsForLinks.maxScrollExtent)
+        .toDouble();
+    state.scrollController!.jumpTo(targetOffset);
+    await tester.pump();
+    await tester.tapAt(
+      _scrollPageToGlobal(tester, controller, 0, external.rect.center),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(external.uri), findsOneWidget);
+    expect(controller.pageIndex, 0);
+    final stillVisible = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(stillVisible.ignoring, isFalse);
+    await tester.tap(find.widgetWithText(TextButton, l10n.close));
+    await tester.pumpAndSettle();
+
+    final internal = links.firstWhere(
+      (link) => !link.external && link.pageIndex == 1,
+    );
+    await tester.tapAt(
+      _scrollPageToGlobal(tester, controller, 0, internal.rect.center),
+    );
+    await _pumpUntil(tester, () => controller.pageIndex == 1);
+    await tester.pumpAndSettle();
+    final metrics = state.debugMetrics!;
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+    expect(state.debugAnchorIndex, 1);
+    expect(find.text(l10n.readingProgressFormat(2, 2)), findsOneWidget);
+    final afterLinkChrome = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(afterLinkChrome.ignoring, isFalse);
+  });
+
+  testWidgets('continuous scroll keeps live overlays out of the static picture and updates search navigation', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _ControlledVectorRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3),
+    );
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    bool assetsIdle() {
+      for (final page in controller.pages) {
+        final assetId = page.sourceAssetId;
+        if (assetId != null && controller.assetCache.isPending(assetId)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    await _pumpUntil(
+      tester,
+      () =>
+          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerVectorForPage(controller.pages[1].id) != null &&
+          controller.debugReaderVectorInFlight == 0 &&
+          assetsIdle(),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+    final records = state.debugStaticPictureRecordCount;
+    expect(records, greaterThan(0));
+    expect(
+      find.byKey(
+        ValueKey(
+          'reader-page-overlay-${controller.documentId}-${controller.pages[0].id}',
+        ),
+      ),
+      findsOneWidget,
+    );
+
+    controller.applyExternalMeta(title: 'Renamed', updatedAt: 123);
+    await tester.pumpAndSettle();
+    expect(state.debugStaticPictureRecordCount, records);
+
+    unawaited(controller.searchInBook('text'));
+    await _pumpUntil(
+      tester,
+      () => controller.bookSearchStatus == BookSearchStatus.ready,
+    );
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchResult!.matches, isNotEmpty);
+    expect(state.debugStaticPictureRecordCount, records);
+    await controller.goToSearchMatch(0);
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(state.debugStaticPictureRecordCount, records);
+  });
+
+  testWidgets('continuous scroll handles keys, hidden chrome focus exclusion, annotate and select-text switches', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) => _writeManyPagePdf(file, 5),
+    );
+    final l10n = l10nOf(tester);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final initialOffset = state.debugScrollOffset;
+
+    Future<void> focusScroll() async {
+      Focus.of(tester.element(find.byType(ReaderScrollView))).requestFocus();
+      await tester.pump();
+    }
+
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(state.debugScrollOffset, closeTo(initialOffset + 120, 0.5));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(state.debugScrollOffset, closeTo(initialOffset, 0.5));
+    // Fit-width only: zoom keys are ignored in continuous scroll.
+    await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+    await tester.pump();
+    expect(state.debugScrollOffset, closeTo(initialOffset, 0.5));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(state.debugMetrics!.offsetForPage(1), 0.5));
+
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 2);
+    await focusScroll();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+
+    await focusScroll();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const ValueKey('book-search-sheet')))).pop();
+    await tester.pumpAndSettle();
+
+    // Hidden chrome is excluded from focus traversal; Escape restores it.
+    final scrollRect = tester.getRect(find.byType(ReaderScrollView));
+    await tester.tapAt(scrollRect.center);
+    await tester.pumpAndSettle();
+    final hidden = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(hidden.ignoring, isTrue);
+    for (var i = 0; i < 10; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focusContext = FocusManager.instance.primaryFocus?.context;
+      if (focusContext == null) continue;
+      expect(focusContext.findAncestorWidgetOfExactType<ReaderTopChrome>(), isNull);
+      expect(focusContext.findAncestorWidgetOfExactType<ReaderBottomChrome>(), isNull);
+    }
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final restored = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reader-top-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(restored.ignoring, isFalse);
+
+    // Annotate commits the anchor before leaving to the paged editor.
+    state.scrollBy(900);
+    await tester.pump();
+    expect(state.debugAnchorIndex, 1);
+    await tester.tap(find.byKey(const ValueKey('reader-annotate')));
+    await tester.pumpAndSettle();
+    expect(controller.readerMode, isFalse);
+    expect(controller.pageIndex, 1);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(find.byType(ReaderScrollView), findsNothing);
+
+    // Re-entering reading mode restores the continuous scroll at that page.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(EditorTopBar),
+        matching: find.byTooltip(l10n.readerMenu),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readingMode));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(controller.readerMode, isTrue);
+    final resumed = _scrollState(tester);
+    expect(
+      resumed.debugScrollOffset,
+      closeTo(resumed.debugMetrics!.offsetForPage(1), 0.5),
+    );
+
+    // T switches back to paged selection at the current page.
+    Focus.of(tester.element(find.byType(ReaderScrollView))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pumpAndSettle();
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(controller.pageIndex, 1);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(find.byType(ReaderScrollView), findsNothing);
+    final canvasState = tester.state<CanvasViewState>(find.byType(CanvasView));
+    final firstChar = controller.currentTextLines.first.chars.first;
+    await tester.tapAt(_pageToGlobal(tester, canvasState, firstChar.quad.center));
+    await tester.pumpAndSettle();
+    expect(controller.hasTextSelection, isTrue);
+    controller.clearTextSelection();
+    controller.setTool(EditorTool.hand);
+    await tester.pumpAndSettle();
+
+    // The More menu Select Text action also switches at the current page.
+    await _enableScrollLayout(tester);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerSelectText));
+    await tester.pumpAndSettle();
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.tool, EditorTool.textSelect);
+    expect(controller.pageIndex, 1);
+    expect(find.byType(CanvasView), findsOneWidget);
+    await tester.runAsync(() => controller.flush());
+  });
+
+  testWidgets('continuous scroll navigates via buttons, outline, bookmarks, page picker and handles notes safely', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: _writeOutlinePdf,
+    );
+    final l10n = l10nOf(tester);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    expect(controller.pageIndex, 0);
+    expect(controller.nextSummary, isNotNull);
+
+    await tester.tap(find.byKey(const ValueKey('reader-next')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+    expect(state.debugAnchorIndex, 1);
+    expect(find.text(l10n.readingProgressFormat(2, 2)), findsOneWidget);
+    final nextButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('reader-next')),
+    );
+    expect(nextButton.onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('reader-prev')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(0), 0.5));
+
+    // External controller navigation jumps to the exact target page.
+    await controller.goToPage(1);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+
+    // Bookmark toggles the committed anchor page and jumps via the sheet.
+    expect(controller.isPageBookmarked(controller.pages[1].id), isFalse);
+    await tester.tap(find.byKey(const ValueKey('reader-bookmark')));
+    await tester.pumpAndSettle();
+    expect(controller.isPageBookmarked(controller.pages[1].id), isTrue);
+    controller.toggleBookmark(controller.pages[0].id);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('bookmark-item-${controller.pages[0].id}')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(0), 0.5));
+
+    // Page picker jump.
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('page-jump-field')), '2');
+    await tester.tap(find.byKey(const ValueKey('page-jump-go')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+
+    // Page text uses the committed anchor page.
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerPageText));
+    await tester.pumpAndSettle();
+    final content = tester.widget<SelectableText>(
+      find.byKey(const ValueKey('page-text-content')),
+    );
+    expect(content.data, contains('Page Two'));
+    await tester.tap(find.byTooltip(l10n.close));
+    await tester.pumpAndSettle();
+
+    // Outline jump.
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('outline-toggle-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('outline-node-0/0')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+
+    // Inserting and deleting a note page rebuilds extents safely.
+    expect(controller.addPageAfterCurrent(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 3);
+    expect(controller.pageIndex, 2);
+    expect(controller.pages[2].isNotePage, isTrue);
+    final noteMetrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      closeTo(noteMetrics.offsetForPage(2), 0.5),
+    );
+    expect(
+      find.byKey(
+        ValueKey('reader-page-${controller.documentId}-${controller.pages[2].id}'),
+      ),
+      findsOneWidget,
+    );
+    expect(controller.addPageAfterCurrent(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 4);
+    expect(controller.pageIndex, 3);
+    final secondNoteId = controller.pages[3].id;
+    expect(controller.reorderPage(2, 3), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages[2].id, secondNoteId);
+    expect(controller.pageIndex, 2);
+    expect(state.debugAnchorIndex, 2);
+    expect(
+      state.debugScrollOffset,
+      closeTo(state.debugMetrics!.offsetForPage(2), 0.5),
+    );
+    expect(controller.deleteCurrentPage(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 3);
+    expect(controller.pageIndex, 2);
+    expect(state.debugAnchorIndex, 2);
+    expect(controller.deleteCurrentPage(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 2);
+    expect(controller.pageIndex, 1);
+    final afterDeleteMetrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      closeTo(afterDeleteMetrics.offsetForPage(1), 0.5),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() => controller.flush());
+    await tester.pump();
+  });
+
+  testWidgets('continuous scroll is fully usable read-only without writing settings', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final docId = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/readonly-scroll.pdf');
+      _writeOutlinePdf(file);
+      final imported = await harness.repository.importBook(file.path);
+      return imported.id;
+    }))!;
+    final second = await _openReadOnlyCopy(tester, harness, docId);
+    addTearDown(() async {
+      second.workspace.dispose();
+      second.core.close();
+    });
+    await tester.pumpWidget(MeowoApp(workspace: second.workspace));
+    await tester.pumpAndSettle();
+    final controller = second.controller;
+    final l10n = l10nOf(tester);
+    expect(controller.readOnly, isTrue);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), isNull);
+
+    await _enableScrollLayout(tester);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), isNull);
+    final bookmarkButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('reader-bookmark')),
+    );
+    expect(bookmarkButton.onPressed, isNull);
+    expect(controller.toggleBookmark(controller.pages.first.id), 'workspace_read_only');
+
+    final state = _scrollState(tester);
+    await tester.tap(find.byKey(const ValueKey('reader-next')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugScrollOffset, closeTo(state.debugMetrics!.offsetForPage(1), 0.5));
+    expect(find.text(l10n.readingProgressFormat(2, 2)), findsOneWidget);
+    expect(harness.repository.getSetting(readingSettingKey(docId)), isNull);
+
+    // Read-only search, page text, outline and link flows use the committed
+    // anchor without writing any settings.
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('book-search-field')), 'Hello');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _pumpUntil(
+      tester,
+      () => controller.bookSearchStatus == BookSearchStatus.ready,
+    );
+    expect(find.byKey(const ValueKey('search-match-0')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-match-0')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsNothing);
+    expect(controller.pageIndex, 0);
+
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerPageText));
+    await tester.pumpAndSettle();
+    final pageText = tester.widget<SelectableText>(
+      find.byKey(const ValueKey('page-text-content')),
+    );
+    expect(pageText.data, contains('Hello Vector'));
+    await tester.tap(find.byTooltip(l10n.close));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('outline-node-0')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    expect(find.byKey(const ValueKey('outline-sheet')), findsNothing);
+
+    final links = controller.readerLinksForDocumentPage(0);
+    final external = links.firstWhere((link) => link.external);
+    final linkMetrics = state.debugMetrics!;
+    final linkContentY = linkMetrics.offsetForPage(0) +
+        external.rect.center.dy * linkMetrics.scaleFor(0);
+    state.scrollController!.jumpTo(
+      (linkContentY - 450).clamp(0.0, linkMetrics.maxScrollExtent).toDouble(),
+    );
+    await tester.pump();
+    await tester.tapAt(
+      _scrollPageToGlobal(tester, controller, 0, external.rect.center),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(external.uri), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, l10n.close));
+    await tester.pumpAndSettle();
+    final internal = links.firstWhere(
+      (link) => !link.external && link.pageIndex == 1,
+    );
+    await tester.tapAt(
+      _scrollPageToGlobal(tester, controller, 0, internal.rect.center),
+    );
+    await _pumpUntil(tester, () => controller.pageIndex == 1);
+    await tester.pumpAndSettle();
+    expect(harness.repository.getSetting(readingSettingKey(docId)), isNull);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), isNull);
+
+    // Page text on the second page still works read-only.
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerPageText));
+    await tester.pumpAndSettle();
+    final pageTwoText = tester.widget<SelectableText>(
+      find.byKey(const ValueKey('page-text-content')),
+    );
+    expect(pageTwoText.data, contains('Page Two'));
+    await tester.tap(find.byTooltip(l10n.close));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerLayoutPaged));
+    await tester.pumpAndSettle();
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(harness.repository.getSetting(readerLayoutSettingKey), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('save failure blocks entering continuous scroll until edits commit', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _FailSaveRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3),
+    );
+    final l10n = l10nOf(tester);
+    expect(controller.addPageAfterCurrent(), isTrue);
+    repo.failSave = true;
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+
+    await _enableScrollLayout(tester);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(find.byType(ReaderScrollView), findsNothing);
+    expect(find.byType(CanvasView), findsOneWidget);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(find.byKey(const ValueKey('reader-save-failed')), findsOneWidget);
+    expect(find.text(l10n.saveFailedBody), findsOneWidget);
+
+    repo.failSave = false;
+    await tester.tap(find.byKey(const ValueKey('reader-save-failed')));
+    await tester.pumpAndSettle();
+    expect(controller.saveStatus, SaveStatus.saved);
+    expect(controller.hasUnsavedChanges, isFalse);
+    await _enableScrollLayout(tester);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('continuous scroll page load failure shows retry placeholder and recovers', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _FailingPageRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 4),
+    );
+    final secondId = controller.pages[1].id;
+    repo.failingPageIds.add(secondId);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    state.scrollController!.jumpTo(metrics.offsetForPage(1));
+    await tester.pump();
+    final errorKey = ValueKey(
+      'reader-page-error-${controller.documentId}-$secondId',
+    );
+    await _pumpUntil(
+      tester,
+      () => find.byKey(errorKey).evaluate().isNotEmpty,
+    );
+    expect(controller.peekReaderPage(1), isNull);
+    final retryKey = ValueKey(
+      'reader-page-retry-${controller.documentId}-$secondId',
+    );
+    expect(find.byKey(retryKey), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final failedLoads = controller.debugReaderPageLoads;
+    controller.applyExternalMeta(title: 'Rebuild', updatedAt: 42);
+    await tester.pumpAndSettle();
+    expect(controller.debugReaderPageLoads, failedLoads);
+    expect(find.byKey(errorKey), findsOneWidget);
+    final scrollRect = tester.getRect(find.byType(ReaderScrollView));
+    await tester.tapAt(scrollRect.center);
+    await tester.pumpAndSettle();
+    expect(controller.debugReaderPageLoads, failedLoads);
+    expect(find.byKey(errorKey), findsOneWidget);
+    tester.view.physicalSize = const Size(820, 900);
+    await tester.pumpAndSettle();
+    expect(controller.debugReaderPageLoads, failedLoads);
+    expect(find.byKey(errorKey), findsOneWidget);
+    tester.view.physicalSize = const Size(800, 900);
+    await tester.pumpAndSettle();
+    repo.failingPageIds.remove(secondId);
+    await tester.tap(find.byKey(retryKey));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () =>
+          find
+              .byKey(
+                ValueKey(
+                  'reader-page-static-${controller.documentId}-$secondId',
+                ),
+              )
+              .evaluate()
+              .isNotEmpty,
+    );
+    expect(controller.peekReaderPage(1), isNotNull);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll vector fallback shows PNG page and failed/upgraded vectors stay safe', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _ControlledVectorRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final completer = Completer<Map<int, String>>();
+    repo.vectorCompleter = completer;
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3),
+    );
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final page0Id = controller.pages[0].id;
+    await _pumpUntil(
+      tester,
+      () =>
+          find
+              .byKey(
+                ValueKey('reader-page-static-${controller.documentId}-$page0Id'),
+              )
+              .evaluate()
+              .isNotEmpty,
+    );
+    expect(controller.readerVectorForPage(page0Id), isNull);
+    expect(find.byKey(const ValueKey('meowo-canvas')), findsNothing);
+    final recordsBefore = state.debugStaticPictureRecordCount;
+    completer.complete({
+      for (var i = 0; i < 3; i++)
+        i: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
+            '<rect width="300" height="400" fill="#dddddd"/></svg>',
+    });
+    repo.vectorCompleter = null;
+    await _pumpUntil(
+      tester,
+      () => controller.readerVectorForPage(page0Id) != null,
+    );
+    await tester.pumpAndSettle();
+    expect(state.debugStaticPictureRecordCount, greaterThan(recordsBefore));
+    expect(
+      find.byKey(
+        ValueKey('reader-page-static-${controller.documentId}-$page0Id'),
+      ),
+      findsOneWidget,
+    );
+
+    // A failing vector repository keeps the PNG fallback and never crashes.
+    final failHarness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => failHarness.dispose());
+    final failingRepo = _FailingVectorRepository(
+      core: failHarness.core,
+      libraryRoot: failHarness.dir.path,
+    );
+    final failController = await _openBookWithRepository(
+      tester,
+      failHarness,
+      failingRepo,
+      writer: (file) => _writeManyPagePdf(file, 2),
+    );
+    await _enableScrollLayout(tester);
+    await tester.pumpAndSettle();
+    final failPage0 = failController.pages[0].id;
+    expect(failController.readerVectorForPage(failPage0), isNull);
+    expect(failController.debugReaderScrollVectorUnavailable(failPage0), isTrue);
+    expect(
+      find.byKey(
+        ValueKey('reader-page-static-${failController.documentId}-$failPage0'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('continuous scroll stored-text search with empty quads navigates safely and shows notice', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      encryptedFixture: true,
+    );
+    await _enableScrollLayout(tester);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    final stored = controller.page!.textContent.trim();
+    expect(stored, isNotEmpty);
+    final query = stored.split(RegExp(r'\s+')).first;
+    unawaited(controller.searchInBook(query));
+    await _pumpUntil(
+      tester,
+      () => controller.bookSearchStatus == BookSearchStatus.ready,
+    );
+    final result = controller.bookSearchResult!;
+    expect(result.textOnly, isTrue);
+    expect(result.matches, isNotEmpty);
+    expect(result.matches.every((match) => match.quads.isEmpty), isTrue);
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-text-only-notice')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-match-0')));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsNothing);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('continuous scroll switching tabs resets scroll position and timers', (tester) async {
+    _setSurface(tester, const Size(1000, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final ids = (await tester.runAsync(() async {
+      harness.repository.setSetting(readerLayoutSettingKey, 'scroll');
+      final ids = <String>[];
+      for (var i = 0; i < 2; i++) {
+        final file = File('${harness.dir.path}/scroll-tab-$i.pdf');
+        _writeManyPagePdf(file, 4);
+        final imported = await harness.repository.importBook(file.path);
+        ids.add(imported.id);
+      }
+      await harness.workspace.refresh();
+      await harness.workspace.openDocument(ids[0]);
+      final active = harness.workspace.activeTab!;
+      await active.loadReaderInfo();
+      await active.loadCurrentPageReaderData();
+      return ids;
+    }))!;
+    await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+    await tester.pumpAndSettle();
+    final first = harness.workspace.activeTab!;
+    expect(first.readerLayout, ReaderLayout.scroll);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    final firstState = _scrollState(tester);
+    firstState.scrollBy(1100);
+    await tester.pump();
+    expect(firstState.debugAnchorIndex, 1);
+
+    await tester.runAsync(() async {
+      await harness.workspace.openDocument(ids[1]);
+      final next = harness.workspace.activeTab!;
+      await next.loadReaderInfo();
+      await next.loadCurrentPageReaderData();
+    });
+    await tester.pumpAndSettle();
+    final second = harness.workspace.activeTab!;
+    expect(second.documentId, ids[1]);
+    expect(second.readerLayout, ReaderLayout.scroll);
+    expect(second.pageIndex, 0);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    final secondState = _scrollState(tester);
+    expect(secondState.debugAnchorIndex, 0);
+    expect(
+      secondState.debugScrollOffset,
+      closeTo(secondState.debugMetrics!.offsetForPage(0), 0.5),
+    );
+    // Switching away committed the outgoing controller's pending scroll
+    // anchor and reading position before the timer was cancelled.
+    expect(first.pageIndex, 1);
+    final savedFirst = decodeReadingPosition(
+      harness.repository.getSetting(readingSettingKey(first.documentId)),
+    );
+    expect(savedFirst?.pageIndex, 1);
+    expect(savedFirst?.pageId, first.pages[1].id);
+
+    // Returning to the old tab restores its page/progress/scroll position.
+    await tester.runAsync(() async {
+      await harness.workspace.activateTab(first);
+    });
+    await tester.pumpAndSettle();
+    expect(harness.workspace.activeTab, same(first));
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(first.pageIndex, 1);
+    final restoredState = _scrollState(tester);
+    expect(restoredState.debugAnchorIndex, 1);
+    expect(
+      restoredState.debugScrollOffset,
+      closeTo(restoredState.debugMetrics!.offsetForPage(1), 0.5),
+    );
+    expect(
+      find.text(l10nOf(tester).readingProgressFormat(2, 4)),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll fits narrow 200% text and handles one-page bounds', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) => _writeManyPagePdf(file, 4),
+    );
+    await _enableScrollLayout(tester);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    final semantics = tester.ensureSemantics();
+    final semanticsLabel =
+        '${l10nOf(tester).readingProgressFormat(1, 4)} · ${l10nOf(tester).sourcePageLabel}';
+    expect(find.bySemanticsLabel(semanticsLabel), findsWidgets);
+    semantics.dispose();
+    final state = _scrollState(tester);
+    await state.scrollToPage(3);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.pageIndex, 3);
+    expect(tester.takeException(), isNull);
+
+    final singleHarness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => singleHarness.dispose());
+    _setSurface(tester, const Size(800, 900));
+    final single = await _openTestBook(
+      tester,
+      singleHarness,
+      writer: (file) => _writeManyPagePdf(file, 1),
+    );
+    await _enableScrollLayout(tester);
+    expect(single.pages.length, 1);
+    expect(find.byType(ReaderPageTile), findsOneWidget);
+    final prev = tester.widget<IconButton>(
+      find.byKey(const ValueKey('reader-prev')),
+    );
+    final next = tester.widget<IconButton>(
+      find.byKey(const ValueKey('reader-next')),
+    );
+    expect(prev.onPressed, isNull);
+    expect(next.onPressed, isNull);
+    await tester.drag(
+      find.byKey(const ValueKey('reader-scroll-list')),
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+    expect(single.pageIndex, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll handles short landscape viewport and resize preserves the current page', (tester) async {
+    _setSurface(tester, const Size(640, 340));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) => _writeManyPagePdf(file, 4),
+    );
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    expect(state.debugMetrics!.viewport, const Size(640, 340));
+    expect(state.debugMetrics!.pageWidth, 640 - 32);
+    final beforeDragOffset = state.debugScrollOffset;
+    await tester.drag(
+      find.byKey(const ValueKey('reader-scroll-list')),
+      const Offset(0, -500),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugScrollOffset, greaterThan(beforeDragOffset));
+    expect(tester.takeException(), isNull);
+
+    // Rotate/resize to a wider viewport and preserve the reading anchor page.
+    await controller.goToPage(1);
+    await tester.pumpAndSettle();
+    expect(state.debugAnchorIndex, 1);
+    tester.view.physicalSize = const Size(1000, 700);
+    await tester.pumpAndSettle();
+    expect(state.debugMetrics!.viewport, const Size(1000, 700));
+    expect(state.debugMetrics!.pageWidth, kReaderScrollMaxContentWidth);
+    expect(state.debugAnchorIndex, 1);
+    expect(controller.pageIndex, 1);
+    final newMetrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      greaterThan(
+        newMetrics.offsetForPage(1) -
+            newMetrics.viewport.height * kReaderScrollReadingLineFraction,
+      ),
+    );
+    expect(
+      state.debugScrollOffset,
+      lessThan(newMetrics.offsetForPage(1) + newMetrics.extentFor(1)),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll short wide pages clamp bottom anchor and navigate all pages stably', (tester) async {
+    _setSurface(tester, const Size(360, 800));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) =>
+          _writeManyPagePdf(file, 5, width: 800, height: 450),
+    );
+    final l10n = l10nOf(tester);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    expect(metrics.pageWidth, 328);
+    expect(metrics.maxScrollExtent, lessThan(metrics.offsetForPage(2)));
+    expect(metrics.anchorPageForScrollOffset(metrics.maxScrollExtent), 4);
+
+    await tester.drag(
+      find.byKey(const ValueKey('reader-scroll-list')),
+      const Offset(0, -2000),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugScrollOffset, closeTo(metrics.maxScrollExtent, 0.5));
+    expect(state.debugAnchorIndex, 4);
+    expect(controller.pageIndex, 4);
+    expect(find.text(l10n.readingProgressFormat(5, 5)), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(find.byKey(const ValueKey('reader-next'))).onPressed,
+      isNull,
+    );
+
+    // Explicit jumps preserve the requested target even when the scroll offset
+    // is clamped at maxScrollExtent, and step buttons/keys stay stable.
+    await controller.goToPage(3);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 3);
+    expect(state.debugAnchorIndex, 3);
+    expect(state.debugPinnedAnchorIndex, 3);
+    expect(state.debugScrollOffset, closeTo(metrics.maxScrollExtent, 0.5));
+    expect(find.text(l10n.readingProgressFormat(4, 5)), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('reader-next')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 4);
+    expect(state.debugAnchorIndex, 4);
+    await tester.tap(find.byKey(const ValueKey('reader-prev')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 3);
+    expect(state.debugAnchorIndex, 3);
+    await tester.tap(find.byKey(const ValueKey('reader-prev')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 2);
+    expect(state.debugAnchorIndex, 2);
+    expect(state.debugPinnedAnchorIndex, 2);
+
+    Future<void> focusScroll() async {
+      Focus.of(tester.element(find.byType(ReaderScrollView))).requestFocus();
+      await tester.pump();
+    }
+
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 3);
+    expect(state.debugAnchorIndex, 3);
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 4);
+    expect(state.debugAnchorIndex, 4);
+    await focusScroll();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 3);
+    expect(state.debugAnchorIndex, 3);
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 4);
+    expect(state.debugAnchorIndex, 4);
+    await focusScroll();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 3);
+    expect(state.debugAnchorIndex, 3);
+
+    await controller.goToPage(1);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(state.debugAnchorIndex, 1);
+    expect(state.debugPinnedAnchorIndex, 1);
+    expect(
+      state.debugScrollOffset,
+      closeTo(metrics.offsetForPage(1), 0.5),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll ignores editing shortcuts and never mutates the document', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SaveCountingRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3),
+    );
+    controller.addStroke(
+      const [Offset(10, 10), Offset(60, 60)],
+      const [1, 1],
+      false,
+    );
+    controller.addTextBox('clip', center: const Offset(20, 20), infinite: false);
+    controller.setTool(EditorTool.select);
+    controller.selectAll();
+    controller.copySelection();
+    expect(controller.canPaste, isTrue);
+    expect(await controller.flush(), isTrue);
+    final saveCallsBeforeScroll = repo.saveCalls;
+    final annotationCount = controller.page!.annotationCount;
+    expect(saveCallsBeforeScroll, greaterThan(0));
+
+    await _enableScrollLayout(tester);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    final state = _scrollState(tester);
+    expect(state.debugAnchorIndex, 0);
+    expect(controller.canUndo, isTrue);
+    expect(controller.canPaste, isTrue);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    Focus.of(tester.element(find.byType(ReaderScrollView))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+
+    expect(controller.pageIndex, 0);
+    expect(state.debugAnchorIndex, 0);
+    expect(controller.page!.annotationCount, annotationCount);
+    expect(controller.canUndo, isTrue);
+    expect(controller.canPaste, isTrue);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(repo.saveCalls, saveCallsBeforeScroll);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll annotate schedules paged vector for current page', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _ControlledVectorRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3),
+    );
+    await _enableScrollLayout(tester);
+    await controller.goToPage(1);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(controller.currentVector, isNull);
+    await tester.tap(find.byKey(const ValueKey('reader-annotate')));
+    await tester.pumpAndSettle();
+    expect(controller.readerMode, isFalse);
+    expect(controller.pageIndex, 1);
+    expect(find.byType(CanvasView), findsOneWidget);
+    await _pumpUntil(tester, () => controller.currentVector != null);
+    expect(controller.debugReaderPagedVectorActiveCount, greaterThanOrEqualTo(1));
+    expect(controller.debugReaderScrollVectorActiveCount, 0);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() => controller.flush());
+  });
+
+  testWidgets('continuous scroll failed page retry applies page assets and renders', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _FailingPageRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 4),
+    );
+    final secondId = controller.pages[1].id;
+    final secondAssetId = controller.pages[1].sourceAssetId;
+    final thirdId = controller.pages[3].id;
+    final thirdAssetId = controller.pages[3].sourceAssetId;
+    repo.failingPageIds.add(secondId);
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    state.scrollController!.jumpTo(state.debugMetrics!.offsetForPage(1));
+    await tester.pump();
+    final errorKey = ValueKey(
+      'reader-page-error-${controller.documentId}-$secondId',
+    );
+    await _pumpUntil(tester, () => find.byKey(errorKey).evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final loadsAtError = controller.debugReaderPageLoads;
+    controller.applyExternalMeta(title: 'Still error', updatedAt: 7);
+    await tester.pumpAndSettle();
+    expect(controller.debugReaderPageLoads, loadsAtError);
+    expect(find.byKey(errorKey), findsOneWidget);
+
+    repo.failingPageIds.remove(secondId);
+    await tester.tap(
+      find.byKey(ValueKey('reader-page-retry-${controller.documentId}-$secondId')),
+    );
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () =>
+          find
+              .byKey(
+                ValueKey(
+                  'reader-page-static-${controller.documentId}-$secondId',
+                ),
+              )
+              .evaluate()
+              .isNotEmpty,
+    );
+    if (secondAssetId != null) {
+      await _pumpUntil(
+        tester,
+        () => controller.assetCache.hasImage(secondAssetId),
+      );
+      expect(controller.assetCache.hasImage(secondAssetId), isTrue);
+    } else {
+      expect(controller.peekReaderPage(1), isNotNull);
+    }
+
+    // Direct loadReaderPageModel also applies assets for a page outside the
+    // current window.
+    if (thirdAssetId != null) {
+      expect(controller.peekReaderPage(3), isNull);
+      final model = await controller.loadReaderPageModel(3);
+      expect(model?.id, thirdId);
+      await _pumpUntil(
+        tester,
+        () => controller.assetCache.hasImage(thirdAssetId),
+      );
+      expect(controller.assetCache.hasImage(thirdAssetId), isTrue);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('continuous scroll system back waits for uncached anchor commit before leaving', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      writer: (file) => _writeManyPagePdf(file, 5),
+    );
+    await _enableScrollLayout(tester);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    final targetOffset = metrics.offsetForPage(3);
+    state.scrollBy(targetOffset - state.debugScrollOffset);
+    expect(state.debugAnchorIndex, 3);
+    expect(controller.peekReaderPage(3), isNull);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(harness.workspace.activeTab, isNull);
+    expect(controller.pageIndex, 3);
+    expect(controller.page?.id, controller.pages[3].id);
+    final saved = decodeReadingPosition(
+      harness.repository.getSetting(readingSettingKey(controller.documentId)),
+    );
+    expect(saved?.pageIndex, 3);
+    expect(saved?.pageId, controller.pages[3].id);
+    expect(harness.workspace.readingPositions[controller.documentId]?.pageIndex, 3);
+    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('continuous scroll window asset union prefetches and preserves external leases', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(
+      tester,
+      harness,
+      encryptedFixture: true,
+    );
+    final assetIds = [
+      for (final page in controller.pages)
+        if (page.sourceAssetId != null) page.sourceAssetId!,
+    ];
+    expect(controller.pages.length, 2);
+    expect(assetIds.length, 2);
+    await _enableScrollLayout(tester);
+    await _pumpUntil(
+      tester,
+      () => assetIds.every(controller.assetCache.hasImage),
+    );
+    expect(assetIds.every(controller.assetCache.hasImage), isTrue);
+
+    await controller.loadReaderPageModel(1);
+    await controller.goToPage(1);
+    await tester.pumpAndSettle();
+    final lease = (await tester.runAsync(
+      () => controller.assetCache.loadManyLease([assetIds[0]]),
+    ))!;
+    expect(lease.images[assetIds[0]], isNotNull);
+    // Insert a note page at the end so the viewport window excludes page 0.
+    expect(controller.addPageAfterCurrent(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 3);
+    expect(controller.pageIndex, 2);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(controller.assetCache.hasImage(assetIds[0]), isTrue);
+    expect(controller.assetCache.hasImage(assetIds[1]), isTrue);
+    lease.release();
+    await tester.pump();
+    expect(controller.assetCache.hasImage(assetIds[0]), isFalse);
+    expect(controller.assetCache.hasImage(assetIds[1]), isTrue);
+
+    controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await _pumpUntil(
+      tester,
+      () => controller.assetCache.hasImage(assetIds[0]),
+    );
+    expect(controller.assetCache.hasImage(assetIds[0]), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() => controller.flush());
+    await tester.pump(const Duration(milliseconds: 200));
   });
 }

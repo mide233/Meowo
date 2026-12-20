@@ -9,11 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/asset_cache.dart';
 import 'package:meowo/features/editor/book_vector.dart';
+import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
 import 'package:meowo/features/editor/page_painter.dart';
 import 'package:meowo/features/editor/page_thumbnail_cache.dart';
+import 'package:meowo/features/editor/reader_scroll_view.dart';
+import 'package:meowo/l10n/l10n.dart';
 
 const String _redSvg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
@@ -84,6 +88,102 @@ class _ExtractControlRepository extends MeowoRepository {
   ) {
     throw StateError('sync extractAsset must not be called');
   }
+}
+
+class _ScrollPerfRepository extends MeowoRepository {
+  _ScrollPerfRepository({
+    required super.core,
+    required super.libraryRoot,
+    required this.opened,
+  }) {
+    for (final summary in opened.pages) {
+      models[summary.id] = PageModel(
+        id: summary.id,
+        index: summary.index,
+        width: summary.width,
+        height: summary.height,
+        background: summary.background,
+        isNotePage: summary.isNotePage,
+        sourceIndex: summary.sourceIndex,
+        sourceAssetId: null,
+        body: null,
+        layers: [
+          PageLayer(
+            id: '${summary.id}-layer',
+            index: 0,
+            name: '',
+            visible: true,
+            locked: false,
+            opacity: 1,
+            elements: const [],
+          ),
+        ],
+      );
+    }
+  }
+
+  final DocumentOpenResult opened;
+  final Map<String, PageModel> models = {};
+  final Map<String, String> settings = {};
+  int svgRequests = 0;
+  int saveCalls = 0;
+  int getPageCalls = 0;
+
+  @override
+  String? getSetting(String key) => settings[key];
+
+  @override
+  void setSetting(String key, String? value) {
+    if (value == null) {
+      settings.remove(key);
+    } else {
+      settings[key] = value;
+    }
+  }
+
+  @override
+  DocumentOpenResult openDocument(String id) => opened;
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
+    getPageCalls++;
+    final resolved = pageId ?? opened.pages[pageIndex!].id;
+    return models[resolved]!;
+  }
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    saveCalls++;
+    return 1;
+  }
+
+  @override
+  Future<Map<int, String>> renderBookPagesSvg(
+    String documentId,
+    List<int> pageIndexes,
+  ) {
+    svgRequests++;
+    return Future.value(const {});
+  }
+
+  @override
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) async =>
+      BookReaderInfo(
+        available: true,
+        pageCount: opened.document.book?.pageCount ?? 0,
+      );
+
+  @override
+  Future<BookPageReaderBatch> getBookPageReaderData(
+    String documentId,
+    List<int> pageIndexes,
+  ) async =>
+      BookPageReaderBatch(
+        pages: [
+          for (final index in pageIndexes)
+            BookPageReaderData(index: index, width: 300, height: 400),
+        ],
+      );
 }
 
 Future<_AssetFixture> _assetFixture(
@@ -1591,6 +1691,219 @@ void main() {
         }
       }
     }
+  });
+
+  testWidgets('continuous scroll 500 pages mounts only nearby tiles and stays bounded', (tester) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final dir = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('meowo-scroll-perf-'),
+    );
+    final core = await tester.runAsync(() => MeowoCore.open(dir!.path));
+    addTearDown(() async {
+      try {
+        await dir!.delete(recursive: true);
+      } catch (_) {}
+    });
+    addTearDown(() => core!.close());
+
+    final summaries = [
+      for (var i = 0; i < 500; i++)
+        PageSummary(
+          id: 'perf-page-$i',
+          index: i,
+          width: 300,
+          height: 400,
+          background: PageBackground.blank,
+          isNotePage: false,
+          sourceIndex: i,
+          sourceAssetId: null,
+          hasBody: false,
+        ),
+    ];
+    final meta = DocumentMeta(
+      id: 'perf-doc',
+      title: 'Synthetic 500',
+      kind: DocumentKind.book,
+      createdAt: 0,
+      updatedAt: 0,
+      paper: PaperSpec.forRequest(),
+      brushes: BrushSettings.defaults(),
+      book: const BookInfo(
+        format: 'pdf',
+        mime: 'application/pdf',
+        assetId: 'source',
+        pageCount: 500,
+        title: 'Synthetic 500',
+        author: '',
+        vector: 'svg',
+        vectorFallbackReason: '',
+        encrypted: false,
+      ),
+    );
+    final opened = DocumentOpenResult(document: meta, pages: summaries);
+    final repo = _ScrollPerfRepository(
+      core: core!,
+      libraryRoot: dir!.path,
+      opened: opened,
+    );
+    repo.settings[readerLayoutSettingKey] = 'scroll';
+    final controller = EditorController(
+      repository: repo,
+      opened: opened,
+      readOnly: false,
+    );
+    addTearDown(controller.dispose);
+
+    // Metrics stay deterministic and fast across 500 pages.
+    final metrics = ReaderScrollMetrics(
+      pages: summaries,
+      viewport: const Size(800, 900),
+    );
+    final watch = Stopwatch()..start();
+    var checksum = 0;
+    for (var i = 0; i < 500; i++) {
+      checksum += metrics.pageAtScrollOffset(metrics.offsetForPage(i));
+    }
+    final metricsMicros = watch.elapsedMicroseconds;
+    expect(checksum, 500 * 499 ~/ 2);
+    expect(metrics.pageCount, 500);
+
+    await controller.initialize();
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => ReaderScrollView(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final state = tester.state<ReaderScrollViewState>(find.byType(ReaderScrollView));
+    expect(find.byType(ReaderPageTile), findsWidgets);
+    expect(find.byType(ReaderPageTile).evaluate().length, lessThan(10));
+    expect(state.debugMountedTileCount, lessThan(10));
+    expect(controller.debugReaderPageCacheLength, lessThanOrEqualTo(16));
+    expect(controller.debugReaderVectorBatchRequests, lessThanOrEqualTo(2));
+    expect(controller.debugReaderVectorInFlight, 0);
+    expect(controller.debugReaderWindowUpdates, lessThanOrEqualTo(2));
+    expect(state.debugMetrics!.pageCount, 500);
+    expect(state.debugTileBuildCount, lessThan(10));
+    expect(state.debugBuiltPageIndexes.any((index) => index > 5), isFalse);
+    expect(controller.debugReaderPageLoads, lessThan(10));
+    expect(repo.getPageCalls, lessThan(10));
+
+    // Scrolling within the current page produces no controller notifications,
+    // no document saves and no extra vector batches.
+    final notificationsBefore = <int>[];
+    void countNotify() => notificationsBefore.add(1);
+    controller.addListener(countNotify);
+    final windowUpdatesBefore = controller.debugReaderWindowUpdates;
+    final vectorRequestsBefore = repo.svgRequests;
+    final scrollOffsetBefore = state.debugScrollOffset;
+    state.scrollBy(80);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugScrollOffset, greaterThan(scrollOffsetBefore));
+    expect(notificationsBefore, isEmpty);
+    expect(controller.debugReaderWindowUpdates, windowUpdatesBefore);
+    expect(repo.svgRequests, vectorRequestsBefore);
+    expect(repo.saveCalls, 0);
+    controller.removeListener(countNotify);
+
+    // A far external jump rebuilds only the nearby tiles/window.
+    final builtBeforeJump = Set<int>.of(state.debugBuiltPageIndexes);
+    final tileBuildsBeforeJump = state.debugTileBuildCount;
+    final loadsBeforeJump = controller.debugReaderPageLoads;
+    final getPagesBeforeJump = repo.getPageCalls;
+    await controller.goToPage(499);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 499);
+    expect(state.debugAnchorIndex, 499);
+    expect(find.byType(ReaderPageTile).evaluate().length, lessThan(10));
+    expect(state.debugMountedTileCount, lessThan(10));
+    expect(controller.debugReaderPageCacheLength, lessThanOrEqualTo(16));
+    expect(controller.debugReaderVectorInFlight, 0);
+    expect(controller.debugReaderVectorBatchRequests, lessThanOrEqualTo(3));
+    expect(repo.saveCalls, 0);
+    final newBuiltAfterJump = state.debugBuiltPageIndexes.difference(
+      builtBeforeJump,
+    );
+    expect(newBuiltAfterJump, isNotEmpty);
+    expect(newBuiltAfterJump.every((index) => index >= 490), isTrue);
+    expect(state.debugTileBuildCount - tileBuildsBeforeJump, lessThan(10));
+    expect(controller.debugReaderPageLoads - loadsBeforeJump, lessThan(10));
+    expect(repo.getPageCalls - getPagesBeforeJump, lessThan(10));
+    expect(tester.takeException(), isNull);
+
+    // Restoring a saved position near page 400 constructs only nearby tiles
+    // and performs a bounded number of page loads.
+    repo.settings[readingSettingKey('perf-doc')] = jsonEncode({
+      'v': 1,
+      'pageId': 'perf-page-400',
+      'pageIndex': 400,
+    });
+    final restoredController = EditorController(
+      repository: repo,
+      opened: opened,
+      readOnly: false,
+    );
+    addTearDown(restoredController.dispose);
+    await restoredController.initialize();
+    expect(restoredController.readerLayout, ReaderLayout.scroll);
+    expect(restoredController.pageIndex, 400);
+    final getPagesBeforeRestore = repo.getPageCalls;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: restoredController,
+            builder: (context, _) =>
+                ReaderScrollView(controller: restoredController),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final restoredState = tester.state<ReaderScrollViewState>(
+      find.byType(ReaderScrollView),
+    );
+    expect(restoredState.debugBuiltPageIndexes, isNotEmpty);
+    expect(
+      restoredState.debugBuiltPageIndexes.every((index) => index >= 390),
+      isTrue,
+    );
+    expect(restoredState.debugBuiltPageIndexes.every((index) => index <= 410), isTrue);
+    expect(restoredState.debugTileBuildCount, lessThan(10));
+    expect(restoredController.debugReaderPageLoads, lessThan(10));
+    expect(repo.getPageCalls - getPagesBeforeRestore, lessThan(15));
+    expect(restoredController.debugReaderPageCacheLength, lessThanOrEqualTo(16));
+    expect(
+      restoredState.debugScrollOffset,
+      closeTo(restoredState.debugMetrics!.offsetForPage(400), 0.5),
+    );
+    expect(restoredState.debugAnchorIndex, 400);
+    expect(find.byType(ReaderPageTile).evaluate().length, lessThan(10));
+
+    debugPrint(
+      'reader_scroll_perf: metrics_500=${metricsMicros}us '
+      'tiles=${state.debugMountedTileCount} '
+      'vector_batches=${controller.debugReaderVectorBatchRequests} '
+      'restore_tiles=${restoredState.debugTileBuildCount} '
+      'restore_loads=${restoredController.debugReaderPageLoads}',
+    );
   });
 
   test('performance foundation microbench timing (informational)', () {

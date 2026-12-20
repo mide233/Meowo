@@ -15,7 +15,7 @@ public release.
 | file_selector | 1.1.0 (+ platform packages) | BSD-3-Clause | File pickers |
 | flutter_svg | 2.3.0 (+ vector_graphics) | MIT | Vector PDF page background |
 | flutter_markdown | 0.7.7+1 (discontinued upstream) | BSD-3-Clause | Markdown preview in text dialog |
-| markdown | 7.3.1 | BSD-3-Clause | Markdown parser (transitive) |
+| markdown | 7.3.1 | BSD-3-Clause | Markdown parser (direct dependency; rich canvas/PNG/PDF text layout and preview) |
 | path_provider | 2.1.6 | BSD-3-Clause | Library directory |
 
 Notes:

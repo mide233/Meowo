@@ -367,6 +367,8 @@
   "readingMode": "Reading mode",
   "readerSelectText": "Select text",
   "readerHand": "Swipe pages",
+  "readerLayoutScroll": "Continuous scroll",
+  "readerLayoutPaged": "Paged view",
   "searchInBookTitle": "Search in book",
   "searchFieldHint": "Search this book",
   "searchPrompt": "Enter a word or phrase to search this book.",

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/reading_preferences.dart';
 import '../../l10n/l10n.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
@@ -35,11 +36,15 @@ class ReaderTopChrome extends StatelessWidget {
     required this.controller,
     required this.actions,
     required this.onExitReadingMode,
+    this.onSelectText,
+    this.onToggleReaderLayout,
   });
 
   final EditorController controller;
   final EditorScreenActions actions;
   final VoidCallback onExitReadingMode;
+  final VoidCallback? onSelectText;
+  final VoidCallback? onToggleReaderLayout;
 
   @override
   Widget build(BuildContext context) {
@@ -127,9 +132,15 @@ class ReaderTopChrome extends StatelessWidget {
                     case 'bookmarks':
                       actions.onOpenBookmarks();
                     case 'selectText':
-                      controller.setTool(EditorTool.textSelect);
+                      if (onSelectText != null) {
+                        onSelectText!();
+                      } else {
+                        controller.setTool(EditorTool.textSelect);
+                      }
                     case 'hand':
                       controller.setTool(EditorTool.hand);
+                    case 'toggleLayout':
+                      onToggleReaderLayout?.call();
                     case 'annotate':
                       onExitReadingMode();
                   }
@@ -144,6 +155,16 @@ class ReaderTopChrome extends StatelessWidget {
                     child: Text(l10n.readerSelectText),
                   ),
                   PopupMenuItem(value: 'hand', child: Text(l10n.readerHand)),
+                  if (controller.meta.isBook)
+                    PopupMenuItem(
+                      key: const ValueKey('reader-layout-toggle'),
+                      value: 'toggleLayout',
+                      child: Text(
+                        controller.readerLayout == ReaderLayout.scroll
+                            ? l10n.readerLayoutPaged
+                            : l10n.readerLayoutScroll,
+                      ),
+                    ),
                   const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'annotate',

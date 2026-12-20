@@ -1217,6 +1217,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerHand => 'Swipe pages';
 
   @override
+  String get readerLayoutScroll => 'Continuous scroll';
+
+  @override
+  String get readerLayoutPaged => 'Paged view';
+
+  @override
   String get searchInBookTitle => 'Search in book';
 
   @override

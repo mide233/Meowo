@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/theme.dart';
-import 'page_painter.dart';
+import 'markdown_text.dart';
 
 /// Immutable text styling values edited by [showTextStyleDialog].
 @immutable
@@ -121,30 +121,22 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
   late Color _color = widget.initial.color;
   late TextAlignment _align = widget.initial.align;
 
-  TextAlign _textAlign(TextAlignment align) {
-    return switch (align) {
-      TextAlignment.left => TextAlign.left,
-      TextAlignment.center => TextAlign.center,
-      TextAlignment.right => TextAlign.right,
-    };
-  }
-
   bool _previewOverflows(double layoutWidth) {
     final markdown = widget.previewMarkdown;
     if (markdown == null || markdown.trim().isEmpty || layoutWidth <= 0) {
       return false;
     }
     final threshold = widget.previewHeight ?? 84.0;
-    final painter = TextPainter(
-      text: TextSpan(
-        text: plainTextFromMarkdown(markdown),
-        style: TextStyle(fontSize: _fontSize, height: _lineHeight),
-      ),
-      textAlign: _textAlign(_align),
-      textDirection: TextDirection.ltr,
-      maxLines: null,
-    )..layout(maxWidth: layoutWidth);
-    return painter.height > threshold + 0.5;
+    final metrics = measureMarkdownText(
+      markdown: markdown,
+      maxWidth: layoutWidth,
+      fontSize: _fontSize,
+      lineHeight: _lineHeight,
+      color: _color,
+      align: _align,
+      opacity: _opacity,
+    );
+    return metrics.height > threshold + 0.5;
   }
 
   Widget _sliderLabel(BuildContext context, String label, String value) {
@@ -241,11 +233,9 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
     }
     final previewText = widget.previewMarkdown;
     final hasPreview = previewText != null && previewText.trim().isNotEmpty;
-    final layoutWidth = widget.previewWidth ?? dialogWidth;
-    final overflows = hasPreview && _previewOverflows(layoutWidth);
-    final effectiveColor = _color.withValues(
-      alpha: (_color.a * _opacity).clamp(0.0, 1.0),
-    );
+    const previewPadding = 8.0;
+    final previewInnerWidth = math.max(0.0, dialogWidth - previewPadding * 2);
+    final overflows = hasPreview && _previewOverflows(previewInnerWidth);
     final previewBoxHeight = ((widget.previewHeight ?? 96) * 0.6)
         .clamp(56.0, 100.0)
         .toDouble();
@@ -363,19 +353,27 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
                 width: double.infinity,
                 height: previewBoxHeight,
                 clipBehavior: Clip.antiAlias,
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(previewPadding),
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerLowest,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: scheme.outlineVariant),
                 ),
-                child: Text(
-                  plainTextFromMarkdown(previewText),
-                  textAlign: _textAlign(_align),
-                  style: TextStyle(
-                    fontSize: _fontSize,
-                    height: _lineHeight,
-                    color: effectiveColor,
+                child: Semantics(
+                  label: plainTextForSemantics(previewText),
+                  child: CustomPaint(
+                    key: const ValueKey('text-style-preview'),
+                    painter: MarkdownTextPainter(
+                      markdown: previewText,
+                      fontSize: _fontSize,
+                      lineHeight: _lineHeight,
+                      color: _color,
+                      align: _align,
+                      opacity: _opacity,
+                      showOverflowMarker: false,
+                      fillBlockWidth: true,
+                    ),
+                    child: const SizedBox.expand(),
                   ),
                 ),
               ),

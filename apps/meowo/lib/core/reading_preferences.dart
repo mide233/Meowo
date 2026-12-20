@@ -5,6 +5,23 @@ import 'reader_models.dart';
 const String readingKeyPrefix = 'reading.';
 const String bookmarksKeyPrefix = 'bookmarks.';
 
+/// Reader presentation layout preference (workspace-global setting, never
+/// stored inside `.meowo` snapshots and never purged with a document).
+enum ReaderLayout { paged, scroll }
+
+const String readerLayoutSettingKey = 'reader.layout';
+
+/// Decodes the layout setting defensively. Missing, unknown or corrupt values
+/// fall back to the default [ReaderLayout.paged].
+ReaderLayout decodeReaderLayout(String? raw) =>
+    raw == 'scroll' ? ReaderLayout.scroll : ReaderLayout.paged;
+
+/// Canonical wire value for [readerLayoutSettingKey].
+String encodeReaderLayout(ReaderLayout layout) => switch (layout) {
+  ReaderLayout.paged => 'paged',
+  ReaderLayout.scroll => 'scroll',
+};
+
 const int maxReadingPositionBytes = 128;
 const int maxBookmarkCount = 40;
 const int maxBookmarkLabelScalars = 40;

@@ -1,7 +1,7 @@
 name: meowo
 description: "Meowo 喵记 — pen-first notes, documents and fixed-page books."
 publish_to: 'none'
-version: 1.0.0-alpha.13+13
+version: 1.0.0-alpha.14+14
 
 environment:
   sdk: ^3.13.5
@@ -16,6 +16,7 @@ dependencies:
   file_selector: ^1.1.0
   flutter_svg: 2.3.0
   flutter_markdown: ^0.7.7+1
+  markdown: ^7.3.1
   path_provider: ^2.1.6
 
 dev_dependencies:

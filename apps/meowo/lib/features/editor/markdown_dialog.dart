@@ -73,6 +73,9 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
         child: MarkdownBody(
           data: _controller.text,
           selectable: true,
+          // Intentional parity with canvas rich Markdown: single newlines stay
+          // line breaks instead of flutter_markdown collapsing them to spaces.
+          softLineBreak: true,
           styleSheet: MarkdownStyleSheet.fromTheme(theme),
         ),
       ),

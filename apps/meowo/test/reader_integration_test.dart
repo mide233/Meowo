@@ -101,6 +101,22 @@ Future<void> _disposeRepo(
   } catch (_) {}
 }
 
+Future<void> _waitFor(
+  bool Function() condition, {
+  String? reason,
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  final watch = Stopwatch()..start();
+  while (!condition()) {
+    if (watch.elapsed > timeout) {
+      throw TestFailure(
+        'condition${reason == null ? '' : ' ($reason)'} was not reached before timeout',
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   group('collectListSettingsPages', () {
     test('collects pages in order with advancing offsets and stops when complete', () async {
@@ -640,6 +656,152 @@ void main() {
     expect(resumed.page!.id, page1Id);
     expect(resumed.bookmarks.single.pageId, page0Id);
     expect(resumed.isCurrentPageBookmarked, isFalse);
+  });
+
+  test('listen continuous scroll window uses real FFI vectors, links, progress and read-only session', () async {
+    final ctx = await _createRepo();
+    addTearDown(() => _disposeRepo(ctx));
+    final repo = ctx.repository;
+    final pdf = File('${ctx.dir.path}/scroll.pdf');
+    writeOutlineTestPdf(pdf);
+    final imported = await repo.importBook(pdf.path);
+    final docId = imported.id;
+    final opened = repo.openDocument(docId);
+    final controller = EditorController(
+      repository: repo,
+      opened: opened,
+      readOnly: false,
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    expect(controller.readerLayout, ReaderLayout.paged);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(repo.getSetting(readerLayoutSettingKey), 'scroll');
+    expect(controller.tool, EditorTool.hand);
+
+    controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await controller.loadCurrentPageReaderData();
+    await _waitFor(
+      () => controller.readerLinksForDocumentPage(0).isNotEmpty,
+      reason: 'links page 0',
+    );
+    expect(
+      controller.readerLinksForDocumentPage(0).any((link) => link.external),
+      isTrue,
+    );
+    await _waitFor(
+      () => controller.debugReaderVectorBatchRequests > 0,
+      reason: 'vector request started',
+    );
+    await _waitFor(
+      () =>
+          controller.debugReaderVectorInFlight == 0 &&
+          (controller.readerVectorForPage(controller.pages[0].id) != null ||
+              controller.debugReaderScrollVectorUnavailable(
+                controller.pages[0].id,
+              )),
+      reason: 'vector page 0 settled',
+    );
+    if (controller.readerVectorForPage(controller.pages[0].id) != null) {
+      expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
+      expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+    }
+
+    if (!controller.syncReaderScrollPage(1)) {
+      await _waitFor(
+        () => controller.pageIndex == 1,
+        reason: 'sync reader scroll page 1',
+      );
+    }
+    expect(controller.pageIndex, 1);
+    expect(controller.page?.id, controller.pages[1].id);
+    await _waitFor(
+      () => controller.currentTextLines.isNotEmpty,
+      reason: 'text page 1',
+    );
+    expect(controller.readerLinksForDocumentPage(1), isEmpty);
+    final reading = decodeReadingPosition(repo.getSetting(readingSettingKey(docId)));
+    expect(reading?.pageIndex, 1);
+    expect(reading?.pageId, controller.pages[1].id);
+    // No document edits were introduced by scrolling.
+    final reopenedDocument = repo.openDocument(docId);
+    expect(reopenedDocument.pages.first.annotationCount, 0);
+    expect(reopenedDocument.pages.last.annotationCount, 0);
+
+    // Resume with saved scroll layout and reading position.
+    controller.dispose();
+    final resumed = EditorController(
+      repository: repo,
+      opened: repo.openDocument(docId),
+      readOnly: false,
+    );
+    addTearDown(resumed.dispose);
+    await resumed.initialize();
+    expect(resumed.readerLayout, ReaderLayout.scroll);
+    expect(resumed.pageIndex, 1);
+
+    // Read-only session keeps layout/navigation resources but writes nothing.
+    final secondCore = await MeowoCore.open(ctx.dir.path);
+    addTearDown(secondCore.close);
+    final readOnlyRepo = MeowoRepository(core: secondCore, libraryRoot: ctx.dir.path);
+    expect(readOnlyRepo.readOnly, isTrue);
+    final readOnly = EditorController(
+      repository: readOnlyRepo,
+      opened: readOnlyRepo.openDocument(docId),
+      readOnly: true,
+    );
+    addTearDown(readOnly.dispose);
+    await readOnly.initialize();
+    expect(readOnly.readerLayout, ReaderLayout.scroll);
+    expect(readOnly.pageIndex, 1);
+    readOnly.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await _waitFor(
+      () =>
+          readOnly.debugReaderVectorInFlight == 0 &&
+          readOnly.debugReaderVectorBatchRequests > 0 &&
+          (readOnly.readerVectorForPage(readOnly.pages[0].id) != null ||
+              readOnly.debugReaderScrollVectorUnavailable(
+                readOnly.pages[0].id,
+              )),
+      reason: 'read-only vector page 0 settled',
+    );
+    await readOnly.loadReaderPageModel(0);
+    expect(readOnly.syncReaderScrollPage(0), isTrue);
+    expect(readOnly.pageIndex, 0);
+    final stillReading = decodeReadingPosition(
+      repo.getSetting(readingSettingKey(docId)),
+    );
+    expect(stillReading?.pageIndex, 1);
+    expect(repo.getSetting(readerLayoutSettingKey), 'scroll');
+  });
+
+  test('raster encrypted continuous scroll never requests vector SVG and keeps PNG fallback', () async {
+    final ctx = await _createRepo();
+    addTearDown(() => _disposeRepo(ctx));
+    final repo = ctx.repository;
+    final fixture = File('test/fixtures/encrypted.pdf');
+    final imported = await repo.importBook(fixture.path, password: 'secret');
+    final docId = imported.id;
+    final controller = EditorController(
+      repository: repo,
+      opened: repo.openDocument(docId),
+      readOnly: false,
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    expect(controller.meta.book?.vector, 'raster');
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(controller.debugReaderVectorBatchRequests, 0);
+    expect(controller.readerVectorForPage(controller.pages[0].id), isNull);
+    expect(controller.debugReaderScrollVectorActiveCount, 0);
+    await controller.loadReaderPageModel(1);
+    expect(controller.syncReaderScrollPage(1), isTrue);
+    expect(controller.pageIndex, 1);
+    final saved = decodeReadingPosition(repo.getSetting(readingSettingKey(docId)));
+    expect(saved?.pageIndex, 1);
   });
 
   test('editor controller reorders pages through real FFI and persists order', () async {

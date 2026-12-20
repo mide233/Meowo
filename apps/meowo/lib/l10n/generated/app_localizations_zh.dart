@@ -1189,6 +1189,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerHand => '手势翻页';
 
   @override
+  String get readerLayoutScroll => '连续滚动';
+
+  @override
+  String get readerLayoutPaged => '分页阅读';
+
+  @override
   String get searchInBookTitle => '书内搜索';
 
   @override

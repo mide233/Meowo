@@ -48,6 +48,22 @@ class _FlatTextChar {
   final PageTextChar char;
 }
 
+class _ReaderPageLoadTask {
+  _ReaderPageLoadTask();
+
+  final Completer<PageModel?> completer = Completer<PageModel?>();
+  final List<bool Function()?> waiters = <bool Function()?>[];
+
+  Future<PageModel?> get future => completer.future;
+
+  void complete(PageModel? value) {
+    if (!completer.isCompleted) completer.complete(value);
+  }
+
+  bool get hasActiveWaiter =>
+      waiters.any((waiter) => waiter == null || waiter());
+}
+
 /// Per-document editor state: current page, tools, selection, history and
 /// batched persistence. Pages are loaded lazily and saved as entity diffs.
 class EditorController extends ChangeNotifier {
@@ -71,6 +87,12 @@ class EditorController extends ChangeNotifier {
   late final UnmodifiableListView<PageSummary> pages;
   late final AssetImageCache assetCache;
   final BookVectorCache _vectors = BookVectorCache();
+  static const int maxScrollVectorActivePages = 5;
+  static const int maxScrollVectorTotalPages = 6;
+  static const int maxVectorBatchPages = 8;
+  final BookVectorCache _scrollVectors = BookVectorCache(
+    maxEntries: maxScrollVectorTotalPages,
+  );
 
   DocumentMeta _meta;
   PageModel? _page;
@@ -128,6 +150,21 @@ class EditorController extends ChangeNotifier {
 
   // Reading mode and resources.
   bool _readerMode = false;
+  ReaderLayout _readerLayout = ReaderLayout.paged;
+  final List<int> _scrollWindow = [];
+  int _scrollAnchorIndex = 0;
+  int _scrollVectorGeneration = 0;
+  int _scrollVectorRequestId = 0;
+  bool _scrollVectorInFlight = false;
+  final Map<String, _ReaderPageLoadTask> _readerPageLoadsInFlight = {};
+  String? _readerScrollAnchorCandidatePageId;
+  int _readerWindowGeneration = 0;
+  int _readerAnchorGeneration = 0;
+  int _debugReaderPageLoads = 0;
+  int _debugReaderCancelledLoads = 0;
+  int _debugReaderWindowUpdates = 0;
+  int _debugReaderVectorBatchRequests = 0;
+  int _debugReaderLayoutSwitches = 0;
   BookReaderInfo? _readerInfo;
   bool _readerInfoLoading = false;
   String? _readerInfoError;
@@ -201,7 +238,40 @@ class EditorController extends ChangeNotifier {
 
   // Reading mode/resource getters.
   bool get readerMode => _readerMode;
+  ReaderLayout get readerLayout => _readerLayout;
   BookReaderInfo? get readerInfo => _readerInfo;
+
+  @visibleForTesting
+  int get debugReaderPageLoads => _debugReaderPageLoads;
+  @visibleForTesting
+  int get debugReaderCancelledLoads => _debugReaderCancelledLoads;
+  @visibleForTesting
+  int get debugReaderWindowUpdates => _debugReaderWindowUpdates;
+  @visibleForTesting
+  int get debugReaderVectorBatchRequests => _debugReaderVectorBatchRequests;
+  @visibleForTesting
+  int get debugReaderVectorInFlight => _scrollVectorInFlight ? 1 : 0;
+  @visibleForTesting
+  int get debugReaderLayoutSwitches => _debugReaderLayoutSwitches;
+  @visibleForTesting
+  int get debugReaderScrollVectorActiveCount => _scrollVectors.activeCount;
+  @visibleForTesting
+  int get debugReaderScrollVectorRetiredCount => _scrollVectors.retiredCount;
+  @visibleForTesting
+  int get debugReaderScrollVectorCachedCount => _scrollVectors.cachedCount;
+  @visibleForTesting
+  int get debugReaderPagedVectorActiveCount => _vectors.activeCount;
+  @visibleForTesting
+  int get debugReaderPagedVectorCachedCount => _vectors.cachedCount;
+  @visibleForTesting
+  List<int> get debugReaderWindow => List.unmodifiable(_scrollWindow);
+  @visibleForTesting
+  int get debugReaderAnchorIndex => _scrollAnchorIndex;
+  @visibleForTesting
+  int get debugReaderPageCacheLength => _pageCache.length;
+  @visibleForTesting
+  bool debugReaderScrollVectorUnavailable(String pageId) =>
+      _scrollVectors.isUnavailable(pageId);
   bool get readerInfoLoading => _readerInfoLoading;
   String? get readerInfoError => _readerInfoError;
 
@@ -436,6 +506,7 @@ class EditorController extends ChangeNotifier {
       _readerMode = true;
       _tool = EditorTool.hand;
     }
+    _loadReaderLayoutFromStorage();
     _loadBookmarksFromStorage();
     _loadRecentColorsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
@@ -503,6 +574,14 @@ class EditorController extends ChangeNotifier {
   }
 
   void _schedulePageResources(PageModel page, {bool includeVector = true}) {
+    if (_isScrollReaderActive) {
+      // The continuous reader owns a multi-page resource window; keep its
+      // retained assets/vectors instead of shrinking to the paged single page.
+      _clampScrollWindowToPages();
+      _applyReaderWindowAssets();
+      if (includeVector) _scheduleScrollVectors();
+      return;
+    }
     final ids = _assetIdsFor(page);
     assetCache.retain(ids);
     unawaited(assetCache.loadMany(ids));
@@ -576,6 +655,532 @@ class EditorController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Continuous scroll reader (books-only, read-only presentation)
+  // ---------------------------------------------------------------------------
+
+  bool get _isScrollReaderActive =>
+      !_disposed &&
+      _meta.isBook &&
+      _readerMode &&
+      _readerLayout == ReaderLayout.scroll;
+
+  void _loadReaderLayoutFromStorage() {
+    if (!_meta.isBook) {
+      _readerLayout = ReaderLayout.paged;
+      return;
+    }
+    try {
+      _readerLayout = decodeReaderLayout(
+        repository.getSetting(readerLayoutSettingKey),
+      );
+    } catch (_) {
+      _readerLayout = ReaderLayout.paged;
+    }
+  }
+
+  void setReaderLayout(ReaderLayout layout) {
+    if (_disposed || !_meta.isBook) return;
+    if (_readerLayout == layout) return;
+    // Entering continuous scroll requires a clean flush: callers must flush
+    // pending edits first (the screen does this before switching).
+    if (layout == ReaderLayout.scroll &&
+        (_saveStatus == SaveStatus.failed || _pending.isNotEmpty)) {
+      return;
+    }
+    _readerLayout = layout;
+    _debugReaderLayoutSwitches++;
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          readerLayoutSettingKey,
+          encodeReaderLayout(layout),
+        );
+      } catch (_) {
+        // Layout persistence is best effort and must never break reading.
+      }
+    }
+    if (layout == ReaderLayout.scroll) {
+      _selectedIds.clear();
+      _additiveSelection = false;
+      _tool = EditorTool.hand;
+      _clearTextSelectionState();
+      _resetTransformState();
+      _resetEraseState();
+      _vectorGeneration++;
+      _scrollVectorGeneration++;
+      _readerWindowGeneration++;
+      _scrollAnchorIndex = _pageIndex;
+      _readerAnchorGeneration++;
+      _scrollWindow.clear();
+      _scrollVectors.retain(const {});
+      _readerScrollAnchorCandidatePageId = null;
+      _scheduleReaderData();
+    } else {
+      _scrollVectorGeneration++;
+      _readerWindowGeneration++;
+      _readerAnchorGeneration++;
+      _scrollWindow.clear();
+      _scrollVectors.retain(const {});
+      _readerScrollAnchorCandidatePageId = null;
+      final page = _page;
+      if (page != null) {
+        _schedulePageResources(page);
+      }
+      _scheduleReaderData();
+    }
+    _notify();
+  }
+
+  PageModel? peekReaderPage(int index) {
+    if (_disposed || index < 0 || index >= _pages.length) return null;
+    final summary = _pages[index];
+    final current = _page;
+    if (current != null && current.id == summary.id) {
+      return _normalizedIndex(current, index);
+    }
+    final cached = _pageCache[summary.id];
+    if (cached != null) return _normalizedIndex(cached, index);
+    final pending = _pending.upsertPages[summary.id];
+    if (pending != null) return _normalizedIndex(pending, index);
+    return null;
+  }
+
+  Future<PageModel?> loadReaderPageModel(
+    int index, {
+    bool Function()? shouldLoad,
+  }) {
+    if (_disposed || index < 0 || index >= _pages.length) {
+      return Future.value(null);
+    }
+    final cached = peekReaderPage(index);
+    if (cached != null) {
+      if (_isScrollReaderActive) _applyReaderWindowAssets(extraIndex: index);
+      return Future.value(cached);
+    }
+    final summary = _pages[index];
+    final pageId = summary.id;
+    final existing = _readerPageLoadsInFlight[pageId];
+    if (existing != null) {
+      existing.waiters.add(shouldLoad);
+      return existing.future;
+    }
+    final task = _ReaderPageLoadTask();
+    task.waiters.add(shouldLoad);
+    _readerPageLoadsInFlight[pageId] = task;
+    unawaited(_driveReaderPageLoad(task, index, pageId));
+    return task.future;
+  }
+
+  void _finishReaderPageLoad(
+    _ReaderPageLoadTask task,
+    String pageId,
+    PageModel? value,
+  ) {
+    if (identical(_readerPageLoadsInFlight[pageId], task)) {
+      _readerPageLoadsInFlight.remove(pageId);
+    }
+    task.complete(_disposed ? null : value);
+  }
+
+  Future<void> _driveReaderPageLoad(
+    _ReaderPageLoadTask task,
+    int index,
+    String pageId,
+  ) async {
+    // Yield once so callers (including widget initState/build scheduling)
+    // never run synchronous repository I/O inside a build phase.
+    await Future<void>.value();
+    if (_disposed) {
+      _finishReaderPageLoad(task, pageId, null);
+      return;
+    }
+    if (!task.hasActiveWaiter) {
+      _debugReaderCancelledLoads++;
+      _finishReaderPageLoad(task, pageId, null);
+      return;
+    }
+    final cached = peekReaderPage(index);
+    if (cached != null && cached.id == pageId) {
+      if (_isScrollReaderActive) _applyReaderWindowAssets(extraIndex: index);
+      _finishReaderPageLoad(task, pageId, cached);
+      return;
+    }
+    var targetIndex = index;
+    if (targetIndex < 0 ||
+        targetIndex >= _pages.length ||
+        _pages[targetIndex].id != pageId) {
+      targetIndex = _pages.indexWhere((page) => page.id == pageId);
+      if (targetIndex < 0) {
+        _finishReaderPageLoad(task, pageId, null);
+        return;
+      }
+    }
+    _debugReaderPageLoads++;
+    PageModel? result;
+    try {
+      final loaded = repository.getPage(documentId, pageId: pageId);
+      if (_disposed) {
+        _finishReaderPageLoad(task, pageId, null);
+        return;
+      }
+      if (targetIndex >= _pages.length || _pages[targetIndex].id != pageId) {
+        targetIndex = _pages.indexWhere((page) => page.id == pageId);
+        if (targetIndex < 0) {
+          _finishReaderPageLoad(task, pageId, null);
+          return;
+        }
+      }
+      final normalized = _normalizedIndex(loaded, targetIndex);
+      _cachePage(normalized);
+      result = normalized;
+    } catch (_) {
+      result = null;
+    }
+    if (result != null && _isScrollReaderActive) {
+      _applyReaderWindowAssets(extraIndex: targetIndex);
+    }
+    _finishReaderPageLoad(task, pageId, result);
+  }
+
+  /// Records a lightweight scroll-anchor candidate without notifying or
+  /// persisting. View controllers call this as the anchor moves so an
+  /// outgoing flush/dispose can commit the current reading page before a tab
+  /// switch or close.
+  void noteReaderScrollAnchor(int index) {
+    if (!_isScrollReaderActive) return;
+    if (index < 0 || index >= _pages.length) return;
+    _readerScrollAnchorCandidatePageId = _pages[index].id;
+  }
+
+  bool syncReaderScrollPage(int index, {bool notify = true}) {
+    if (!_isScrollReaderActive) return false;
+    if (index < 0 || index >= _pages.length) return false;
+    if (_saveStatus == SaveStatus.failed) return false;
+    _readerAnchorGeneration++;
+    final token = _readerAnchorGeneration;
+    final model = peekReaderPage(index);
+    if (model == null) {
+      final pageId = _pages[index].id;
+      unawaited(_loadReaderScrollAnchorModel(index, pageId, token));
+      return false;
+    }
+    return _applyReaderScrollAnchor(index, model, token, notify: notify);
+  }
+
+  Future<void> _loadReaderScrollAnchorModel(
+    int index,
+    String pageId,
+    int token,
+  ) async {
+    final model = await loadReaderPageModel(
+      index,
+      shouldLoad: () =>
+          _isScrollReaderActive &&
+          token == _readerAnchorGeneration &&
+          _saveStatus != SaveStatus.failed,
+    );
+    if (model == null || _disposed) return;
+    if (token != _readerAnchorGeneration) return;
+    if (_saveStatus == SaveStatus.failed) return;
+    if (!_isScrollReaderActive) return;
+    if (index < 0 ||
+        index >= _pages.length ||
+        _pages[index].id != pageId ||
+        model.id != pageId) {
+      return;
+    }
+    _applyReaderScrollAnchor(index, model, token, notify: true);
+  }
+
+  bool _applyReaderScrollAnchor(
+    int index,
+    PageModel model,
+    int token, {
+    bool notify = true,
+  }) {
+    if (_disposed || token != _readerAnchorGeneration) return false;
+    if (_saveStatus == SaveStatus.failed) return false;
+    if (!_isScrollReaderActive) return false;
+    if (index < 0 || index >= _pages.length) return false;
+    if (_pages[index].id != model.id) return false;
+    final normalized = _normalizedIndex(model, index);
+    _readerScrollAnchorCandidatePageId = _pages[index].id;
+    final alreadyCurrent =
+        _pageIndex == index &&
+        _page?.id == normalized.id &&
+        identical(_page, normalized);
+    if (alreadyCurrent) {
+      var changed = false;
+      if (_selectedIds.isNotEmpty) {
+        _selectedIds.clear();
+        changed = true;
+      }
+      if (_additiveSelection) {
+        _additiveSelection = false;
+        changed = true;
+      }
+      if (_hasTextSelectionState()) {
+        _clearTextSelectionState();
+        changed = true;
+      }
+      _resetTransformState();
+      _resetEraseState();
+      if (changed && notify) _notify();
+      return true;
+    }
+    _page = normalized;
+    _pageIndex = index;
+    _cachePage(normalized);
+    final previousActive = _activeLayerId;
+    if (previousActive == null || normalized.layerById(previousActive) == null) {
+      _activeLayerId =
+          normalized.layers.isEmpty ? null : normalized.layers.first.id;
+    }
+    _selectedIds.clear();
+    _additiveSelection = false;
+    _clearTextSelectionState();
+    _resetTransformState();
+    _resetEraseState();
+    if (notify) _scheduleReaderData();
+    _persistReadingPositionBestEffort();
+    if (notify) _notify();
+    return true;
+  }
+
+  void updateReaderWindow(
+    Iterable<int> pageIndexes, {
+    required int anchorIndex,
+  }) {
+    if (!_isScrollReaderActive || _pages.isEmpty) return;
+    final sanitized = <int>{};
+    for (final index in pageIndexes) {
+      if (index >= 0 && index < _pages.length) sanitized.add(index);
+    }
+    if (sanitized.isEmpty) {
+      final fallback = anchorIndex.clamp(0, _pages.length - 1).toInt();
+      sanitized.add(fallback);
+    }
+    final ordered = sanitized.toList()..sort();
+    final safeAnchor = anchorIndex.clamp(0, _pages.length - 1).toInt();
+    if (listEquals(ordered, _scrollWindow) &&
+        safeAnchor == _scrollAnchorIndex) {
+      return;
+    }
+    _scrollWindow
+      ..clear()
+      ..addAll(ordered);
+    _scrollAnchorIndex = safeAnchor;
+    _debugReaderWindowUpdates++;
+    final generation = ++_readerWindowGeneration;
+    for (final index in ordered) {
+      if (peekReaderPage(index) != null) continue;
+      unawaited(_loadReaderWindowPageModel(index, generation));
+    }
+    _applyReaderWindowAssets();
+    _scheduleScrollVectors();
+  }
+
+  Future<void> _loadReaderWindowPageModel(
+    int index,
+    int windowGeneration,
+  ) async {
+    if (_disposed || index < 0 || index >= _pages.length) return;
+    final pageId = _pages[index].id;
+    final model = await loadReaderPageModel(
+      index,
+      shouldLoad: () =>
+          _isScrollReaderActive &&
+          windowGeneration == _readerWindowGeneration &&
+          index >= 0 &&
+          index < _pages.length &&
+          _pages[index].id == pageId &&
+          _scrollWindow.contains(index),
+    );
+    if (model == null || _disposed) return;
+    if (windowGeneration != _readerWindowGeneration) return;
+    if (!_isScrollReaderActive) return;
+    if (!_scrollWindow.contains(index)) return;
+    if (index >= _pages.length || _pages[index].id != pageId) return;
+    _applyReaderWindowAssets();
+  }
+
+  void _clampScrollWindowToPages() {
+    if (_pages.isEmpty) {
+      _scrollWindow.clear();
+      _scrollAnchorIndex = 0;
+      return;
+    }
+    _scrollWindow.removeWhere((index) => index >= _pages.length);
+    _scrollAnchorIndex = _scrollAnchorIndex.clamp(0, _pages.length - 1).toInt();
+  }
+
+  void _applyReaderWindowAssets({int? extraIndex}) {
+    if (!_isScrollReaderActive) return;
+    final indices = <int>{..._scrollWindow};
+    if (extraIndex != null) indices.add(extraIndex);
+    indices.add(_scrollAnchorIndex);
+    if (_page != null) indices.add(_pageIndex);
+    final ids = <String>{};
+    for (final index in indices) {
+      if (index < 0 || index >= _pages.length) continue;
+      final model = peekReaderPage(index);
+      if (model == null) continue;
+      ids.addAll(_assetIdsFor(model));
+    }
+    assetCache.retain(ids);
+    if (ids.isNotEmpty) unawaited(assetCache.loadMany(ids));
+  }
+
+  List<({String pageId, int sourceIndex})> _desiredScrollVectorPages() {
+    if (!_isScrollReaderActive) return const [];
+    final book = _meta.book;
+    if (book == null || !book.supportsVector) return const [];
+    final eligible = <({int documentIndex, String pageId, int sourceIndex})>[];
+    for (final index in _scrollWindow) {
+      if (index < 0 || index >= _pages.length) continue;
+      final summary = _pages[index];
+      if (summary.isNotePage) continue;
+      final sourceIndex = summary.sourceIndex;
+      if (sourceIndex == null ||
+          sourceIndex < 0 ||
+          sourceIndex >= book.pageCount) {
+        continue;
+      }
+      eligible.add((
+        documentIndex: index,
+        pageId: summary.id,
+        sourceIndex: sourceIndex,
+      ));
+    }
+    eligible.sort((a, b) {
+      final da = (a.documentIndex - _scrollAnchorIndex).abs();
+      final db = (b.documentIndex - _scrollAnchorIndex).abs();
+      if (da != db) return da.compareTo(db);
+      return a.documentIndex.compareTo(b.documentIndex);
+    });
+    final limited = eligible.take(maxScrollVectorActivePages).toList();
+    return [
+      for (final entry in limited)
+        (pageId: entry.pageId, sourceIndex: entry.sourceIndex),
+    ];
+  }
+
+  void _scheduleScrollVectors() {
+    if (!_isScrollReaderActive) return;
+    final desired = _desiredScrollVectorPages();
+    final desiredIds = {for (final entry in desired) entry.pageId};
+    _scrollVectors.retain(desiredIds);
+    if (_scrollWindow.isEmpty) return;
+    if (_scrollVectorInFlight) return;
+    final missing = <({String pageId, int sourceIndex})>[];
+    final seenSource = <int>{};
+    for (final entry in desired) {
+      if (_scrollVectors[entry.pageId] != null) continue;
+      if (_scrollVectors.isUnavailable(entry.pageId)) continue;
+      if (_scrollVectors.isPending(entry.pageId)) continue;
+      if (!seenSource.add(entry.sourceIndex)) continue;
+      missing.add(entry);
+      if (missing.length >= maxVectorBatchPages) break;
+    }
+    if (missing.isEmpty) return;
+    final generation = _scrollVectorGeneration;
+    final requestId = ++_scrollVectorRequestId;
+    _scrollVectorInFlight = true;
+    _debugReaderVectorBatchRequests++;
+    unawaited(
+      _runScrollVectorBatch(missing, generation, requestId),
+    );
+  }
+
+  Future<void> _runScrollVectorBatch(
+    List<({String pageId, int sourceIndex})> batch,
+    int generation,
+    int requestId,
+  ) async {
+    var changed = false;
+    try {
+      final result = await repository.renderBookPagesSvg(
+        documentId,
+        [for (final entry in batch) entry.sourceIndex],
+      );
+      if (_disposed ||
+          generation != _scrollVectorGeneration ||
+          !_isScrollReaderActive) {
+        return;
+      }
+      for (final entry in batch) {
+        final desiredNow = {
+          for (final item in _desiredScrollVectorPages()) item.pageId,
+        };
+        if (!desiredNow.contains(entry.pageId)) continue;
+        final svg = result[entry.sourceIndex];
+        if (svg == null || svg.isEmpty) {
+          _scrollVectors.markUnavailable(entry.pageId);
+          changed = true;
+          continue;
+        }
+        final loaded = await _scrollVectors.load(entry.pageId, svg);
+        if (_disposed ||
+            generation != _scrollVectorGeneration ||
+            !_isScrollReaderActive) {
+          return;
+        }
+        final desiredAfter = {
+          for (final item in _desiredScrollVectorPages()) item.pageId,
+        };
+        if (loaded == null) {
+          if (desiredAfter.contains(entry.pageId)) {
+            _scrollVectors.markUnavailable(entry.pageId);
+            changed = true;
+          }
+        } else if (desiredAfter.contains(entry.pageId)) {
+          changed = true;
+        }
+      }
+    } catch (_) {
+      if (_disposed ||
+          generation != _scrollVectorGeneration ||
+          !_isScrollReaderActive) {
+        return;
+      }
+      final stillDesired = {
+        for (final entry in _desiredScrollVectorPages()) entry.pageId,
+      };
+      for (final entry in batch) {
+        if (!stillDesired.contains(entry.pageId)) continue;
+        if (!_scrollVectors.isUnavailable(entry.pageId)) {
+          _scrollVectors.markUnavailable(entry.pageId);
+          changed = true;
+        }
+      }
+    } finally {
+      if (requestId == _scrollVectorRequestId) {
+        _scrollVectorInFlight = false;
+        if (_isScrollReaderActive) {
+          if (changed) _notify();
+          _scheduleScrollVectors();
+        }
+      }
+    }
+  }
+
+  BookVectorPage? readerVectorForPage(String pageId) {
+    if (_disposed) return null;
+    final scroll = _scrollVectors[pageId];
+    if (scroll != null) return scroll;
+    return _vectors[pageId];
+  }
+
+  List<BookLink> readerLinksForDocumentPage(int index) {
+    if (_disposed || index < 0 || index >= _pages.length) return const [];
+    final summary = _pages[index];
+    if (summary.isNotePage) return const [];
+    final sourceIndex = summary.sourceIndex;
+    if (sourceIndex == null) return const [];
+    return _readerPageCache[sourceIndex]?.links ?? const [];
   }
 
   Future<bool> _navigateToPageIndex(int index) async {
@@ -1148,8 +1753,25 @@ class EditorController extends ChangeNotifier {
   void setReaderMode(bool enabled) {
     if (_disposed) return;
     if (_readerMode == enabled) return;
+    final wasScroll = _meta.isBook && _readerLayout == ReaderLayout.scroll;
     _readerMode = enabled;
-    if (!enabled) _clearTextSelectionState();
+    if (!enabled) {
+      _clearTextSelectionState();
+      if (wasScroll) {
+        _scrollVectorGeneration++;
+        _readerWindowGeneration++;
+        _readerAnchorGeneration++;
+        _scrollWindow.clear();
+        _scrollVectors.retain(const {});
+        _readerScrollAnchorCandidatePageId = null;
+        final page = _page;
+        if (page != null) {
+          // Returning to the regular paged editor owns its own single-page
+          // assets and paged vector cache; schedule them immediately.
+          _schedulePageResources(page);
+        }
+      }
+    }
     _notify();
   }
 
@@ -1445,10 +2067,46 @@ class EditorController extends ChangeNotifier {
   /// the caller should not navigate away or close the document.
   Future<bool> flush() async {
     if (_disposed) return false;
+    await _commitPendingScrollAnchorCandidate(loadMissing: true);
+    if (_disposed) return false;
     _commitLiveGestures();
     _saveTimer?.cancel();
     _saveTimer = null;
     return _saveNow();
+  }
+
+  Future<void> _commitPendingScrollAnchorCandidate({
+    required bool loadMissing,
+  }) async {
+    if (!_isScrollReaderActive) return;
+    if (_saveStatus == SaveStatus.failed) return;
+    final pageId = _readerScrollAnchorCandidatePageId;
+    if (pageId == null) return;
+    var index = _pages.indexWhere((page) => page.id == pageId);
+    if (index < 0) return;
+    var model = peekReaderPage(index);
+    if (model == null) {
+      if (!loadMissing) return;
+      model = await loadReaderPageModel(
+        index,
+        shouldLoad: () =>
+            _isScrollReaderActive &&
+            _saveStatus != SaveStatus.failed &&
+            _readerScrollAnchorCandidatePageId == pageId,
+      );
+      if (_disposed ||
+          model == null ||
+          model.id != pageId ||
+          !_isScrollReaderActive ||
+          _saveStatus == SaveStatus.failed) {
+        return;
+      }
+      index = _pages.indexWhere((page) => page.id == pageId);
+      if (index < 0) return;
+    }
+    if (_pageIndex == index && _page?.id == pageId) return;
+    _readerAnchorGeneration++;
+    _applyReaderScrollAnchor(index, model, _readerAnchorGeneration, notify: false);
   }
 
   void retrySave() {
@@ -1635,7 +2293,17 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void setTool(EditorTool tool) {
-    if (_disposed || _tool == tool) return;
+    if (_disposed) return;
+    if (_meta.isBook && _readerMode && _readerLayout == ReaderLayout.scroll) {
+      if (tool != EditorTool.hand && tool != EditorTool.textSelect) {
+        return;
+      }
+      if (tool == EditorTool.textSelect) {
+        setReaderLayout(ReaderLayout.paged);
+        if (_disposed) return;
+      }
+    }
+    if (_tool == tool) return;
     if (readOnly &&
         tool != EditorTool.select &&
         tool != EditorTool.textSelect &&
@@ -3410,8 +4078,20 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
+    if (_isScrollReaderActive) {
+      unawaited(_commitPendingScrollAnchorCandidate(loadMissing: false));
+    }
     _disposed = true;
     _vectorGeneration++;
+    _scrollVectorGeneration++;
+    _readerWindowGeneration++;
+    _readerAnchorGeneration++;
+    _scrollVectorInFlight = false;
+    _readerScrollAnchorCandidatePageId = null;
+    for (final task in _readerPageLoadsInFlight.values) {
+      task.complete(null);
+    }
+    _readerPageLoadsInFlight.clear();
     _readerInfoGeneration++;
     _readerDataGeneration++;
     _bookSearchGeneration++;
@@ -3431,6 +4111,7 @@ class EditorController extends ChangeNotifier {
     assetCache.removeListener(_onAssetCacheChanged);
     assetCache.dispose();
     _vectors.dispose();
+    _scrollVectors.dispose();
     _thumbnails.clear();
     notice.dispose();
     super.dispose();

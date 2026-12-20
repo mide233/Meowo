@@ -2300,6 +2300,18 @@ abstract class AppLocalizations {
   /// **'Swipe pages'**
   String get readerHand;
 
+  /// No description provided for @readerLayoutScroll.
+  ///
+  /// In en, this message translates to:
+  /// **'Continuous scroll'**
+  String get readerLayoutScroll;
+
+  /// No description provided for @readerLayoutPaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Paged view'**
+  String get readerLayoutPaged;
+
   /// No description provided for @searchInBookTitle.
   ///
   /// In en, this message translates to:

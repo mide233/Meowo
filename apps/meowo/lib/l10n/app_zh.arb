@@ -367,6 +367,8 @@
   "readingMode": "阅读模式",
   "readerSelectText": "选择文本",
   "readerHand": "手势翻页",
+  "readerLayoutScroll": "连续滚动",
+  "readerLayoutPaged": "分页阅读",
   "searchInBookTitle": "书内搜索",
   "searchFieldHint": "搜索本书内容",
   "searchPrompt": "输入关键词搜索本书内容。",

@@ -7,21 +7,9 @@ import '../../core/models.dart';
 import '../../ui/theme.dart';
 import 'book_vector.dart';
 import 'ink_geometry.dart';
+import 'markdown_text.dart';
 
-final RegExp _markdownHeadingPattern = RegExp(r'^#{1,6}\s*', multiLine: true);
-final RegExp _markdownFencePattern = RegExp(r'```[^\n]*\n?');
-final RegExp _markdownInlineCodePattern = RegExp(r'`([^`]*)`');
-final RegExp _markdownLinkPattern = RegExp(r'\[([^\]]+)\]\([^)]+\)');
-
-String plainTextFromMarkdown(String markdown) {
-  var text = markdown;
-  text = text.replaceAllMapped(_markdownHeadingPattern, (_) => '');
-  text = text.replaceAllMapped(_markdownFencePattern, (_) => '');
-  text = text.replaceAllMapped(_markdownInlineCodePattern, (m) => m[1] ?? '');
-  text = text.replaceAll('**', '').replaceAll('__', '').replaceAll('~~', '');
-  text = text.replaceAllMapped(_markdownLinkPattern, (m) => m[1] ?? '');
-  return text;
-}
+export 'markdown_text.dart' show plainTextFromMarkdown;
 
 double _positiveModulo(double value, double modulus) {
   final result = value % modulus;
@@ -250,36 +238,6 @@ void paintStroke(
   );
 }
 
-TextPainter _layoutText({
-  required String text,
-  required double fontSize,
-  required double lineHeight,
-  required Color color,
-  required TextAlignment align,
-  required double maxWidth,
-  double opacity = 1,
-}) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text.isEmpty ? ' ' : text,
-      style: TextStyle(
-        color: color.withValues(alpha: (color.a * opacity).clamp(0.0, 1.0)),
-        fontSize: fontSize,
-        height: lineHeight,
-      ),
-    ),
-    textAlign: switch (align) {
-      TextAlignment.center => TextAlign.center,
-      TextAlignment.right => TextAlign.right,
-      TextAlignment.left => TextAlign.left,
-    },
-    textDirection: TextDirection.ltr,
-    maxLines: null,
-  );
-  painter.layout(maxWidth: maxWidth);
-  return painter;
-}
-
 void paintTextBlock(
   Canvas canvas, {
   required Rect rect,
@@ -291,24 +249,18 @@ void paintTextBlock(
   required double opacity,
   bool showOverflowMarker = true,
 }) {
-  if (rect.width <= 0 || rect.height <= 0) return;
-  final painter = _layoutText(
-    text: plainTextFromMarkdown(markdown),
+  paintMarkdownText(
+    canvas,
+    rect: rect,
+    markdown: markdown,
     fontSize: fontSize,
     lineHeight: lineHeight,
     color: color,
     align: align,
-    maxWidth: rect.width,
     opacity: opacity,
+    showOverflowMarker: showOverflowMarker,
+    markerColor: AppColors.accent,
   );
-  canvas.save();
-  canvas.clipRect(rect);
-  painter.paint(canvas, rect.topLeft);
-  canvas.restore();
-  if (showOverflowMarker && painter.height > rect.height + 0.5) {
-    final marker = Paint()..color = AppColors.accent.withValues(alpha: opacity.clamp(0.0, 1.0));
-    canvas.drawCircle(Offset(rect.right - 5, rect.bottom - 5), 3.5, marker);
-  }
 }
 
 void paintBody(Canvas canvas, PageModel page, DocumentMeta document) {

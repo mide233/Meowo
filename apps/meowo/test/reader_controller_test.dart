@@ -167,6 +167,10 @@ class _FakeRepository implements MeowoRepository {
 
   int getPageCalls = 0;
   bool failGetPage = false;
+  final Set<String> failingPageIds = {};
+
+  final List<List<int>> svgRequests = [];
+  Future<Map<int, String>> Function(List<int> pageIndexes)? svgHandler;
 
   int readerInfoCalls = 0;
   Future<BookReaderInfo> Function()? readerInfoHandler;
@@ -310,6 +314,9 @@ class _FakeRepository implements MeowoRepository {
     if (failGetPage) {
       throw MeowoException('invalid_document_format', 'Corrupt page');
     }
+    if (pageId != null && failingPageIds.contains(pageId)) {
+      throw MeowoException('invalid_document_format', 'Corrupt page');
+    }
     String? resolved = pageId;
     if (resolved == null && pageIndex != null) {
       if (pageIndex >= 0 && pageIndex < _summaries.length) {
@@ -401,8 +408,13 @@ class _FakeRepository implements MeowoRepository {
   Future<Map<int, String>> renderBookPagesSvg(
     String documentId,
     List<int> pageIndexes,
-  ) async =>
-      const {};
+  ) {
+    final requested = List<int>.of(pageIndexes);
+    svgRequests.add(requested);
+    final handler = svgHandler;
+    if (handler != null) return handler(requested);
+    return Future.value(const {});
+  }
 
   @override
   Future<BookReaderInfo> getBookReaderInfo(String documentId) {
@@ -2177,5 +2189,697 @@ void main() {
     controller.redo();
     expect(controller.pages.single.annotationCount, 1);
     expect(controller.page!.summary.annotationCount, 1);
+  });
+
+  test('reader layout defaults, loads, persists best effort, ignores read-only writes and non-books', () async {
+    for (final raw in ['corrupt', 'paged ', 'SCROLL', '']) {
+      final ctx = _setup(
+        kind: DocumentKind.book,
+        pages: _sourcePages(2),
+        settings: {readerLayoutSettingKey: raw},
+      );
+      addTearDown(ctx.controller.dispose);
+      await ctx.controller.initialize();
+      expect(ctx.controller.readerLayout, ReaderLayout.paged, reason: raw);
+      expect(
+        ctx.repository.settingReads,
+        contains(readerLayoutSettingKey),
+      );
+    }
+
+    final savedCtx = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(2),
+      settings: {readerLayoutSettingKey: 'scroll'},
+    );
+    addTearDown(savedCtx.controller.dispose);
+    await savedCtx.controller.initialize();
+    expect(savedCtx.controller.readerLayout, ReaderLayout.scroll);
+    expect(savedCtx.controller.readerMode, isTrue);
+    expect(savedCtx.controller.tool, EditorTool.hand);
+
+    final writable = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(writable.controller.dispose);
+    await writable.controller.initialize();
+    expect(writable.controller.readerLayout, ReaderLayout.paged);
+    writable.controller.setReaderLayout(ReaderLayout.scroll);
+    expect(writable.controller.readerLayout, ReaderLayout.scroll);
+    expect(
+      writable.repository.settingWrites.last,
+      (key: readerLayoutSettingKey, value: 'scroll'),
+    );
+    writable.repository.setSettingError = MeowoException('storage_failed', 'disk');
+    writable.controller.setReaderLayout(ReaderLayout.paged);
+    expect(writable.controller.readerLayout, ReaderLayout.paged);
+    expect(writable.repository.settingWrites.last, (
+      key: readerLayoutSettingKey,
+      value: 'paged',
+    ));
+    writable.repository.setSettingError = null;
+
+    final readOnly = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(2),
+      readOnly: true,
+    );
+    addTearDown(readOnly.controller.dispose);
+    await readOnly.controller.initialize();
+    readOnly.controller.setReaderLayout(ReaderLayout.scroll);
+    expect(readOnly.controller.readerLayout, ReaderLayout.scroll);
+    readOnly.controller.setReaderLayout(ReaderLayout.paged);
+    expect(readOnly.controller.readerLayout, ReaderLayout.paged);
+    expect(readOnly.repository.settingWrites, isEmpty);
+
+    final paged = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0)],
+    );
+    addTearDown(paged.controller.dispose);
+    await paged.controller.initialize();
+    paged.controller.setReaderLayout(ReaderLayout.scroll);
+    expect(paged.controller.readerLayout, ReaderLayout.paged);
+    expect(paged.repository.settingWrites, isEmpty);
+  });
+
+  test('reader layout switch preserves pending/history, clears scroll-incompatible state and blocks failed saves', () async {
+    final line = _line('Selectable');
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            lines: index == 0 ? [line] : const [],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.beginTextSelection(_charCenter(line, 0)), isTrue);
+    expect(controller.hasTextSelection, isTrue);
+
+    // A pending edit/history entry must survive layout switching untouched;
+    // entering scroll is rejected until the caller flushes the batch.
+    controller.addStroke(
+      const [Offset(5, 5), Offset(20, 20)],
+      const [1, 1],
+      false,
+    );
+    controller.setTool(EditorTool.select);
+    controller.selectAll();
+    expect(controller.hasSelection, isTrue);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(controller.canUndo, isTrue);
+
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.tool, EditorTool.select);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.hasSelection, isTrue);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(controller.canUndo, isTrue);
+    expect(ctx.repository.savedBatches, isEmpty);
+
+    expect(await controller.flush(), isTrue);
+    expect(ctx.repository.savedBatches, hasLength(1));
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+    expect(controller.tool, EditorTool.hand);
+    expect(controller.hasTextSelection, isFalse);
+    expect(controller.hasSelection, isFalse);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(controller.canUndo, isTrue);
+    expect(ctx.repository.savedBatches, hasLength(1));
+
+    controller.setReaderLayout(ReaderLayout.paged);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(ctx.repository.savedBatches, hasLength(1));
+
+    // Selecting text from scroll switches back to paged and activates selection.
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.setTool(EditorTool.textSelect);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.tool, EditorTool.textSelect);
+
+    // Save failures block entering scroll until the batch commits.
+    controller.setReaderLayout(ReaderLayout.paged);
+    controller.addStroke(
+      const [Offset(1, 1), Offset(12, 12)],
+      const [1, 1],
+      false,
+    );
+    ctx.repository.failSave = true;
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    final pendingCount = controller.hasUnsavedChanges;
+    expect(pendingCount, isTrue);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    expect(controller.hasUnsavedChanges, isTrue);
+    ctx.repository.failSave = false;
+    controller.retrySave();
+    expect(controller.saveStatus, SaveStatus.saved);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(controller.readerLayout, ReaderLayout.scroll);
+  });
+
+  test('syncReaderScrollPage updates anchor without saves, async loads missing pages and retains page on failure', () async {
+    final pages = _sourcePages(6);
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.setReaderLayout(ReaderLayout.scroll);
+    expect(await controller.loadReaderPageModel(2), isNotNull);
+    expect(controller.peekReaderPage(2)?.id, 'source-2');
+
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+
+    expect(controller.syncReaderScrollPage(2), isTrue);
+    expect(controller.pageIndex, 2);
+    expect(controller.page?.id, 'source-2');
+    expect(notifications, 1);
+    expect(controller.hasUnsavedChanges, isFalse);
+    expect(ctx.repository.savedBatches, isEmpty);
+    final readingWrites = ctx.repository.settingWrites
+        .where((write) => write.key == readingSettingKey('doc-1'))
+        .toList();
+    expect(readingWrites, hasLength(1));
+    expect(decodeReadingPosition(readingWrites.single.value)?.pageIndex, 2);
+    expect(ctx.repository.savedBatches, isEmpty);
+
+    // Same-page sync is lightweight and does not notify or write again.
+    expect(controller.syncReaderScrollPage(2), isTrue);
+    expect(notifications, 1);
+    expect(
+      ctx.repository.settingWrites
+          .where((write) => write.key == readingSettingKey('doc-1'))
+          .length,
+      1,
+    );
+
+    // Missing model loads asynchronously and applies when ready.
+    expect(controller.peekReaderPage(3), isNull);
+    expect(controller.syncReaderScrollPage(3), isFalse);
+    expect(controller.pageIndex, 2);
+    await _pump();
+    expect(controller.pageIndex, 3);
+    expect(controller.page?.id, 'source-3');
+    expect(controller.peekReaderPage(3)?.id, 'source-3');
+    expect(ctx.repository.savedBatches, isEmpty);
+    expect(
+      decodeReadingPosition(
+        ctx.repository.settingWrites
+            .where((write) => write.key == readingSettingKey('doc-1'))
+            .last
+            .value,
+      )?.pageIndex,
+      3,
+    );
+
+    // Loading failure keeps the current page and does not fake progress.
+    ctx.repository.failingPageIds.add(pages[4].id);
+    final writesBeforeFailure = ctx.repository.settingWrites.length;
+    expect(controller.syncReaderScrollPage(4), isFalse);
+    await _pump();
+    expect(controller.pageIndex, 3);
+    expect(controller.page?.id, 'source-3');
+    expect(ctx.repository.settingWrites.length, writesBeforeFailure);
+    ctx.repository.failingPageIds.clear();
+
+    // Out of range is ignored.
+    expect(controller.syncReaderScrollPage(-1), isFalse);
+    expect(controller.syncReaderScrollPage(99), isFalse);
+    expect(controller.pageIndex, 3);
+
+    // Failed save state retains the current readable page.
+    controller.addStroke(
+      const [Offset(0, 0), Offset(10, 10)],
+      const [1, 1],
+      false,
+    );
+    ctx.repository.failSave = true;
+    ctx.repository.savedBatches.clear();
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.syncReaderScrollPage(1), isFalse);
+    expect(controller.pageIndex, 3);
+    expect(ctx.repository.savedBatches, isEmpty);
+    ctx.repository.failSave = false;
+    controller.retrySave();
+
+    final readOnly = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(3),
+      readOnly: true,
+      settings: {readerLayoutSettingKey: 'scroll'},
+    );
+    addTearDown(readOnly.controller.dispose);
+    await readOnly.controller.initialize();
+    expect(await readOnly.controller.loadReaderPageModel(2), isNotNull);
+    expect(readOnly.controller.syncReaderScrollPage(2), isTrue);
+    expect(readOnly.controller.pageIndex, 2);
+    expect(readOnly.repository.settingWrites, isEmpty);
+    expect(readOnly.repository.savedBatches, isEmpty);
+
+    final disposed = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    await disposed.controller.initialize();
+    disposed.controller.dispose();
+    expect(disposed.controller.syncReaderScrollPage(1), isFalse);
+    expect(await disposed.controller.loadReaderPageModel(1), isNull);
+  });
+
+  test('updateReaderWindow bounds page models, ignores non-scroll/non-book/duplicate updates and is dispose safe', () async {
+    final pages = _sourcePages(25);
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.updateReaderWindow([1, 2, 3], anchorIndex: 1);
+    expect(controller.debugReaderWindowUpdates, 0);
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.updateReaderWindow([for (var i = 1; i <= 20; i++) i], anchorIndex: 5);
+    expect(controller.debugReaderWindowUpdates, 1);
+    expect(controller.debugReaderWindow, [for (var i = 1; i <= 20; i++) i]);
+    expect(controller.debugReaderAnchorIndex, 5);
+    await _pump();
+    expect(controller.debugReaderPageLoads, 20);
+    expect(controller.debugReaderPageCacheLength, lessThanOrEqualTo(16));
+    expect(controller.peekReaderPage(0), isNotNull);
+    expect(controller.peekReaderPage(20), isNotNull);
+    expect(controller.pageIndex, 0);
+
+    controller.updateReaderWindow([for (var i = 1; i <= 20; i++) i], anchorIndex: 5);
+    expect(controller.debugReaderWindowUpdates, 1);
+
+    controller.updateReaderWindow(const [-1, 99], anchorIndex: 99);
+    expect(controller.debugReaderWindow, [24]);
+    expect(controller.debugReaderAnchorIndex, 24);
+    expect(controller.debugReaderWindowUpdates, 2);
+    await _pump();
+    expect(controller.peekReaderPage(24), isNotNull);
+
+    final paged = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0), _pageModel('p1', 1)],
+    );
+    addTearDown(paged.controller.dispose);
+    await paged.controller.initialize();
+    paged.controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    expect(paged.controller.debugReaderWindowUpdates, 0);
+
+    controller.dispose();
+    controller.updateReaderWindow(const [0], anchorIndex: 0);
+    expect(controller.peekReaderPage(0), isNull);
+  });
+
+  test('scroll vector batches coalesce one in-flight request, cap cache and skip notes/non-vector books', () async {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+    final pages = _sourcePages(10);
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.setReaderLayout(ReaderLayout.scroll);
+    ctx.repository.svgRequests.clear();
+    final first = Completer<Map<int, String>>();
+    var calls = 0;
+    ctx.repository.svgHandler = (requested) {
+      calls++;
+      if (calls == 1) return first.future;
+      return Future.value({for (final index in requested) index: svg});
+    };
+
+    controller.updateReaderWindow(const [0, 1, 2], anchorIndex: 0);
+    expect(ctx.repository.svgRequests, [
+      [0, 1, 2],
+    ]);
+    expect(controller.debugReaderVectorBatchRequests, 1);
+    expect(controller.debugReaderVectorInFlight, 1);
+
+    controller.updateReaderWindow(const [3, 4], anchorIndex: 3);
+    expect(ctx.repository.svgRequests, hasLength(1));
+    expect(controller.debugReaderVectorBatchRequests, 1);
+    expect(controller.debugReaderVectorInFlight, 1);
+
+    first.complete({
+      for (var i = 0; i < 3; i++) i: svg,
+    });
+    for (var i = 0; i < 20; i++) {
+      await _pump();
+      if (controller.debugReaderVectorInFlight == 0 &&
+          ctx.repository.svgRequests.length == 2 &&
+          controller.readerVectorForPage(pages[4].id) != null) {
+        break;
+      }
+    }
+    expect(ctx.repository.svgRequests, [
+      [0, 1, 2],
+      [3, 4],
+    ]);
+    expect(controller.debugReaderVectorInFlight, 0);
+    expect(controller.readerVectorForPage(pages[3].id), isNotNull);
+    expect(controller.readerVectorForPage(pages[4].id), isNotNull);
+    expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+
+    // A wide window is limited to five active desired pages and total cache 6.
+    ctx.repository.svgHandler = (requested) async => {
+      for (final index in requested) index: svg,
+    };
+    controller.updateReaderWindow(
+      [for (var i = 0; i < 10; i++) i],
+      anchorIndex: 0,
+    );
+    for (var i = 0; i < 30; i++) {
+      await _pump();
+      if (controller.debugReaderScrollVectorActiveCount == 5) break;
+    }
+    expect(controller.debugReaderScrollVectorActiveCount, 5);
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+    final requestsBefore = ctx.repository.svgRequests.length;
+    controller.updateReaderWindow(
+      [for (var i = 5; i < 10; i++) i],
+      anchorIndex: 5,
+    );
+    for (var i = 0; i < 30; i++) {
+      await _pump();
+      if (controller.debugReaderVectorInFlight == 0 &&
+          controller.debugReaderScrollVectorActiveCount == 5) {
+        break;
+      }
+    }
+    expect(ctx.repository.svgRequests.length, greaterThanOrEqualTo(requestsBefore));
+    expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+    for (final request in ctx.repository.svgRequests) {
+      expect(request.length, lessThanOrEqualTo(8));
+    }
+
+    // Missing SVG pages are marked unavailable and not retried.
+    final missingCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(missingCtx.controller.dispose);
+    await missingCtx.controller.initialize();
+    missingCtx.controller.setReaderLayout(ReaderLayout.scroll);
+    missingCtx.repository.svgRequests.clear();
+    missingCtx.repository.svgHandler = (requested) async => {
+      for (final index in requested)
+        if (index == 0) index: svg,
+    };
+    missingCtx.controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await _pump();
+    await _pump();
+    expect(missingCtx.controller.readerVectorForPage('source-0'), isNotNull);
+    expect(missingCtx.controller.debugReaderScrollVectorUnavailable('source-1'), isTrue);
+    final requestCount = missingCtx.repository.svgRequests.length;
+    missingCtx.controller.updateReaderWindow(const [0, 1], anchorIndex: 1);
+    await _pump();
+    expect(missingCtx.repository.svgRequests.length, requestCount);
+
+    // Non-vector book never requests SVG; note pages in a vector book skip SVG.
+    final raster = _setup(
+      kind: DocumentKind.book,
+      pages: _sourcePages(2),
+      supportsVector: false,
+    );
+    addTearDown(raster.controller.dispose);
+    await raster.controller.initialize();
+    raster.controller.setReaderLayout(ReaderLayout.scroll);
+    raster.repository.svgHandler = (requested) async => {};
+    raster.controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await _pump();
+    expect(raster.repository.svgRequests, isEmpty);
+
+    final withNote = _setup(
+      kind: DocumentKind.book,
+      pages: [
+        _pageModel('source-0', 0, sourceIndex: 0),
+        _pageModel('note-1', 1, note: true),
+        _pageModel('source-1', 2, sourceIndex: 1),
+      ],
+    );
+    addTearDown(withNote.controller.dispose);
+    await withNote.controller.initialize();
+    withNote.controller.setReaderLayout(ReaderLayout.scroll);
+    withNote.repository.svgRequests.clear();
+    withNote.repository.svgHandler = (requested) async => {
+      for (final index in requested) index: svg,
+    };
+    withNote.controller.updateReaderWindow(const [0, 1, 2], anchorIndex: 1);
+    for (var i = 0; i < 20; i++) {
+      await _pump();
+      if (withNote.controller.debugReaderScrollVectorActiveCount == 2) break;
+    }
+    expect(withNote.repository.svgRequests, [
+      [0, 1],
+    ]);
+  });
+
+  test('scroll vector cache stays isolated from paged cache and stale/dispose completions are discarded', () async {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.svgHandler = (requested) async => {
+      for (final index in requested) index: svg,
+    };
+    await controller.initialize();
+    for (var i = 0; i < 20; i++) {
+      await _pump();
+      if (controller.currentVector != null) break;
+    }
+    expect(controller.currentVector, isNotNull);
+    expect(controller.debugReaderPagedVectorActiveCount, 1);
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.updateReaderWindow(const [0, 1, 2, 3], anchorIndex: 0);
+    for (var i = 0; i < 30; i++) {
+      await _pump();
+      if (controller.readerVectorForPage('source-3') != null) break;
+    }
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+    expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+
+    controller.setReaderLayout(ReaderLayout.paged);
+    expect(controller.debugReaderScrollVectorActiveCount, 0);
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
+    for (var i = 0; i < 20; i++) {
+      await _pump();
+      if (controller.currentVector != null) break;
+    }
+    expect(controller.currentVector, isNotNull);
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+
+    final staleCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
+    final stale = staleCtx.controller;
+    await stale.initialize();
+    stale.setReaderLayout(ReaderLayout.scroll);
+    final pending = Completer<Map<int, String>>();
+    staleCtx.repository.svgHandler = (requested) => pending.future;
+    stale.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    stale.dispose();
+    pending.complete({0: svg, 1: svg});
+    await _pump();
+    expect(stale.readerVectorForPage('source-0'), isNull);
+  });
+
+  test('reader links map source pages through note pages and stay safe for empty/out-of-range pages', () async {
+    final pages = [
+      _pageModel('source-0', 0, sourceIndex: 0),
+      _pageModel('note-1', 1, note: true),
+      _pageModel('source-1', 2, sourceIndex: 1),
+    ];
+    final ctx = _setup(kind: DocumentKind.book, pages: pages);
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    ctx.repository.readerDataHandler = (requested) async => BookPageReaderBatch(
+      pages: [
+        for (final index in requested)
+          BookPageReaderData(
+            index: index,
+            width: 300,
+            height: 400,
+            links: [
+              BookLink(
+                rect: const Rect.fromLTRB(10, 10, 50, 30),
+                pageIndex: index == 0 ? 1 : null,
+                external: index == 1,
+                uri: index == 1 ? 'https://example.com' : '',
+              ),
+            ],
+          ),
+      ],
+    );
+    await controller.initialize();
+    await controller.loadCurrentPageReaderData();
+    await _pump();
+    expect(controller.readerLinksForDocumentPage(0), hasLength(1));
+    expect(controller.readerLinksForDocumentPage(0).single.pageIndex, 1);
+    expect(controller.readerLinksForDocumentPage(1), isEmpty);
+    expect(controller.readerLinksForDocumentPage(2), hasLength(1));
+    expect(controller.readerLinksForDocumentPage(2).single.external, isTrue);
+    expect(controller.readerLinksForDocumentPage(-1), isEmpty);
+    expect(controller.readerLinksForDocumentPage(99), isEmpty);
+  });
+
+  test('scroll APIs are inert outside active book continuous reading', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.readerMode, isTrue);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    ctx.repository.svgRequests.clear();
+    final loadsBefore = controller.debugReaderPageLoads;
+    controller.updateReaderWindow(const [1, 2], anchorIndex: 1);
+    expect(controller.debugReaderWindowUpdates, 0);
+    expect(controller.debugReaderPageLoads, loadsBefore);
+    expect(controller.syncReaderScrollPage(1), isFalse);
+    expect(controller.pageIndex, 0);
+    expect(ctx.repository.svgRequests, isEmpty);
+
+    controller.setReaderLayout(ReaderLayout.scroll);
+    controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
+    await _pump();
+    expect(controller.debugReaderWindowUpdates, 1);
+    controller.setReaderMode(false);
+    await _pump();
+    ctx.repository.svgRequests.clear();
+    controller.setReaderMode(false);
+    expect(controller.syncReaderScrollPage(1), isFalse);
+    expect(controller.pageIndex, 0);
+    final windowUpdates = controller.debugReaderWindowUpdates;
+    final loads = controller.debugReaderPageLoads;
+    controller.updateReaderWindow(const [2, 3], anchorIndex: 2);
+    await _pump();
+    expect(controller.debugReaderWindowUpdates, windowUpdates);
+    expect(controller.debugReaderPageLoads, loads);
+    expect(ctx.repository.svgRequests, isEmpty);
+    expect(controller.debugReaderScrollVectorActiveCount, 0);
+    expect(controller.debugReaderScrollVectorCachedCount, 0);
+
+    final paged = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(paged.controller.dispose);
+    await paged.controller.initialize();
+    paged.controller.updateReaderWindow(const [1, 2], anchorIndex: 1);
+    expect(paged.controller.debugReaderWindowUpdates, 0);
+    expect(paged.controller.syncReaderScrollPage(1), isFalse);
+    expect(paged.controller.pageIndex, 0);
+  });
+
+  test('leaving reader mode from scroll schedules the paged current vector', () async {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    ctx.repository.svgHandler = (requested) async => {
+      for (final index in requested) index: svg,
+    };
+    controller.setReaderLayout(ReaderLayout.scroll);
+    await controller.loadReaderPageModel(1);
+    expect(controller.syncReaderScrollPage(1), isTrue);
+    expect(controller.pageIndex, 1);
+    ctx.repository.svgRequests.clear();
+    expect(controller.currentVector, isNull);
+    controller.setReaderMode(false);
+    expect(controller.readerMode, isFalse);
+    for (var i = 0; i < 30; i++) {
+      await _pump();
+      if (controller.currentVector != null) break;
+    }
+    expect(ctx.repository.svgRequests, isNotEmpty);
+    expect(ctx.repository.svgRequests.expand((e) => e), contains(1));
+    expect(controller.currentVector, isNotNull);
+    expect(controller.debugReaderPagedVectorActiveCount, greaterThanOrEqualTo(1));
+    expect(controller.debugReaderScrollVectorActiveCount, 0);
+  });
+
+  test('loadReaderPageModel cancellation avoids FFI loads and dedupes active waiters', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    final getPageBefore = ctx.repository.getPageCalls;
+    final loadsBefore = controller.debugReaderPageLoads;
+    final cancelled = controller.loadReaderPageModel(1, shouldLoad: () => false);
+    expect(await cancelled, isNull);
+    await _pump();
+    expect(controller.debugReaderPageLoads, loadsBefore);
+    expect(controller.debugReaderCancelledLoads, 1);
+    expect(ctx.repository.getPageCalls, getPageBefore);
+    expect(controller.peekReaderPage(1), isNull);
+
+    final first = controller.loadReaderPageModel(
+      1,
+      shouldLoad: () => false,
+    );
+    final second = controller.loadReaderPageModel(1);
+    final results = await Future.wait([first, second]);
+    expect(results[0]?.id, 'source-1');
+    expect(results[1]?.id, 'source-1');
+    expect(controller.debugReaderPageLoads, loadsBefore + 1);
+    expect(ctx.repository.getPageCalls, getPageBefore + 1);
+
+    final stale = controller.loadReaderPageModel(2, shouldLoad: () => false);
+    expect(await stale, isNull);
+    await _pump();
+    expect(controller.peekReaderPage(2), isNull);
+    expect(controller.debugReaderCancelledLoads, 2);
+    final fresh = await controller.loadReaderPageModel(2);
+    expect(fresh?.id, 'source-2');
+    expect(controller.peekReaderPage(2)?.id, 'source-2');
+
+    ctx.repository.failingPageIds.add('source-3');
+    final failedLoads = controller.debugReaderPageLoads;
+    expect(await controller.loadReaderPageModel(3), isNull);
+    expect(controller.debugReaderPageLoads, failedLoads + 1);
+    expect(controller.peekReaderPage(3), isNull);
+    ctx.repository.failingPageIds.clear();
+    expect((await controller.loadReaderPageModel(3))?.id, 'source-3');
+  });
+
+  test('flush and dispose commit pending scroll anchor candidates quietly', () async {
+    final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
+    final controller = ctx.controller;
+    await controller.initialize();
+    controller.setReaderLayout(ReaderLayout.scroll);
+    await controller.loadReaderPageModel(1);
+    await controller.loadReaderPageModel(2);
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    controller.noteReaderScrollAnchor(1);
+    expect(await controller.flush(), isTrue);
+    expect(controller.pageIndex, 1);
+    expect(controller.page?.id, 'source-1');
+    expect(notifications, 0);
+    expect(ctx.repository.savedBatches, isEmpty);
+    final flushPosition = decodeReadingPosition(
+      ctx.repository.getSetting(readingSettingKey('doc-1')),
+    );
+    expect(flushPosition?.pageIndex, 1);
+    expect(flushPosition?.pageId, 'source-1');
+
+    controller.noteReaderScrollAnchor(2);
+    controller.dispose();
+    final disposedPosition = decodeReadingPosition(
+      ctx.repository.getSetting(readingSettingKey('doc-1')),
+    );
+    expect(disposedPosition?.pageIndex, 2);
+    expect(disposedPosition?.pageId, 'source-2');
   });
 }
