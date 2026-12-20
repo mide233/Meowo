@@ -96,8 +96,7 @@ class _MeowoShellState extends State<MeowoShell> {
         if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
           if (!_flushedForBackground) {
             _flushedForBackground = true;
-            final tab = workspace.activeTab;
-            if (tab != null) unawaited(tab.flush());
+            unawaited(workspace.flushAllTabs());
           }
         } else if (state == AppLifecycleState.resumed) {
           _flushedForBackground = false;
@@ -202,9 +201,95 @@ class _MeowoShellState extends State<MeowoShell> {
       listenable: workspace,
       builder: (context, _) {
         final activeTab = workspace.activeTab;
-        Widget buildShell(BuildContext context, EditorController? currentTab) {
+        final secondaryTab = workspace.secondaryTab;
+        Widget buildShell(
+          BuildContext context,
+          EditorController? currentTab,
+          EditorController? companionTab,
+        ) {
           final importing = workspace.importing;
-          final hideTabs = currentTab != null && currentTab.readerMode;
+          final viewportWidth = MediaQuery.sizeOf(context).width;
+          final splitActive =
+              viewportWidth >= 680 &&
+              currentTab != null &&
+              companionTab != null &&
+              !identical(currentTab, companionTab);
+          final hideTabs =
+              !splitActive && currentTab != null && currentTab.readerMode;
+          final l10n = context.l10n;
+          Widget body;
+          if (currentTab == null) {
+            body = LibraryScreen(workspace: workspace);
+          } else if (splitActive) {
+            final leftFlex = (workspace.splitRatio * 1000).round().clamp(250, 750);
+            final rightFlex = 1000 - leftFlex;
+            body = LayoutBuilder(
+              key: const ValueKey('meowo-split-view'),
+              builder: (context, constraints) {
+                final totalWidth = constraints.maxWidth > 0
+                    ? constraints.maxWidth
+                    : viewportWidth;
+                return Row(
+                  children: [
+                    Expanded(
+                      flex: leftFlex,
+                      child: EditorScreen(
+                        key: _editorKey,
+                        controller: currentTab,
+                        workspace: workspace,
+                      ),
+                    ),
+                    MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        key: const ValueKey('split-screen-divider'),
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) {
+                          if (totalWidth <= 0) return;
+                          workspace.setSplitRatio(
+                            workspace.splitRatio + details.delta.dx / totalWidth,
+                          );
+                        },
+                        child: Container(
+                          width: 10,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          child: Center(
+                            child: Container(
+                              width: 3,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outline
+                                    .withValues(alpha: 0.6),
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: rightFlex,
+                      child: EditorScreen(
+                        key: ValueKey('meowo-split-secondary-${companionTab.documentId}'),
+                        controller: companionTab,
+                        workspace: workspace,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          } else {
+            body = EditorScreen(
+              key: _editorKey,
+              controller: currentTab,
+              workspace: workspace,
+            );
+          }
           return PopScope(
             canPop: currentTab == null && !importing,
             onPopInvokedWithResult: (didPop, _) {
@@ -225,16 +310,14 @@ class _MeowoShellState extends State<MeowoShell> {
                         onShowLibrary: () => _guard(workspace.showLibrary),
                         onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
                         onClose: (tab) => _guard(() => workspace.closeTab(tab)),
+                        onToggleSplit: () => _guard(
+                          () => workspace.toggleSplitScreen(
+                            notesSuffix: l10n.splitNotesSuffix,
+                          ),
+                        ),
+                        onSwapSplit: workspace.swapSplitPanes,
                       ),
-                    Expanded(
-                      child: currentTab == null
-                          ? LibraryScreen(workspace: workspace)
-                          : EditorScreen(
-                              key: _editorKey,
-                              controller: currentTab,
-                              workspace: workspace,
-                            ),
-                    ),
+                    Expanded(child: body),
                   ],
                 ),
               ),
@@ -243,11 +326,15 @@ class _MeowoShellState extends State<MeowoShell> {
         }
 
         if (activeTab == null) {
-          return buildShell(context, null);
+          return buildShell(context, null, null);
         }
+        final listenable = secondaryTab != null && !identical(activeTab, secondaryTab)
+            ? Listenable.merge([activeTab, secondaryTab])
+            : activeTab;
         return ListenableBuilder(
-          listenable: activeTab,
-          builder: (context, _) => buildShell(context, workspace.activeTab),
+          listenable: listenable,
+          builder: (context, _) =>
+              buildShell(context, workspace.activeTab, workspace.secondaryTab),
         );
       },
     );
@@ -261,12 +348,16 @@ class _TabsBar extends StatefulWidget {
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
+    required this.onToggleSplit,
+    required this.onSwapSplit,
   });
 
   final WorkspaceController workspace;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
+  final VoidCallback onToggleSplit;
+  final VoidCallback onSwapSplit;
 
   @override
   State<_TabsBar> createState() => _TabsBarState();
@@ -366,6 +457,7 @@ class _TabsBarState extends State<_TabsBar> {
                             tab,
                             scheme,
                             active: tab == workspace.activeTab,
+                            secondary: tab == workspace.secondaryTab,
                             importing: importing,
                             l10n: l10n,
                             maxWidth: tabMaxWidth,
@@ -376,6 +468,35 @@ class _TabsBarState extends State<_TabsBar> {
                 },
               ),
             ),
+            if (MediaQuery.sizeOf(context).width >= 680 &&
+                workspace.activeTab != null &&
+                (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
+              const SizedBox(height: 28, child: VerticalDivider(width: 1)),
+              if (workspace.isSplitScreen)
+                IconButton(
+                  key: const ValueKey('tabs-split-swap'),
+                  tooltip: l10n.splitScreenSwap,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  onPressed: importing ? null : widget.onSwapSplit,
+                  icon: const Icon(Icons.swap_horiz),
+                ),
+              IconButton(
+                key: const ValueKey('tabs-split-toggle'),
+                tooltip: workspace.isSplitScreen
+                    ? l10n.splitScreenClose
+                    : l10n.splitScreenOpen,
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                isSelected: workspace.isSplitScreen,
+                onPressed: importing ? null : widget.onToggleSplit,
+                icon: Icon(
+                  workspace.isSplitScreen
+                      ? Icons.view_sidebar
+                      : Icons.vertical_split_outlined,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -387,6 +508,7 @@ class _TabsBarState extends State<_TabsBar> {
     EditorController tab,
     ColorScheme scheme, {
     required bool active,
+    required bool secondary,
     required bool importing,
     required AppLocalizations l10n,
     required double maxWidth,
@@ -398,11 +520,15 @@ class _TabsBarState extends State<_TabsBar> {
     };
     return Material(
       key: active ? _activeTabKey : null,
-      color: active ? scheme.surface : Colors.transparent,
+      color: active
+          ? scheme.surface
+          : (secondary
+                ? scheme.secondaryContainer.withValues(alpha: 0.45)
+                : Colors.transparent),
       child: Semantics(
         button: true,
         enabled: !importing,
-        selected: active,
+        selected: active || secondary,
         label: tab.meta.title,
         child: InkWell(
           onTap: importing ? null : () => widget.onActivate(tab),
@@ -412,7 +538,9 @@ class _TabsBarState extends State<_TabsBar> {
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
-                  color: active ? scheme.primary : Colors.transparent,
+                  color: active
+                      ? scheme.primary
+                      : (secondary ? scheme.secondary : Colors.transparent),
                   width: 2,
                 ),
               ),

@@ -9,6 +9,10 @@ String pageBackgroundLabel(AppLocalizations l10n, PageBackground background) {
     PageBackground.ruled => l10n.bgRuled,
     PageBackground.grid => l10n.bgGrid,
     PageBackground.dotted => l10n.bgDotted,
+    PageBackground.cornell => l10n.bgCornell,
+    PageBackground.todo => l10n.bgTodo,
+    PageBackground.music => l10n.bgMusic,
+    PageBackground.isometric => l10n.bgIsometric,
   };
 }
 

@@ -77,12 +77,20 @@ enum PageBackground {
   blank,
   ruled,
   grid,
-  dotted;
+  dotted,
+  cornell,
+  todo,
+  music,
+  isometric;
 
   static PageBackground parse(String? value) => switch (value) {
     'ruled' => PageBackground.ruled,
     'grid' => PageBackground.grid,
     'dotted' => PageBackground.dotted,
+    'cornell' => PageBackground.cornell,
+    'todo' => PageBackground.todo,
+    'music' => PageBackground.music,
+    'isometric' => PageBackground.isometric,
     _ => PageBackground.blank,
   };
 

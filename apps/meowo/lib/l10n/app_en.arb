@@ -512,6 +512,23 @@
   "epubThemeDark": "Dark",
   "scrollAnnotate": "Scroll annotate",
   "scrollBrowse": "Scroll",
+  "bgCornell": "Cornell",
+  "bgTodo": "Checklist",
+  "bgMusic": "Music staff",
+  "bgIsometric": "Isometric",
+  "splitScreenOpen": "Split screen",
+  "splitScreenClose": "Close split screen",
+  "splitScreenSwap": "Swap panes",
+  "splitScreenQuotedNotice": "Quoted to {title}",
+  "@splitScreenQuotedNotice": {
+    "description": "Notice when a PDF quote is inserted into the companion split-screen notebook.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "splitNotesSuffix": "Notes",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

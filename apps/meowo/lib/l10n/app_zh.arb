@@ -512,6 +512,23 @@
   "epubThemeDark": "夜间",
   "scrollAnnotate": "滚动批注",
   "scrollBrowse": "滚动",
+  "bgCornell": "康奈尔",
+  "bgTodo": "清单",
+  "bgMusic": "五线谱",
+  "bgIsometric": "等轴网格",
+  "splitScreenOpen": "分屏对照",
+  "splitScreenClose": "关闭分屏",
+  "splitScreenSwap": "交换左右屏",
+  "splitScreenQuotedNotice": "已摘录至《{title}》",
+  "@splitScreenQuotedNotice": {
+    "description": "在分屏模式下将阅读摘录直接插入伴随笔记本时的提示。",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "splitNotesSuffix": "笔记",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -1657,4 +1657,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get scrollBrowse => 'Scroll';
+
+  @override
+  String get bgCornell => 'Cornell';
+
+  @override
+  String get bgTodo => 'Checklist';
+
+  @override
+  String get bgMusic => 'Music staff';
+
+  @override
+  String get bgIsometric => 'Isometric';
+
+  @override
+  String get splitScreenOpen => 'Split screen';
+
+  @override
+  String get splitScreenClose => 'Close split screen';
+
+  @override
+  String get splitScreenSwap => 'Swap panes';
+
+  @override
+  String splitScreenQuotedNotice(String title) {
+    return 'Quoted to $title';
+  }
+
+  @override
+  String get splitNotesSuffix => 'Notes';
 }

@@ -2045,6 +2045,74 @@ class EditorController extends ChangeNotifier {
 
   /// Creates a Markdown blockquote [TextElement] from the active PDF/book text
   /// selection, positioned neatly beside the selection within page bounds.
+  /// Appends a formatted Markdown quote box onto the active page (used for
+  /// cross-pane Quote-to-Split-Note workflows).
+  bool appendQuotedText(String rawText, {String? sourceLabel}) {
+    if (!_requireWritable()) return false;
+    final page = _page;
+    final layer = _editableLayer();
+    if (page == null || layer == null) return false;
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return false;
+    final quotedBody = trimmed
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .map((line) => '> $line')
+        .join('\n');
+    if (quotedBody.isEmpty) return false;
+    final markdown = sourceLabel != null && sourceLabel.trim().isNotEmpty
+        ? '$quotedBody\n\n— *${sourceLabel.trim()}*'
+        : quotedBody;
+    final pageW = page.width.isFinite && page.width > 0 ? page.width : 595.0;
+    final pageH = page.height.isFinite && page.height > 0 ? page.height : 842.0;
+    final left = page.background == PageBackground.cornell
+        ? math.min(180.0, pageW * 0.28) + 18.0
+        : 32.0;
+    final boxW = math.max(180.0, pageW - left - 28.0);
+    var top = page.background == PageBackground.cornell ? 86.0 : 36.0;
+    for (final el in layer.elements) {
+      if (el is TextElement) {
+        final bottom = el.y + el.h + 14.0;
+        if (bottom > top) top = bottom;
+      }
+    }
+    final measured = measureMarkdownText(
+      markdown: markdown,
+      maxWidth: boxW,
+      fontSize: 14,
+      lineHeight: 1.45,
+      color: _penColor,
+      align: TextAlignment.left,
+      opacity: 1,
+    );
+    final boxH = math.max(44.0, measured.height + 14.0);
+    if (top + boxH > pageH - 20) {
+      top = math.max(24.0, pageH - boxH - 20.0);
+    }
+    final element = TextElement(
+      id: IdGenerator.next(),
+      x: left,
+      y: top,
+      w: boxW,
+      h: boxH,
+      markdown: markdown,
+      fontSize: 14,
+      lineHeight: 1.45,
+      color: _penColor,
+      align: TextAlignment.left,
+      opacity: 1,
+    );
+    final newLayer = layer.copyWith(elements: [...layer.elements, element]);
+    _applyPageChange(
+      page.copyWith(
+        layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
+      ),
+      label: 'quote',
+    );
+    return true;
+  }
+
   bool quoteSelectedTextToNote() {
     if (!_requireWritable()) return false;
     if (!hasTextSelection) return false;

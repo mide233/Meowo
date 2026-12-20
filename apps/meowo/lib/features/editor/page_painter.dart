@@ -52,6 +52,101 @@ void paintPaperBackground(
     }
     return;
   }
+  if (background == PageBackground.cornell) {
+    final headerBottom = rect.top + math.min(72.0, rect.height * 0.11);
+    final summaryTop = rect.bottom - math.min(120.0, rect.height * 0.16);
+    final cueX = rect.left + math.min(180.0, rect.width * 0.28);
+    final dividerPaint = Paint()
+      ..color = AppColors.accent.withValues(alpha: 0.45)
+      ..strokeWidth = 1.2;
+    canvas.drawRect(
+      Rect.fromLTRB(rect.left, rect.top, rect.right, headerBottom),
+      Paint()..color = AppColors.ruledLine.withValues(alpha: 0.10),
+    );
+    canvas.drawLine(Offset(rect.left, headerBottom), Offset(rect.right, headerBottom), dividerPaint);
+    canvas.drawLine(Offset(rect.left, summaryTop), Offset(rect.right, summaryTop), dividerPaint);
+    canvas.drawLine(Offset(cueX, headerBottom), Offset(cueX, summaryTop), dividerPaint);
+    const spacing = 26.0;
+    for (double y = headerBottom + spacing; y < summaryTop - 4; y += spacing) {
+      canvas.drawLine(Offset(cueX + 10, y), Offset(rect.right - 16, y), linePaint);
+    }
+    for (double y = summaryTop + spacing; y < rect.bottom - 10; y += spacing) {
+      canvas.drawLine(Offset(rect.left + 16, y), Offset(rect.right - 16, y), linePaint);
+    }
+    return;
+  }
+  if (background == PageBackground.todo) {
+    const spacing = 30.0;
+    final boxPaint = Paint()
+      ..color = AppColors.accent.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    final first = spacing - _positiveModulo(worldOffset.dy, spacing);
+    for (double y = first; y < rect.height - 12; y += spacing) {
+      final lineY = rect.top + y;
+      canvas.drawLine(Offset(rect.left + 48, lineY), Offset(rect.right - 20, lineY), linePaint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(rect.left + 22, lineY - 14, 13, 13),
+          const Radius.circular(2.5),
+        ),
+        boxPaint,
+      );
+    }
+    return;
+  }
+  if (background == PageBackground.music) {
+    final staffPaint = Paint()
+      ..color = AppColors.ruledLine.withValues(alpha: 0.65)
+      ..strokeWidth = 0.8;
+    const lineGap = 6.5;
+    const staffBlock = lineGap * 4 + 34.0;
+    final marginX = math.min(36.0, rect.width * 0.07);
+    final left = rect.left + marginX;
+    final right = rect.right - marginX;
+    if (right <= left) return;
+    final first = 48.0 - _positiveModulo(worldOffset.dy, staffBlock);
+    for (double top = first; top + lineGap * 4 < rect.height - 20; top += staffBlock) {
+      for (var s = 0; s < 5; s++) {
+        final y = rect.top + top + s * lineGap;
+        canvas.drawLine(Offset(left, y), Offset(right, y), staffPaint);
+      }
+      canvas.drawLine(Offset(left, rect.top + top), Offset(left, rect.top + top + lineGap * 4), staffPaint);
+      canvas.drawLine(Offset(right, rect.top + top), Offset(right, rect.top + top + lineGap * 4), staffPaint);
+    }
+    return;
+  }
+  if (background == PageBackground.isometric) {
+    const step = 28.0;
+    const tan30 = 0.57735026919;
+    final dx = step;
+    final dy = step * tan30;
+    final isoPaint = Paint()
+      ..color = AppColors.ruledLine.withValues(alpha: 0.36)
+      ..strokeWidth = 0.65;
+    canvas.save();
+    canvas.clipRect(rect);
+    final firstX = dx - _positiveModulo(worldOffset.dx, dx);
+    for (double x = firstX; x < rect.width; x += dx) {
+      canvas.drawLine(Offset(rect.left + x, rect.top), Offset(rect.left + x, rect.bottom), isoPaint);
+    }
+    final span = rect.height + rect.width * tan30;
+    final rowStep = dy * 2;
+    for (double y = -rect.width * tan30; y <= span; y += rowStep) {
+      canvas.drawLine(
+        Offset(rect.left, rect.top + y),
+        Offset(rect.right, rect.top + y + rect.width * tan30),
+        isoPaint,
+      );
+      canvas.drawLine(
+        Offset(rect.left, rect.top + y),
+        Offset(rect.right, rect.top + y - rect.width * tan30),
+        isoPaint,
+      );
+    }
+    canvas.restore();
+    return;
+  }
   const spacing = 24.0;
   final firstY = spacing - _positiveModulo(worldOffset.dy, spacing);
   final firstX = spacing - _positiveModulo(worldOffset.dx, spacing);

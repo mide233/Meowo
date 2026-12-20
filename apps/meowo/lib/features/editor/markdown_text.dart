@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show CustomPainter;
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/models.dart' show TextAlignment;
+import 'math_text.dart';
 
 /// Maximum UTF-16 code units rendered through the rich Markdown layout.
 ///
@@ -121,6 +122,7 @@ class MarkdownInline {
     this.strikethrough = false,
     this.code = false,
     this.underline = false,
+    this.math = false,
   });
 
   final String text;
@@ -129,16 +131,18 @@ class MarkdownInline {
   final bool strikethrough;
   final bool code;
   final bool underline;
+  final bool math;
 
   bool get isPlain =>
-      !bold && !italic && !strikethrough && !code && !underline;
+      !bold && !italic && !strikethrough && !code && !underline && !math;
 
   bool hasSameStyleAs(MarkdownInline other) =>
       bold == other.bold &&
       italic == other.italic &&
       strikethrough == other.strikethrough &&
       code == other.code &&
-      underline == other.underline;
+      underline == other.underline &&
+      math == other.math;
 
   @override
   bool operator ==(Object other) =>
@@ -148,7 +152,7 @@ class MarkdownInline {
 
   @override
   int get hashCode =>
-      Object.hash(text, bold, italic, strikethrough, code, underline);
+      Object.hash(text, bold, italic, strikethrough, code, underline, math);
 
   @override
   String toString() {
@@ -158,6 +162,7 @@ class MarkdownInline {
       if (strikethrough) 'strike',
       if (code) 'code',
       if (underline) 'underline',
+      if (math) 'math',
     ];
     return 'MarkdownInline(${flags.isEmpty ? 'plain' : flags.join('+')}: $text)';
   }
@@ -981,7 +986,7 @@ class _MarkdownModelBuilder {
   }) {
     _checkDepth(depth);
     final raw = <MarkdownInline>[];
-    void add(String text) {
+    void add(String text, {bool isMath = false}) {
       if (text.isEmpty) return;
       if (raw.length >= kMaxRichMarkdownInlineSpans * 4) {
         throw const _MarkdownFallbackSignal(MarkdownFallbackReason.complexity);
@@ -990,17 +995,52 @@ class _MarkdownModelBuilder {
         MarkdownInline(
           text,
           bold: bold,
-          italic: italic,
+          italic: italic || isMath,
           strikethrough: strikethrough,
           code: code,
           underline: underline,
+          math: isMath,
         ),
       );
     }
 
+    void addWithMath(String text) {
+      if (code || !text.contains(r'$')) {
+        add(text);
+        return;
+      }
+      var i = 0;
+      var plainStart = 0;
+      while (i < text.length) {
+        if (text[i] == r'$' && (i == 0 || text[i - 1] != r'\')) {
+          final isDouble = i + 1 < text.length && text[i + 1] == r'$';
+          final delim = isDouble ? r'$$' : r'$';
+          final contentStart = i + delim.length;
+          final close = text.indexOf(delim, contentStart);
+          if (close > contentStart) {
+            final expr = text.substring(contentStart, close);
+            final validSingle =
+                isDouble ||
+                (!expr.startsWith(' ') && !expr.endsWith(' ') && !expr.contains('\n'));
+            if (validSingle && expr.trim().isNotEmpty) {
+              if (i > plainStart) add(text.substring(plainStart, i));
+              add(renderLatexToUnicode(expr), isMath: true);
+              i = close + delim.length;
+              plainStart = i;
+              continue;
+            }
+          }
+        }
+        i++;
+      }
+      if (plainStart < text.length) {
+        add(text.substring(plainStart));
+      }
+    }
+
     for (final node in nodes) {
       if (node is md.Text) {
-        add(node.text);
+        addWithMath(node.text);
       } else if (node is md.Element) {
         final children = node.children ?? const <md.Node>[];
         switch (node.tag) {
@@ -1106,6 +1146,7 @@ List<MarkdownInline> _mergeInlines(List<MarkdownInline> raw) {
         strikethrough: style.strikethrough,
         code: style.code,
         underline: style.underline,
+        math: style.math,
       ),
     );
     buffer = null;
@@ -1448,7 +1489,7 @@ double _spacingBefore(
   if (current is MarkdownHeadingBlock) return lineUnit * 0.55;
   if (current is MarkdownCodeBlock) return lineUnit * 0.45;
   if (current is MarkdownTableRowBlock && previous is MarkdownTableRowBlock) {
-    return lineUnit * 0.12;
+    return 0;
   }
   if (current is MarkdownListItemBlock &&
       previous is MarkdownListItemBlock) {
@@ -1467,14 +1508,16 @@ TextStyle _inlineTextStyle(
 }) {
   return TextStyle(
     color: color,
-    fontSize: fontSize,
+    fontSize: inline.math ? fontSize * 1.04 : fontSize,
     height: lineHeight,
     fontWeight: (inline.bold || forceBold) ? FontWeight.w700 : null,
-    fontStyle: inline.italic ? FontStyle.italic : null,
-    fontFamily: inline.code ? 'monospace' : null,
+    fontStyle: (inline.italic || inline.math) ? FontStyle.italic : null,
+    fontFamily: inline.code ? 'monospace' : (inline.math ? 'serif' : null),
     backgroundColor: inline.code
         ? color.withValues(alpha: (color.a * 0.12).clamp(0.0, 1.0))
-        : null,
+        : (inline.math
+              ? color.withValues(alpha: (color.a * 0.06).clamp(0.0, 1.0))
+              : null),
   );
 }
 
@@ -1602,15 +1645,6 @@ _InlineTextLayout _layoutInlinePainter({
     }
   }
   return _InlineTextLayout(painter: painter, decorations: decorations);
-}
-
-List<MarkdownInline> _tableRowInlines(MarkdownTableRowBlock block) {
-  final result = <MarkdownInline>[];
-  for (var i = 0; i < block.cells.length; i++) {
-    if (i > 0) result.add(const MarkdownInline(' | '));
-    result.addAll(block.cells[i]);
-  }
-  return result;
 }
 
 _PlacedMarkdownBlock? _layoutRichBlock({
@@ -1767,26 +1801,65 @@ _PlacedMarkdownBlock? _layoutRichBlock({
   if (block is MarkdownTableRowBlock) {
     final contentLeft = quoteIndent + listIndentFor(block.indentLevel);
     final contentWidth = maxWidth - contentLeft;
-    if (contentWidth <= 0) return null;
-    final inlines = _tableRowInlines(block);
-    if (inlines.isEmpty) return null;
-    final painter = _layoutInlinePainter(
-      inlines: inlines,
-      maxWidth: contentWidth,
-      fontSize: baseFontSize,
-      lineHeight: lineHeight,
-      color: effectiveColor,
-      align: align,
+    if (contentWidth <= 0 || block.cells.isEmpty) return null;
+    final colCount = block.cells.length;
+    final cellWidth = contentWidth / colCount;
+    const padX = 6.0;
+    const padY = 4.0;
+    final innerWidth = math.max(8.0, cellWidth - padX * 2);
+    final cellLayouts = <_InlineTextLayout>[];
+    var maxCellHeight = baseFontSize * lineHeight;
+    for (final cell in block.cells) {
+      final layout = _layoutInlinePainter(
+        inlines: cell,
+        maxWidth: innerWidth,
+        fontSize: baseFontSize * 0.94,
+        lineHeight: lineHeight,
+        color: effectiveColor,
+        align: align,
+        forceBold: block.header,
+      );
+      if (layout.height > maxCellHeight) maxCellHeight = layout.height;
+      cellLayouts.add(layout);
+    }
+    final rowHeight = maxCellHeight + padY * 2;
+    final borderColor = effectiveColor.withValues(
+      alpha: (effectiveColor.a * 0.24).clamp(0.0, 1.0),
     );
-    final height = painter.height;
+    final headerFill = effectiveColor.withValues(
+      alpha: (effectiveColor.a * 0.075).clamp(0.0, 1.0),
+    );
     return _PlacedMarkdownBlock(
       top: top,
-      height: height,
+      height: rowHeight,
       paint: (canvas) {
-        paintQuoteBars(canvas, height);
-        painter.paint(canvas, Offset(contentLeft, 0));
+        paintQuoteBars(canvas, rowHeight);
+        final rowRect = Rect.fromLTWH(contentLeft, 0, contentWidth, rowHeight);
+        if (block.header) {
+          canvas.drawRect(rowRect, Paint()..color = headerFill);
+        }
+        final borderPaint = Paint()
+          ..color = borderColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8;
+        canvas.drawRect(rowRect, borderPaint);
+        for (var i = 0; i < cellLayouts.length; i++) {
+          final colLeft = contentLeft + i * cellWidth;
+          if (i > 0) {
+            canvas.drawLine(
+              Offset(colLeft, 0),
+              Offset(colLeft, rowHeight),
+              borderPaint,
+            );
+          }
+          cellLayouts[i].paint(canvas, Offset(colLeft + padX, padY));
+        }
       },
-      dispose: painter.dispose,
+      dispose: () {
+        for (final layout in cellLayouts) {
+          layout.dispose();
+        }
+      },
     );
   }
 

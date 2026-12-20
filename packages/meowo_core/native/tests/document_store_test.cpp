@@ -632,3 +632,22 @@ TEST(DocumentStore, PacksStrokePointsInBinaryBlobAndValidatesMargins) {
                                     {"margins", {{"right", 1500.0}}}}})}}),
                     "bad_request");
 }
+
+TEST(DocumentStore, AcceptsExtendedVectorPaperTemplatesAndRejectsUnknown) {
+  TempDir dir;
+  Core core(dir.path);
+  const std::vector<std::string> templates = {
+      "blank", "ruled", "grid", "dotted", "cornell", "todo", "music", "isometric"};
+  for (const auto& bg : templates) {
+    const json created = core.call({{"op", "create_document"},
+                                    {"title", "Tpl " + bg},
+                                    {"kind", "paged"},
+                                    {"paper", {{"preset", "A4"}, {"background", bg}}}});
+    EXPECT_EQ(created["pages"][0]["background"], bg);
+  }
+  EXPECT_CORE_ERROR(core.call({{"op", "create_document"},
+                               {"title", "BadTpl"},
+                               {"kind", "paged"},
+                               {"paper", {{"preset", "A4"}, {"background", "plaid"}}}}),
+                    "bad_request");
+}

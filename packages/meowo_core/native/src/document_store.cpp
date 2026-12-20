@@ -218,6 +218,13 @@ json parse_json_strict(const std::string& text, const char* field) {
   return parsed;
 }
 
+bool is_valid_page_background(const std::string& background) {
+  return background == "blank" || background == "ruled" ||
+         background == "grid" || background == "dotted" ||
+         background == "cornell" || background == "todo" ||
+         background == "music" || background == "isometric";
+}
+
 void validate_page_payload(const json& page) {
   if (!page.is_object()) throw CoreError("bad_request", "Page must be an object");
   const std::string id = require_string_field(page, "id");
@@ -229,8 +236,7 @@ void validate_page_payload(const json& page) {
     throw CoreError("bad_request", "Page size is invalid");
   }
   const std::string background = optional_string_field(page, "background").value_or("blank");
-  if (background != "blank" && background != "ruled" && background != "grid" &&
-      background != "dotted") {
+  if (!is_valid_page_background(background)) {
     throw CoreError("bad_request", "Unknown page background");
   }
   if (page.contains("isNotePage") && !page["isNotePage"].is_boolean()) {
@@ -869,8 +875,7 @@ json paper_from_request(const json& request) {
   const bool landscape = optional_bool_field(paper, "landscape", false);
   if (landscape) std::swap(width, height);
   const std::string background = optional_string_field(paper, "background").value_or("blank");
-  if (background != "blank" && background != "ruled" && background != "grid" &&
-      background != "dotted") {
+  if (!is_valid_page_background(background)) {
     throw CoreError("bad_request", "Unknown page background");
   }
   return json{{"preset", preset},

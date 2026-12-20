@@ -104,6 +104,12 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
           btn('quote', '>', () => _prefixLine('> ')),
           btn('list', '•', () => _prefixLine('- ')),
           btn('task', '☑', () => _prefixLine('- [ ] ')),
+          btn('math', r'$x^2$', () => _wrapSelection(r'$', r'$', r'E = mc^2')),
+          btn(
+            'table',
+            '⊞',
+            () => _prefixLine('| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n'),
+          ),
         ],
       ),
     );

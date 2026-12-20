@@ -70,8 +70,91 @@ class WorkspaceController extends ChangeNotifier {
       query.trim() == _catalogQuery;
 
   EditorController? activeTab;
+  EditorController? secondaryTab;
+  double splitRatio = 0.5;
   Locale? locale;
   ThemeMode themeMode = ThemeMode.system;
+
+  bool get isSplitScreen =>
+      activeTab != null &&
+      secondaryTab != null &&
+      !identical(activeTab, secondaryTab);
+
+  EditorController? companionTabFor(EditorController tab) {
+    if (!isSplitScreen) return null;
+    if (identical(tab, activeTab)) return secondaryTab;
+    if (identical(tab, secondaryTab)) return activeTab;
+    return null;
+  }
+
+  void setSplitRatio(double next) {
+    if (_disposed) return;
+    final clamped = next.clamp(0.25, 0.75).toDouble();
+    if ((clamped - splitRatio).abs() < 0.002) return;
+    splitRatio = clamped;
+    _notify();
+  }
+
+  void closeSplitScreen() {
+    if (_disposed || secondaryTab == null) return;
+    secondaryTab = null;
+    _notify();
+  }
+
+  void swapSplitPanes() {
+    if (_disposed || !isSplitScreen) return;
+    final tmp = activeTab;
+    activeTab = secondaryTab;
+    secondaryTab = tmp;
+    _notify();
+  }
+
+  void openInSplitScreen(EditorController tab) {
+    if (_disposed || !_tabs.contains(tab)) return;
+    if (activeTab == null) {
+      activeTab = tab;
+      secondaryTab = null;
+    } else if (identical(tab, activeTab)) {
+      return;
+    } else {
+      secondaryTab = tab;
+    }
+    _notify();
+  }
+
+  Future<void> toggleSplitScreen({String notesSuffix = 'Notes'}) async {
+    if (_disposed) return;
+    if (isSplitScreen) {
+      closeSplitScreen();
+      return;
+    }
+    final primary = activeTab;
+    if (primary == null) return;
+    final other = _tabs.where((t) => !identical(t, primary)).firstOrNull;
+    if (other != null) {
+      secondaryTab = other;
+      _notify();
+      return;
+    }
+    if (readOnly) return;
+    final companionTitle = '${primary.meta.title} — $notesSuffix';
+    final opened = repository.createDocument(
+      title: companionTitle,
+      kind: DocumentKind.paged,
+      background: PageBackground.cornell,
+    );
+    if (_disposed) return;
+    final controller = _makeController(opened);
+    await controller.initialize();
+    if (_disposed) {
+      controller.dispose();
+      return;
+    }
+    _tabs.add(controller);
+    secondaryTab = controller;
+    _notify();
+    unawaited(refresh(reloadReadingProgress: false));
+  }
 
   bool importing = false;
   ImportKind? importKind;
@@ -500,6 +583,10 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> activateTab(EditorController tab) async {
     if (!_tabs.contains(tab)) return;
+    if (identical(tab, secondaryTab) && activeTab != null) {
+      swapSplitPanes();
+      return;
+    }
     await _activateController(tab, touchOpened: true);
   }
 
@@ -518,15 +605,24 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> showLibrary() async {
     final current = activeTab;
-    if (current == null) return;
-    final saved = await current.flush();
-    if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    final companion = secondaryTab;
+    if (current == null && companion == null) return;
+    if (current != null) {
+      final saved = await current.flush();
+      if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    }
+    if (companion != null && !identical(companion, current)) {
+      final saved = await companion.flush();
+      if (!saved) throw MeowoException('save_failed', 'Unable to save the split document.');
+    }
     if (_disposed) return;
     final syncIds = <String>{
       for (final tab in _tabs) tab.documentId,
-      current.documentId,
+      if (current != null) current.documentId,
+      if (companion != null) companion.documentId,
     };
     activeTab = null;
+    secondaryTab = null;
     await refresh(
       awaitReadingProgress: false,
       syncReadingDocumentIds: syncIds,
@@ -542,10 +638,18 @@ class WorkspaceController extends ChangeNotifier {
     if (index < 0) return;
     final syncIds = <String>{for (final other in _tabs) other.documentId, tab.documentId};
     _tabs.removeAt(index);
+    if (identical(secondaryTab, tab)) {
+      secondaryTab = null;
+    }
     if (activeTab == tab) {
-      activeTab = _tabs.isEmpty
-          ? null
-          : _tabs[(index - 1).clamp(0, _tabs.length - 1).toInt()];
+      if (secondaryTab != null && _tabs.contains(secondaryTab)) {
+        activeTab = secondaryTab;
+        secondaryTab = null;
+      } else {
+        activeTab = _tabs.isEmpty
+            ? null
+            : _tabs[(index - 1).clamp(0, _tabs.length - 1).toInt()];
+      }
     }
     tab.dispose();
     _syncReadingPositions(syncIds);
@@ -571,8 +675,12 @@ class WorkspaceController extends ChangeNotifier {
       _tabs.remove(tab);
       tab.dispose();
     }
+    if (secondaryTab != null && !_tabs.contains(secondaryTab)) {
+      secondaryTab = null;
+    }
     if (activeTab != null && !_tabs.contains(activeTab)) {
-      activeTab = _tabs.isEmpty ? null : _tabs.last;
+      activeTab = secondaryTab ?? (_tabs.isEmpty ? null : _tabs.last);
+      if (identical(activeTab, secondaryTab)) secondaryTab = null;
     }
   }
 

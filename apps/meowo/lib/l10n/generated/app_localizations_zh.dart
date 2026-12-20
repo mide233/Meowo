@@ -1620,4 +1620,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get scrollBrowse => '滚动';
+
+  @override
+  String get bgCornell => '康奈尔';
+
+  @override
+  String get bgTodo => '清单';
+
+  @override
+  String get bgMusic => '五线谱';
+
+  @override
+  String get bgIsometric => '等轴网格';
+
+  @override
+  String get splitScreenOpen => '分屏对照';
+
+  @override
+  String get splitScreenClose => '关闭分屏';
+
+  @override
+  String get splitScreenSwap => '交换左右屏';
+
+  @override
+  String splitScreenQuotedNotice(String title) {
+    return '已摘录至《$title》';
+  }
+
+  @override
+  String get splitNotesSuffix => '笔记';
 }

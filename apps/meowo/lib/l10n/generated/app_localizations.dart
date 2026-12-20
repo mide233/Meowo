@@ -3121,6 +3121,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Scroll'**
   String get scrollBrowse;
+
+  /// No description provided for @bgCornell.
+  ///
+  /// In en, this message translates to:
+  /// **'Cornell'**
+  String get bgCornell;
+
+  /// No description provided for @bgTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'Checklist'**
+  String get bgTodo;
+
+  /// No description provided for @bgMusic.
+  ///
+  /// In en, this message translates to:
+  /// **'Music staff'**
+  String get bgMusic;
+
+  /// No description provided for @bgIsometric.
+  ///
+  /// In en, this message translates to:
+  /// **'Isometric'**
+  String get bgIsometric;
+
+  /// No description provided for @splitScreenOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Split screen'**
+  String get splitScreenOpen;
+
+  /// No description provided for @splitScreenClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close split screen'**
+  String get splitScreenClose;
+
+  /// No description provided for @splitScreenSwap.
+  ///
+  /// In en, this message translates to:
+  /// **'Swap panes'**
+  String get splitScreenSwap;
+
+  /// Notice when a PDF quote is inserted into the companion split-screen notebook.
+  ///
+  /// In en, this message translates to:
+  /// **'Quoted to {title}'**
+  String splitScreenQuotedNotice(String title);
+
+  /// No description provided for @splitNotesSuffix.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get splitNotesSuffix;
 }
 
 class _AppLocalizationsDelegate
