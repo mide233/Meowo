@@ -1268,6 +1268,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get copyAll => '复制全部';
 
   @override
+  String get copyBookmarksMarkdown => '复制为 Markdown';
+
+  @override
+  String get exportMarkdown => '导出 Markdown 笔记';
+
+  @override
   String get copied => '已复制';
 
   @override

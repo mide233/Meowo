@@ -644,6 +644,14 @@ class WorkspaceController extends ChangeNotifier {
     return repository.exportDocument(id, targetPath, overwrite: overwrite);
   }
 
+  Future<ExportDocumentResult> exportMarkdown(
+    String documentId,
+    String targetPath, {
+    bool overwrite = false,
+  }) {
+    return repository.exportMarkdown(documentId, targetPath, overwrite: overwrite);
+  }
+
   Future<ProbeInfo> probeBook(String path, {String password = ''}) =>
       repository.probeBook(path, password: password);
 

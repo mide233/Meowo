@@ -679,6 +679,31 @@ class MeowoRepository {
     return (path: readString(result['path'], targetPath), size: readInt(result['size']));
   }
 
+  /// Writes stored notes as Markdown through a read-only worker isolate.
+  /// Must stay outside [_workerWriteOps] so read-only workspaces can export.
+  Future<ExportDocumentResult> exportMarkdown(
+    String documentId,
+    String targetPath, {
+    bool overwrite = false,
+  }) async {
+    final result = await _worker('export_markdown', {
+      'documentId': documentId,
+      'targetPath': targetPath,
+      'overwrite': overwrite,
+    });
+    return _parseResponse('export_markdown', () {
+      final path = result['path'];
+      final size = result['size'];
+      if (path is! String || path.isEmpty) {
+        throw const FormatException('export_markdown response missing path');
+      }
+      if (size is! int || size < 0) {
+        throw const FormatException('export_markdown response missing size');
+      }
+      return (path: path, size: size);
+    });
+  }
+
   Future<ProbeInfo> probeBook(String path, {String password = ''}) async {
     final result = await _worker('probe_book', {
       'sourcePath': path,

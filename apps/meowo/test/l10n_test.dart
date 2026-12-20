@@ -25,6 +25,7 @@ void main() {
       'exportAnnotatedPages',
       'exportNotePages',
       'exportBookmarkedPages',
+      'copyBookmarksMarkdown',
     ]) {
       expect(en[key], isA<String>(), reason: key);
       expect(zh[key], isA<String>(), reason: key);
@@ -39,6 +40,8 @@ void main() {
     expect(en['exportAnnotatedPages'], 'Annotated pages ({n})');
     expect(en['exportNotePages'], 'Note pages ({n})');
     expect(en['exportBookmarkedPages'], 'Bookmarked pages ({n})');
+    expect(en['copyBookmarksMarkdown'], 'Copy as Markdown');
+    expect(zh['copyBookmarksMarkdown'], '复制为 Markdown');
     expect(zh['searchMatchContext'], '匹配上下文：{snippet}');
     expect(zh['exportAnnotatedPages'], '有标注的页面（{n}）');
     expect(zh['exportNotePages'], '笔记页（{n}）');

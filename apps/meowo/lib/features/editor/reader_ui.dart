@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/reading_preferences.dart';
+import '../../core/models.dart';
+import '../../l10n/count_text.dart';
+import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
@@ -31,7 +34,35 @@ Future<bool> copyTextToClipboard(String text) async {
   }
 }
 
-void showReaderSnack(BuildContext context, String message) {
+const double kReaderSnackBottomMargin = 86;
+const double _readerBottomChromeMinHeight = 54;
+const double _readerSearchBarSnapshotHeight = 48;
+const double _readerSnackClearanceGap = 16;
+
+/// Conservative bottom margin that clears the reader bottom chrome and a
+/// persistent [ReaderSearchMatchBar], including a wrapped two-line status at
+/// the current text scale. Used when the bar is temporarily hidden by the
+/// search sheet but will be visible when the SnackBar appears.
+double readerSearchSnackBottomMarginEstimate(BuildContext context) {
+  final textScaler = MediaQuery.textScalerOf(context);
+  final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final estimatedBarHeight = math.max(
+    _readerSearchBarSnapshotHeight,
+    textScaler.scale(12) * 1.5 * 2 + 8,
+  );
+  final required =
+      _readerBottomChromeMinHeight +
+      bottomInset +
+      estimatedBarHeight +
+      _readerSnackClearanceGap;
+  return math.max(kReaderSnackBottomMargin, required);
+}
+
+void showReaderSnack(
+  BuildContext context,
+  String message, {
+  double bottomMargin = kReaderSnackBottomMargin,
+}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   messenger
@@ -40,10 +71,138 @@ void showReaderSnack(BuildContext context, String message) {
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 86),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
         duration: const Duration(seconds: 2),
       ),
     );
+}
+
+/// Compact persistent search status bar shown in book reader mode while a
+/// search is active (hidden while the search sheet is open). It reuses the
+/// existing search strings and only exposes the stored-text fallback as an
+/// info icon so it never duplicates the navigation SnackBar text.
+class ReaderSearchMatchBar extends StatelessWidget {
+  const ReaderSearchMatchBar({
+    super.key,
+    required this.controller,
+    required this.onPrevious,
+    required this.onNext,
+    required this.onClear,
+  });
+
+  final EditorController controller;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final status = controller.bookSearchStatus;
+    final result = controller.bookSearchResult;
+    final matches = result?.matches ?? const <BookSearchMatch>[];
+    final active = controller.activeSearchMatchIndex;
+    final controlsEnabled =
+        status == BookSearchStatus.ready && matches.isNotEmpty;
+    final String statusText;
+    switch (status) {
+      case BookSearchStatus.loading:
+        statusText = l10n.searchLoading;
+      case BookSearchStatus.error:
+        statusText = errorCodeText(l10n, controller.bookSearchError ?? '');
+      case BookSearchStatus.ready:
+        if (matches.isEmpty) {
+          statusText = l10n.searchNoResults;
+        } else if (active >= 0 && active < matches.length) {
+          statusText = l10n.searchMatchPosition(active + 1, matches.length);
+        } else {
+          statusText = searchMatchCountText(l10n, matches.length);
+        }
+      case BookSearchStatus.idle:
+        statusText = matches.isEmpty
+            ? l10n.searchNoResults
+            : searchMatchCountText(l10n, matches.length);
+    }
+    final textOnly = result?.textOnly ?? false;
+    return Material(
+      key: const ValueKey('reader-search-bar'),
+      color: scheme.surface.withValues(alpha: 0.94),
+      elevation: 2,
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    statusText,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+                if (textOnly)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Tooltip(
+                      message: l10n.searchTextOnlyNotice,
+                      excludeFromSemantics: true,
+                      child: Semantics(
+                        label: l10n.searchTextOnlyNotice,
+                        child: Icon(
+                          Icons.info_outline,
+                          key: const ValueKey('reader-search-text-only'),
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  key: const ValueKey('reader-search-prev'),
+                  tooltip: l10n.previousMatch,
+                  onPressed: controlsEnabled ? onPrevious : null,
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.keyboard_arrow_up),
+                ),
+                IconButton(
+                  key: const ValueKey('reader-search-next'),
+                  tooltip: l10n.nextMatch,
+                  onPressed: controlsEnabled ? onNext : null,
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.keyboard_arrow_down),
+                ),
+                IconButton(
+                  key: const ValueKey('reader-search-clear'),
+                  tooltip: l10n.searchClear,
+                  onPressed: onClear,
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.clear),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class ReaderTopChrome extends StatelessWidget {
@@ -157,6 +316,8 @@ class ReaderTopChrome extends StatelessWidget {
                       controller.setTool(EditorTool.hand);
                     case 'toggleLayout':
                       onToggleReaderLayout?.call();
+                    case 'markdown':
+                      actions.onExportMarkdown();
                     case 'annotate':
                       onExitReadingMode();
                   }
@@ -181,6 +342,10 @@ class ReaderTopChrome extends StatelessWidget {
                             : l10n.readerLayoutScroll,
                       ),
                     ),
+                  PopupMenuItem(
+                    value: 'markdown',
+                    child: Text(l10n.exportMarkdown),
+                  ),
                   const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'annotate',

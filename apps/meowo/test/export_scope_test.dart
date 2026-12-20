@@ -936,4 +936,11 @@ void main() {
     );
     expect(controller.hasUnsavedChanges, isFalse);
   });
+
+  test('notes Markdown filename sanitizes title and handles fallback', () {
+    expect(notesMarkdownFileName('Alpha: notes?'), 'Alpha_ notes_-notes.md');
+    expect(notesMarkdownFileName('  My / Book  '), 'My _ Book-notes.md');
+    expect(notesMarkdownFileName('', fallback: 'Untitled'), 'Untitled-notes.md');
+    expect(notesMarkdownFileName('   ', fallback: '未命名'), '未命名-notes.md');
+  });
 }

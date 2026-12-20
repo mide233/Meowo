@@ -384,6 +384,14 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  Future<ExportDocumentResult> exportMarkdown(
+    String documentId,
+    String targetPath, {
+    bool overwrite = false,
+  }) async =>
+      throw UnimplementedError();
+
+  @override
   Future<ProbeInfo> probeBook(String path, {String password = ''}) async =>
       throw UnimplementedError();
 

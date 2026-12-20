@@ -2450,6 +2450,18 @@ abstract class AppLocalizations {
   /// **'Copy all'**
   String get copyAll;
 
+  /// No description provided for @copyBookmarksMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy as Markdown'**
+  String get copyBookmarksMarkdown;
+
+  /// No description provided for @exportMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Export notes as Markdown'**
+  String get exportMarkdown;
+
   /// No description provided for @copied.
   ///
   /// In en, this message translates to:

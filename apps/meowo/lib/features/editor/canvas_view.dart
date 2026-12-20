@@ -13,11 +13,13 @@ import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'page_painter.dart';
+import 'reader_scroll_view.dart';
 
 const double kInfiniteMinZoom = 0.1;
 const double kInfiniteMaxZoom = 8.0;
 const double kPagedMinZoom = 1.0;
 const double kPagedMaxZoom = 8.0;
+const double kPagedSearchRevealMinZoom = 2.0;
 const double kPagedPageMargin = 36.0;
 const double kPagedCenterPullStartZoom = 1.5;
 const Offset kInfiniteOriginScreen = Offset(64, 64);
@@ -155,6 +157,13 @@ class CanvasViewState extends State<CanvasView> {
   PageModel? _imageIdsPage;
   List<String> _imageIds = const [];
 
+  int _observedSearchNavigationGeneration = 0;
+  bool _searchRevealScheduled = false;
+  EditorController? _pendingSearchRevealController;
+  String? _pendingSearchRevealPageId;
+  int? _pendingSearchRevealGeneration;
+  int? _pendingSearchRevealActiveIndex;
+
   EditorController get controller => widget.controller;
   bool get _isInfinite => controller.kind == DocumentKind.infinite;
   bool get _atFitZoom => !_needsFit && (_zoom - 1.0).abs() < 0.02;
@@ -241,9 +250,22 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    controller.addListener(_onControllerChanged);
+    _observedSearchNavigationGeneration =
+        controller.searchNavigationGeneration;
+  }
+
+  @override
   void didUpdateWidget(covariant CanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _observedSearchNavigationGeneration =
+          widget.controller.searchNavigationGeneration;
+      _clearPendingSearchReveal();
       // Switching tabs/controllers is a different reading session: never leak
       // the previous document's zoom, pan or wheel throttling state.
       _resetViewForNewPage(keepZoom: false);
@@ -257,6 +279,103 @@ class CanvasViewState extends State<CanvasView> {
     if (_fittedPageId != null && _fittedPageId != page.id) {
       _resetViewForNewPage(keepZoom: controller.readerMode);
     }
+  }
+
+  void _clearPendingSearchReveal() {
+    _pendingSearchRevealController = null;
+    _pendingSearchRevealPageId = null;
+    _pendingSearchRevealGeneration = null;
+    _pendingSearchRevealActiveIndex = null;
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final generation = controller.searchNavigationGeneration;
+    if (generation == _observedSearchNavigationGeneration) return;
+    _observedSearchNavigationGeneration = generation;
+    _pendingSearchRevealController = controller;
+    _pendingSearchRevealPageId = controller.page?.id;
+    _pendingSearchRevealGeneration = generation;
+    _pendingSearchRevealActiveIndex = controller.activeSearchMatchIndex;
+    if (_searchRevealScheduled) return;
+    _searchRevealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _searchRevealScheduled = false;
+      if (!mounted) return;
+      _runPendingSearchReveal();
+    });
+  }
+
+  void _runPendingSearchReveal() {
+    final expectedController = _pendingSearchRevealController;
+    final expectedPageId = _pendingSearchRevealPageId;
+    final expectedGeneration = _pendingSearchRevealGeneration;
+    final expectedActiveIndex = _pendingSearchRevealActiveIndex;
+    _clearPendingSearchReveal();
+    if (!mounted || expectedController == null) return;
+    final active = controller;
+    if (!identical(active, expectedController) || active.isDisposed) return;
+    if (active.page?.id != expectedPageId) return;
+    if (active.searchNavigationGeneration != expectedGeneration) return;
+    if (active.activeSearchMatchIndex != expectedActiveIndex) return;
+    if (!active.meta.isBook || !active.readerMode) return;
+    if (active.readerLayout != ReaderLayout.paged) return;
+    final result = active.bookSearchResult;
+    final activeIndex = active.activeSearchMatchIndex;
+    if (result == null ||
+        activeIndex < 0 ||
+        activeIndex >= result.matches.length) {
+      return;
+    }
+    final match = result.matches[activeIndex];
+    final page = active.page;
+    if (page == null || page.isNotePage || page.sourceIndex == null) return;
+    if (match.pageIndex != page.sourceIndex) return;
+    final point = readerSearchMatchPagePoint(match);
+    if (point == null) return;
+    revealPagePoint(point);
+  }
+
+  /// Centers [pagePoint] in paged mode, zooming to at least [minZoom].
+  ///
+  /// Only valid paged geometry updates the transform. The static scene picture
+  /// is never invalidated or re-recorded. Returns true when the view changed.
+  bool revealPagePoint(
+    Offset pagePoint, {
+    double minZoom = kPagedSearchRevealMinZoom,
+  }) {
+    if (!mounted || controller.isDisposed) return false;
+    if (_isInfinite) return false;
+    final page = controller.page;
+    if (page == null) return false;
+    if (!pagePoint.dx.isFinite || !pagePoint.dy.isFinite) return false;
+    if (!minZoom.isFinite) return false;
+    if (!_zoom.isFinite || !_fitScale.isFinite || _fitScale <= 0) return false;
+    if (!_viewportSize.width.isFinite ||
+        !_viewportSize.height.isFinite ||
+        _viewportSize.isEmpty ||
+        !_pageSize.width.isFinite ||
+        !_pageSize.height.isFinite ||
+        _pageSize.isEmpty) {
+      return false;
+    }
+    final targetZoom =
+        math.max(_zoom, minZoom).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
+    final scale = _fitScale * targetZoom;
+    if (!scale.isFinite || scale <= 0) return false;
+    final center = _viewportSize.center(Offset.zero);
+    final candidate = center - pagePoint * scale;
+    final offset = _clampPagedOffset(candidate, _viewportSize, _pageSize, scale);
+    if (!offset.dx.isFinite || !offset.dy.isFinite) return false;
+    setState(() {
+      _zoom = targetZoom;
+      _lastScale = scale;
+      _offset = offset;
+      _needsFit = false;
+      _fittedPageId = page.id;
+    });
+    _scheduleZoomPublish();
+    return true;
   }
 
   void resetToFit() {
@@ -440,6 +559,8 @@ class CanvasViewState extends State<CanvasView> {
   @override
   void dispose() {
     _staticPicture?.dispose();
+    controller.removeListener(_onControllerChanged);
+    _clearPendingSearchReveal();
     final disposedController = controller;
     if (!disposedController.isDisposed) {
       scheduleMicrotask(() {

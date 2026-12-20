@@ -16,6 +16,7 @@ import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/book_vector.dart';
+import 'package:meowo/features/editor/bookmarks_markdown.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
@@ -242,6 +243,50 @@ class _ScrollTestRepository extends MeowoRepository {
   ) async {
     final synthetic = searchResult;
     if (synthetic != null) return synthetic;
+    return super.searchBookText(documentId, query);
+  }
+}
+
+class _SearchTestRepository extends _ScrollTestRepository {
+  _SearchTestRepository({required super.core, required super.libraryRoot});
+
+  bool failSave = false;
+  int setSettingCalls = 0;
+  Completer<BookSearchResult>? searchCompleter;
+  Object? searchError;
+  final Set<String> failingPageIds = {};
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    if (failSave) {
+      throw MeowoException('storage_failed', 'disk full');
+    }
+    return super.saveDocument(documentId, batch);
+  }
+
+  @override
+  void setSetting(String key, String? value) {
+    setSettingCalls++;
+    super.setSetting(key, value);
+  }
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
+    if (pageId != null && failingPageIds.contains(pageId)) {
+      throw MeowoException('invalid_document_format', 'Corrupt page');
+    }
+    return super.getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+  }
+
+  @override
+  Future<BookSearchResult> searchBookText(
+    String documentId,
+    String query,
+  ) async {
+    final completer = searchCompleter;
+    if (completer != null) return completer.future;
+    final error = searchError;
+    if (error != null) throw error;
     return super.searchBookText(documentId, query);
   }
 }
@@ -581,6 +626,55 @@ _openReadOnlyCopy(WidgetTester tester, TestHarness harness, String docId) async 
     return (core: core, workspace: workspace, controller: controller);
   });
   return result!;
+}
+
+Future<({
+  MeowoCore core,
+  _SearchTestRepository repository,
+  WorkspaceController workspace,
+  EditorController controller,
+})>
+_openReadOnlySearchBook(
+  WidgetTester tester,
+  TestHarness harness,
+  String docId,
+) async {
+  final result = await tester.runAsync(() async {
+    final core = await MeowoCore.open(harness.dir.path);
+    final repo = _SearchTestRepository(
+      core: core,
+      libraryRoot: harness.dir.path,
+    );
+    final workspace = WorkspaceController(repository: repo);
+    await workspace.initialize();
+    await workspace.openDocument(docId);
+    final controller = workspace.activeTab!;
+    await controller.loadReaderInfo();
+    await controller.loadCurrentPageReaderData();
+    return (
+      core: core,
+      repository: repo,
+      workspace: workspace,
+      controller: controller,
+    );
+  });
+  return result!;
+}
+
+String _bookmarksMarkdownFor(
+  EditorController controller,
+  AppLocalizations l10n,
+) {
+  return bookmarksMarkdown(
+    title: controller.meta.title,
+    pages: controller.pages,
+    bookmarks: controller.bookmarks,
+    heading: l10n.readerBookmarks,
+    untitled: l10n.untitled,
+    sourceLabel: l10n.sourcePageLabel,
+    noteLabel: l10n.notePageLabel,
+    pageTokenFor: controller.pageLabelOrNumber,
+  );
 }
 
 Future<void> _pumpUntil(
@@ -6915,5 +7009,1452 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.runAsync(() => controller.flush());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('book search sheet auto-scrolls active match and ignores unrelated rebuilds', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    final matches = [
+      for (var i = 0; i < 40; i++)
+        BookSearchMatch(pageIndex: 0, snippet: 'Match $i'),
+    ];
+    repo.searchResult = BookSearchResult(query: 'Match', matches: matches);
+    await tester.runAsync(() => controller.searchInBook('Match'));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(await controller.goToSearchMatch(20), isTrue);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+    final resultsFinder = find.byKey(const ValueKey('book-search-results'));
+    expect(resultsFinder, findsOneWidget);
+    final scrollController = tester
+        .widget<SingleChildScrollView>(resultsFinder)
+        .controller!;
+    expect(scrollController.offset, greaterThan(0));
+    final centeredOffset = scrollController.offset;
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('search-match-20'))).dy,
+      closeTo(tester.getCenter(resultsFinder).dy, 1.0),
+    );
+
+    // Manual scrolling is not fought by an unrelated controller notification
+    // that keeps the result identity, active index and navigation generation.
+    await tester.drag(resultsFinder, const Offset(0, 220));
+    await tester.pumpAndSettle();
+    final manualOffset = scrollController.offset;
+    expect(manualOffset, lessThan(centeredOffset - 50));
+    await tester.runAsync(() => controller.goToPage(1));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(scrollController.offset, closeTo(manualOffset, 0.5));
+
+    // Active index changes scroll the new active row into view.
+    await tester.tap(find.byKey(const ValueKey('book-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 21);
+    final centered21Offset = scrollController.offset;
+    expect(centered21Offset, greaterThan(manualOffset));
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('search-match-21'))).dy,
+      closeTo(tester.getCenter(resultsFinder).dy, 1.0),
+    );
+
+    // Same-index re-selection (navigation generation change) scrolls again.
+    await tester.drag(resultsFinder, const Offset(0, 260));
+    await tester.pumpAndSettle();
+    final awayOffset = scrollController.offset;
+    expect(awayOffset, lessThan(centered21Offset - 50));
+    await tester.runAsync(() => controller.goToSearchMatch(21));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 21);
+    expect(scrollController.offset, isNot(closeTo(awayOffset, 0.5)));
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('search-match-21'))).dy,
+      closeTo(tester.getCenter(resultsFinder).dy, 1.0),
+    );
+
+    // A new result without an active match returns to the top.
+    repo.searchResult = BookSearchResult(
+      query: 'Other',
+      matches: [
+        for (var i = 0; i < 40; i++)
+          BookSearchMatch(pageIndex: 0, snippet: 'Other $i'),
+      ],
+    );
+    await tester.runAsync(() => controller.searchInBook('Other'));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, -1);
+    expect(scrollController.offset, closeTo(0, 0.5));
+  });
+
+  testWidgets('book search sheet step failure keeps inline save error', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 2),
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'Alpha'),
+        BookSearchMatch(pageIndex: 1, snippet: 'Alpha two'),
+      ],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    controller.addStroke(
+      const [Offset(10, 10), Offset(60, 60)],
+      const [1, 1],
+      false,
+    );
+    repo.failSave = true;
+    expect(await controller.flush(), isFalse);
+    expect(controller.saveStatus, SaveStatus.failed);
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('book-search-sheet'));
+    expect(sheet, findsOneWidget);
+    expect(
+      find.descendant(of: sheet, matching: find.text(l10n.saveFailedBody)),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('book-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(
+      find.descendant(of: sheet, matching: find.text(l10n.saveFailedBody)),
+      findsOneWidget,
+    );
+    expect(sheet, findsOneWidget);
+    repo.failSave = false;
+    controller.retrySave();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('reader search bar reflects states, hides while sheet open and clears', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    final l10n = l10nOf(tester);
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+
+    final completer = Completer<BookSearchResult>();
+    repo.searchCompleter = completer;
+    unawaited(controller.searchInBook('Alpha'));
+    await tester.pump();
+    expect(controller.bookSearchStatus, BookSearchStatus.loading);
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('reader-search-bar')),
+        matching: find.text(l10n.searchLoading),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-prev')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-next')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-clear')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+
+    repo.searchCompleter = null;
+    completer.complete(
+      BookSearchResult(
+        query: 'Alpha',
+        matches: [
+          for (var i = 0; i < 3; i++)
+            BookSearchMatch(pageIndex: 0, snippet: 'Alpha $i'),
+        ],
+      ),
+    );
+    await _pumpUntil(
+      tester,
+      () => controller.bookSearchStatus == BookSearchStatus.ready,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(searchMatchCountText(l10n, 3)), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-next')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.text(l10n.searchMatchPosition(1, 3)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-search-clear')));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+    expect(controller.bookSearchQuery, isEmpty);
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+
+    repo.searchError = MeowoException('vector_unavailable', 'no text');
+    await tester.runAsync(() => controller.searchInBook('bad'));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.error);
+    expect(
+      find.text(errorCodeText(l10n, controller.bookSearchError ?? '')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-next')),
+          )
+          .onPressed,
+      isNull,
+    );
+    repo.searchError = null;
+
+    repo.searchResult = BookSearchResult(query: 'none', matches: const []);
+    await tester.runAsync(() => controller.searchInBook('none'));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(find.text(l10n.searchNoResults), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byKey(const ValueKey('reader-search-prev')),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.byKey(const ValueKey('reader-search-clear')));
+    await tester.pumpAndSettle();
+
+    // Re-enter a ready result, then open the sheet: the persistent bar hides
+    // to avoid duplicate status text/tooltips while the panel is shown.
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [BookSearchMatch(pageIndex: 0, snippet: 'Alpha')],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+    expect(find.byTooltip(l10n.previousMatch), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('book-search-sheet')),
+        matching: find.byTooltip(l10n.close),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-search-clear')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+  });
+
+  testWidgets('reader search bar uses stored-text icon plus snackbar without visible duplicate', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'stored',
+      mode: BookSearchMode.storedText,
+      matches: [BookSearchMatch(pageIndex: 0, snippet: 'stored')],
+    );
+    await tester.runAsync(() => controller.searchInBook('stored'));
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    final bar = find.byKey(const ValueKey('reader-search-bar'));
+    expect(bar, findsOneWidget);
+    final infoIcon = find.byKey(const ValueKey('reader-search-text-only'));
+    expect(infoIcon, findsOneWidget);
+    final infoTooltip = tester.widget<Tooltip>(
+      find.ancestor(of: infoIcon, matching: find.byType(Tooltip)).first,
+    );
+    expect(infoTooltip.message, l10n.searchTextOnlyNotice);
+    expect(infoTooltip.excludeFromSemantics, isTrue);
+    expect(
+      tester
+          .widget<Semantics>(
+            find.ancestor(of: infoIcon, matching: find.byType(Semantics)).first,
+          )
+          .properties
+          .label,
+      l10n.searchTextOnlyNotice,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == l10n.searchTextOnlyNotice,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: bar,
+        matching: find.text(l10n.searchTextOnlyNotice),
+      ),
+      findsNothing,
+    );
+    expect(find.text(l10n.searchTextOnlyNotice), findsNothing);
+    expect(controller.bookSearchResult?.textOnly, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.text(l10n.searchTextOnlyNotice), findsOneWidget);
+    expect(
+      find.descendant(
+        of: bar,
+        matching: find.text(l10n.searchTextOnlyNotice),
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('reader search bar save failure notifies; non-save failure shows generic error', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 2),
+    );
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+    final match0 = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha one',
+      quads: [_axisQuad(140, 190, 160, 210)],
+    );
+    final match1 = BookSearchMatch(
+      pageIndex: 1,
+      snippet: 'Alpha two',
+      quads: [_axisQuad(40, 40, 80, 60)],
+    );
+    final point0 = const Offset(150, 200);
+    final point1 = const Offset(60, 50);
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match0, match1],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    final canvasCenter = tester
+        .getSize(find.byKey(const ValueKey('meowo-canvas')))
+        .center(Offset.zero);
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(find.text(l10n.searchMatchPosition(1, 2)), findsOneWidget);
+    final rectBeforeFailure = state.pagePixelRect!;
+    final zoomBeforeFailure = state.zoom;
+    final pointBeforeFailure = state.worldToScreen(point0);
+    controller.addStroke(
+      const [Offset(10, 10), Offset(60, 60)],
+      const [1, 1],
+      false,
+    );
+    repo.failSave = true;
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(controller.saveStatus, SaveStatus.failed);
+    expect(controller.hasUnsavedChanges, isTrue);
+    expect(find.text(l10n.saveFailedBody), findsOneWidget);
+    expect(find.text(l10n.searchMatchPosition(1, 2)), findsOneWidget);
+    expect(state.zoom, closeTo(zoomBeforeFailure, 0.001));
+    expect(state.pagePixelRect, rectBeforeFailure);
+    expect(state.worldToScreen(point0), pointBeforeFailure);
+
+    repo.failSave = false;
+    controller.retrySave();
+    await tester.pumpAndSettle();
+    expect(controller.saveStatus, SaveStatus.saved);
+
+    // Non-save page load failure also reports generic feedback and keeps the
+    // active match/page/viewport unchanged.
+    repo.failingPageIds.add(controller.pages[1].id);
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(controller.pageIndex, 0);
+    expect(find.text(l10n.errorGeneric), findsOneWidget);
+    expect(find.text(l10n.searchMatchPosition(1, 2)), findsOneWidget);
+    expect(state.zoom, closeTo(zoomBeforeFailure, 0.001));
+    expect(state.pagePixelRect, rectBeforeFailure);
+    expect(state.worldToScreen(point0), pointBeforeFailure);
+
+    repo.failingPageIds.clear();
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 1);
+    expect(controller.pageIndex, 1);
+    expect(find.text(l10n.searchMatchPosition(2, 2)), findsOneWidget);
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    await tester.runAsync(() => controller.flush());
+  });
+
+  testWidgets('reader search bar fits 360@200%, landscape, selection and hidden chrome exclusion', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [
+        for (var i = 0; i < 12; i++)
+          BookSearchMatch(pageIndex: 0, snippet: 'Alpha $i'),
+      ],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    final bar = find.byKey(const ValueKey('reader-search-bar'));
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    final statusText = find.descendant(
+      of: bar,
+      matching: find.text(searchMatchCountText(l10n, 12)),
+    );
+    expect(statusText, findsOneWidget);
+    expect(tester.widget<Text>(statusText).maxLines, 2);
+    expect(tester.widget<Text>(statusText).overflow, TextOverflow.ellipsis);
+    for (final key in [
+      'reader-search-prev',
+      'reader-search-next',
+      'reader-search-clear',
+    ]) {
+      final size = tester.getSize(find.byKey(ValueKey(key)));
+      expect(size.width, inInclusiveRange(44, 48), reason: key);
+      expect(size.height, inInclusiveRange(44, 48), reason: key);
+    }
+    final barRect = tester.getRect(bar);
+    expect(barRect.left, greaterThanOrEqualTo(-0.5));
+    expect(barRect.right, lessThanOrEqualTo(360.5));
+
+    await _pumpUntil(tester, () => controller.currentTextLines.isNotEmpty);
+    controller.setTool(EditorTool.textSelect);
+    expect(
+      controller.beginTextSelection(
+        controller.currentTextLines.first.chars.first.quad.center,
+      ),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('text-selection-bar')), findsOneWidget);
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('text-selection-bar'))).bottom,
+      lessThanOrEqualTo(tester.getRect(bar).top + 0.5),
+    );
+    controller.clearTextSelection();
+    controller.setTool(EditorTool.hand);
+    await tester.pumpAndSettle();
+
+    _setSurface(tester, const Size(640, 360));
+    await tester.pumpAndSettle();
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(bar).right, lessThanOrEqualTo(640.5));
+
+    final canvasRect = tester.getRect(find.byKey(const ValueKey('meowo-canvas')));
+    await tester.tapAt(canvasRect.center);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IgnorePointer>(
+            find
+                .ancestor(of: bar, matching: find.byType(IgnorePointer))
+                .first,
+          )
+          .ignoring,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<ExcludeFocus>(
+            find.ancestor(of: bar, matching: find.byType(ExcludeFocus)).first,
+          )
+          .excluding,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<ExcludeSemantics>(
+            find
+                .ancestor(of: bar, matching: find.byType(ExcludeSemantics))
+                .first,
+          )
+          .excluding,
+      isTrue,
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focusContext = FocusManager.instance.primaryFocus?.context;
+      if (focusContext == null) continue;
+      expect(
+        focusContext.findAncestorWidgetOfExactType<ReaderSearchMatchBar>(),
+        isNull,
+      );
+    }
+    await tester.tapAt(canvasRect.center);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IgnorePointer>(
+            find
+                .ancestor(of: bar, matching: find.byType(IgnorePointer))
+                .first,
+          )
+          .ignoring,
+      isFalse,
+    );
+    expect(bar, findsOneWidget);
+  });
+
+  testWidgets('paged search reveal zooms to match, preserves static picture and ignores unusable matches', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+    await _pumpUntil(tester, () => controller.currentVector != null);
+    await tester.pumpAndSettle();
+    final canvas = find.byKey(const ValueKey('meowo-canvas'));
+    final canvasCenter = tester.getSize(canvas).center(Offset.zero);
+    expect(state.zoom, closeTo(1.0, 0.001));
+    final initialRecords = state.staticPictureRecordCount;
+    expect(initialRecords, greaterThan(0));
+
+    final match0 = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha',
+      quads: [_axisQuad(120, 170, 180, 200)],
+    );
+    final match1 = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha',
+      quads: [_axisQuad(20, 20, 80, 50)],
+    );
+    final point0 = const Offset(150, 185);
+    final point1 = const Offset(50, 35);
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match0, match1],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, -1);
+    expect(state.zoom, closeTo(1.0, 0.001));
+    expect(state.staticPictureRecordCount, initialRecords);
+
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(state.staticPictureRecordCount, initialRecords);
+
+    state.panByScreen(const Offset(120, 80));
+    await tester.pump();
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      greaterThan(10.0),
+    );
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+
+    state.zoomBy(1.5);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(3.0, 0.01));
+    state.panByScreen(const Offset(-80, -70));
+    await tester.pump();
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(3.0, 0.01));
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(await controller.goToSearchMatch(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(state.staticPictureRecordCount, initialRecords);
+
+    controller.clearBookSearch();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+    expect(state.zoom, closeTo(3.0, 0.01));
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+
+    final stored = BookSearchMatch(pageIndex: 0, snippet: 'stored');
+    repo.searchResult = BookSearchResult(
+      query: 'stored',
+      mode: BookSearchMode.storedText,
+      matches: [stored],
+    );
+    await tester.runAsync(() => controller.searchInBook('stored'));
+    await tester.pumpAndSettle();
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(3.0, 0.01));
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(state.staticPictureRecordCount, initialRecords);
+
+    final invalid = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'bad',
+      quads: [
+        TextQuad(
+          ul: const Offset(double.nan, 0),
+          ur: const Offset(1, 0),
+          ll: const Offset(0, 1),
+          lr: const Offset(1, 1),
+        ),
+      ],
+    );
+    repo.searchResult = BookSearchResult(query: 'bad', matches: [invalid]);
+    await tester.runAsync(() => controller.searchInBook('bad'));
+    await tester.pumpAndSettle();
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(3.0, 0.01));
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(state.staticPictureRecordCount, initialRecords);
+
+    // Non-reader mode ignores search navigation for reveal purposes.
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match0],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    controller.setReaderMode(false);
+    controller.setTool(EditorTool.pen);
+    await tester.pumpAndSettle();
+    expect(find.byType(CanvasView), findsOneWidget);
+    final beforeRect = state.pagePixelRect!;
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(state.pagePixelRect, beforeRect);
+
+    controller.setReaderMode(true);
+    controller.setTool(EditorTool.hand);
+    await tester.pumpAndSettle();
+    state.resetToFit();
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(1.0, 0.001));
+    final beforeDirect = state.staticPictureRecordCount;
+    expect(state.revealPagePoint(const Offset(double.nan, 10)), isFalse);
+    expect(
+      state.revealPagePoint(const Offset(150, 200), minZoom: double.nan),
+      isFalse,
+    );
+    expect(state.zoom, closeTo(1.0, 0.001));
+    expect(
+      state.revealPagePoint(const Offset(150, 200), minZoom: 1.25),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(state.zoom, closeTo(1.25, 0.001));
+    expect(state.staticPictureRecordCount, beforeDirect);
+    expect(kPagedSearchRevealMinZoom, 2.0);
+  });
+
+  testWidgets('read-only reader search bar and paged reveal work with zero writes', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final docId = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/ro-search.pdf');
+      writeTestPdf(file);
+      final imported = await harness.repository.importBook(file.path);
+      return imported.id;
+    }))!;
+    final second = await _openReadOnlySearchBook(tester, harness, docId);
+    addTearDown(() async {
+      second.workspace.dispose();
+      second.core.close();
+    });
+    await tester.pumpWidget(MeowoApp(workspace: second.workspace));
+    await tester.pumpAndSettle();
+    final controller = second.controller;
+    final repo = second.repository;
+    final l10n = l10nOf(tester);
+    await _pumpUntil(tester, () => controller.currentVector != null);
+    await tester.pumpAndSettle();
+    expect(controller.readOnly, isTrue);
+    expect(controller.readerMode, isTrue);
+    expect(controller.readerLayout, ReaderLayout.paged);
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+    final canvas = find.byKey(const ValueKey('meowo-canvas'));
+    final canvasCenter = tester.getSize(canvas).center(Offset.zero);
+    final initialRecords = state.staticPictureRecordCount;
+    final match = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha',
+      quads: [_axisQuad(140, 190, 160, 210)],
+    );
+    final point = const Offset(150, 200);
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match],
+    );
+    repo.setSettingCalls = 0;
+    repo.saveCalls = 0;
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    expect(find.text(searchMatchCountText(l10n, 1)), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-search-prev')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-search-next')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-search-clear')), findsOneWidget);
+    expect(repo.setSettingCalls, 0);
+    expect(repo.saveCalls, 0);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.text(l10n.searchMatchPosition(1, 1)), findsOneWidget);
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+    expect(state.staticPictureRecordCount, initialRecords);
+    expect(repo.setSettingCalls, 0);
+    expect(repo.saveCalls, 0);
+    expect(controller.hasUnsavedChanges, isFalse);
+
+    final zoomAfterReveal = state.zoom;
+    final rectAfterReveal = state.pagePixelRect!;
+    await tester.tap(find.byKey(const ValueKey('reader-search-clear')));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+    expect(controller.bookSearchQuery, isEmpty);
+    expect(find.byKey(const ValueKey('reader-search-bar')), findsNothing);
+    expect(state.zoom, closeTo(zoomAfterReveal, 0.001));
+    expect(state.pagePixelRect, rectAfterReveal);
+    expect(repo.setSettingCalls, 0);
+    expect(repo.saveCalls, 0);
+  });
+
+  testWidgets('bookmarks copy markdown writes clipboard and updates button state', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    final l10n = l10nOf(tester);
+    expect(controller.toggleBookmark(controller.pages[0].id), isNull);
+    expect(controller.setBookmarkLabel(controller.pages[0].id, 'Intro'), isNull);
+    expect(controller.toggleBookmark(controller.pages[1].id), isNull);
+    await tester.pumpAndSettle();
+    final expected = _bookmarksMarkdownFor(controller, l10n);
+    expect(expected, contains('# '));
+    expect(expected, contains(' — ${l10n.readerBookmarks}\n\n'));
+    expect(expected, contains(' — Intro'));
+    expect(expected, contains('· ${l10n.sourcePageLabel}'));
+
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
+    expect(copyButton, findsOneWidget);
+    expect(
+      find.descendant(
+        of: copyButton,
+        matching: find.text(l10n.copyBookmarksMarkdown),
+      ),
+      findsOneWidget,
+    );
+    final clipboard = _mockClipboard(tester);
+    final beforeFiles = harness.dir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((file) => file.path)
+        .toSet();
+    final bookmarksBefore = List<BookmarkEntry>.of(controller.bookmarks);
+    repo.saveCalls = 0;
+    repo.setSettingCalls = 0;
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard.last, expected);
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.copied), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('bookmarks-copy-error')),
+      findsNothing,
+    );
+    expect(controller.bookmarks, bookmarksBefore);
+    expect(repo.saveCalls, 0);
+    expect(repo.setSettingCalls, 0);
+    final afterFiles = harness.dir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((file) => file.path)
+        .toSet();
+    expect(afterFiles, beforeFiles);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('bookmarks copy failure shows inline error and empty list hides action', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness);
+    final l10n = l10nOf(tester);
+    _mockClipboard(tester, fail: true);
+    final pageId = controller.pages[0].id;
+    expect(controller.toggleBookmark(pageId), isNull);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
+    expect(copyButton, findsOneWidget);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('bookmarks-copy-error')),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.copyFailed), findsOneWidget);
+    expect(
+      find.descendant(
+        of: copyButton,
+        matching: find.text(l10n.copyBookmarksMarkdown),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.copied), findsNothing);
+
+    await tester.tap(find.byKey(ValueKey('bookmark-remove-$pageId')));
+    await tester.pumpAndSettle();
+    expect(controller.bookmarks, isEmpty);
+    expect(find.byKey(const ValueKey('bookmarks-copy-markdown')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('read-only bookmarks copy markdown succeeds with zero writes', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness);
+    final l10n = l10nOf(tester);
+    final docId = controller.documentId;
+    final pageId = controller.pages[0].id;
+    expect(controller.toggleBookmark(pageId), isNull);
+    expect(controller.setBookmarkLabel(pageId, 'Intro'), isNull);
+    final second = await _openReadOnlySearchBook(tester, harness, docId);
+    addTearDown(() async {
+      second.workspace.dispose();
+      second.core.close();
+    });
+    await tester.pumpWidget(MeowoApp(workspace: second.workspace));
+    await tester.pumpAndSettle();
+    final roController = second.controller;
+    final repo = second.repository;
+    expect(roController.readOnly, isTrue);
+    expect(roController.bookmarks, isNotEmpty);
+    final expected = _bookmarksMarkdownFor(roController, l10n);
+    final clipboard = _mockClipboard(tester);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
+    expect(copyButton, findsOneWidget);
+    final bookmarksBefore = List<BookmarkEntry>.of(roController.bookmarks);
+    repo.setSettingCalls = 0;
+    repo.saveCalls = 0;
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard.last, expected);
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsOneWidget,
+    );
+    expect(roController.bookmarks, bookmarksBefore);
+    expect(repo.setSettingCalls, 0);
+    expect(repo.saveCalls, 0);
+    expect(roController.hasUnsavedChanges, isFalse);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('bookmarks sheet hides copy action when there are no bookmarks', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness);
+    final l10n = l10nOf(tester);
+    expect(controller.bookmarks, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    expect(find.text(l10n.bookmarksEmpty), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('bookmarks-copy-markdown')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('stored-text search snackbars clear persistent search bar at typical and 200%', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: writeTestPdf,
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'stored',
+      mode: BookSearchMode.storedText,
+      matches: [
+        for (var i = 0; i < 3; i++)
+          BookSearchMatch(pageIndex: 0, snippet: 'stored $i'),
+      ],
+    );
+    await tester.runAsync(() => controller.searchInBook('stored'));
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    final bar = find.byKey(const ValueKey('reader-search-bar'));
+
+    void expectSnackClearsBar() {
+      final snack = find.ancestor(
+        of: find.text(l10n.searchTextOnlyNotice),
+        matching: find.byType(SnackBar),
+      );
+      expect(snack, findsOneWidget);
+      final snackSurface = find
+          .descendant(of: snack, matching: find.byType(Material))
+          .first;
+      final snackRect = tester.getRect(snackSurface);
+      final barRect = tester.getRect(bar);
+      expect(snackRect.bottom, lessThanOrEqualTo(barRect.top + 0.5));
+      expect(snackRect.intersect(barRect).isEmpty, isTrue);
+    }
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expectSnackClearsBar();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search-match-0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsNothing);
+    expect(bar, findsOneWidget);
+    expectSnackClearsBar();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expectSnackClearsBar();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('search-match-0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('book-search-sheet')), findsNothing);
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expectSnackClearsBar();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('paged search reveal crosses intervening note pages and ignores note current page', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 4),
+    );
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+    final canvasCenter = tester
+        .getSize(find.byKey(const ValueKey('meowo-canvas')))
+        .center(Offset.zero);
+    expect(controller.addPageAfterCurrent(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 5);
+    expect(controller.pages[1].isNotePage, isTrue);
+    expect(controller.pages[2].isNotePage, isFalse);
+    expect(controller.pages[2].sourceIndex, 1);
+    expect(await controller.goToPage(0), isTrue);
+    await tester.pumpAndSettle();
+
+    final match0 = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha zero',
+      quads: [_axisQuad(140, 190, 160, 210)],
+    );
+    final match1 = BookSearchMatch(
+      pageIndex: 1,
+      snippet: 'Alpha one',
+      quads: [_axisQuad(100, 100, 140, 130)],
+    );
+    final point0 = const Offset(150, 200);
+    final point1 = const Offset(120, 115);
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match0, match1],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(await controller.goToPage(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.page!.isNotePage, isTrue);
+
+    expect(await controller.goToSearchMatch(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 2);
+    expect(controller.page!.id, controller.pages[2].id);
+    expect(controller.page!.isNotePage, isFalse);
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point1) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+
+    expect(await controller.goToSearchMatch(0), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+    expect(controller.page!.isNotePage, isFalse);
+    expect(state.zoom, closeTo(kPagedSearchRevealMinZoom, 0.001));
+    expect(
+      (state.worldToScreen(point0) - canvasCenter).distance,
+      lessThan(1.0),
+    );
+  });
+
+  testWidgets('scroll mode persistent search bar steps, clears and handles stored text', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _SearchTestRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      writer: (file) => _writeManyPagePdf(file, 3, width: 600, height: 300),
+    );
+    await _enableScrollLayout(tester);
+    expect(find.byType(ReaderScrollView), findsOneWidget);
+    final state = _scrollState(tester);
+    final metrics = state.debugMetrics!;
+    final l10n = l10nOf(tester);
+    final bar = find.byKey(const ValueKey('reader-search-bar'));
+    final match0 = BookSearchMatch(
+      pageIndex: 0,
+      snippet: 'Alpha',
+      quads: [_axisQuad(40, 100, 100, 120)],
+    );
+    final match1 = BookSearchMatch(
+      pageIndex: 1,
+      snippet: 'Alpha',
+      quads: [_axisQuad(100, 80, 160, 100)],
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [match0, match1],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(bar, findsOneWidget);
+    expect(find.text(searchMatchCountText(l10n, 2)), findsOneWidget);
+    expect(repo.saveCalls, 0);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.text(l10n.searchMatchPosition(1, 2)), findsOneWidget);
+    expect(
+      state.debugScrollOffset,
+      closeTo(
+        metrics.offsetForPagePointAtReadingLine(
+          0,
+          readerSearchMatchPagePoint(match0)!,
+        ),
+        0.5,
+      ),
+    );
+    expect(repo.saveCalls, 0);
+
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 1);
+    expect(find.text(l10n.searchMatchPosition(2, 2)), findsOneWidget);
+    expect(
+      state.debugScrollOffset,
+      closeTo(
+        metrics.offsetForPagePointAtReadingLine(
+          1,
+          readerSearchMatchPagePoint(match1)!,
+        ),
+        0.5,
+      ),
+    );
+    expect(repo.saveCalls, 0);
+
+    repo.searchResult = BookSearchResult(
+      query: 'stored',
+      mode: BookSearchMode.storedText,
+      matches: [BookSearchMatch(pageIndex: 0, snippet: 'stored')],
+    );
+    await tester.runAsync(() => controller.searchInBook('stored'));
+    await tester.pumpAndSettle();
+    expect(find.text(searchMatchCountText(l10n, 1)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-search-next')));
+    await tester.pumpAndSettle();
+    expect(controller.activeSearchMatchIndex, 0);
+    expect(find.text(l10n.searchTextOnlyNotice), findsOneWidget);
+    expect(
+      find.descendant(
+        of: bar,
+        matching: find.text(l10n.searchTextOnlyNotice),
+      ),
+      findsNothing,
+    );
+    expect(
+      state.debugScrollOffset,
+      closeTo(
+        metrics
+            .offsetForPage(0)
+            .clamp(0.0, metrics.maxScrollExtent)
+            .toDouble(),
+        0.5,
+      ),
+    );
+    expect(repo.saveCalls, 0);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+
+    final offsetBeforeClear = state.debugScrollOffset;
+    await tester.tap(find.byKey(const ValueKey('reader-search-clear')));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.idle);
+    expect(controller.bookSearchQuery, isEmpty);
+    expect(bar, findsNothing);
+    expect(state.debugScrollOffset, closeTo(offsetBeforeClear, 0.5));
+    expect(repo.saveCalls, 0);
+  });
+
+  testWidgets('bookmarks copy state resets after label edit and remove mutations', (tester) async {
+    _setSurface(tester, const Size(900, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness);
+    final l10n = l10nOf(tester);
+    final page0 = controller.pages[0].id;
+    final page1 = controller.pages[1].id;
+    expect(controller.toggleBookmark(page0), isNull);
+    expect(controller.setBookmarkLabel(page0, 'Intro'), isNull);
+    expect(controller.toggleBookmark(page1), isNull);
+    await tester.pumpAndSettle();
+    final clipboard = _mockClipboard(tester);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
+    expect(copyButton, findsOneWidget);
+
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard.last, _bookmarksMarkdownFor(controller, l10n));
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(ValueKey('bookmark-edit-$page0')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('bookmark-label-field')),
+      'Updated',
+    );
+    await tester.tap(find.byKey(const ValueKey('bookmark-label-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-copy-error')), findsNothing);
+    expect(
+      find.descendant(
+        of: copyButton,
+        matching: find.text(l10n.copyBookmarksMarkdown),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsNothing,
+    );
+    final updatedExpected = _bookmarksMarkdownFor(controller, l10n);
+    expect(updatedExpected, contains(' — Updated'));
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard.last, updatedExpected);
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(ValueKey('bookmark-remove-$page1')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: copyButton,
+        matching: find.text(l10n.copyBookmarksMarkdown),
+      ),
+      findsOneWidget,
+    );
+    final afterRemoveExpected = _bookmarksMarkdownFor(controller, l10n);
+    expect(afterRemoveExpected, isNot(contains(l10n.readingProgressFormat('2', 2))));
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(clipboard.last, afterRemoveExpected);
+    expect(
+      find.descendant(of: copyButton, matching: find.text(l10n.copied)),
+      findsOneWidget,
+    );
+
+    _mockClipboard(tester, fail: true);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-copy-error')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: copyButton,
+        matching: find.text(l10n.copyBookmarksMarkdown),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(ValueKey('bookmark-edit-$page0')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('bookmark-label-field')),
+      'Again',
+    );
+    await tester.tap(find.byKey(const ValueKey('bookmark-label-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-copy-error')), findsNothing);
+    final restoredClipboard = _mockClipboard(tester);
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(restoredClipboard.last, _bookmarksMarkdownFor(controller, l10n));
+    expect(restoredClipboard.last, contains(' — Again'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('bookmarks copy action fits 360@200% and landscape with inline error', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final controller = await _openTestBook(tester, harness);
+    final l10n = l10nOf(tester);
+    final pageId = controller.pages[0].id;
+    expect(controller.toggleBookmark(pageId), isNull);
+    await tester.pumpAndSettle();
+    _mockClipboard(tester, fail: true);
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
+    expect(copyButton, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    var copyRect = tester.getRect(copyButton);
+    expect(copyRect.left, greaterThanOrEqualTo(-0.5));
+    expect(copyRect.right, lessThanOrEqualTo(360.5));
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final error = find.byKey(const ValueKey('bookmarks-copy-error'));
+    expect(error, findsOneWidget);
+    final errorRect = tester.getRect(error);
+    expect(errorRect.left, greaterThanOrEqualTo(-0.5));
+    expect(errorRect.right, lessThanOrEqualTo(360.5));
+    copyRect = tester.getRect(copyButton);
+    expect(copyRect.left, greaterThanOrEqualTo(-0.5));
+    expect(copyRect.right, lessThanOrEqualTo(360.5));
+
+    _setSurface(tester, const Size(640, 360));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    expect(copyButton, findsOneWidget);
+    expect(error, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    copyRect = tester.getRect(copyButton);
+    expect(copyRect.left, greaterThanOrEqualTo(-0.5));
+    expect(copyRect.right, lessThanOrEqualTo(640.5));
+    expect(copyRect.bottom, lessThanOrEqualTo(360.5));
+    expect(tester.takeException(), isNull);
   });
 }

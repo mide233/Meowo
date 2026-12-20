@@ -1301,6 +1301,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get copyAll => 'Copy all';
 
   @override
+  String get copyBookmarksMarkdown => 'Copy as Markdown';
+
+  @override
+  String get exportMarkdown => 'Export notes as Markdown';
+
+  @override
   String get copied => 'Copied';
 
   @override

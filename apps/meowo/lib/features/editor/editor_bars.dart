@@ -15,6 +15,7 @@ class EditorScreenActions {
     required this.onExportMeowo,
     required this.onExportPng,
     required this.onExportPdf,
+    required this.onExportMarkdown,
     required this.onOpenAttachments,
     required this.onPickColor,
     required this.onPickWidth,
@@ -49,6 +50,7 @@ class EditorScreenActions {
   final VoidCallback onExportMeowo;
   final VoidCallback onExportPng;
   final VoidCallback onExportPdf;
+  final VoidCallback onExportMarkdown;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
   final VoidCallback onPickWidth;
@@ -88,6 +90,8 @@ class EditorTopBar extends StatelessWidget {
     switch (value) {
       case 'meowo':
         actions.onExportMeowo();
+      case 'markdown':
+        actions.onExportMarkdown();
       case 'png':
         actions.onExportPng();
       case 'pdf':
@@ -210,6 +214,7 @@ class EditorTopBar extends StatelessWidget {
                   PopupMenuItem(value: 'pdf', child: Text(l10n.exportPdf)),
                   PopupMenuItem(value: 'png', child: Text(l10n.exportPng)),
                   PopupMenuItem(value: 'meowo', child: Text(l10n.exportMeowo)),
+                  PopupMenuItem(value: 'markdown', child: Text(l10n.exportMarkdown)),
                   const PopupMenuDivider(),
                   PopupMenuItem(value: 'attachments', child: Text(l10n.attachments)),
                   if (!controller.readOnly)

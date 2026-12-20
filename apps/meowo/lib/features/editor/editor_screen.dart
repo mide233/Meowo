@@ -50,10 +50,19 @@ class EditorScreenState extends State<EditorScreen> {
     debugLabel: 'meowo-reader-scroll-focus',
   );
   final _zoomNotifier = ValueNotifier<double>(1.0);
+  final _readerBottomStackKey = GlobalKey();
   bool _layersPanelOpen = true;
   bool _exportBusy = false;
   bool _readerChromeVisible = true;
+  bool _searchSheetOpen = false;
   EditorController get controller => widget.controller;
+
+  bool get _readerSearchBarVisible =>
+      controller.readerMode &&
+      controller.meta.isBook &&
+      !_searchSheetOpen &&
+      (controller.bookSearchStatus != BookSearchStatus.idle ||
+          controller.bookSearchQuery.isNotEmpty);
 
   @override
   void initState() {
@@ -68,6 +77,7 @@ class EditorScreenState extends State<EditorScreen> {
       oldWidget.controller.notice.removeListener(_onNotice);
       widget.controller.notice.addListener(_onNotice);
       _readerChromeVisible = true;
+      _searchSheetOpen = false;
       _layersPanelOpen = true;
       _zoomNotifier.value = 1.0;
     }
@@ -195,6 +205,7 @@ class EditorScreenState extends State<EditorScreen> {
       onExportMeowo: _exportMeowo,
       onExportPng: _exportPng,
       onExportPdf: _exportPdf,
+      onExportMarkdown: _exportMarkdown,
       onOpenAttachments: _openAttachments,
       onPickColor: _pickColor,
       onPickWidth: _pickWidth,
@@ -544,14 +555,29 @@ class EditorScreenState extends State<EditorScreen> {
                 ),
               _chromeVisibility(
                 visible: visible,
-                child: ReaderBottomChrome(
-                  controller: controller,
-                  onOpenPages: () => unawaited(_openPagePicker()),
-                  onAnnotate: () {
-                    unawaited(_exitReaderMode());
-                  },
-                  onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
-                  onNext: () => unawaited(_turnPageWithFeedback(1)),
+                child: Column(
+                  key: _readerBottomStackKey,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_readerSearchBarVisible)
+                      ReaderSearchMatchBar(
+                        controller: controller,
+                        onPrevious: () =>
+                            unawaited(_stepReaderSearchMatch(forward: false)),
+                        onNext: () =>
+                            unawaited(_stepReaderSearchMatch(forward: true)),
+                        onClear: _clearReaderSearch,
+                      ),
+                    ReaderBottomChrome(
+                      controller: controller,
+                      onOpenPages: () => unawaited(_openPagePicker()),
+                      onAnnotate: () {
+                        unawaited(_exitReaderMode());
+                      },
+                      onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
+                      onNext: () => unawaited(_turnPageWithFeedback(1)),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -669,7 +695,9 @@ class EditorScreenState extends State<EditorScreen> {
   }) {
     if (!mounted) return;
     final bottomMargin = controller.readerMode
-        ? (controller.hasTextSelection ? 116.0 : 72.0)
+        ? 72.0 +
+              (controller.hasTextSelection ? 44.0 : 0.0) +
+              (_readerSearchBarVisible ? 56.0 : 0.0)
         : (controller.hasTextSelection ? 158.0 : 116.0);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -749,17 +777,105 @@ class EditorScreenState extends State<EditorScreen> {
     unawaited(showExternalLinkDialog(context, link.uri));
   }
 
+  double _estimatedReaderSearchBarHeight() {
+    final textScaler = MediaQuery.textScalerOf(context);
+    final estimated = textScaler.scale(12) * 1.5 * 2 + 8;
+    return estimated < 48.0 ? 48.0 : estimated;
+  }
+
+  double _readerSearchNoticeBottomMargin({
+    required bool searchBarWillBeVisible,
+  }) {
+    var stackHeight = 0.0;
+    final renderObject = _readerBottomStackKey.currentContext
+        ?.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      stackHeight = renderObject.size.height;
+    }
+    if (stackHeight <= 0) {
+      stackHeight =
+          54.0 +
+          MediaQuery.paddingOf(context).bottom +
+          (searchBarWillBeVisible ? _estimatedReaderSearchBarHeight() : 0);
+    } else if (searchBarWillBeVisible && !_readerSearchBarVisible) {
+      // The search sheet hides the persistent bar while open; reserve the
+      // height it will occupy once the sheet closes.
+      stackHeight += _estimatedReaderSearchBarHeight();
+    }
+    final required = stackHeight + 16.0;
+    return required > kReaderSnackBottomMargin
+        ? required
+        : kReaderSnackBottomMargin;
+  }
+
+  Future<void> _stepReaderSearchMatch({required bool forward}) async {
+    if (controller.isDisposed) return;
+    final activeController = controller;
+    final result = activeController.bookSearchResult;
+    final hadMatches =
+        activeController.bookSearchStatus == BookSearchStatus.ready &&
+        result != null &&
+        result.matches.isNotEmpty;
+    final textOnly = result?.textOnly ?? false;
+    final navigated = await activeController.nextSearchMatch(forward: forward);
+    if (!mounted ||
+        activeController.isDisposed ||
+        !identical(controller, activeController)) {
+      return;
+    }
+    if (!navigated) {
+      if (hadMatches) {
+        if (activeController.saveStatus == SaveStatus.failed) {
+          _notifySaveFailure();
+        } else {
+          _showSnack(context.l10n.errorGeneric);
+        }
+      }
+      return;
+    }
+    if (textOnly) {
+      showReaderSnack(
+        context,
+        context.l10n.searchTextOnlyNotice,
+        bottomMargin: _readerSearchNoticeBottomMargin(
+          searchBarWillBeVisible: _readerSearchBarVisible,
+        ),
+      );
+    }
+  }
+
+  void _clearReaderSearch() {
+    if (controller.isDisposed) return;
+    controller.clearBookSearch();
+    _requestReaderSurfaceFocus();
+  }
+
   Future<void> _openSearch() async {
     if (!controller.meta.isBook) return;
-    await _commitReaderScrollAnchor();
-    if (!mounted || controller.isDisposed) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => BookSearchSheet(controller: controller),
-    );
+    if (_searchSheetOpen) return;
+    setState(() => _searchSheetOpen = true);
+    try {
+      await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (sheetContext) => BookSearchSheet(
+          controller: controller,
+          storedTextSnackBottomMargin: () {
+            return _readerSearchNoticeBottomMargin(
+              searchBarWillBeVisible:
+                  controller.readerMode && controller.meta.isBook,
+            );
+          },
+        ),
+      );
+    } finally {
+      _searchSheetOpen = false;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _openOutline() async {
@@ -1563,6 +1679,46 @@ class EditorScreenState extends State<EditorScreen> {
       }
       await _runGuarded(() async {
         await widget.workspace.exportDocument(
+          controller.documentId,
+          destination.filePath,
+          overwrite: destination.exists,
+        );
+        await commitExportDestination(destination);
+        committed = true;
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportMeowoSuccess(destination.userVisiblePath))),
+        );
+      });
+    } finally {
+      if (!committed) await discardExportDestination(destination);
+    }
+  }
+
+  Future<void> _exportMarkdown() => _runExport(_exportMarkdownImpl);
+
+  Future<void> _exportMarkdownImpl() async {
+    if (!await _ensureSaved()) return;
+    if (!mounted) return;
+    final l10n = context.l10n;
+    final title = truncateUtf8(
+      sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
+      200,
+    );
+    final destination = await _chooseExportDestination(
+      suggestedName: notesMarkdownFileName(title, fallback: l10n.untitled),
+      mime: 'text/markdown',
+    );
+    if (destination == null) return;
+    var committed = false;
+    try {
+      if (!mounted) return;
+      if (destination.exists &&
+          !await _confirmOverwriteIfNeeded(destination.filePath, exists: true)) {
+        return;
+      }
+      await _runGuarded(() async {
+        await widget.workspace.exportMarkdown(
           controller.documentId,
           destination.filePath,
           overwrite: destination.exists,

@@ -8,6 +8,7 @@ import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/text_limits.dart';
+import 'bookmarks_markdown.dart';
 import 'editor_controller.dart';
 import 'reader_ui.dart';
 
@@ -95,9 +96,18 @@ Widget _centeredState({
 // ---------------------------------------------------------------------------
 
 class BookSearchSheet extends StatefulWidget {
-  const BookSearchSheet({super.key, required this.controller});
+  const BookSearchSheet({
+    super.key,
+    required this.controller,
+    this.storedTextSnackBottomMargin,
+  });
 
   final EditorController controller;
+
+  /// Optional margin resolver for the stored-text notice SnackBar. When null,
+  /// a conservative estimate clears the reader bottom chrome and persistent
+  /// search bar for the current text scale.
+  final double Function()? storedTextSnackBottomMargin;
 
   @override
   State<BookSearchSheet> createState() => _BookSearchSheetState();
@@ -106,8 +116,17 @@ class BookSearchSheet extends StatefulWidget {
 class _BookSearchSheetState extends State<BookSearchSheet> {
   late final TextEditingController _queryController;
   final FocusNode _focusNode = FocusNode();
+  final ScrollController _resultsController = ScrollController();
+  final Map<int, GlobalKey> _matchRowKeys = {};
   Timer? _debounce;
   String? _actionError;
+  BookSearchResult? _rowKeysResult;
+  bool _disposed = false;
+  bool _searchScrollScheduled = false;
+  bool _hasHandledScroll = false;
+  Object? _handledScrollResult;
+  int _handledScrollActive = -2;
+  int _handledScrollGeneration = -1;
 
   EditorController get controller => widget.controller;
 
@@ -119,11 +138,84 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
   }
 
   @override
+  void didUpdateWidget(covariant BookSearchSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _matchRowKeys.clear();
+      _rowKeysResult = null;
+      _hasHandledScroll = false;
+      _handledScrollResult = null;
+      _handledScrollActive = -2;
+      _handledScrollGeneration = -1;
+    }
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _debounce?.cancel();
     _queryController.dispose();
     _focusNode.dispose();
+    _resultsController.dispose();
     super.dispose();
+  }
+
+  void _maybeScheduleSearchScroll() {
+    final result = controller.bookSearchResult;
+    final active = controller.activeSearchMatchIndex;
+    final generation = controller.searchNavigationGeneration;
+    final changed =
+        !_hasHandledScroll ||
+        !identical(result, _handledScrollResult) ||
+        active != _handledScrollActive ||
+        generation != _handledScrollGeneration;
+    if (!changed || _searchScrollScheduled) return;
+    _searchScrollScheduled = true;
+    final scheduledController = controller;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _searchScrollScheduled = false;
+      if (!mounted ||
+          _disposed ||
+          !identical(widget.controller, scheduledController)) {
+        return;
+      }
+      _applySearchScroll(scheduledController);
+    });
+  }
+
+  void _applySearchScroll(EditorController expectedController) {
+    if (!mounted ||
+        _disposed ||
+        !identical(widget.controller, expectedController)) {
+      return;
+    }
+    final result = controller.bookSearchResult;
+    final active = controller.activeSearchMatchIndex;
+    final generation = controller.searchNavigationGeneration;
+    final previousResult = _handledScrollResult;
+    final hadHandled = _hasHandledScroll;
+    _handledScrollResult = result;
+    _handledScrollActive = active;
+    _handledScrollGeneration = generation;
+    _hasHandledScroll = true;
+    final resultChanged = !hadHandled || !identical(previousResult, result);
+    final matches = result?.matches;
+    if (matches == null || matches.isEmpty) return;
+    if (active >= 0 && active < matches.length) {
+      final rowContext = _matchRowKeys[active]?.currentContext;
+      if (rowContext == null || !rowContext.mounted) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          rowContext,
+          alignment: 0.5,
+          duration: Duration.zero,
+        ),
+      );
+      return;
+    }
+    if (resultChanged && _resultsController.hasClients) {
+      _resultsController.jumpTo(0);
+    }
   }
 
   void _scheduleSearch(String value) {
@@ -162,7 +254,13 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
     if (!mounted) return;
     if (navigated) {
       if (textOnly) {
-        showReaderSnack(context, context.l10n.searchTextOnlyNotice);
+        showReaderSnack(
+          context,
+          context.l10n.searchTextOnlyNotice,
+          bottomMargin:
+              widget.storedTextSnackBottomMargin?.call() ??
+              readerSearchSnackBottomMarginEstimate(context),
+        );
       }
       Navigator.of(context).pop();
       return;
@@ -315,6 +413,10 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
       groups.putIfAbsent(match.pageIndex, () => []).add((index: i, match: match));
     }
     final active = controller.activeSearchMatchIndex;
+    if (!identical(result, _rowKeysResult)) {
+      _rowKeysResult = result;
+      _matchRowKeys.clear();
+    }
     final rows = <Widget>[];
     for (final entry in groups.entries) {
       final sourceIndex = entry.key;
@@ -343,32 +445,39 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
       for (final item in entry.value) {
         final match = item.match;
         final isActive = item.index == active;
+        final rowKey = _matchRowKeys.putIfAbsent(
+          item.index,
+          () => GlobalKey(debugLabel: 'book-search-match-${item.index}'),
+        );
         rows.add(
-          Material(
-            color: isActive ? scheme.secondaryContainer : Colors.transparent,
-            child: InkWell(
-              key: ValueKey('search-match-${item.index}'),
-              onTap: () => _openMatch(item.index),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (isActive)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8, top: 2),
-                        child: Icon(Icons.my_location, size: 16, color: scheme.primary),
+          KeyedSubtree(
+            key: rowKey,
+            child: Material(
+              color: isActive ? scheme.secondaryContainer : Colors.transparent,
+              child: InkWell(
+                key: ValueKey('search-match-${item.index}'),
+                onTap: () => _openMatch(item.index),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (isActive)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8, top: 2),
+                          child: Icon(Icons.my_location, size: 16, color: scheme.primary),
+                        ),
+                      Expanded(
+                        child: _highlightedSnippet(
+                          context,
+                          match.snippet,
+                          query,
+                          isActive ? scheme.onSecondaryContainer : scheme.onSurface,
+                          scheme,
+                        ),
                       ),
-                    Expanded(
-                      child: _highlightedSnippet(
-                        context,
-                        match.snippet,
-                        query,
-                        isActive ? scheme.onSecondaryContainer : scheme.onSurface,
-                        scheme,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -376,6 +485,7 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
         );
       }
     }
+    _maybeScheduleSearchScroll();
 
     return Column(
       children: [
@@ -449,9 +559,13 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
             ),
           ),
         Expanded(
-          child: ListView(
+          child: SingleChildScrollView(
             key: const ValueKey('book-search-results'),
-            children: rows,
+            controller: _resultsController,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: rows,
+            ),
           ),
         ),
       ],
@@ -1056,8 +1170,50 @@ class BookmarksSheet extends StatefulWidget {
 class _BookmarksSheetState extends State<BookmarksSheet> {
   String? _error;
   bool _disposed = false;
+  bool _copied = false;
+  bool _copyFailed = false;
+  bool _copying = false;
 
   EditorController get controller => widget.controller;
+
+  String _markdownFor(AppLocalizations l10n) => bookmarksMarkdown(
+    title: controller.meta.title,
+    pages: controller.pages,
+    bookmarks: controller.bookmarks,
+    heading: l10n.readerBookmarks,
+    untitled: l10n.untitled,
+    sourceLabel: l10n.sourcePageLabel,
+    noteLabel: l10n.notePageLabel,
+    pageTokenFor: controller.pageLabelOrNumber,
+  );
+
+  Future<void> _copyMarkdown() async {
+    if (_copying) return;
+    final markdown = _markdownFor(context.l10n);
+    if (markdown.isEmpty) return;
+    final activeController = controller;
+    setState(() {
+      _copying = true;
+      _copyFailed = false;
+    });
+    final ok = await copyTextToClipboard(markdown);
+    if (!mounted ||
+        _disposed ||
+        !identical(controller, activeController)) {
+      if (mounted && !_disposed) {
+        setState(() => _copying = false);
+      }
+      return;
+    }
+    setState(() {
+      _copying = false;
+      _copied = ok;
+      _copyFailed = !ok;
+    });
+    if (ok) {
+      showReaderSnack(context, context.l10n.copied);
+    }
+  }
 
   @override
   void initState() {
@@ -1069,6 +1225,9 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
   void didUpdateWidget(covariant BookmarksSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _copied = false;
+      _copyFailed = false;
+      _copying = false;
       _scheduleReaderInfoLoad();
     }
   }
@@ -1098,7 +1257,11 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
       setState(() => _error = errorCodeText(context.l10n, code));
       return;
     }
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _copied = false;
+      _copyFailed = false;
+    });
   }
 
   void _remove(BookmarkEntry entry) {
@@ -1106,6 +1269,10 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
     if (!mounted) return;
     setState(() {
       _error = code == null ? null : errorCodeText(context.l10n, code);
+      if (code == null) {
+        _copied = false;
+        _copyFailed = false;
+      }
     });
   }
 
@@ -1221,6 +1388,45 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                   );
                 },
               ),
+            ),
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) {
+                final markdown = _markdownFor(l10n);
+                if (markdown.isEmpty) return const SizedBox.shrink();
+                return SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_copyFailed)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              l10n.copyFailed,
+                              key: const ValueKey('bookmarks-copy-error'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: scheme.error, fontSize: 12),
+                            ),
+                          ),
+                        FilledButton.icon(
+                          key: const ValueKey('bookmarks-copy-markdown'),
+                          onPressed: _copying ? null : _copyMarkdown,
+                          icon: const Icon(Icons.copy_all_outlined, size: 18),
+                          label: Text(
+                            _copied
+                                ? l10n.copied
+                                : l10n.copyBookmarksMarkdown,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),

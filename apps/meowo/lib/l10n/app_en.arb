@@ -392,6 +392,8 @@
   "pageTextEmpty": "No extracted text on this page",
   "pageTextEmptyBody": "The source may be an image or have no text layer. OCR is not available.",
   "copyAll": "Copy all",
+  "copyBookmarksMarkdown": "Copy as Markdown",
+  "exportMarkdown": "Export notes as Markdown",
   "copied": "Copied",
   "copyFailed": "Copy failed",
   "externalLinkTitle": "External link",

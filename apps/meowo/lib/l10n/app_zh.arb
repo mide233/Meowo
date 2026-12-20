@@ -392,6 +392,8 @@
   "pageTextEmpty": "此页没有可提取的文本",
   "pageTextEmptyBody": "源文件可能是图片或没有文本层，暂不支持 OCR。",
   "copyAll": "复制全部",
+  "copyBookmarksMarkdown": "复制为 Markdown",
+  "exportMarkdown": "导出 Markdown 笔记",
   "copied": "已复制",
   "copyFailed": "复制失败",
   "externalLinkTitle": "外部链接",

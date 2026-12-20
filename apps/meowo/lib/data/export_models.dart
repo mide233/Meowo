@@ -270,6 +270,10 @@ String annotatedPdfFileName(String title, DateTime date, {String fallback = 'Unt
   return '${sanitizeFileTitle(title, fallback: fallback)}-annotated-$stamp.pdf';
 }
 
+String notesMarkdownFileName(String title, {String fallback = 'Untitled'}) {
+  return '${sanitizeFileTitle(title, fallback: fallback)}-notes.md';
+}
+
 String formatBytes(int bytes) {
   if (bytes >= 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GiB';
   if (bytes >= 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
