@@ -138,6 +138,7 @@ void _paintStrokeData(
   required bool highlighter,
   required double opacity,
   required List<Offset> curve,
+  BrushKind brush = BrushKind.ballpoint,
 }) {
   if (count <= 0 || opacity <= 0 || width <= 0) return;
   final effectiveAlpha = highlighter
@@ -169,13 +170,16 @@ void _paintStrokeData(
     return;
   }
 
+  final isDashed = !highlighter && brush == BrushKind.dashed;
+  final isFountain = !highlighter && brush == BrushKind.fountain;
+  final isCalligraphy = !highlighter && brush == BrushKind.brush;
+
   // Check whether stroke width is effectively uniform (always true for
-  // highlighters, shapes, mouse/finger strokes, and steady stylus strokes).
-  // Uniform strokes render as one smooth quadratic-midpoint Bezier path:
-  // zero alpha-beading on highlighters/semi-transparent layers and 1 draw call.
+  // highlighters, dashed lines, shapes, mouse/finger ballpoint strokes, and
+  // steady stylus strokes).
   var minWidth = double.infinity;
   var maxWidth = -double.infinity;
-  if (!highlighter) {
+  if (!highlighter && !isDashed && !isFountain && !isCalligraphy) {
     for (var i = 0; i < count; i++) {
       final p = _applyNormalizedPressureCurve(rawPressureAt(i), normalizedCurve)
           .clamp(0.05, 1.0)
@@ -186,16 +190,20 @@ void _paintStrokeData(
       if (maxWidth - minWidth > 0.2) break;
     }
   }
-  final uniform = highlighter || (maxWidth - minWidth <= 0.2);
+  final uniform =
+      highlighter ||
+      isDashed ||
+      (!isFountain && !isCalligraphy && (maxWidth - minWidth <= 0.2));
 
   if (uniform) {
     final p0 = _applyNormalizedPressureCurve(rawPressureAt(0), normalizedCurve)
         .clamp(0.05, 1.0)
         .toDouble();
-    final strokeWidth = highlighter
+    final strokeWidth = (highlighter || isDashed)
         ? width * (0.45 + p0 * 0.85)
         : (minWidth + maxWidth) * 0.5;
-    final path = _smoothStrokePath(count, pointAt);
+    final basePath = _smoothStrokePath(count, pointAt);
+    final path = isDashed ? _dashPath(basePath, strokeWidth) : basePath;
     final paint = Paint()
       ..color = color.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.stroke
@@ -206,9 +214,8 @@ void _paintStrokeData(
     return;
   }
 
-  // Variable-pressure stylus stroke: render smooth quadratic sub-segments with
-  // interpolated widths. Wrap translucent strokes in a single saveLayer so
-  // segment caps never alpha-bead.
+  // Variable-pressure / calligraphic / fountain-pen stroke: render smooth
+  // quadratic sub-segments with interpolated widths and tapered tips.
   final needsLayer = effectiveAlpha < 0.995;
   if (needsLayer) {
     var minX = double.infinity, minY = double.infinity;
@@ -220,7 +227,7 @@ void _paintStrokeData(
       if (o.dx > maxX) maxX = o.dx;
       if (o.dy > maxY) maxY = o.dy;
     }
-    final pad = width * 0.75 + 2;
+    final pad = width * 1.1 + 2;
     canvas.saveLayer(
       Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad),
       Paint()..color = Color.fromRGBO(255, 255, 255, effectiveAlpha),
@@ -242,7 +249,25 @@ void _paintStrokeData(
     final avgPressure = ((prevPressure + currPressure) * 0.5)
         .clamp(0.05, 1.0)
         .toDouble();
-    paint.strokeWidth = width * (0.45 + avgPressure * 0.85);
+    double segWidth;
+    if (isFountain) {
+      var taper = 1.0;
+      if (count >= 6) {
+        final edge = math.min(i, count - i).toDouble();
+        if (edge < 3.0) taper = 0.45 + 0.55 * (edge / 3.0);
+      }
+      segWidth = width * (0.40 + avgPressure * 0.95) * taper;
+    } else if (isCalligraphy) {
+      var taper = 1.0;
+      if (count >= 6) {
+        final edge = math.min(i, count - i).toDouble();
+        if (edge < 3.0) taper = 0.35 + 0.65 * (edge / 3.0);
+      }
+      segWidth = width * (0.25 + avgPressure * 1.45) * taper;
+    } else {
+      segWidth = width * (0.45 + avgPressure * 0.85);
+    }
+    paint.strokeWidth = segWidth;
     if (i == count - 1) {
       canvas.drawLine(prevAnchor, current, paint);
     } else {
@@ -257,6 +282,21 @@ void _paintStrokeData(
     prevPressure = currPressure;
   }
   if (needsLayer) canvas.restore();
+}
+
+Path _dashPath(Path source, double strokeWidth) {
+  final dashLength = math.max(4.0, strokeWidth * 2.8);
+  final gapLength = math.max(3.5, strokeWidth * 2.0);
+  final out = Path();
+  for (final metric in source.computeMetrics()) {
+    var distance = 0.0;
+    while (distance < metric.length) {
+      final end = math.min(distance + dashLength, metric.length);
+      out.addPath(metric.extractPath(distance, end), Offset.zero);
+      distance = end + gapLength;
+    }
+  }
+  return out;
 }
 
 /// Builds a smooth quadratic-midpoint Bezier path through [count] >= 2 points.
@@ -301,6 +341,7 @@ void paintStrokeElement(
   required bool highlighter,
   required double opacity,
   required List<Offset> curve,
+  BrushKind brush = BrushKind.ballpoint,
 }) {
   _paintStrokeData(
     canvas,
@@ -313,6 +354,7 @@ void paintStrokeElement(
     highlighter: highlighter,
     opacity: opacity,
     curve: curve,
+    brush: brush,
   );
 }
 
@@ -333,6 +375,7 @@ void paintStroke(
     highlighter: element.highlighter,
     opacity: layerOpacity * element.opacity,
     curve: brushes.curveFor(element.highlighter),
+    brush: element.brush,
   );
 }
 

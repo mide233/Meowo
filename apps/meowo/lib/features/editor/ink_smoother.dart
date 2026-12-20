@@ -1,0 +1,134 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+/// 1D One-Euro adaptive low-pass filter for low-latency, jitter-free ink input.
+///
+/// At low writing speed the cutoff drops to [minCutoff] to suppress hand/digitizer
+/// tremor; at high speed it scales up linearly with [beta] so fast strokes never
+/// lag behind the stylus tip.
+class OneEuroFilter1D {
+  OneEuroFilter1D({
+    this.minCutoff = 1.6,
+    this.beta = 0.04,
+    this.dCutoff = 1.0,
+  });
+
+  double minCutoff;
+  double beta;
+  double dCutoff;
+
+  bool _initialized = false;
+  double _prevValue = 0;
+  double _prevDerivative = 0;
+
+  void reset() {
+    _initialized = false;
+    _prevValue = 0;
+    _prevDerivative = 0;
+  }
+
+  double filter(double value, double dtSeconds) {
+    if (!value.isFinite) return _prevValue;
+    if (!_initialized || dtSeconds <= 1e-6) {
+      _initialized = true;
+      _prevValue = value;
+      _prevDerivative = 0;
+      return value;
+    }
+    final derivative = (value - _prevValue) / dtSeconds;
+    final alphaD = _alpha(dCutoff, dtSeconds);
+    final smoothedD = _prevDerivative + alphaD * (derivative - _prevDerivative);
+    final cutoff = math.max(0.05, minCutoff + beta * smoothedD.abs());
+    final alpha = _alpha(cutoff, dtSeconds);
+    final result = _prevValue + alpha * (value - _prevValue);
+    _prevValue = result;
+    _prevDerivative = smoothedD;
+    return result;
+  }
+
+  static double _alpha(double cutoff, double dtSeconds) {
+    final tau = 1.0 / (2.0 * math.pi * cutoff);
+    return 1.0 / (1.0 + tau / dtSeconds);
+  }
+}
+
+/// Real-time 2D ink smoother and velocity-modulated pressure synthesizer.
+///
+/// Reused identically by `CanvasView`, `ZoomWindow`, and future scroll/spread
+/// writing surfaces so ink feel stays 100% consistent everywhere.
+class InkSmoother {
+  InkSmoother({double smoothing = 0.35}) : _smoothing = smoothing.clamp(0.0, 1.0) {
+    _configureFilters();
+  }
+
+  final OneEuroFilter1D _fx = OneEuroFilter1D();
+  final OneEuroFilter1D _fy = OneEuroFilter1D();
+  double _smoothing;
+  Duration? _lastTime;
+  Offset? _lastRaw;
+  double _smoothedSpeed = 0;
+
+  double get smoothing => _smoothing;
+
+  set smoothing(double value) {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    if ((clamped - _smoothing).abs() < 1e-6) return;
+    _smoothing = clamped;
+    _configureFilters();
+  }
+
+  void _configureFilters() {
+    // smoothing 0.0 -> bypassed; 0.35 -> subtle crisp smoothing; 1.0 -> heavy calligraphy stabilization
+    final s = _smoothing;
+    _fx.minCutoff = 4.5 - s * 3.8; // 4.5 Hz down to 0.7 Hz
+    _fy.minCutoff = _fx.minCutoff;
+    _fx.beta = 0.08 - s * 0.06; // 0.08 down to 0.02
+    _fy.beta = _fx.beta;
+  }
+
+  void reset() {
+    _fx.reset();
+    _fy.reset();
+    _lastTime = null;
+    _lastRaw = null;
+    _smoothedSpeed = 0;
+  }
+
+  /// Filters a raw page-space [point] sampled at [timeStamp].
+  /// Returns the smoothed point and a velocity-adjusted effective pressure when
+  /// [simulateVelocityPressure] is true (e.g. fountain pen on non-pressure touch/mouse).
+  ({Offset point, double pressure}) sample(
+    Offset point,
+    double rawPressure,
+    Duration timeStamp, {
+    bool simulateVelocityPressure = false,
+  }) {
+    final dt = _lastTime == null
+        ? 0.0
+        : ((timeStamp - _lastTime!).inMicroseconds / 1000000.0).clamp(0.0, 0.2);
+    if (_lastRaw != null && dt > 1e-4) {
+      final instantSpeed = (point - _lastRaw!).distance / dt;
+      _smoothedSpeed = _smoothedSpeed * 0.72 + instantSpeed * 0.28;
+    }
+    _lastTime = timeStamp;
+    _lastRaw = point;
+
+    final Offset outPoint;
+    if (_smoothing <= 0.01) {
+      outPoint = point;
+    } else {
+      outPoint = Offset(
+        _fx.filter(point.dx, dt),
+        _fy.filter(point.dy, dt),
+      );
+    }
+
+    var outPressure = rawPressure.isFinite ? rawPressure.clamp(0.05, 1.0).toDouble() : 1.0;
+    if (simulateVelocityPressure && (outPressure - 1.0).abs() < 0.02) {
+      // Faster strokes narrow the nib; slower deliberate strokes widen it.
+      final speedFactor = (_smoothedSpeed / 900.0).clamp(0.0, 1.0);
+      outPressure = (0.92 - speedFactor * 0.44).clamp(0.35, 0.96);
+    }
+    return (point: outPoint, pressure: outPressure);
+  }
+}

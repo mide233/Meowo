@@ -2923,6 +2923,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Snapped to shape'**
   String get quickShapeSnapped;
+
+  /// No description provided for @brushKind.
+  ///
+  /// In en, this message translates to:
+  /// **'Brush type'**
+  String get brushKind;
+
+  /// No description provided for @brushBallpoint.
+  ///
+  /// In en, this message translates to:
+  /// **'Ballpoint'**
+  String get brushBallpoint;
+
+  /// No description provided for @brushFountain.
+  ///
+  /// In en, this message translates to:
+  /// **'Fountain pen'**
+  String get brushFountain;
+
+  /// No description provided for @brushCalligraphy.
+  ///
+  /// In en, this message translates to:
+  /// **'Brush pen'**
+  String get brushCalligraphy;
+
+  /// No description provided for @brushDashed.
+  ///
+  /// In en, this message translates to:
+  /// **'Dashed line'**
+  String get brushDashed;
+
+  /// No description provided for @inkSmoothing.
+  ///
+  /// In en, this message translates to:
+  /// **'Smoothing'**
+  String get inkSmoothing;
+
+  /// No description provided for @zoomWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom window'**
+  String get zoomWindow;
+
+  /// No description provided for @zoomWindowNextLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Next line'**
+  String get zoomWindowNextLine;
+
+  /// No description provided for @zoomWindowAdvance.
+  ///
+  /// In en, this message translates to:
+  /// **'Advance right'**
+  String get zoomWindowAdvance;
+
+  /// No description provided for @zoomWindowBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Step left'**
+  String get zoomWindowBack;
+
+  /// No description provided for @recolorStrokes.
+  ///
+  /// In en, this message translates to:
+  /// **'Recolor strokes'**
+  String get recolorStrokes;
+
+  /// No description provided for @convertToShape.
+  ///
+  /// In en, this message translates to:
+  /// **'Convert to shape'**
+  String get convertToShape;
+
+  /// No description provided for @strokeStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stroke style'**
+  String get strokeStyle;
+
+  /// No description provided for @rotateSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate selection'**
+  String get rotateSelection;
 }
 
 class _AppLocalizationsDelegate

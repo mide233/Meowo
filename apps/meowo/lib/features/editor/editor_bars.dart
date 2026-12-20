@@ -456,6 +456,95 @@ class SelectionBar extends StatelessWidget {
                         onPressed: actions.onOpenSelectionAttachment,
                         icon: const Icon(Icons.open_in_new, size: 20),
                       ),
+                    if (controller.hasSelectedStroke && canEdit) ...[
+                      PopupMenuButton<Color>(
+                        key: const ValueKey('selection-stroke-color'),
+                        tooltip: l10n.recolorStrokes,
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.palette_outlined, size: 19),
+                        onSelected: controller.recolorSelectedStrokes,
+                        itemBuilder: (context) => [
+                          for (final color in [
+                            ...AppColors.penPalette.take(6),
+                            ...AppColors.highlighterPalette.take(3),
+                          ])
+                            PopupMenuItem<Color>(
+                              value: color,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 18,
+                                    height: 18,
+                                    decoration: BoxDecoration(
+                                      color: color,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: scheme.outline,
+                                        width: 1,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(localizedColorName(l10n, color)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                      PopupMenuButton<String>(
+                        key: const ValueKey('selection-stroke-style'),
+                        tooltip: l10n.strokeStyle,
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.brush_outlined, size: 19),
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'ballpoint':
+                              controller.setSelectedStrokesBrush(BrushKind.ballpoint);
+                            case 'fountain':
+                              controller.setSelectedStrokesBrush(BrushKind.fountain);
+                            case 'brush':
+                              controller.setSelectedStrokesBrush(BrushKind.brush);
+                            case 'dashed':
+                              controller.setSelectedStrokesBrush(BrushKind.dashed);
+                            case 'w15':
+                              controller.setSelectedStrokesWidth(1.5);
+                            case 'w25':
+                              controller.setSelectedStrokesWidth(2.5);
+                            case 'w50':
+                              controller.setSelectedStrokesWidth(5.0);
+                            case 'w80':
+                              controller.setSelectedStrokesWidth(8.0);
+                            case 'toShape':
+                              controller.convertSelectedStrokesToShapes();
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(value: 'ballpoint', child: Text(l10n.brushBallpoint)),
+                          PopupMenuItem(value: 'fountain', child: Text(l10n.brushFountain)),
+                          PopupMenuItem(value: 'brush', child: Text(l10n.brushCalligraphy)),
+                          PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
+                          const PopupMenuItem(value: 'w25', child: Text('2.5 pt')),
+                          const PopupMenuItem(value: 'w50', child: Text('5.0 pt')),
+                          const PopupMenuItem(value: 'w80', child: Text('8.0 pt')),
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            key: const ValueKey('selection-convert-shape'),
+                            value: 'toShape',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.auto_fix_high, size: 17),
+                                const SizedBox(width: 8),
+                                Text(l10n.convertToShape),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     IconButton(
                       tooltip: l10n.copy,
                       onPressed: controller.copySelection,
@@ -881,14 +970,26 @@ class EditorBottomBar extends StatelessWidget {
                       label: l10n.toolPen,
                       selected: controller.tool == EditorTool.pen,
                       enabled: !controller.readOnly,
-                      onTap: () => controller.setTool(EditorTool.pen),
+                      onTap: () {
+                        if (controller.tool == EditorTool.pen) {
+                          unawaited(_showQuickBrushSheet(context, controller));
+                        } else {
+                          controller.setTool(EditorTool.pen);
+                        }
+                      },
                     ),
                     _ToolButton(
                       icon: Icons.brush_outlined,
                       label: l10n.toolHighlighter,
                       selected: controller.tool == EditorTool.highlighter,
                       enabled: !controller.readOnly,
-                      onTap: () => controller.setTool(EditorTool.highlighter),
+                      onTap: () {
+                        if (controller.tool == EditorTool.highlighter) {
+                          unawaited(_showQuickBrushSheet(context, controller));
+                        } else {
+                          controller.setTool(EditorTool.highlighter);
+                        }
+                      },
                     ),
                     _ToolButton(
                       icon: Icons.cleaning_services_outlined,
@@ -922,6 +1023,24 @@ class EditorBottomBar extends StatelessWidget {
                       enabled: !controller.readOnly,
                       onTap: () => controller.setTool(EditorTool.shape),
                     ),
+                    if (!infinite && !controller.readOnly)
+                      ListenableBuilder(
+                        listenable: controller.brushState,
+                        builder: (context, _) => _ToolButton(
+                          key: const ValueKey('tool-zoom-window'),
+                          icon: Icons.zoom_in_map_outlined,
+                          label: l10n.zoomWindow,
+                          selected: controller.brushState.zoomWindowOpen,
+                          onTap: () {
+                            final page = controller.page;
+                            controller.brushState.toggleZoomWindow(
+                              pageSize: page == null
+                                  ? null
+                                  : Size(page.width, page.height),
+                            );
+                          },
+                        ),
+                      ),
                     const SizedBox(height: 22, child: VerticalDivider(width: 18)),
                     if (controller.tool == EditorTool.shape) ...[
                       PopupMenuButton<String>(
@@ -1044,6 +1163,46 @@ class EditorBottomBar extends StatelessWidget {
                     ],
                     if (controller.tool == EditorTool.pen ||
                         controller.tool == EditorTool.highlighter) ...[
+                      if (controller.tool == EditorTool.pen)
+                        ListenableBuilder(
+                          listenable: controller.brushState,
+                          builder: (context, _) {
+                            final currentBrush = controller.brushState.penBrush;
+                            return PopupMenuButton<BrushKind>(
+                              key: const ValueKey('pen-brush-kind'),
+                              tooltip: l10n.brushKind,
+                              padding: EdgeInsets.zero,
+                              icon: Icon(_brushKindIcon(currentBrush), size: 20),
+                              onSelected: controller.brushState.setPenBrush,
+                              itemBuilder: (context) => [
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-ballpoint'),
+                                  value: BrushKind.ballpoint,
+                                  checked: currentBrush == BrushKind.ballpoint,
+                                  child: Text(l10n.brushBallpoint),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-fountain'),
+                                  value: BrushKind.fountain,
+                                  checked: currentBrush == BrushKind.fountain,
+                                  child: Text(l10n.brushFountain),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-brush'),
+                                  value: BrushKind.brush,
+                                  checked: currentBrush == BrushKind.brush,
+                                  child: Text(l10n.brushCalligraphy),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-dashed'),
+                                  value: BrushKind.dashed,
+                                  checked: currentBrush == BrushKind.dashed,
+                                  child: Text(l10n.brushDashed),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       Semantics(
                         button: true,
                         enabled: !controller.readOnly,
@@ -1370,6 +1529,7 @@ class EditorBottomBar extends StatelessWidget {
 
 class _ToolButton extends StatelessWidget {
   const _ToolButton({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,
@@ -1490,6 +1650,147 @@ class _QuickColorDot extends StatelessWidget {
       ),
     );
   }
+}
+
+IconData _brushKindIcon(BrushKind kind) {
+  return switch (kind) {
+    BrushKind.ballpoint => Icons.create_outlined,
+    BrushKind.fountain => Icons.draw_outlined,
+    BrushKind.brush => Icons.brush,
+    BrushKind.dashed => Icons.more_horiz,
+  };
+}
+
+Future<void> _showQuickBrushSheet(
+  BuildContext context,
+  EditorController controller,
+) {
+  final isHighlighter = controller.tool == EditorTool.highlighter;
+  final palette = isHighlighter
+      ? AppColors.highlighterPalette
+      : AppColors.penPalette;
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (sheetContext) => ListenableBuilder(
+      listenable: Listenable.merge([controller, controller.brushState]),
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final scheme = Theme.of(context).colorScheme;
+        final width = controller.activeWidth;
+        final smoothing = controller.brushState.inkSmoothing;
+        return Padding(
+          key: const ValueKey('brush-quick-sheet'),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!isHighlighter) ...[
+                  Text(
+                    l10n.brushKind,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final kind in BrushKind.values)
+                        ChoiceChip(
+                          key: ValueKey('quick-brush-${kind.name}'),
+                          avatar: Icon(_brushKindIcon(kind), size: 16),
+                          label: Text(switch (kind) {
+                            BrushKind.ballpoint => l10n.brushBallpoint,
+                            BrushKind.fountain => l10n.brushFountain,
+                            BrushKind.brush => l10n.brushCalligraphy,
+                            BrushKind.dashed => l10n.brushDashed,
+                          }),
+                          selected: controller.brushState.penBrush == kind,
+                          onSelected: (_) =>
+                              controller.brushState.setPenBrush(kind),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                Text(
+                  l10n.penColor,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final color in palette)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => controller.setActiveColor(color),
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: color.toARGB32() ==
+                                      controller.activeColor.toARGB32()
+                                  ? scheme.primary
+                                  : scheme.outline,
+                              width: color.toARGB32() ==
+                                      controller.activeColor.toARGB32()
+                                  ? 2.6
+                                  : 1.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      l10n.strokeWidth,
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const Spacer(),
+                    Text('${width.toStringAsFixed(1)} pt'),
+                  ],
+                ),
+                Slider(
+                  value: width.clamp(0.5, isHighlighter ? 40.0 : 20.0),
+                  min: isHighlighter ? 6.0 : 0.5,
+                  max: isHighlighter ? 40.0 : 20.0,
+                  onChanged: controller.setActiveWidth,
+                ),
+                Row(
+                  children: [
+                    Text(
+                      l10n.inkSmoothing,
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const Spacer(),
+                    Text('${(smoothing * 100).round()}%'),
+                  ],
+                ),
+                Slider(
+                  key: const ValueKey('ink-smoothing-slider'),
+                  value: smoothing,
+                  min: 0.0,
+                  max: 1.0,
+                  onChanged: controller.brushState.setInkSmoothing,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 IconData _shapeKindIcon(ShapeKind kind) {

@@ -436,6 +436,7 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
         width: stroke.width,
         opacity: stroke.opacity,
         highlighter: stroke.highlighter,
+        brush: stroke.brush,
         points: rawPoints,
       ),
     ];
@@ -536,6 +537,7 @@ List<StrokeElement> splitStroke(StrokeElement stroke, Offset point, double radiu
           width: stroke.width,
           opacity: stroke.opacity,
           highlighter: stroke.highlighter,
+          brush: stroke.brush,
           points: segment,
         ),
   ];

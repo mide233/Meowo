@@ -31,6 +31,7 @@ import '../../ui/text_limits.dart';
 import '../../ui/theme.dart';
 import 'brush_presets.dart';
 import 'text_style_dialog.dart';
+import 'zoom_window.dart';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.controller, required this.workspace});
@@ -445,6 +446,14 @@ class EditorScreenState extends State<EditorScreen> {
                             )
                           else if (controller.hasSelection)
                             SelectionBar(controller: controller, actions: actions),
+                          if (!controller.meta.isInfinite && !controller.readOnly)
+                            ListenableBuilder(
+                              listenable: controller.brushState,
+                              builder: (context, _) =>
+                                  controller.brushState.zoomWindowOpen
+                                      ? ZoomWindowPanel(controller: controller)
+                                      : const SizedBox.shrink(),
+                            ),
                           EditorBottomBar(
                             controller: controller,
                             actions: actions,

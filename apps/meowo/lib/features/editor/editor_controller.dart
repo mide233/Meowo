@@ -17,6 +17,7 @@ import '../../ui/theme.dart';
 import 'asset_cache.dart';
 import 'book_vector.dart';
 import 'brush_presets.dart';
+import 'brush_state.dart';
 import 'ink_geometry.dart';
 import 'markdown_text.dart';
 import 'page_render.dart';
@@ -83,6 +84,7 @@ class EditorController extends ChangeNotifier {
   final List<PageSummary> _pages;
   late final UnmodifiableListView<PageSummary> pages;
   late final AssetImageCache assetCache;
+  final BrushState brushState = BrushState();
   final BookVectorCache _vectors = BookVectorCache();
   static const int maxScrollVectorActivePages = 5;
   static const int maxScrollVectorTotalPages = 6;
@@ -119,6 +121,7 @@ class EditorController extends ChangeNotifier {
   PageModel? _transformBeforePage;
   Map<String, CanvasElement> _transformOriginals = {};
   ui.Rect? _transformStartBounds;
+  ui.Offset? _transformPivot;
 
   PageModel? _eraseBeforePage;
   bool _eraseChanged = false;
@@ -508,6 +511,15 @@ class EditorController extends ChangeNotifier {
       for (final id in _selectedIds)
         if (page.elementById(id) != null) page.elementById(id)!,
     ];
+  }
+
+  bool get hasSelectedStroke {
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    for (final id in _selectedIds) {
+      if (page.elementById(id) is StrokeElement) return true;
+    }
+    return false;
   }
 
   CanvasElement? get singleSelectedElement {
@@ -2093,7 +2105,9 @@ class EditorController extends ChangeNotifier {
       color: _penColor,
     );
     _clearTextSelectionState();
-    _addElement(layer, element, label: 'quote');
+    // In reading mode, avoid leaving an uneditable orange selection box over
+    // the reading surface; in editing mode, select the new quote for easy move.
+    _addElement(layer, element, label: 'quote', selectAfterAdd: !_readerMode);
     return true;
   }
 
@@ -2517,6 +2531,7 @@ class EditorController extends ChangeNotifier {
     _transformBeforePage = null;
     _transformOriginals = {};
     _transformStartBounds = null;
+    _transformPivot = null;
   }
 
   void _resetEraseState() {
@@ -2830,17 +2845,26 @@ class EditorController extends ChangeNotifier {
     return _editableLayer() != null;
   }
 
-  void addStroke(List<ui.Offset> points, List<double> pressures, bool highlighter) {
+  void addStroke(
+    List<ui.Offset> points,
+    List<double> pressures,
+    bool highlighter, {
+    BrushKind? brush,
+  }) {
     if (!_requireWritable()) return;
     final layer = _editableLayer();
     final page = _page;
     if (layer == null || page == null || points.isEmpty) return;
+    final effectiveBrush = highlighter
+        ? BrushKind.ballpoint
+        : (brush ?? brushState.penBrush);
     final element = StrokeElement(
       id: IdGenerator.next(),
       color: highlighter ? _highlighterColor : _penColor,
       width: highlighter ? _highlighterWidth : _penWidth,
       opacity: 1,
       highlighter: highlighter,
+      brush: effectiveBrush,
       points: [
         for (var i = 0; i < points.length; i++)
           StrokePoint(points[i], i < pressures.length ? pressures[i] : 1),
@@ -2880,6 +2904,9 @@ class EditorController extends ChangeNotifier {
       width: penWidth,
       opacity: 1,
       highlighter: false,
+      brush: brushState.penBrush == BrushKind.dashed
+          ? BrushKind.dashed
+          : BrushKind.ballpoint,
       points: [for (final point in polyline) StrokePoint(point, 1.0)],
     );
     final newLayer = layer.copyWith(elements: [...layer.elements, element]);
@@ -3250,12 +3277,109 @@ class EditorController extends ChangeNotifier {
     if (page == null || _selectedIds.isEmpty) return;
     _transformBeforePage = page;
     _transformStartBounds = selectionBounds;
+    _transformPivot = _transformStartBounds?.center;
     final originals = <String, CanvasElement>{};
     for (final id in _selectedIds) {
       final element = page.elementById(id);
       if (element != null) originals[id] = element;
     }
     _transformOriginals = originals;
+  }
+
+  void updateSelectionRotation(double radians) {
+    if (_disposed || readOnly || !radians.isFinite) return;
+    final before = _transformBeforePage;
+    final originals = _transformOriginals;
+    final pivot = _transformPivot;
+    if (before == null || originals.isEmpty || pivot == null) return;
+    final replacements = <String, CanvasElement>{};
+    for (final entry in originals.entries) {
+      final element = entry.value;
+      if (element is StrokeElement) {
+        replacements[entry.key] = element.rotated(pivot, radians);
+      }
+    }
+    if (replacements.isEmpty) return;
+    final newPage = _replaceElements(before, replacements);
+    _page = newPage;
+    _cachePage(newPage);
+    _notify();
+  }
+
+  bool recolorSelectedStrokes(ui.Color color) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    final replacements = <String, CanvasElement>{};
+    for (final entry in _selectedVisibleEntries(page)) {
+      final el = entry.element;
+      if (el is StrokeElement && el.color.toARGB32() != color.toARGB32()) {
+        replacements[el.id] = el.copyWith(color: color);
+      }
+    }
+    if (replacements.isEmpty) return false;
+    _recordRecentColor(color);
+    _applyPageChange(_replaceElements(page, replacements), label: 'style');
+    return true;
+  }
+
+  bool setSelectedStrokesWidth(double width) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    final clamped = width.clamp(0.5, 64.0).toDouble();
+    final replacements = <String, CanvasElement>{};
+    for (final entry in _selectedVisibleEntries(page)) {
+      final el = entry.element;
+      if (el is StrokeElement && (el.width - clamped).abs() > 1e-4) {
+        replacements[el.id] = el.copyWith(width: clamped);
+      }
+    }
+    if (replacements.isEmpty) return false;
+    _applyPageChange(_replaceElements(page, replacements), label: 'style');
+    return true;
+  }
+
+  bool setSelectedStrokesBrush(BrushKind brush) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    final replacements = <String, CanvasElement>{};
+    for (final entry in _selectedVisibleEntries(page)) {
+      final el = entry.element;
+      if (el is StrokeElement && !el.highlighter && el.brush != brush) {
+        replacements[el.id] = el.copyWith(brush: brush);
+      }
+    }
+    if (replacements.isEmpty) return false;
+    _applyPageChange(_replaceElements(page, replacements), label: 'style');
+    return true;
+  }
+
+  bool convertSelectedStrokesToShapes() {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    final replacements = <String, CanvasElement>{};
+    for (final entry in _selectedVisibleEntries(page)) {
+      final el = entry.element;
+      if (el is! StrokeElement || el.points.length < 4) continue;
+      final snapped = recognizeQuickShape(
+        [for (final p in el.points) p.offset],
+        lineOnly: el.highlighter,
+      );
+      if (snapped == null || snapped.length < 2) continue;
+      replacements[el.id] = el.copyWith(
+        points: [for (final o in snapped) StrokePoint(o, 1.0)],
+      );
+    }
+    if (replacements.isEmpty) return false;
+    _applyPageChange(_replaceElements(page, replacements), label: 'shape');
+    return true;
   }
 
   void updateSelectionTranslation(ui.Offset totalDelta) {
@@ -3397,6 +3521,7 @@ class EditorController extends ChangeNotifier {
           width: element.width,
           opacity: element.opacity,
           highlighter: element.highlighter,
+          brush: element.brush,
           points: element.points,
         );
       case TextElement():
@@ -3912,16 +4037,20 @@ class EditorController extends ChangeNotifier {
     _addElement(layer, element, label: 'attachment');
   }
 
-  void _addElement(PageLayer layer, CanvasElement element, {required String label}) {
+  void _addElement(
+    PageLayer layer,
+    CanvasElement element, {
+    required String label,
+    bool selectAfterAdd = true,
+  }) {
     final page = _page;
     if (page == null) return;
     final newLayer = layer.copyWith(elements: [...layer.elements, element]);
     final after = page.copyWith(
       layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
     );
-    _selectedIds
-      ..clear()
-      ..add(element.id);
+    _selectedIds.clear();
+    if (selectAfterAdd) _selectedIds.add(element.id);
     _applyPageChange(after, label: label);
   }
 
@@ -4630,6 +4759,7 @@ class EditorController extends ChangeNotifier {
     _vectors.dispose();
     _scrollVectors.dispose();
     _thumbnails.clear();
+    brushState.dispose();
     notice.dispose();
     super.dispose();
   }

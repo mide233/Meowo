@@ -1557,4 +1557,46 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get quickShapeSnapped => 'Snapped to shape';
+
+  @override
+  String get brushKind => 'Brush type';
+
+  @override
+  String get brushBallpoint => 'Ballpoint';
+
+  @override
+  String get brushFountain => 'Fountain pen';
+
+  @override
+  String get brushCalligraphy => 'Brush pen';
+
+  @override
+  String get brushDashed => 'Dashed line';
+
+  @override
+  String get inkSmoothing => 'Smoothing';
+
+  @override
+  String get zoomWindow => 'Zoom window';
+
+  @override
+  String get zoomWindowNextLine => 'Next line';
+
+  @override
+  String get zoomWindowAdvance => 'Advance right';
+
+  @override
+  String get zoomWindowBack => 'Step left';
+
+  @override
+  String get recolorStrokes => 'Recolor strokes';
+
+  @override
+  String get convertToShape => 'Convert to shape';
+
+  @override
+  String get strokeStyle => 'Stroke style';
+
+  @override
+  String get rotateSelection => 'Rotate selection';
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 export 'editor_preferences.dart';
@@ -108,6 +109,20 @@ enum SelectionAlign {
   top,
   centerVertical,
   bottom,
+}
+
+enum BrushKind {
+  ballpoint,
+  fountain,
+  brush,
+  dashed;
+
+  static BrushKind parse(String? raw) => switch (raw) {
+    'fountain' => BrushKind.fountain,
+    'brush' => BrushKind.brush,
+    'dashed' => BrushKind.dashed,
+    _ => BrushKind.ballpoint,
+  };
 }
 
 class PaperSpec {
@@ -578,6 +593,7 @@ class StrokeElement extends CanvasElement {
     required this.opacity,
     required this.highlighter,
     required List<StrokePoint> points,
+    this.brush = BrushKind.ballpoint,
   }) : points = List.unmodifiable(points);
 
   final Color color;
@@ -586,6 +602,7 @@ class StrokeElement extends CanvasElement {
   final double opacity;
   final bool highlighter;
   final List<StrokePoint> points;
+  final BrushKind brush;
 
   @override
   String get type => 'stroke';
@@ -618,6 +635,7 @@ class StrokeElement extends CanvasElement {
     'width': width,
     'opacity': opacity,
     'highlighter': highlighter,
+    if (brush != BrushKind.ballpoint) 'brush': brush.name,
     'points': [for (final p in points) p.toJson()],
   };
 
@@ -627,6 +645,7 @@ class StrokeElement extends CanvasElement {
     width: readDouble(json['width'], 2),
     opacity: readDouble(json['opacity'], 1),
     highlighter: readBool(json['highlighter']),
+    brush: BrushKind.parse(readNullableString(json['brush'])),
     points: _parseStrokePoints(json['points']),
   );
 
@@ -635,6 +654,7 @@ class StrokeElement extends CanvasElement {
     double? width,
     double? opacity,
     bool? highlighter,
+    BrushKind? brush,
     List<StrokePoint>? points,
   }) => StrokeElement(
     id: id,
@@ -642,6 +662,7 @@ class StrokeElement extends CanvasElement {
     width: width ?? this.width,
     opacity: opacity ?? this.opacity,
     highlighter: highlighter ?? this.highlighter,
+    brush: brush ?? this.brush,
     points: points ?? this.points,
   );
 
@@ -649,6 +670,24 @@ class StrokeElement extends CanvasElement {
   StrokeElement translated(Offset delta) => copyWith(
     points: [for (final p in points) StrokePoint(p.offset + delta, p.pressure)],
   );
+
+  StrokeElement rotated(Offset pivot, double radians) {
+    if (!radians.isFinite || radians.abs() < 1e-7) return this;
+    final cosA = math.cos(radians);
+    final sinA = math.sin(radians);
+    return copyWith(
+      points: [
+        for (final p in points)
+          StrokePoint(
+            Offset(
+              pivot.dx + (p.offset.dx - pivot.dx) * cosA - (p.offset.dy - pivot.dy) * sinA,
+              pivot.dy + (p.offset.dx - pivot.dx) * sinA + (p.offset.dy - pivot.dy) * cosA,
+            ),
+            p.pressure,
+          ),
+      ],
+    );
+  }
 
   @override
   StrokeElement scaled(Rect from, Rect to) {
@@ -661,6 +700,7 @@ class StrokeElement extends CanvasElement {
       width: width * ((sx + sy) / 2).clamp(0.05, 100),
       opacity: opacity,
       highlighter: highlighter,
+      brush: brush,
       points: [
         for (final p in points)
           StrokePoint(

@@ -1521,4 +1521,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get quickShapeSnapped => '已吸附为标准图形';
+
+  @override
+  String get brushKind => '笔型';
+
+  @override
+  String get brushBallpoint => '圆珠笔';
+
+  @override
+  String get brushFountain => '钢笔';
+
+  @override
+  String get brushCalligraphy => '毛笔';
+
+  @override
+  String get brushDashed => '虚线笔';
+
+  @override
+  String get inkSmoothing => '防抖平滑';
+
+  @override
+  String get zoomWindow => '放大书写窗';
+
+  @override
+  String get zoomWindowNextLine => '换行';
+
+  @override
+  String get zoomWindowAdvance => '向右推进';
+
+  @override
+  String get zoomWindowBack => '向左回退';
+
+  @override
+  String get recolorStrokes => '修改笔迹颜色';
+
+  @override
+  String get convertToShape => '转为标准图形';
+
+  @override
+  String get strokeStyle => '笔迹样式';
+
+  @override
+  String get rotateSelection => '旋转选区';
 }

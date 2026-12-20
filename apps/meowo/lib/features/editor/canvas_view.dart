@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
+import 'ink_smoother.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
@@ -93,10 +94,24 @@ class CanvasViewState extends State<CanvasView> {
   Offset? _eraseLast;
   Offset? _eraserCursor;
   bool _drawingHighlighter = false;
+  BrushKind _drawingBrush = BrushKind.ballpoint;
   Color _drawingColor = const Color(0xFF2B2A27);
   double _drawingWidth = 2.5;
   int? _toolPointer;
   PointerDeviceKind? _toolKind;
+  final InkSmoother _smoother = InkSmoother();
+
+  // Ephemeral non-blocking gesture feedback pill (QuickShape / 2-finger Undo / 3-finger Redo).
+  final ValueNotifier<String?> _feedbackBadge = ValueNotifier<String?>(null);
+  Timer? _feedbackTimer;
+
+  // Selection rotation state.
+  Offset? _rotatePivot;
+  double _rotateStartAngle = 0;
+
+  // Zoom Window target box drag state.
+  bool _draggingZoomBox = false;
+  Offset? _zoomBoxDragLast;
 
   // Draw-and-hold QuickShape state.
   Timer? _quickShapeTimer;
@@ -278,8 +293,23 @@ class CanvasViewState extends State<CanvasView> {
   void initState() {
     super.initState();
     controller.addListener(_onControllerChanged);
+    controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
+  }
+
+  void _onBrushStateChanged() {
+    if (!mounted) return;
+    _notifyLiveInk();
+  }
+
+  void _showFeedbackBadge(String message) {
+    if (!mounted) return;
+    _feedbackTimer?.cancel();
+    _feedbackBadge.value = message;
+    _feedbackTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) _feedbackBadge.value = null;
+    });
   }
 
   @override
@@ -287,7 +317,9 @@ class CanvasViewState extends State<CanvasView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
+      oldWidget.controller.brushState.removeListener(_onBrushStateChanged);
       widget.controller.addListener(_onControllerChanged);
+      widget.controller.brushState.addListener(_onBrushStateChanged);
       _observedSearchNavigationGeneration =
           widget.controller.searchNavigationGeneration;
       _clearPendingSearchReveal();
@@ -524,6 +556,7 @@ class CanvasViewState extends State<CanvasView> {
     _quickShapeHoldOrigin = _points.last;
     _notifyLiveInk();
     unawaited(HapticFeedback.selectionClick());
+    _showFeedbackBadge(context.l10n.quickShapeSnapped);
   }
 
   void _onHandLongPress(Offset localPosition) {
@@ -663,9 +696,18 @@ class CanvasViewState extends State<CanvasView> {
     _liveInk.color = _drawingColor;
     _liveInk.width = _drawingWidth;
     _liveInk.highlighter = _shaping ? false : _drawingHighlighter;
+    _liveInk.brush = _shaping
+        ? (controller.brushState.penBrush == BrushKind.dashed
+              ? BrushKind.dashed
+              : BrushKind.ballpoint)
+        : (_drawingHighlighter ? BrushKind.ballpoint : _drawingBrush);
     _liveInk.lasso = _lasso;
     _liveInk.eraserCursor = _eraserCursor;
     _liveInk.eraserRadius = controller.eraserRadius;
+    _liveInk.zoomWindowBox =
+        (!_isInfinite && !controller.readerMode && controller.brushState.zoomWindowOpen)
+            ? controller.brushState.zoomWindowBox
+            : null;
   }
 
   void _notifyLiveInk() {
@@ -677,9 +719,12 @@ class CanvasViewState extends State<CanvasView> {
   void dispose() {
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
+    _feedbackTimer?.cancel();
+    _feedbackBadge.dispose();
     _liveInk.dispose();
     _staticPicture?.dispose();
     controller.removeListener(_onControllerChanged);
+    controller.brushState.removeListener(_onBrushStateChanged);
     _clearPendingSearchReveal();
     final disposedController = controller;
     if (!disposedController.isDisposed) {
@@ -856,44 +901,87 @@ class CanvasViewState extends State<CanvasView> {
           width: viewport.width,
           height: viewport.height,
           child: ClipRect(
-            child: MouseRegion(
-              cursor: cursor,
-              child: Semantics(
-                container: true,
-                label: context.l10n.canvasLabel,
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerSignal: _onPointerSignal,
-                  onPointerPanZoomStart: _onPointerPanZoomStart,
-                  onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
-                  onPointerDown: _onDown,
-                  onPointerMove: _onMove,
-                  onPointerUp: _onUp,
-                  onPointerCancel: (event) => _cancelPointer(event.pointer),
-                  child: CustomPaint(
-                    key: const ValueKey('meowo-canvas'),
-                    size: viewport,
-                    painter: _CanvasPainter(
-                      liveInk: _liveInk,
-                      page: page,
-                      isInfinite: _isInfinite,
-                      offset: _offset,
-                      scale: _lastScale,
-                      swipeDx: _swipeDx,
-                      staticPicture: picture,
-                      selectionBounds: controller.selectionBounds,
-                      lassoRectangle: controller.lassoRectangle,
-                      brushes: document.brushes,
-                      textSelectionQuads: textSelectionQuads,
-                      textSelectionStart: textSelectionStart,
-                      textSelectionEnd: textSelectionEnd,
-                      searchHighlights: searchHighlights,
-                      bookLinks: bookLinks,
-                      showLinkOverlays: controller.meta.isBook && controller.readerMode,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: MouseRegion(
+                    cursor: cursor,
+                    child: Semantics(
+                      container: true,
+                      label: context.l10n.canvasLabel,
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerSignal: _onPointerSignal,
+                        onPointerPanZoomStart: _onPointerPanZoomStart,
+                        onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
+                        onPointerDown: _onDown,
+                        onPointerMove: _onMove,
+                        onPointerUp: _onUp,
+                        onPointerCancel: (event) => _cancelPointer(event.pointer),
+                        child: CustomPaint(
+                          key: const ValueKey('meowo-canvas'),
+                          size: viewport,
+                          painter: _CanvasPainter(
+                            liveInk: _liveInk,
+                            page: page,
+                            isInfinite: _isInfinite,
+                            offset: _offset,
+                            scale: _lastScale,
+                            swipeDx: _swipeDx,
+                            staticPicture: picture,
+                            selectionBounds: controller.selectionBounds,
+                            showRotateHandle:
+                                !controller.readOnly && controller.hasSelectedStroke,
+                            lassoRectangle: controller.lassoRectangle,
+                            brushes: document.brushes,
+                            textSelectionQuads: textSelectionQuads,
+                            textSelectionStart: textSelectionStart,
+                            textSelectionEnd: textSelectionEnd,
+                            searchHighlights: searchHighlights,
+                            bookLinks: bookLinks,
+                            showLinkOverlays: controller.meta.isBook && controller.readerMode,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+                Positioned(
+                  top: 12,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: ValueListenableBuilder<String?>(
+                      valueListenable: _feedbackBadge,
+                      builder: (context, label, _) {
+                        if (label == null) return const SizedBox.shrink();
+                        final scheme = Theme.of(context).colorScheme;
+                        return Center(
+                          child: Container(
+                            key: const ValueKey('canvas-feedback-badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.inverseSurface.withValues(alpha: 0.88),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onInverseSurface,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -1178,6 +1266,8 @@ class CanvasViewState extends State<CanvasView> {
     _quickShapeHoldOrigin = null;
     _quickShapeLastLocal = null;
     _touchStrokeStartTime = null;
+    _draggingZoomBox = false;
+    _zoomBoxDragLast = null;
     if (_swipePending || _swiping) {
       _endSwipe(cancelled: true);
       _resetHandGesture();
@@ -1201,7 +1291,9 @@ class CanvasViewState extends State<CanvasView> {
       controller.eraseEnd();
     }
     if (_selecting) {
-      if (_selectGesture == 'move' || _selectGesture == 'scale') {
+      if (_selectGesture == 'move' ||
+          _selectGesture == 'scale' ||
+          _selectGesture == 'rotate') {
         controller.endSelectionTransform();
       }
       _resetSelectionGesture();
@@ -1312,6 +1404,18 @@ class CanvasViewState extends State<CanvasView> {
       return;
     }
     if (controller.tool == EditorTool.hand) {
+      // Allow dragging the Zoom Window target box directly on the main canvas.
+      if (!_isInfinite &&
+          !controller.readerMode &&
+          controller.brushState.zoomWindowOpen) {
+        final pagePt = _toPage(event.localPosition);
+        if (controller.brushState.zoomWindowBox.inflate(10 / math.max(_lastScale, 0.25)).contains(pagePt)) {
+          _draggingZoomBox = true;
+          _zoomBoxDragLast = pagePt;
+          _handPointer = event.pointer;
+          return;
+        }
+      }
       _cancelHandLongPress();
       _handLongPressTriggered = false;
       _handPointer = event.pointer;
@@ -1373,17 +1477,33 @@ class CanvasViewState extends State<CanvasView> {
         _quickShapeLastLocal = event.localPosition;
         _touchStrokeStartTime =
             event.kind == PointerDeviceKind.touch ? DateTime.now() : null;
+        final isHighlighter = controller.tool == EditorTool.highlighter;
+        final activeBrush = isHighlighter
+            ? BrushKind.ballpoint
+            : controller.brushState.penBrush;
+        _smoother.smoothing = controller.brushState.inkSmoothing;
+        _smoother.reset();
+        final firstSample = _smoother.sample(
+          point,
+          _pressureOf(event),
+          event.timeStamp,
+          simulateVelocityPressure:
+              !isHighlighter &&
+              (activeBrush == BrushKind.fountain ||
+                  activeBrush == BrushKind.brush),
+        );
         setState(() {
           _drawing = true;
-          _drawingHighlighter = controller.tool == EditorTool.highlighter;
+          _drawingHighlighter = isHighlighter;
+          _drawingBrush = activeBrush;
           _drawingColor = controller.activeColor;
           _drawingWidth = controller.activeWidth;
           _points
             ..clear()
-            ..add(point);
+            ..add(firstSample.point);
           _pressures
             ..clear()
-            ..add(_pressureOf(event));
+            ..add(firstSample.pressure);
         });
       case EditorTool.shape:
         if (!controller.requestDrawingAllowed()) return;
@@ -1448,6 +1568,18 @@ class CanvasViewState extends State<CanvasView> {
       }
       _eraserCursor = point;
       _notifyLiveInk();
+      return;
+    }
+    if (_draggingZoomBox && event.pointer == _handPointer) {
+      final pagePt = _toPage(event.localPosition);
+      final prev = _zoomBoxDragLast;
+      if (prev != null) {
+        controller.brushState.moveZoomWindowBy(
+          pagePt - prev,
+          pageSize: _pageSize,
+        );
+      }
+      _zoomBoxDragLast = pagePt;
       return;
     }
     if (_swipePending || _swiping) {
@@ -1520,8 +1652,17 @@ class CanvasViewState extends State<CanvasView> {
             return;
           }
         }
-        _points.add(point);
-        _pressures.add(_pressureOf(event));
+        final sample = _smoother.sample(
+          point,
+          _pressureOf(event),
+          event.timeStamp,
+          simulateVelocityPressure:
+              !_drawingHighlighter &&
+              (_drawingBrush == BrushKind.fountain ||
+                  _drawingBrush == BrushKind.brush),
+        );
+        _points.add(sample.point);
+        _pressures.add(sample.pressure);
         if (_quickShapeLastLocal == null ||
             (event.localPosition - _quickShapeLastLocal!).distance > 6.0) {
           _quickShapeLastLocal = event.localPosition;
@@ -1577,6 +1718,12 @@ class CanvasViewState extends State<CanvasView> {
     if (wasTouch && _touches.isEmpty) {
       _maybeHandleMultiFingerTap();
     }
+    if (_draggingZoomBox && event.pointer == _handPointer) {
+      _draggingZoomBox = false;
+      _zoomBoxDragLast = null;
+      _handPointer = -1;
+      return;
+    }
     if (_invertedEraser && event.pointer == _toolPointer) {
       _toolPointer = null;
       _toolKind = null;
@@ -1588,6 +1735,18 @@ class CanvasViewState extends State<CanvasView> {
         _notifyLiveInk();
         controller.eraseEnd();
       }
+      return;
+    }
+    if (_draggingZoomBox && event.pointer == _handPointer) {
+      final pagePt = _toPage(event.localPosition);
+      final prev = _zoomBoxDragLast;
+      if (prev != null) {
+        controller.brushState.moveZoomWindowBy(
+          pagePt - prev,
+          pageSize: _pageSize,
+        );
+      }
+      _zoomBoxDragLast = pagePt;
       return;
     }
     if (_swipePending || _swiping) {
@@ -1663,6 +1822,7 @@ class CanvasViewState extends State<CanvasView> {
             ? List<double>.filled(snapped.length, 1.0)
             : List<double>.from(_pressures);
         final highlighter = _drawingHighlighter;
+        final brush = _drawingBrush;
         _snappedShapePoints = null;
         _quickShapeHoldOrigin = null;
         _quickShapeLastLocal = null;
@@ -1671,7 +1831,9 @@ class CanvasViewState extends State<CanvasView> {
           _points.clear();
           _pressures.clear();
         });
-        if (points.isNotEmpty) controller.addStroke(points, pressures, highlighter);
+        if (points.isNotEmpty) {
+          controller.addStroke(points, pressures, highlighter, brush: brush);
+        }
       case EditorTool.shape:
         if (event.pointer != _toolPointer) return;
         _toolPointer = null;
@@ -1717,9 +1879,11 @@ class CanvasViewState extends State<CanvasView> {
     if (maxCount == 2 && controller.canUndo) {
       controller.undo();
       unawaited(HapticFeedback.selectionClick());
+      _showFeedbackBadge(context.l10n.undo);
     } else if (maxCount == 3 && controller.canRedo) {
       controller.redo();
       unawaited(HapticFeedback.selectionClick());
+      _showFeedbackBadge(context.l10n.redo);
     }
   }
 
@@ -1897,7 +2061,9 @@ class CanvasViewState extends State<CanvasView> {
       setState(_clearShapeGesture);
     }
     if (_selecting) {
-      if (_selectGesture == 'move' || _selectGesture == 'scale') {
+      if (_selectGesture == 'move' ||
+          _selectGesture == 'scale' ||
+          _selectGesture == 'rotate') {
         controller.endSelectionTransform();
       }
       _resetSelectionGesture();
@@ -1979,9 +2145,27 @@ class CanvasViewState extends State<CanvasView> {
   // Selection gestures
   // ---------------------------------------------------------------------------
 
+  bool _hitRotateHandle(Offset point, Rect bounds) {
+    if (!controller.hasSelectedStroke) return false;
+    final center = Offset(bounds.center.dx, bounds.top - 24 / math.max(_lastScale, 0.01));
+    final threshold = 16 / math.max(_lastScale, 0.01);
+    return (point - center).distance <= threshold;
+  }
+
   bool _beginSelectionTransform(Offset point) {
     final bounds = controller.selectionBounds;
     if (bounds == null || controller.readOnly) return false;
+    if (_hitRotateHandle(point, bounds)) {
+      controller.beginSelectionTransform();
+      final pivot = bounds.center;
+      setState(() {
+        _selecting = true;
+        _selectGesture = 'rotate';
+        _rotatePivot = pivot;
+        _rotateStartAngle = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
+      });
+      return true;
+    }
     final handle = _hitHandle(point, bounds);
     if (handle >= 0) {
       controller.beginSelectionTransform();
@@ -2049,6 +2233,24 @@ class CanvasViewState extends State<CanvasView> {
       controller.updateSelectionScale(_resizedBounds(startBounds, _scaleHandle, point));
       return;
     }
+    if (_selectGesture == 'rotate') {
+      final pivot = _rotatePivot;
+      if (pivot == null) return;
+      var delta = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx) - _rotateStartAngle;
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        const snap = math.pi / 12.0; // 15° increments
+        delta = (delta / snap).round() * snap;
+      } else {
+        // Gentle magnetic snap within 3° of 0°/90°/180°/270°.
+        const quarter = math.pi / 2.0;
+        final nearest = (delta / quarter).round() * quarter;
+        if ((delta - nearest).abs() < (3.0 * math.pi / 180.0)) {
+          delta = nearest;
+        }
+      }
+      controller.updateSelectionRotation(delta);
+      return;
+    }
     if (_selectGesture == 'lasso') {
       if (_lasso.isEmpty || (point - _lasso.last).distance > 1.5 / _lastScale) {
         _lasso.add(point);
@@ -2059,7 +2261,9 @@ class CanvasViewState extends State<CanvasView> {
 
   void _pointerSelectUp(Offset point) {
     if (!_selecting) return;
-    if (_selectGesture == 'move' || _selectGesture == 'scale') {
+    if (_selectGesture == 'move' ||
+        _selectGesture == 'scale' ||
+        _selectGesture == 'rotate') {
       controller.endSelectionTransform();
       _resetSelectionGesture();
       return;
@@ -2103,6 +2307,8 @@ class CanvasViewState extends State<CanvasView> {
       _selectStart = null;
       _scaleHandle = -1;
       _scaleStartBounds = null;
+      _rotatePivot = null;
+      _rotateStartAngle = 0;
       _selectAdditive = false;
       _lasso.clear();
     });
@@ -2217,9 +2423,11 @@ class _CanvasLiveInk extends ChangeNotifier {
   Color color = Colors.black;
   double width = 2.5;
   bool highlighter = false;
+  BrushKind brush = BrushKind.ballpoint;
   List<Offset> lasso = const [];
   Offset? eraserCursor;
   double eraserRadius = 14.0;
+  Rect? zoomWindowBox;
 
   void bump() => notifyListeners();
 }
@@ -2234,6 +2442,7 @@ class _CanvasPainter extends CustomPainter {
     required this.swipeDx,
     required this.staticPicture,
     required this.selectionBounds,
+    this.showRotateHandle = false,
     required this.lassoRectangle,
     required this.brushes,
     required this.textSelectionQuads,
@@ -2252,6 +2461,7 @@ class _CanvasPainter extends CustomPainter {
   final double swipeDx;
   final ui.Picture staticPicture;
   final Rect? selectionBounds;
+  final bool showRotateHandle;
   final bool lassoRectangle;
   final BrushSettings brushes;
   final List<TextQuad> textSelectionQuads;
@@ -2309,6 +2519,22 @@ class _CanvasPainter extends CustomPainter {
         highlighter: liveInk.highlighter,
         opacity: 1,
         curve: brushes.curveFor(liveInk.highlighter),
+        brush: liveInk.brush,
+      );
+    }
+    if (liveInk.zoomWindowBox != null) {
+      final box = liveInk.zoomWindowBox!;
+      const accent = Color(0xFFB4692A);
+      canvas.drawRect(
+        box,
+        Paint()..color = accent.withValues(alpha: 0.08),
+      );
+      canvas.drawRect(
+        box,
+        Paint()
+          ..color = accent.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 / math.max(scale, 0.01),
       );
     }
     if (liveInk.eraserCursor != null) {
@@ -2385,6 +2611,14 @@ class _CanvasPainter extends CustomPainter {
       canvas.drawRect(handle, fill);
       canvas.drawRect(handle, paint);
     }
+    if (showRotateHandle) {
+      final topCenter = bounds.topCenter;
+      final rotCenter = Offset(topCenter.dx, topCenter.dy - 24 / math.max(scale, 0.01));
+      canvas.drawLine(topCenter, rotCenter, paint);
+      final r = 5.5 / math.max(scale, 0.01);
+      canvas.drawCircle(rotCenter, r, fill);
+      canvas.drawCircle(rotCenter, r, paint);
+    }
   }
 
   @override
@@ -2402,6 +2636,7 @@ class _CanvasPainter extends CustomPainter {
       return true;
     }
     if (selectionBounds != oldDelegate.selectionBounds ||
+        showRotateHandle != oldDelegate.showRotateHandle ||
         lassoRectangle != oldDelegate.lassoRectangle) {
       return true;
     }
