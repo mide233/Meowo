@@ -45,11 +45,14 @@
 - 只读工作区、只读 worker 回退语义与只读白名单保持；Alpha.17 导出在只读工作区可执行且不修改资料库/文档。
 - 原始 Markdown、页面几何、PDF/PNG/`.meowo` 导出管线与 `.meowo` 文件保持不变。
 
-## 限制与未验证项
+## 真机验证（Pixel 3 XL / Android 15 / API 35 / arm64-v8a）
 
-- **Alpha.17 未在 Android 模拟器或真实 Android 设备运行**；`dist/` arm64 APK 仅完成构建与静态校验，未安装运行；真实 Android arm64 设备未验证（无设备）。
-- Linux 仅 8 秒无窗口冒烟，未做完整人工交互验收；屏幕阅读器/键盘完整审计、压感延迟、完整掌拒、SAF 云盘/系统 viewer/完整取消、长时间稳定性均未在真机验证。
-- Markdown 笔记导出：仅保存的笔记/可见文本与 book 源页已存文本，不导出笔迹/图片/附件/书签/进度/设置、无 OCR/MuPDF 实时提取；结构标题为固定英文；不提供进度/取消（`_runExport` 仅互斥防重入，导出在 worker 执行，完成后原子发布）；正文/文本框只逐页排序输出、不做语义重排；损坏 `body_json`/`page_index` 拒绝导出；依赖构建时 SQLite JSON1；空白文本框不计入正文但仍计入标注计数。原始数据文件不改写。
+- **已验证**：`dist/meowo-1.0.0-alpha.17-android-arm64.apk` 通过 `adb install -r` 安装到真实 Pixel 3 XL（Android 15 / API 35 / arm64-v8a / 1440×2960），安装后 `versionCode 17 / versionName 1.0.0-alpha.17`，并完成两轮真机 E2E（证据 `/tmp/opencode/meowo-device/shots/` 01..74；日志 `/tmp/opencode/meowo-device/logcat-after-cold-relaunch.log`）。测试用手机系统为 Pixel 3 XL 原始 Android 15，应用为 Debug 签名内部测试包；测试数据与 APK 留在设备。
+- **第一轮核心**：冷启动 1397 ms（后续 force-stop 冷启动 PID 7792 / 375 ms）；PDF 导入进入阅读模式，目录/书签/高亮搜索 `Quantum` 3 处匹配、分页命中 ≥2× 居中、持久搜索条步进/清除；连续滚动、滚动内文本选择复制（成功状态）、书签复制 Markdown；Markdown 笔记导出真实 SAF 保存（48 B / 223 B / 294 B，真实设备 SQLite JSON1 运行期通过，同名系统重命名 `device-notes-notes (1).md` 且 Snackbar 实际名）；富 Markdown 导入渲染；手指笔迹 + 形状矩形 + 撤销/重做 + force-stop 重开持久化；附件 SAF 添加、系统 chooser、HTML 查看程序真实打开 `device-attachment.txt`；1 页 PDF 导出（106,943 B，A4，文字轮廓化无文本层）；资料库搜索 `Quantum` 片段。
+- **第二轮补充**：内部链接 page1→page2、外部链接安全弹窗（不自动打开浏览器）与复制；书签改名 `ReadingStart`、移除后空态与复制按钮隐藏；**6-chip PDF 导出范围对话框**（全部 3 / 当前 2 / 自定义启用，有标注/笔记/有书签 0 禁用）→ 当前页导出 18,818 B / 300×400 pt 1 页 PDF；PNG 导出 10,826 B / 600×800 RGBA 非空；`.meowo` 导出 98,304 B / SQLite v2（app id 0x4D454F57）；页面导航器数字跳转（空输入本地化错误、输入 3 跳 page3）、笔记/有批注筛选、插入方格笔记页、页面背景改点阵、复制页、删除页确认与取消/确认、长按拖拽重排笔记页（当前页边框 5/5→4/5 验证）；文本框插入 `Device **Text** Box`、文本样式 30 pt/行高 2.0/蓝色/居中、适应文本框；页面正文 `Page **body** note`、正文样式 24 pt/绿色/居中；矩形/高亮/红笔/橡皮分割 + 撤销/重做、颜色预设与最近颜色、压感曲线对话框；**自定义 PDF 页码标签**（受控 2 页 PDF `/PageLabels`：`/S /r` 显示 `第 i / 2 页`，`/P (Ch.) /St 5` 显示 `第 Ch.5 / 2 页`，截图 75/76）；资料库排序 `最近打开` 按最近访问重排 3 个文档（截图 77）；**200% 字体与横屏**下资料库/编辑器/阅读模式/搜索面板/持久搜索条/页面导航器均可用，恢复字体 1.0 与竖屏。
+- **明确限制/未验证**：仅单台 Pixel 3 XL Android 15 真机验证；其它 OEM/设备/Android 版本（含 Android 16/API 36）未验证；**x86_64 Android 模拟器未运行 Alpha.17**（Alpha.11 历史 x86_64 E2E 仅历史）；无触控笔压感/悬浮/按键与完整掌拒（仅手指+adb 输入），未测 SAF 云盘/provider/system viewer 其它选项/PDF 重名报告 UI/多页自定义范围提交/书签复制失败强制路径/附件未引用删除与竞态/滚动选择反向多行手柄/Android 7 天清理 Kotlin 运行期/长时间稳定性与 PSS/资料库文件夹收藏回收站设置人工回归。200% 字体竖屏资料库在多文档标签时最右标签关闭按钮被屏幕边缘部分裁剪（界面无崩溃；横屏 200% 可完整显示）为已观察 P3 版式项；正文样式当前自定义色块的无障碍标签为 `笔迹颜色`（非特定色名）为已观察 P3 命名项。剪贴板只验证成功 UI 状态（`已复制`），未独立读取文本内容；logcat 无 `app.meowo` FATAL/ANR/SIGSEGV/E/flutter；系统 GMS 有一条无关 `FirstPartyBroadcaster` SecurityException。
+- Linux 仅 8 秒无窗口冒烟，未做完整人工交互验收；屏幕阅读器/键盘完整审计、长时间稳定性均未在真机完整验证。
+- Markdown 笔记导出：仅保存的笔记/可见文本与 book 源页已存文本，不导出笔迹/图片/附件/书签/进度/设置、无 OCR/MuPDF 实时提取；结构标题为固定英文；不提供进度/取消（`_runExport` 仅互斥防重入，导出在 worker 执行，完成后原子发布）；正文/文本框只逐页排序输出、不做语义重排；损坏 `body_json`/`page_index` 拒绝导出；依赖构建时 SQLite JSON1（Pixel 3 XL Android 15 已验证，其它 Android 版本未验证）；空白文本框不计入正文但仍计入标注计数。原始数据文件不改写。
 - 滚动内文本选择仍只支持单页，跨页/自动滚动延后；滚动布局仍无缩放/平移/双页；分页搜索定位到 ≥2× 后沿用既有缩放约束（重置 fit 前边缘点击/滑动翻页禁用）；PDF 导出仍为静态压平、无文本层。
 - Alpha.16/15/14/13/12/11/10 的测试、基准、模拟器和产物均属历史记录，不代表 Alpha.17；模拟器保持停止，AVD/镜像/临时目录仍保留（清理见 `docs/agent/testing.md` §5.2）。
 - 其它既有范围：无 OCR；结构化目录/文本层/链接仅矢量 PDF；`extract_asset` 同步 API 保留；Android 7 天临时清理 Kotlin 路径仅静态断言与 Dart 单测；完整 AGPL-3.0 文本与最终依赖许可证包未包含；无 push、未发布。
