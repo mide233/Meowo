@@ -145,11 +145,11 @@
 
 ---
 
-## 6. 模拟器状态与清理（未在本轮执行）
+## 6. 模拟器状态与清理（2026-12-20 已执行）
 
-- Alpha.17 未启动/使用任何 Android 模拟器（Alpha.16/Alpha.15/Alpha.14/Alpha.13/Alpha.12 亦未使用；Alpha.17 改用一台真实 Pixel 3 XL Android 15 设备完成两轮验收及后续补验，见 §4.5）；模拟器均停止（Alpha.11 交付后主 `emulator-5554` 与第二个 AVD `meowo-audit-b` 已停止，无 qemu/flutter_tester 残留；AVD `meowo-audit`、系统镜像与 `/tmp/opencode/{meowo-emulator,emulator-qa,audit-*,alpha11-avd,alpha11-qa}` 保留）；真机 Pixel 3 XL 仍连接/安装精确 APK 并留存测试数据（清理由负责人决定）。
-- Alpha.11 x86_64 审计模拟器 E2E（`testing.md` §5.4，证据 `/tmp/opencode/meowo-emulator/alpha11-shots/`）仅为 Alpha.11 历史，**不是 Alpha.17 结果**。
-- 如需清理按 `docs/agent/testing.md` §5.2；不要误删 `dist/`、真实构建产物或仓库文件；清理前确认无其他 AVD 使用同一镜像。Alpha.17/Alpha.16/Alpha.15/Alpha.14/Alpha.13 日志与冒烟目录确认不再需要后可单独清理。
+- Alpha.17 未启动/使用任何 Android 模拟器（Alpha.16/Alpha.15/Alpha.14/Alpha.13/Alpha.12 亦未使用；Alpha.17 改用一台真实 Pixel 3 XL Android 15 设备完成两轮验收及后续补验，见 §4.5）；Alpha.11 后模拟器均已停止且无 qemu/flutter_tester 残留。**2026-12-20 已按用户要求清理宿主机模拟器设施**：删除 AVD `.tools/android-avd`、SDK `system-images;android-36;google_apis;x86_64` 与 `emulator` 包、`.tools/mupdf/mupdf-1.26.3-source/build/android-x86_64`、`/tmp/opencode/{meowo-emulator,emulator-qa,alpha11-qa}` 及 `~/.android` 模拟器状态文件；`sdkmanager --list_installed` 不再含 emulator/system-images，`adb devices` 仅列出物理 Pixel 3 XL `8AFY0K01A`（仍连接/安装精确 APK 并留存测试数据，未触碰，清理由负责人决定）。详见 `docs/agent/testing.md` §5。
+- Alpha.11 x86_64 审计模拟器 E2E（`testing.md` §5.4，历史证据目录 `/tmp/opencode/meowo-emulator/alpha11-shots/` 已随 2026-12-20 清理移除）仅为 Alpha.11 历史，**不是 Alpha.17 结果**。
+- 如需重新部署模拟器，按 `docs/agent/testing.md` §5.1/§5.2 重新安装 `emulator` 包与系统镜像并重建 AVD；不要误删 `dist/`、真实构建产物或仓库文件；清理前确认无其他 AVD 使用同一镜像。Alpha.17/Alpha.16/Alpha.15/Alpha.14/Alpha.13 日志与冒烟目录确认不再需要后可单独清理。
 
 ---
 
