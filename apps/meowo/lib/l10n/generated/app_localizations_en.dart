@@ -1496,4 +1496,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pageBackground => 'Page background';
+
+  @override
+  String searchMatchContext(Object snippet) {
+    return 'Match context: $snippet';
+  }
+
+  @override
+  String exportAnnotatedPages(Object n) {
+    return 'Annotated pages ($n)';
+  }
+
+  @override
+  String exportNotePages(Object n) {
+    return 'Note pages ($n)';
+  }
+
+  @override
+  String exportBookmarkedPages(Object n) {
+    return 'Bookmarked pages ($n)';
+  }
 }

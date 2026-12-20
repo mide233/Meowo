@@ -31,6 +31,7 @@ class WorkspaceController extends ChangeNotifier {
   final Set<String> _purgedDocumentIds = {};
   int _readingProgressGeneration = 0;
   int _catalogGeneration = 0;
+  String? _catalogQuery;
 
   List<DocumentSummary> get documents => UnmodifiableListView(_documents);
   List<FolderInfo> get folders => UnmodifiableListView(_folders);
@@ -44,6 +45,18 @@ class WorkspaceController extends ChangeNotifier {
   LibrarySort sort = LibrarySort.updated;
   bool loading = false;
   String? error;
+
+  /// Trimmed query of the last successfully applied catalog result. Failed
+  /// or stale requests never update it.
+  String? get catalogQuery => _catalogQuery;
+
+  /// Whether the visible documents were loaded for the current non-empty
+  /// search query. Stale, loading-for-another-query or failed refreshes never
+  /// activate snippets.
+  bool get snippetsActive =>
+      error == null &&
+      query.trim().isNotEmpty &&
+      query.trim() == _catalogQuery;
 
   EditorController? activeTab;
   Locale? locale;
@@ -146,6 +159,7 @@ class WorkspaceController extends ChangeNotifier {
       _documents
         ..clear()
         ..addAll(_mergeOpenDocumentMeta(documents!));
+      _catalogQuery = requestQuery.trim();
       if (folders != null) {
         _folders
           ..clear()
@@ -352,6 +366,7 @@ class WorkspaceController extends ChangeNotifier {
       pageCount: base.pageCount,
       bookFormat: base.bookFormat,
       author: base.author,
+      snippets: base.snippets,
     );
   }
 

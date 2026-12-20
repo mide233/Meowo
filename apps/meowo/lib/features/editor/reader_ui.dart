@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +7,20 @@ import '../../core/reading_preferences.dart';
 import '../../l10n/l10n.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
+
+/// Requests reader info (and therefore PDF page labels) once for a reading
+/// book when no request is cached, loading or failed. Safe to call from a
+/// mounted widget's post-frame callback; never writes or persists anything.
+void maybeAutoLoadReaderInfo(EditorController controller) {
+  if (controller.isDisposed) return;
+  if (!controller.meta.isBook) return;
+  if (controller.readerInfo != null ||
+      controller.readerInfoLoading ||
+      controller.readerInfoError != null) {
+    return;
+  }
+  unawaited(controller.loadReaderInfo());
+}
 
 Future<bool> copyTextToClipboard(String text) async {
   try {
@@ -180,7 +196,7 @@ class ReaderTopChrome extends StatelessWidget {
   }
 }
 
-class ReaderBottomChrome extends StatelessWidget {
+class ReaderBottomChrome extends StatefulWidget {
   const ReaderBottomChrome({
     super.key,
     required this.controller,
@@ -197,11 +213,52 @@ class ReaderBottomChrome extends StatelessWidget {
   final VoidCallback? onNext;
 
   @override
+  State<ReaderBottomChrome> createState() => _ReaderBottomChromeState();
+}
+
+class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
+  bool _disposed = false;
+
+  EditorController get controller => widget.controller;
+  VoidCallback get onOpenPages => widget.onOpenPages;
+  VoidCallback get onAnnotate => widget.onAnnotate;
+  VoidCallback? get onPrevious => widget.onPrevious;
+  VoidCallback? get onNext => widget.onNext;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleReaderInfoLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReaderBottomChrome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _scheduleReaderInfoLoad();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _scheduleReaderInfoLoad() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      maybeAutoLoadReaderInfo(widget.controller);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final total = controller.pages.length;
     final current = controller.pageIndex + 1;
+    final pageToken = controller.pageLabelOrNumber(controller.pageIndex);
     final fraction = total <= 0 ? 0.0 : (current / total).clamp(0.0, 1.0);
     return Material(
       key: const ValueKey('reader-bottom-bar'),
@@ -234,7 +291,7 @@ class ReaderBottomChrome extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            l10n.readingProgressFormat(current, total),
+                            l10n.readingProgressFormat(pageToken, total),
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,

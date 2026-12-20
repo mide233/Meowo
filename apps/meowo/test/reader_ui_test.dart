@@ -19,6 +19,7 @@ import 'package:meowo/features/editor/book_vector.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
+import 'package:meowo/features/editor/editor_panels.dart';
 import 'package:meowo/features/editor/page_render.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/editor/reader_ui.dart';
@@ -242,6 +243,35 @@ class _ScrollTestRepository extends MeowoRepository {
     final synthetic = searchResult;
     if (synthetic != null) return synthetic;
     return super.searchBookText(documentId, query);
+  }
+}
+
+class _PageLabelsRepository extends _ScrollTestRepository {
+  _PageLabelsRepository({required super.core, required super.libraryRoot});
+
+  int readerInfoCalls = 0;
+  int setSettingCalls = 0;
+  BookReaderInfo? readerInfo;
+  Completer<BookReaderInfo>? readerInfoCompleter;
+  bool failReaderInfo = false;
+
+  @override
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) async {
+    readerInfoCalls++;
+    if (failReaderInfo) {
+      throw MeowoException('source_open_failed', 'reader info failed');
+    }
+    final pending = readerInfoCompleter;
+    if (pending != null) return pending.future;
+    final configured = readerInfo;
+    if (configured != null) return configured;
+    return super.getBookReaderInfo(documentId);
+  }
+
+  @override
+  void setSetting(String key, String? value) {
+    setSettingCalls++;
+    super.setSetting(key, value);
   }
 }
 
@@ -6128,5 +6158,762 @@ void main() {
     expect(find.byType(ReaderScrollView), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.runAsync(() => controller.flush());
+  });
+
+  testWidgets('custom page labels auto-load and drive paged chrome, picker, bookmarks, search, outline and editor indicator', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repo.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      pageLabels: const ['  iv  ', '12'],
+      outline: [
+        BookOutlineNode(title: 'Chapter 1', pageIndex: 0),
+        BookOutlineNode(title: 'Chapter 2', pageIndex: 1),
+      ],
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      loadReader: false,
+      writer: writeTestPdf,
+    );
+    final l10n = l10nOf(tester);
+    Future<void> pumpUntilReady() async {
+      await tester.pumpAndSettle();
+    }
+
+    await pumpUntilReady();
+    expect(repo.readerInfoCalls, 1);
+    expect(controller.readerInfo?.available, isTrue);
+    expect(controller.pageLabelOrNumber(0), 'iv');
+    expect(controller.pageLabelOrNumber(1), '12');
+    expect(find.text(l10n.readingProgressFormat('iv', 2)), findsOneWidget);
+    expect(find.text(l10n.readingProgressFormat(1, 2)), findsNothing);
+    final bottomProgress = find.descendant(
+      of: find.byKey(const ValueKey('reader-bottom-bar')),
+      matching: find.byType(LinearProgressIndicator),
+    );
+    expect(
+      tester.widget<LinearProgressIndicator>(bottomProgress).value,
+      closeTo(0.5, 1e-6),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('reader-next')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 1);
+    expect(find.text(l10n.readingProgressFormat('12', 2)), findsOneWidget);
+    expect(
+      tester.widget<LinearProgressIndicator>(bottomProgress).value,
+      closeTo(1.0, 1e-6),
+    );
+    await tester.tap(find.byKey(const ValueKey('reader-prev')));
+    await tester.pumpAndSettle();
+    expect(controller.pageIndex, 0);
+
+    String tileSemantics(String token, int displayIndex, int total) {
+      final annotations = annotationCountText(l10n, 0);
+      final numeric = l10n.pageTileSemantic(displayIndex + 1, total, annotations);
+      final numericPrefix = l10n.readingProgressFormat(displayIndex + 1, total);
+      final tokenPrefix = l10n.readingProgressFormat(token, total);
+      return '$tokenPrefix${numeric.substring(numericPrefix.length)}';
+    }
+
+    // Page picker tiles/semantics use custom labels while jump stays numeric.
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
+    final sheetFinder = find.byKey(const ValueKey('page-picker-sheet'));
+    expect(
+      find.descendant(of: sheetFinder, matching: find.text('iv')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheetFinder, matching: find.text('12')),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == tileSemantics('iv', 0, 2),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == tileSemantics('12', 1, 2),
+      ),
+      findsOneWidget,
+    );
+    final jumpField = find.byKey(const ValueKey('page-jump-field'));
+    await tester.enterText(jumpField, 'iv');
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(jumpField).controller?.text,
+      isEmpty,
+    );
+    await tester.tap(find.byKey(const ValueKey('page-jump-go')));
+    await tester.pump();
+    expect(find.text(l10n.pageJumpInvalid(2)), findsOneWidget);
+    await tester.enterText(jumpField, 'x2y');
+    await tester.pump();
+    expect(tester.widget<TextField>(jumpField).controller?.text, '2');
+    await tester.tap(find.byKey(const ValueKey('page-jump-go')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
+    expect(controller.pageIndex, 1);
+
+    // Inserting a note page keeps source labels on their source pages and
+    // falls back to the numeric document page for the note page.
+    await tester.runAsync(() => controller.goToPage(0));
+    await tester.pumpAndSettle();
+    expect(controller.addPageAfterCurrent(), isTrue);
+    await tester.pumpAndSettle();
+    expect(controller.pages.length, 3);
+    expect(controller.pageIndex, 1);
+    expect(controller.pages[1].isNotePage, isTrue);
+    expect(controller.pageLabelOrNumber(0), 'iv');
+    expect(controller.pageLabelOrNumber(1), '2');
+    expect(controller.pageLabelOrNumber(2), '12');
+    expect(find.text(l10n.readingProgressFormat('2', 3)), findsOneWidget);
+    expect(find.text(l10n.readingProgressFormat('12', 3)), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
+    expect(
+      find.descendant(of: sheetFinder, matching: find.text('iv')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheetFinder, matching: find.text('12')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheetFinder, matching: find.text('2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == tileSemantics('2', 1, 3),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == tileSemantics('12', 2, 3),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+
+    for (final page in controller.pages) {
+      expect(controller.toggleBookmark(page.id), isNull);
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final bookmarksSheet = find.byKey(const ValueKey('bookmarks-sheet'));
+    expect(bookmarksSheet, findsOneWidget);
+    for (final token in ['iv', '2', '12']) {
+      expect(
+        find.descendant(
+          of: bookmarksSheet,
+          matching: find.text(l10n.readingProgressFormat(token, 3)),
+        ),
+        findsOneWidget,
+        reason: token,
+      );
+    }
+    await tester.tap(
+      find.descendant(of: bookmarksSheet, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+
+    // Search group headers use the mapped document page label.
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'Alpha'),
+        BookSearchMatch(pageIndex: 1, snippet: 'Beta alpha'),
+      ],
+    );
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    expect(controller.bookSearchStatus, BookSearchStatus.ready);
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    final searchSheet = find.byKey(const ValueKey('book-search-sheet'));
+    expect(searchSheet, findsOneWidget);
+    expect(
+      find.descendant(
+        of: searchSheet,
+        matching: find.text(
+          '${l10n.readingProgressFormat('iv', 3)} · ${l10n.sourcePageLabel}',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: searchSheet,
+        matching: find.text(
+          '${l10n.readingProgressFormat('12', 3)} · ${l10n.sourcePageLabel}',
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: searchSheet, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+
+    // Outline trailing numbers use the custom labels and ellipsize.
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    final outlineSheet = find.byKey(const ValueKey('outline-sheet'));
+    expect(outlineSheet, findsOneWidget);
+    expect(
+      find.descendant(of: outlineSheet, matching: find.text('iv')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: outlineSheet, matching: find.text('12')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(of: outlineSheet, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.readerInfoCalls, 1);
+
+    // The paged editor indicator uses the same token after leaving reader mode.
+    await tester.runAsync(() => controller.goToPage(2));
+    await tester.pumpAndSettle();
+    controller.setReaderMode(false);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.pageIndicator('12', 3)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() => controller.flush());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('continuous scroll auto-loads labels and uses custom tile semantics for init and controller swap', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repoA = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repoA.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 4,
+      pageLabels: const [' Cover ', '', ' B ', 'B'],
+    );
+    final repoB = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repoB.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      pageLabels: const ['P', 'Q'],
+    );
+    final controllers = (await tester.runAsync(() async {
+      final fileA = File('${harness.dir.path}/labels-scroll-a.pdf');
+      _writeManyPagePdf(fileA, 4);
+      final importedA = await repoA.importBook(fileA.path);
+      final controllerA = EditorController(
+        repository: repoA,
+        opened: repoA.openDocument(importedA.id),
+        readOnly: false,
+      );
+      await controllerA.initialize();
+      controllerA.setReaderLayout(ReaderLayout.scroll);
+
+      final fileB = File('${harness.dir.path}/labels-scroll-b.pdf');
+      _writeManyPagePdf(fileB, 2);
+      final importedB = await repoB.importBook(fileB.path);
+      final controllerB = EditorController(
+        repository: repoB,
+        opened: repoB.openDocument(importedB.id),
+        readOnly: false,
+      );
+      await controllerB.initialize();
+      controllerB.setReaderLayout(ReaderLayout.scroll);
+      return (a: controllerA, b: controllerB);
+    }))!;
+    addTearDown(() {
+      if (!controllers.a.isDisposed) controllers.a.dispose();
+      if (!controllers.b.isDisposed) controllers.b.dispose();
+    });
+    Widget appFor(EditorController controller) => MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(
+        body: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => ReaderScrollView(controller: controller),
+        ),
+      ),
+    );
+
+    expect(controllers.a.readerInfo, isNull);
+    expect(controllers.a.customPageLabelForDocumentIndex(0), isNull);
+    await tester.pumpWidget(appFor(controllers.a));
+    await tester.pumpAndSettle();
+    expect(repoA.readerInfoCalls, 1);
+    expect(controllers.a.readerInfo?.pageLabels, [' Cover ', '', ' B ', 'B']);
+    expect(controllers.a.pageLabelOrNumber(0), 'Cover');
+    expect(controllers.a.pageLabelOrNumber(1), '2');
+    expect(controllers.a.pageLabelOrNumber(2), '3');
+    expect(controllers.a.pageLabelOrNumber(3), '4');
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final semantics = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel(
+        '${l10n.readingProgressFormat('Cover', 4)} · ${l10n.sourcePageLabel}',
+      ),
+      findsWidgets,
+    );
+    final state = tester.state<ReaderScrollViewState>(
+      find.byType(ReaderScrollView),
+    );
+    await state.scrollToPage(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      find.bySemanticsLabel(
+        '${l10n.readingProgressFormat(2, 4)} · ${l10n.sourcePageLabel}',
+      ),
+      findsWidgets,
+    );
+    await state.scrollToPage(3);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      find.bySemanticsLabel(
+        '${l10n.readingProgressFormat(4, 4)} · ${l10n.sourcePageLabel}',
+      ),
+      findsWidgets,
+    );
+    expect(find.bySemanticsLabel(RegExp('Page B of 4')), findsNothing);
+
+    // Swapping controllers triggers a fresh auto-load only for the new one.
+    expect(controllers.b.readerInfo, isNull);
+    await tester.pumpWidget(appFor(controllers.b));
+    await tester.pumpAndSettle();
+    expect(repoA.readerInfoCalls, 1);
+    expect(repoB.readerInfoCalls, 1);
+    expect(controllers.b.readerInfo?.pageLabels, ['P', 'Q']);
+    expect(controllers.b.pageLabelOrNumber(0), 'P');
+    expect(controllers.b.pageLabelOrNumber(1), 'Q');
+    expect(
+      find.bySemanticsLabel(
+        '${l10n.readingProgressFormat('P', 2)} · ${l10n.sourcePageLabel}',
+      ),
+      findsWidgets,
+    );
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('page picker auto-loads labels once for reading books and skips non-books', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repo.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 4,
+      pageLabels: const [' A ', 'A', 'bad\t', ' B '],
+      outline: const [],
+    );
+    final setup = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/labels-picker.pdf');
+      _writeManyPagePdf(file, 4);
+      final imported = await repo.importBook(file.path);
+      final controller = EditorController(
+        repository: repo,
+        opened: repo.openDocument(imported.id),
+        readOnly: false,
+      );
+      await controller.initialize();
+      final paged = repo.createDocument(
+        title: 'Paged',
+        kind: DocumentKind.paged,
+      );
+      final pagedController = EditorController(
+        repository: repo,
+        opened: paged,
+        readOnly: false,
+      );
+      await pagedController.initialize();
+      return (book: controller, paged: pagedController);
+    }))!;
+    addTearDown(() {
+      if (!setup.book.isDisposed) setup.book.dispose();
+      if (!setup.paged.isDisposed) setup.paged.dispose();
+    });
+    final l10n = lookupAppLocalizations(const Locale('en'));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: setup.book,
+            builder: (context, _) => PagePickerSheet(controller: setup.book),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.readerInfoCalls, 1);
+    expect(
+      setup.book.readerInfo?.pageLabels,
+      [' A ', 'A', 'bad\t', ' B '],
+    );
+    expect(setup.book.pageLabelOrNumber(0), '1');
+    expect(setup.book.pageLabelOrNumber(1), '2');
+    expect(setup.book.pageLabelOrNumber(2), '3');
+    expect(setup.book.pageLabelOrNumber(3), 'B');
+    final picker = find.byKey(const ValueKey('page-picker-sheet'));
+    expect(
+      find.descendant(of: picker, matching: find.text('A')),
+      findsNothing,
+    );
+    for (final token in ['1', '2', '3', 'B']) {
+      expect(
+        find.descendant(of: picker, matching: find.text(token)),
+        findsOneWidget,
+        reason: token,
+      );
+    }
+    final annotations = annotationCountText(l10n, 0);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label ==
+                l10n.pageTileSemantic(1, 4, annotations),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label ==
+                '${l10n.readingProgressFormat('B', 4)}, $annotations',
+      ),
+      findsOneWidget,
+    );
+
+    // Non-book page pickers never request reader info.
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: setup.paged,
+            builder: (context, _) =>
+                PagePickerSheet(controller: setup.paged),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.readerInfoCalls, 1);
+    expect(setup.paged.readerInfo, isNull);
+    expect(setup.paged.pageLabelOrNumber(0), '1');
+  });
+
+  testWidgets('page labels display and auto-load read-only without writes', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final opened = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/labels-readonly.pdf');
+      writeTestPdf(file);
+      final imported = await harness.repository.importBook(file.path);
+      final secondCore = await MeowoCore.open(harness.dir.path);
+      final repo = _PageLabelsRepository(
+        core: secondCore,
+        libraryRoot: harness.dir.path,
+      );
+      repo.readerInfo = BookReaderInfo(
+        available: true,
+        pageCount: 2,
+        pageLabels: const ['iv', 'v'],
+        outline: const [],
+      );
+      final workspace = WorkspaceController(repository: repo);
+      await workspace.initialize();
+      await workspace.openDocument(imported.id);
+      return (
+        secondCore: secondCore,
+        repo: repo,
+        workspace: workspace,
+        controller: workspace.activeTab!,
+      );
+    }))!;
+    addTearDown(() async {
+      opened.workspace.dispose();
+      opened.secondCore.close();
+    });
+    final controller = opened.controller;
+    expect(opened.repo.readOnly, isTrue);
+    expect(controller.readOnly, isTrue);
+    final writesAfterOpen = opened.repo.setSettingCalls;
+    expect(controller.readerInfo, isNull);
+
+    await tester.pumpWidget(MeowoApp(workspace: opened.workspace));
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    expect(opened.repo.readerInfoCalls, 1);
+    expect(controller.readerInfo?.pageLabels, ['iv', 'v']);
+    expect(controller.pageLabelOrNumber(0), 'iv');
+    expect(controller.pageLabelOrNumber(1), 'v');
+    expect(find.text(l10n.readingProgressFormat('iv', 2)), findsOneWidget);
+    expect(opened.repo.setSettingCalls, writesAfterOpen);
+
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('page-picker-sheet')),
+        matching: find.text('iv'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+    final bookmarkButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('reader-bookmark')),
+    );
+    expect(bookmarkButton.onPressed, isNull);
+    expect(opened.repo.readerInfoCalls, 1);
+    expect(opened.repo.setSettingCalls, writesAfterOpen);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('page picker auto-loads labels for annotate-mode books', (tester) async {
+    _setSurface(tester, const Size(800, 900));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final repo = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repo.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      pageLabels: const ['i', 'ii'],
+      outline: const [],
+    );
+    final controller = (await tester.runAsync(() async {
+      final file = File('${harness.dir.path}/labels-annotate.pdf');
+      writeTestPdf(file);
+      final imported = await repo.importBook(file.path);
+      final opened = repo.openDocument(imported.id);
+      final c = EditorController(
+        repository: repo,
+        opened: opened,
+        readOnly: false,
+      );
+      await c.initialize();
+      c.setReaderMode(false);
+      return c;
+    }))!;
+    addTearDown(() {
+      if (!controller.isDisposed) controller.dispose();
+    });
+    expect(controller.readerMode, isFalse);
+    expect(controller.readerInfo, isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => PagePickerSheet(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.readerInfoCalls, 1);
+    expect(controller.pageLabelOrNumber(0), 'i');
+    expect(controller.pageLabelOrNumber(1), 'ii');
+    final picker = find.byKey(const ValueKey('page-picker-sheet'));
+    expect(
+      find.descendant(of: picker, matching: find.text('i')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: picker, matching: find.text('ii')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long custom page labels fit 360 width at 200% text and landscape', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async => harness.dispose());
+    final longLabel = 'Chapter ${'X' * 100}';
+    final repo = _PageLabelsRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repo.readerInfo = BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      pageLabels: [longLabel, ' ii '],
+      outline: [
+        BookOutlineNode(title: 'Chapter 1', pageIndex: 0),
+        BookOutlineNode(title: 'Chapter 2', pageIndex: 1),
+      ],
+    );
+    repo.searchResult = BookSearchResult(
+      query: 'Alpha',
+      matches: [
+        BookSearchMatch(pageIndex: 0, snippet: 'Alpha'),
+      ],
+    );
+    final controller = await _openBookWithRepository(
+      tester,
+      harness,
+      repo,
+      loadReader: false,
+      writer: writeTestPdf,
+    );
+    await tester.pumpAndSettle();
+    final l10n = l10nOf(tester);
+    expect(repo.readerInfoCalls, 1);
+    expect(controller.pageLabelOrNumber(0), longLabel);
+    expect(tester.takeException(), isNull);
+
+    final bottomProgressText = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('reader-bottom-bar')),
+        matching: find.text(l10n.readingProgressFormat(longLabel, 2)),
+      ),
+    );
+    expect(bottomProgressText.maxLines, 2);
+    expect(bottomProgressText.overflow, TextOverflow.ellipsis);
+
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('page-picker-sheet'));
+    final tileToken = find.descendant(
+      of: sheet,
+      matching: find.text(longLabel),
+    );
+    expect(tileToken, findsOneWidget);
+    expect(tester.widget<Text>(tileToken).maxLines, 1);
+    expect(tester.widget<Text>(tileToken).overflow, TextOverflow.ellipsis);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+
+    expect(controller.toggleBookmark(controller.pages.first.id), isNull);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.readerBookmarks));
+    await tester.pumpAndSettle();
+    final bookmarks = find.byKey(const ValueKey('bookmarks-sheet'));
+    final bookmarkTitle = find.descendant(
+      of: bookmarks,
+      matching: find.text(l10n.readingProgressFormat(longLabel, 2)),
+    );
+    expect(bookmarkTitle, findsOneWidget);
+    expect(tester.widget<Text>(bookmarkTitle).maxLines, 2);
+    expect(tester.widget<Text>(bookmarkTitle).overflow, TextOverflow.ellipsis);
+    expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.descendant(of: bookmarks, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() => controller.searchInBook('Alpha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-search')));
+    await tester.pumpAndSettle();
+    final searchSheet = find.byKey(const ValueKey('book-search-sheet'));
+    final searchHeader = find.descendant(
+      of: searchSheet,
+      matching: find.text(
+        '${l10n.readingProgressFormat(longLabel, 2)} · ${l10n.sourcePageLabel}',
+      ),
+    );
+    expect(searchHeader, findsOneWidget);
+    expect(tester.widget<Text>(searchHeader).maxLines, 2);
+    expect(tester.widget<Text>(searchHeader).overflow, TextOverflow.ellipsis);
+    expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.descendant(of: searchSheet, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    final outlineSheet = find.byKey(const ValueKey('outline-sheet'));
+    final outlineToken = find.descendant(
+      of: outlineSheet,
+      matching: find.text(longLabel),
+    );
+    expect(outlineToken, findsOneWidget);
+    expect(tester.widget<Text>(outlineToken).maxLines, 1);
+    expect(tester.widget<Text>(outlineToken).overflow, TextOverflow.ellipsis);
+    expect(tester.takeException(), isNull);
+    await tester.tap(
+      find.descendant(of: outlineSheet, matching: find.byTooltip(l10n.close)),
+    );
+    await tester.pumpAndSettle();
+
+    // Landscape viewport keeps long labels ellipsized without overflow.
+    _setSurface(tester, const Size(640, 360));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(() => controller.flush());
+    await tester.pumpAndSettle();
   });
 }

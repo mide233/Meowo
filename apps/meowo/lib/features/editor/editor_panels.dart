@@ -13,6 +13,7 @@ import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import 'editor_controller.dart';
 import 'reader_sheets.dart';
+import 'reader_ui.dart';
 import 'study_dialogs.dart';
 
 class LayersPanel extends StatelessWidget {
@@ -268,21 +269,39 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   Timer? _autoScrollTimer;
   double _autoScrollVelocity = 0;
   bool _scrolledToCurrent = false;
+  bool _disposed = false;
 
   EditorController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    _scheduleReaderInfoLoad();
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
   }
 
   @override
+  void didUpdateWidget(covariant PagePickerSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _scheduleReaderInfoLoad();
+    }
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _stopAutoScroll();
     _scrollController.dispose();
     _jumpController.dispose();
     super.dispose();
+  }
+
+  void _scheduleReaderInfoLoad() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      maybeAutoLoadReaderInfo(widget.controller);
+    });
   }
 
   void _scrollToCurrent([int attempt = 0]) {
@@ -761,7 +780,12 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                           height: 170,
                                           child: Center(
                                             child: Text(
-                                              '${entry.index + 1}',
+                                              controller.pageLabelOrNumber(
+                                                entry.index,
+                                              ),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.center,
                                               style: const TextStyle(
                                                 fontSize: 24,
                                                 fontWeight: FontWeight.w700,
@@ -956,6 +980,30 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   }
 }
 
+String _pageTileSemanticLabel(
+  AppLocalizations l10n,
+  String pageToken,
+  int displayIndex,
+  int totalPages,
+  String annotations,
+) {
+  final numericLabel = l10n.pageTileSemantic(
+    displayIndex + 1,
+    totalPages,
+    annotations,
+  );
+  if (pageToken == '${displayIndex + 1}') return numericLabel;
+  final numericPrefix = l10n.readingProgressFormat(
+    displayIndex + 1,
+    totalPages,
+  );
+  final tokenPrefix = l10n.readingProgressFormat(pageToken, totalPages);
+  if (numericLabel.startsWith(numericPrefix)) {
+    return '$tokenPrefix${numericLabel.substring(numericPrefix.length)}';
+  }
+  return '$tokenPrefix, $annotations';
+}
+
 class _PageTile extends StatefulWidget {
   const _PageTile({
     super.key,
@@ -1012,9 +1060,16 @@ class _PageTileState extends State<_PageTile> {
     final label = summary.isNotePage && widget.controller.meta.isBook
         ? l10n.notePageLabel
         : (widget.controller.meta.isBook ? l10n.sourcePageLabel : null);
+    final pageToken = widget.controller.pageLabelOrNumber(widget.displayIndex);
     final annotations = annotationCountText(l10n, summary.annotationCount);
     final semanticLabel = [
-      l10n.pageTileSemantic(widget.displayIndex + 1, widget.totalPages, annotations),
+      _pageTileSemanticLabel(
+        l10n,
+        pageToken,
+        widget.displayIndex,
+        widget.totalPages,
+        annotations,
+      ),
       if (widget.bookmarked) l10n.bookmarkMarker,
     ].join(' · ');
     final canWrite = !widget.controller.readOnly;
@@ -1113,13 +1168,18 @@ class _PageTileState extends State<_PageTile> {
                 padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
                 child: Row(
                   children: [
-                    ExcludeSemantics(
-                      child: Text(
-                        '${widget.displayIndex + 1}',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
                     if (label != null) ...[
+                      Flexible(
+                        flex: 2,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            pageToken,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: ExcludeSemantics(
@@ -1132,7 +1192,16 @@ class _PageTileState extends State<_PageTile> {
                         ),
                       ),
                     ] else
-                      const Spacer(),
+                      Expanded(
+                        child: ExcludeSemantics(
+                          child: Text(
+                            pageToken,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
                     if (canWrite)
                       PopupMenuButton<String>(
                         key: ValueKey('page-actions-${summary.id}'),

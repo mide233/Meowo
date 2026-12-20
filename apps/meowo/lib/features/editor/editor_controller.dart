@@ -21,6 +21,7 @@ import 'ink_geometry.dart';
 import 'markdown_text.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
+import 'reader_page_labels.dart';
 import 'reader_text_selection.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape }
@@ -162,6 +163,7 @@ class EditorController extends ChangeNotifier {
   int _debugReaderVectorBatchRequests = 0;
   int _debugReaderLayoutSwitches = 0;
   BookReaderInfo? _readerInfo;
+  ReaderPageLabelIndex _readerLabelIndex = ReaderPageLabelIndex.empty;
   bool _readerInfoLoading = false;
   String? _readerInfoError;
   int _readerInfoGeneration = 0;
@@ -274,6 +276,26 @@ class EditorController extends ChangeNotifier {
       _scrollVectors.isUnavailable(pageId);
   bool get readerInfoLoading => _readerInfoLoading;
   String? get readerInfoError => _readerInfoError;
+
+  /// Normalized custom PDF page label for the document page at [documentIndex].
+  ///
+  /// Returns `null` for non-book documents, note pages, unlabeled pages,
+  /// malformed/duplicate labels and out-of-range indexes. Purely derived from
+  /// cached reader info: never triggers repository calls or writes.
+  String? customPageLabelForDocumentIndex(int documentIndex) {
+    if (_disposed || !_meta.isBook) return null;
+    return _readerLabelIndex.customLabelForDocumentIndex(
+      documentIndex,
+      _pages,
+    );
+  }
+
+  /// Display token for the document page at [documentIndex]: its usable custom
+  /// label when available, otherwise the 1-based document page number.
+  String pageLabelOrNumber(int documentIndex) {
+    return customPageLabelForDocumentIndex(documentIndex) ??
+        '${documentIndex + 1}';
+  }
 
   int? get currentSourceIndex {
     final page = _page;
@@ -1555,6 +1577,7 @@ class EditorController extends ChangeNotifier {
       if (inFlight != null) return inFlight;
     }
     final generation = ++_readerInfoGeneration;
+    _readerLabelIndex = ReaderPageLabelIndex.empty;
     _readerInfoLoading = true;
     _readerInfoError = null;
     late final Future<BookReaderInfo?> future;
@@ -1582,6 +1605,9 @@ class EditorController extends ChangeNotifier {
       if (_disposed || generation != _readerInfoGeneration) return;
       final wasUnavailable = _readerDataUnavailable;
       _readerInfo = info;
+      _readerLabelIndex = info.available
+          ? ReaderPageLabelIndex.fromInfo(info)
+          : ReaderPageLabelIndex.empty;
       _readerInfoError = null;
       _readerDataUnavailable = !info.available;
       if (!info.available) {
@@ -1608,6 +1634,7 @@ class EditorController extends ChangeNotifier {
     } catch (error) {
       if (_disposed || generation != _readerInfoGeneration) return;
       _readerInfoError = _errorCode(error);
+      _readerLabelIndex = ReaderPageLabelIndex.empty;
     }
   }
 
@@ -4266,6 +4293,7 @@ class EditorController extends ChangeNotifier {
     }
     _readerPageLoadsInFlight.clear();
     _readerInfoGeneration++;
+    _readerLabelIndex = ReaderPageLabelIndex.empty;
     _readerDataGeneration++;
     _bookSearchGeneration++;
     _readerInfoInFlight = null;

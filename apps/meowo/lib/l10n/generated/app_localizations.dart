@@ -2821,6 +2821,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Page background'**
   String get pageBackground;
+
+  /// No description provided for @searchMatchContext.
+  ///
+  /// In en, this message translates to:
+  /// **'Match context: {snippet}'**
+  String searchMatchContext(Object snippet);
+
+  /// No description provided for @exportAnnotatedPages.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotated pages ({n})'**
+  String exportAnnotatedPages(Object n);
+
+  /// No description provided for @exportNotePages.
+  ///
+  /// In en, this message translates to:
+  /// **'Note pages ({n})'**
+  String exportNotePages(Object n);
+
+  /// No description provided for @exportBookmarkedPages.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarked pages ({n})'**
+  String exportBookmarkedPages(Object n);
 }
 
 class _AppLocalizationsDelegate

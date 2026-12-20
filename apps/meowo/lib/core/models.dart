@@ -1227,8 +1227,42 @@ class PageModel {
   }
 }
 
+class DocumentSearchSnippet {
+  const DocumentSearchSnippet({
+    required this.before,
+    required this.match,
+    required this.after,
+  });
+
+  final String before;
+  final String match;
+  final String after;
+
+  /// Full plain-text context: [before] + [match] + [after].
+  String get text => '$before$match$after';
+
+  factory DocumentSearchSnippet.fromJson(Map<String, dynamic> json) {
+    final before = json['before'];
+    final match = json['match'];
+    final after = json['after'];
+    if (before is! String || match is! String || after is! String) {
+      throw const FormatException('Invalid document search snippet fields');
+    }
+    if (match.isEmpty) {
+      throw const FormatException('Invalid document search snippet match');
+    }
+    return DocumentSearchSnippet(before: before, match: match, after: after);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'before': before,
+    'match': match,
+    'after': after,
+  };
+}
+
 class DocumentSummary {
-  const DocumentSummary({
+  DocumentSummary({
     required this.id,
     required this.title,
     required this.kind,
@@ -1241,7 +1275,8 @@ class DocumentSummary {
     required this.pageCount,
     required this.bookFormat,
     required this.author,
-  });
+    List<DocumentSearchSnippet> snippets = const [],
+  }) : snippets = snippets.isEmpty ? const [] : List.unmodifiable(snippets);
 
   final String id;
   final String title;
@@ -1255,21 +1290,68 @@ class DocumentSummary {
   final int pageCount;
   final String? bookFormat;
   final String? author;
+  final List<DocumentSearchSnippet> snippets;
 
-  factory DocumentSummary.fromJson(Map<String, dynamic> json) => DocumentSummary(
-    id: readString(json['id']),
-    title: readString(json['title'], 'Untitled'),
-    kind: DocumentKind.parse(readNullableString(json['kind'])),
-    createdAt: readInt(json['createdAt']),
-    updatedAt: readInt(json['updatedAt']),
-    folderId: readNullableString(json['folderId']),
-    favorite: readBool(json['favorite']),
-    deletedAt: readNullableInt(json['deletedAt']),
-    lastOpened: readNullableInt(json['lastOpened']),
-    pageCount: readInt(json['pageCount']),
-    bookFormat: readNullableString(json['bookFormat']),
-    author: readNullableString(json['author']),
-  );
+  factory DocumentSummary.fromJson(Map<String, dynamic> json) {
+    final rawSnippets = json['snippets'];
+    final snippets = <DocumentSearchSnippet>[];
+    if (rawSnippets != null) {
+      if (rawSnippets is! List) {
+        throw const FormatException('Invalid document snippets');
+      }
+      if (rawSnippets.length > 3) {
+        throw const FormatException('Too many document snippets');
+      }
+      for (final raw in rawSnippets) {
+        if (raw is! Map) {
+          throw const FormatException('Invalid document snippet');
+        }
+        final before = raw['before'];
+        final match = raw['match'];
+        final after = raw['after'];
+        if (before is! String || match is! String || after is! String) {
+          throw const FormatException('Invalid document snippet fields');
+        }
+        if (match.isEmpty) {
+          throw const FormatException('Invalid document snippet match');
+        }
+        snippets.add(
+          DocumentSearchSnippet(before: before, match: match, after: after),
+        );
+      }
+    }
+    return DocumentSummary(
+      id: readString(json['id']),
+      title: readString(json['title'], 'Untitled'),
+      kind: DocumentKind.parse(readNullableString(json['kind'])),
+      createdAt: readInt(json['createdAt']),
+      updatedAt: readInt(json['updatedAt']),
+      folderId: readNullableString(json['folderId']),
+      favorite: readBool(json['favorite']),
+      deletedAt: readNullableInt(json['deletedAt']),
+      lastOpened: readNullableInt(json['lastOpened']),
+      pageCount: readInt(json['pageCount']),
+      bookFormat: readNullableString(json['bookFormat']),
+      author: readNullableString(json['author']),
+      snippets: snippets,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'kind': kind.wire,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+    'folderId': folderId,
+    'favorite': favorite,
+    'deletedAt': deletedAt,
+    'lastOpened': lastOpened,
+    'pageCount': pageCount,
+    'bookFormat': bookFormat,
+    'author': author,
+    'snippets': [for (final snippet in snippets) snippet.toJson()],
+  };
 
   bool get isDeleted => deletedAt != null;
 }

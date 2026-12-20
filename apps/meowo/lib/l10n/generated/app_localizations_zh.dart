@@ -1460,4 +1460,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pageBackground => '页面背景';
+
+  @override
+  String searchMatchContext(Object snippet) {
+    return '匹配上下文：$snippet';
+  }
+
+  @override
+  String exportAnnotatedPages(Object n) {
+    return '有标注的页面（$n）';
+  }
+
+  @override
+  String exportNotePages(Object n) {
+    return '笔记页（$n）';
+  }
+
+  @override
+  String exportBookmarkedPages(Object n) {
+    return '已加书签的页面（$n）';
+  }
 }

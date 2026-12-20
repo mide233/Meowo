@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/workspace_controller.dart';
+import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
@@ -87,20 +88,76 @@ class _UiCatalogRepository extends _SyncCatalogRepository {
       const <String, String>{};
 }
 
-DocumentSummary _summary(String id, String title) {
+class _SnippetLibraryRepository extends MeowoRepository {
+  _SnippetLibraryRepository({
+    required super.core,
+    required super.libraryRoot,
+    this.readOnlyWorkspace = false,
+  });
+
+  final bool readOnlyWorkspace;
+  Future<List<DocumentSummary>> Function(String? query)? onDocuments;
+  Map<String, String> settings = const <String, String>{};
+  final List<String?> documentQueries = [];
+
+  @override
+  bool get readOnly => readOnlyWorkspace;
+
+  @override
+  WorkspaceInfo workspaceInfo() => WorkspaceInfo(
+    root: libraryRoot,
+    version: 'test',
+    schema: 2,
+    documentSchema: 2,
+    readOnly: readOnlyWorkspace,
+    documentCount: 0,
+    legacyBackup: null,
+  );
+
+  @override
+  Future<List<DocumentSummary>> listDocumentsAsync({
+    bool trash = false,
+    bool favorites = false,
+    String? folderId,
+    String? query,
+    String sort = 'updated',
+  }) {
+    documentQueries.add(query);
+    final handler = onDocuments;
+    if (handler != null) return handler(query);
+    return Future.value(const <DocumentSummary>[]);
+  }
+
+  @override
+  Future<List<FolderInfo>> listFoldersAsync() async => const <FolderInfo>[];
+
+  @override
+  Future<Map<String, String>> listSettings({String prefix = ''}) async =>
+      prefix == readingKeyPrefix ? settings : const <String, String>{};
+}
+
+DocumentSummary _summary(
+  String id,
+  String title, {
+  String? author,
+  int pageCount = 1,
+  DocumentKind kind = DocumentKind.paged,
+  List<DocumentSearchSnippet> snippets = const [],
+}) {
   return DocumentSummary(
     id: id,
     title: title,
-    kind: DocumentKind.paged,
+    kind: kind,
     createdAt: 1,
     updatedAt: 1,
     folderId: null,
     favorite: false,
     deletedAt: null,
     lastOpened: null,
-    pageCount: 1,
+    pageCount: pageCount,
     bookFormat: null,
-    author: null,
+    author: author,
+    snippets: snippets,
   );
 }
 
@@ -125,6 +182,25 @@ Future<_Harness> _createHarness() async {
   final dir = await Directory.systemTemp.createTemp('meowo-library-ui-test-');
   final core = await MeowoCore.open(dir.path);
   final repository = _SyncCatalogRepository(core: core, libraryRoot: dir.path);
+  final workspace = WorkspaceController(repository: repository);
+  await workspace.initialize();
+  return _Harness(dir, core, repository, workspace);
+}
+
+Future<_Harness> _createSnippetHarness({
+  bool readOnly = false,
+  Map<String, String> settings = const <String, String>{},
+  Future<List<DocumentSummary>> Function(String? query)? onDocuments,
+}) async {
+  final dir = await Directory.systemTemp.createTemp('meowo-library-snippet-test-');
+  final core = await MeowoCore.open(dir.path);
+  final repository = _SnippetLibraryRepository(
+    core: core,
+    libraryRoot: dir.path,
+    readOnlyWorkspace: readOnly,
+  );
+  repository.settings = settings;
+  repository.onDocuments = onDocuments;
   final workspace = WorkspaceController(repository: repository);
   await workspace.initialize();
   return _Harness(dir, core, repository, workspace);
@@ -480,5 +556,354 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Loaded Note'), findsNothing);
     expect(find.text('Updated Note'), findsOneWidget);
+  });
+
+  testWidgets('search snippets render spans, highlight, ordering and semantics', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    const docId = 'doc-1';
+    const snippet = DocumentSearchSnippet(
+      before: '<b>Intro ',
+      match: 'Quantum',
+      after: ' mechanics</b>',
+    );
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        settings: {
+          readingSettingKey(docId): encodeReadingPosition(
+            const ReadingPosition(pageId: 'source-1', pageIndex: 1),
+          )!,
+        },
+        onDocuments: (query) async => [
+          _summary(
+            docId,
+            'Physics Notes',
+            author: 'Ada Lovelace',
+            kind: DocumentKind.book,
+            pageCount: 2,
+            snippets: query != null && query.trim().isNotEmpty
+                ? const [snippet]
+                : const [],
+          ),
+        ],
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    await tester.pumpWidget(_libraryApp(harness.workspace));
+    await tester.pumpAndSettle();
+    final l10n = _l10nOf(tester);
+    final snippetFinder = find.byKey(const ValueKey('document-snippet-$docId'));
+    expect(snippetFinder, findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'quantum');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pumpAndSettle();
+    expect(harness.workspace.snippetsActive, isTrue);
+    expect(find.text('Physics Notes'), findsOneWidget);
+    expect(find.byType(Card), findsOneWidget);
+    expect(snippetFinder, findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final text = tester.widget<Text>(snippetFinder);
+    expect(text.maxLines, 2);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(text.style?.fontSize, 12);
+    expect(text.style?.height, 1.3);
+    final scheme = Theme.of(tester.element(snippetFinder)).colorScheme;
+    expect(text.style?.color, scheme.onSurfaceVariant);
+    final rootSpan = text.textSpan! as TextSpan;
+    expect(rootSpan.children, hasLength(3));
+    final beforeSpan = rootSpan.children![0] as TextSpan;
+    final matchSpan = rootSpan.children![1] as TextSpan;
+    final afterSpan = rootSpan.children![2] as TextSpan;
+    expect(beforeSpan.text, '<b>Intro ');
+    expect(matchSpan.text, 'Quantum');
+    expect(afterSpan.text, ' mechanics</b>');
+    expect(beforeSpan.style, isNull);
+    expect(afterSpan.style, isNull);
+    expect(matchSpan.style?.fontWeight, FontWeight.bold);
+    expect(matchSpan.style?.backgroundColor, scheme.tertiaryContainer);
+    expect(matchSpan.style?.color, scheme.onTertiaryContainer);
+
+    final authorFinder = find.text('Ada Lovelace');
+    final metadataFinder = find.textContaining(l10n.kindBook);
+    final progressFinder = find.byKey(const ValueKey('document-progress-$docId'));
+    expect(authorFinder, findsOneWidget);
+    expect(metadataFinder, findsOneWidget);
+    expect(progressFinder, findsOneWidget);
+    expect(
+      tester.getTopLeft(snippetFinder).dy,
+      greaterThan(tester.getTopLeft(authorFinder).dy),
+    );
+    expect(
+      tester.getTopLeft(metadataFinder).dy,
+      greaterThan(tester.getTopLeft(snippetFinder).dy),
+    );
+    expect(
+      tester.getTopLeft(progressFinder).dy,
+      greaterThan(tester.getTopLeft(metadataFinder).dy),
+    );
+
+    final semantics = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel(l10n.searchMatchContext(snippet.text)),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('search snippets hide title echoes, empty snippets and inactive queries', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    const echo = DocumentSearchSnippet(before: '', match: 'Quantum', after: ' Physics');
+    const good = DocumentSearchSnippet(before: 'ctx ', match: 'Quantum', after: ' notes');
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        onDocuments: (query) async => [
+          _summary(
+            'doc-echo',
+            'Quantum Physics',
+            snippets: const [echo],
+          ),
+          _summary(
+            'doc-good',
+            'Good Notes',
+            snippets: const [good],
+          ),
+          _summary('doc-empty', 'Empty Notes'),
+        ],
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    await tester.pumpWidget(_libraryApp(harness.workspace));
+    await tester.pumpAndSettle();
+    expect(harness.workspace.query, '');
+    expect(find.byKey(const ValueKey('document-snippet-doc-good')), findsNothing);
+    expect(find.byKey(const ValueKey('document-snippet-doc-echo')), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'quantum');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pumpAndSettle();
+    expect(harness.workspace.snippetsActive, isTrue);
+    expect(find.text('Quantum Physics'), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-snippet-doc-echo')), findsNothing);
+    expect(find.byKey(const ValueKey('document-snippet-doc-empty')), findsNothing);
+    expect(find.byKey(const ValueKey('document-snippet-doc-good')), findsOneWidget);
+  });
+
+  testWidgets('search snippets hide on error and after clear, and recover on retry', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    const snippet = DocumentSearchSnippet(before: '', match: 'Alpha', after: ' text');
+    var fail = false;
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        onDocuments: (query) async {
+          if (fail) {
+            throw MeowoException('storage_failed', 'catalog down');
+          }
+          return [
+            _summary(
+              'doc-1',
+              'Alpha Doc',
+              snippets: const [snippet],
+            ),
+          ];
+        },
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    final workspace = harness.workspace;
+    await tester.pumpWidget(_libraryApp(workspace));
+    await tester.pumpAndSettle();
+    final l10n = _l10nOf(tester);
+    final snippetFinder = find.byKey(const ValueKey('document-snippet-doc-1'));
+    expect(snippetFinder, findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pumpAndSettle();
+    expect(workspace.snippetsActive, isTrue);
+    expect(snippetFinder, findsOneWidget);
+
+    fail = true;
+    await tester.tap(find.byTooltip(l10n.sortBy));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<LibrarySort>, l10n.sortTitle),
+    );
+    await tester.pumpAndSettle();
+    expect(workspace.error, 'catalog down');
+    expect(find.text(l10n.errorGeneric), findsOneWidget);
+    expect(find.text('Alpha Doc'), findsOneWidget);
+    expect(workspace.documents.single.snippets.single.match, 'Alpha');
+    expect(workspace.snippetsActive, isFalse);
+    expect(snippetFinder, findsNothing);
+
+    fail = false;
+    await tester.tap(find.text(l10n.retry));
+    await tester.pumpAndSettle();
+    expect(workspace.error, isNull);
+    expect(workspace.snippetsActive, isTrue);
+    expect(snippetFinder, findsOneWidget);
+
+    await tester.tap(find.byTooltip(l10n.clearSelection));
+    await tester.pumpAndSettle();
+    expect(workspace.query, '');
+    expect(workspace.snippetsActive, isFalse);
+    expect(find.text('Alpha Doc'), findsOneWidget);
+    expect(workspace.documents.single.snippets.single.match, 'Alpha');
+    expect(snippetFinder, findsNothing);
+  });
+
+  testWidgets('search snippets hide while loading and stale results are ignored', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    const oldSnippet = DocumentSearchSnippet(before: '', match: 'Old', after: ' one');
+    const alphaSnippet = DocumentSearchSnippet(before: '', match: 'Alpha', after: ' stale');
+    const betaSnippet = DocumentSearchSnippet(before: '', match: 'Beta', after: ' fresh');
+    final pending = <String, Completer<List<DocumentSummary>>>{};
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        onDocuments: (query) {
+          final trimmed = query?.trim() ?? '';
+          if (trimmed == 'alpha' || trimmed == 'beta') {
+            final gate = Completer<List<DocumentSummary>>();
+            pending[trimmed] = gate;
+            return gate.future;
+          }
+          return Future.value([
+            _summary('doc-old', 'Old Doc', snippets: const [oldSnippet]),
+          ]);
+        },
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    final workspace = harness.workspace;
+    await tester.pumpWidget(_libraryApp(workspace));
+    await tester.pumpAndSettle();
+    expect(find.text('Old Doc'), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-snippet-doc-old')), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'alpha');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump();
+    expect(pending.containsKey('alpha'), isTrue);
+    expect(workspace.query, 'alpha');
+    expect(workspace.catalogQuery, '');
+    expect(workspace.snippetsActive, isFalse);
+    expect(find.text('Old Doc'), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-snippet-doc-old')), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'beta');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump();
+    expect(pending.containsKey('beta'), isTrue);
+    expect(workspace.snippetsActive, isFalse);
+    expect(find.text('Old Doc'), findsOneWidget);
+
+    pending['beta']!.complete([
+      _summary('doc-beta', 'Beta Doc', snippets: const [betaSnippet]),
+    ]);
+    await tester.pumpAndSettle();
+    expect(workspace.catalogQuery, 'beta');
+    expect(workspace.snippetsActive, isTrue);
+    expect(find.text('Beta Doc'), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-snippet-doc-beta')), findsOneWidget);
+
+    pending['alpha']!.complete([
+      _summary('doc-alpha', 'Alpha Doc', snippets: const [alphaSnippet]),
+    ]);
+    await tester.pumpAndSettle();
+    expect(workspace.catalogQuery, 'beta');
+    expect(find.text('Beta Doc'), findsOneWidget);
+    expect(find.text('Alpha Doc'), findsNothing);
+    final betaText = tester.widget<Text>(
+      find.byKey(const ValueKey('document-snippet-doc-beta')),
+    );
+    expect(
+      ((betaText.textSpan! as TextSpan).children![1] as TextSpan).text,
+      'Beta',
+    );
+  });
+
+  testWidgets('read-only library still shows search snippets', (tester) async {
+    _setSurface(tester, const Size(1280, 900));
+    const snippet = DocumentSearchSnippet(before: 'ro ', match: 'Quantum', after: ' view');
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        readOnly: true,
+        onDocuments: (query) async => [
+          _summary(
+            'doc-ro',
+            'Read Only Book',
+            snippets: query != null && query.trim().isNotEmpty
+                ? const [snippet]
+                : const [],
+          ),
+        ],
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    final workspace = harness.workspace;
+    await tester.pumpWidget(_libraryApp(workspace));
+    await tester.pumpAndSettle();
+    final l10n = _l10nOf(tester);
+    expect(workspace.readOnly, isTrue);
+    expect(find.text(l10n.readOnlySessionBody), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'quantum');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pumpAndSettle();
+    expect(workspace.snippetsActive, isTrue);
+    expect(find.byKey(const ValueKey('document-snippet-doc-ro')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('book card with author, progress and search snippet fits 360px at 200% text scale', (tester) async {
+    _setSurface(tester, const Size(360, 800), textScale: 2.0);
+    const docId = 'doc-long';
+    const title = 'A Very Long Book Title That Should Ellipsize Cleanly';
+    const author = 'A Very Long Author Name That Should Not Overflow The Card';
+    const snippet = DocumentSearchSnippet(
+      before: 'A very long search context before the highlighted term ',
+      match: 'Quantum',
+      after: ' and a long trailing context that should wrap cleanly to two lines',
+    );
+    final harness = (await tester.runAsync(
+      () => _createSnippetHarness(
+        settings: {
+          readingSettingKey(docId): encodeReadingPosition(
+            const ReadingPosition(pageId: 'source-1', pageIndex: 1),
+          )!,
+        },
+        onDocuments: (query) async => [
+          _summary(
+            docId,
+            title,
+            author: author,
+            kind: DocumentKind.book,
+            pageCount: 120,
+            snippets: query != null && query.trim().isNotEmpty
+                ? const [snippet]
+                : const [],
+          ),
+        ],
+      ),
+    ))!;
+    addTearDown(() async => harness.dispose());
+    final workspace = harness.workspace;
+    await tester.pumpWidget(_libraryApp(workspace));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text(title), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'quantum');
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final l10n = _l10nOf(tester);
+    expect(workspace.snippetsActive, isTrue);
+    expect(find.text(title), findsOneWidget);
+    expect(find.text(author), findsOneWidget);
+    expect(find.text(l10n.readingProgressFormat(2, 120)), findsOneWidget);
+    expect(find.byKey(ValueKey('document-progress-$docId')), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-snippet-$docId')), findsOneWidget);
   });
 }

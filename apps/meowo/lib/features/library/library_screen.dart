@@ -576,13 +576,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? 2
         : 1;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
-    final cardExtent = 190.0 + (textScale - 1.0) * 110.0;
+    final snippetsActive = workspace.snippetsActive;
+    final snippetExtent = snippetsActive ? 36.0 * textScale + 10.0 : 0.0;
+    final cardExtent = 190.0 + (textScale - 1.0) * 110.0 + snippetExtent;
     return SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: columns,
       mainAxisSpacing: 14,
       crossAxisSpacing: 14,
       mainAxisExtent: cardExtent,
     );
+  }
+
+  DocumentSearchSnippet? _visibleSnippetFor(DocumentSummary document) {
+    if (!workspace.snippetsActive) return null;
+    final title = document.title.trim();
+    for (final snippet in document.snippets) {
+      if (snippet.match.isEmpty) continue;
+      final text = snippet.text;
+      if (text.trim().isEmpty) continue;
+      if (text.trim() == title) continue;
+      return snippet;
+    }
+    return null;
   }
 
   Widget _buildDocumentCard(BuildContext context, DocumentSummary document) {
@@ -592,6 +607,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       readOnly: workspace.readOnly,
       selectionMode: _selecting,
       selected: _selected.contains(document.id),
+      snippet: _visibleSnippetFor(document),
       onTap: () {
         if (_selecting) {
           _toggleSelection(document.id);
@@ -1650,6 +1666,7 @@ class _DocumentCard extends StatelessWidget {
     required this.readOnly,
     required this.selectionMode,
     required this.selected,
+    this.snippet,
     required this.onTap,
     required this.onLongPress,
     required this.onToggleSelection,
@@ -1661,6 +1678,7 @@ class _DocumentCard extends StatelessWidget {
   final bool readOnly;
   final bool selectionMode;
   final bool selected;
+  final DocumentSearchSnippet? snippet;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback onToggleSelection;
@@ -1670,6 +1688,7 @@ class _DocumentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final activeSnippet = snippet;
     final deleted = document.isDeleted;
     final isBook = document.kind == DocumentKind.book;
     final author = isBook ? (document.author?.trim() ?? '') : '';
@@ -1798,6 +1817,39 @@ class _DocumentCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                  if (activeSnippet != null) ...[
+                    const SizedBox(height: 4),
+                    Semantics(
+                      container: true,
+                      label: l10n.searchMatchContext(activeSnippet.text),
+                      child: ExcludeSemantics(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: activeSnippet.before),
+                              TextSpan(
+                                text: activeSnippet.match,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  backgroundColor: scheme.tertiaryContainer,
+                                  color: scheme.onTertiaryContainer,
+                                ),
+                              ),
+                              TextSpan(text: activeSnippet.after),
+                            ],
+                          ),
+                          key: ValueKey('document-snippet-${document.id}'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                   const SizedBox(height: 4),

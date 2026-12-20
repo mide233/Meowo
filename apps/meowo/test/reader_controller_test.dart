@@ -3475,4 +3475,185 @@ void main() {
     expect(disposedPosition?.pageIndex, 2);
     expect(disposedPosition?.pageId, 'source-2');
   });
+
+  test('custom page labels cache reader info, clear on refresh/error/dispose and remap after notes', () async {
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: [
+        _pageModel('source-0', 0, sourceIndex: 0),
+        _pageModel('source-1', 1, sourceIndex: 1),
+        _pageModel('note', 2, note: true),
+        _pageModel('source-2', 3, sourceIndex: 2),
+      ],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.readerInfo, isNull);
+    expect(ctx.repository.readerInfoCalls, 0);
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(0), '1');
+    expect(controller.pageLabelOrNumber(2), '3');
+    expect(controller.pageLabelOrNumber(3), '4');
+    expect(controller.customPageLabelForDocumentIndex(-1), isNull);
+    expect(controller.customPageLabelForDocumentIndex(4), isNull);
+    final settingWritesBefore = ctx.repository.settingWrites.length;
+    final savedBefore = ctx.repository.savedBatches.length;
+
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: true,
+      pageCount: 3,
+      pageLabels: const ['  Cover  ', 'iv', 'A'],
+    );
+    await controller.loadReaderInfo();
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(controller.readerInfo?.pageLabels, ['  Cover  ', 'iv', 'A']);
+    expect(controller.customPageLabelForDocumentIndex(0), 'Cover');
+    expect(controller.customPageLabelForDocumentIndex(1), 'iv');
+    expect(controller.customPageLabelForDocumentIndex(2), isNull);
+    expect(controller.customPageLabelForDocumentIndex(3), 'A');
+    expect(controller.pageLabelOrNumber(0), 'Cover');
+    expect(controller.pageLabelOrNumber(1), 'iv');
+    expect(controller.pageLabelOrNumber(2), '3');
+    expect(controller.pageLabelOrNumber(3), 'A');
+    // Repeated label lookups never trigger repository reads or writes.
+    for (var i = 0; i < 5; i++) {
+      controller.customPageLabelForDocumentIndex(i % 4);
+      controller.pageLabelOrNumber(i % 4);
+    }
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(ctx.repository.settingWrites.length, settingWritesBefore);
+    expect(ctx.repository.savedBatches.length, savedBefore);
+    await controller.loadReaderInfo();
+    expect(ctx.repository.readerInfoCalls, 1);
+
+    // A refresh clears labels immediately; duplicates and invalid labels fall
+    // back to numeric document page numbers.
+    final pending = Completer<BookReaderInfo>();
+    ctx.repository.readerInfoHandler = () => pending.future;
+    final refreshFuture = controller.loadReaderInfo(refresh: true);
+    expect(ctx.repository.readerInfoCalls, 2);
+    expect(controller.readerInfoLoading, isTrue);
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(0), '1');
+    pending.complete(
+      BookReaderInfo(
+        available: true,
+        pageCount: 3,
+        pageLabels: const [' X ', 'X', 'bad\tlabel'],
+      ),
+    );
+    await refreshFuture;
+    expect(controller.readerInfoError, isNull);
+    for (var i = 0; i < 4; i++) {
+      expect(controller.customPageLabelForDocumentIndex(i), isNull);
+      expect(controller.pageLabelOrNumber(i), '${i + 1}');
+    }
+
+    // Unavailable reader info ignores any labels.
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: false,
+      reason: 'encrypted_pdf',
+      pageCount: 3,
+      pageLabels: const ['a', 'b', 'c'],
+    );
+    await controller.loadReaderInfo(refresh: true);
+    expect(controller.readerInfo?.available, isFalse);
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(3), '4');
+
+    // Errors clear labels without retaining stale custom names.
+    ctx.repository.readerInfoHandler = () =>
+        throw MeowoException('source_open_failed', 'bad');
+    await controller.loadReaderInfo(refresh: true);
+    expect(controller.readerInfoError, 'source_open_failed');
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(0), '1');
+
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: true,
+      pageCount: 3,
+      pageLabels: const ['I', 'II', 'III'],
+    );
+    await controller.loadReaderInfo(refresh: true);
+    expect(controller.readerInfoError, isNull);
+    expect(controller.customPageLabelForDocumentIndex(0), 'I');
+    expect(controller.customPageLabelForDocumentIndex(1), 'II');
+    expect(controller.customPageLabelForDocumentIndex(2), isNull);
+    expect(controller.customPageLabelForDocumentIndex(3), 'III');
+
+    // Inserting a note page shifts document indexes while source labels stay
+    // attached to their source pages.
+    expect(await controller.goToPage(0), isTrue);
+    expect(controller.addPageAfterCurrent(), isTrue);
+    expect(controller.pages.map((page) => page.isNotePage).toList(), [
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(controller.customPageLabelForDocumentIndex(0), 'I');
+    expect(controller.customPageLabelForDocumentIndex(1), isNull);
+    expect(controller.customPageLabelForDocumentIndex(2), 'II');
+    expect(controller.customPageLabelForDocumentIndex(3), isNull);
+    expect(controller.customPageLabelForDocumentIndex(4), 'III');
+    expect(controller.pageLabelOrNumber(1), '2');
+    expect(controller.pageLabelOrNumber(2), 'II');
+
+    controller.dispose();
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(0), '1');
+  });
+
+  test('custom page labels work read-only with zero writes and extra calls', () async {
+    final ctx = _setup(
+      kind: DocumentKind.book,
+      pages: [
+        _pageModel('source-0', 0, sourceIndex: 0),
+        _pageModel('note', 1, note: true),
+        _pageModel('source-1', 2, sourceIndex: 1),
+      ],
+      readOnly: true,
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(controller.readOnly, isTrue);
+    final settingWritesBefore = ctx.repository.settingWrites.length;
+    final savedBefore = ctx.repository.savedBatches.length;
+    expect(ctx.repository.readerInfoCalls, 0);
+    expect(controller.pageLabelOrNumber(0), '1');
+
+    ctx.repository.readerInfoHandler = () async => BookReaderInfo(
+      available: true,
+      pageCount: 2,
+      pageLabels: const ['iv', 'v'],
+    );
+    await controller.loadReaderInfo();
+    expect(controller.customPageLabelForDocumentIndex(0), 'iv');
+    expect(controller.customPageLabelForDocumentIndex(1), isNull);
+    expect(controller.customPageLabelForDocumentIndex(2), 'v');
+    expect(controller.pageLabelOrNumber(0), 'iv');
+    expect(controller.pageLabelOrNumber(1), '2');
+    expect(controller.pageLabelOrNumber(2), 'v');
+    expect(ctx.repository.readerInfoCalls, 1);
+    expect(ctx.repository.settingWrites.length, settingWritesBefore);
+    expect(ctx.repository.savedBatches.length, savedBefore);
+  });
+
+  test('custom page labels are ignored for non-book documents', () async {
+    final ctx = _setup(
+      kind: DocumentKind.paged,
+      pages: [_pageModel('p0', 0), _pageModel('p1', 1)],
+    );
+    addTearDown(ctx.controller.dispose);
+    final controller = ctx.controller;
+    await controller.initialize();
+    expect(await controller.loadReaderInfo(), isNull);
+    expect(ctx.repository.readerInfoCalls, 0);
+    expect(controller.customPageLabelForDocumentIndex(0), isNull);
+    expect(controller.pageLabelOrNumber(0), '1');
+    expect(controller.pageLabelOrNumber(1), '2');
+  });
 }

@@ -454,6 +454,10 @@
   "bringToFront": "Bring to front",
   "sendToBack": "Send to back",
   "pageBackground": "Page background",
+  "searchMatchContext": "Match context: {snippet}",
+  "exportAnnotatedPages": "Annotated pages ({n})",
+  "exportNotePages": "Note pages ({n})",
+  "exportBookmarkedPages": "Bookmarked pages ({n})",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -33,6 +33,26 @@ void writeTestPdf(File file) {
   _writePdf(file, objects);
 }
 
+void writePageLabelsTestPdf(File file) {
+  const content1 =
+      'BT /F1 24 Tf 40 340 Td (Hello Vector) Tj ET\n';
+  const content2 =
+      'BT /F1 20 Tf 40 340 Td (Page Two) Tj ET\n';
+  final objects = <String>[
+    '<< /Type /Catalog /Pages 2 0 R /PageLabels 8 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] '
+        '/Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>',
+    '<< /Length ${content1.length} >>\nstream\n${content1}endstream',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] '
+        '/Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
+    '<< /Length ${content2.length} >>\nstream\n${content2}endstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Nums [0 << /S /r >>] >>',
+  ];
+  _writePdf(file, objects);
+}
+
 void writeOutlineTestPdf(File file) {
   const content1 =
       'BT /F1 24 Tf 40 340 Td (Hello Vector) Tj ET\n';
@@ -357,6 +377,7 @@ void main() {
     expect(info.reason, '');
     expect(info.pageCount, 2);
     expect(info.outline, isEmpty);
+    expect(info.pageLabels, isEmpty);
 
     final batch = await repo.getBookPageReaderData(docId, const [0, 1]);
     expect(batch.failedIndexes, isEmpty);
@@ -502,6 +523,53 @@ void main() {
     for (final link in links) {
       expect(link.rect.isFinite, isTrue);
     }
+  });
+
+  test('reader info page labels parse from real FFI JSON including read-only', () async {
+    final ctx = await _createRepo();
+    addTearDown(() => _disposeRepo(ctx));
+    final repo = ctx.repository;
+    final pdf = File('${ctx.dir.path}/page-labels.pdf');
+    writePageLabelsTestPdf(pdf);
+    final imported = await repo.importBook(pdf.path);
+    final docId = imported.id;
+    final info = await repo.getBookReaderInfo(docId);
+    expect(info.available, isTrue);
+    expect(info.pageCount, 2);
+    expect(info.pageLabels, ['i', 'ii']);
+
+    final controller = EditorController(
+      repository: repo,
+      opened: repo.openDocument(docId),
+      readOnly: false,
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    expect(controller.pageLabelOrNumber(0), '1');
+    await controller.loadReaderInfo();
+    expect(controller.customPageLabelForDocumentIndex(0), 'i');
+    expect(controller.customPageLabelForDocumentIndex(1), 'ii');
+    expect(controller.pageLabelOrNumber(0), 'i');
+    expect(controller.pageLabelOrNumber(1), 'ii');
+
+    final secondCore = await MeowoCore.open(ctx.dir.path);
+    addTearDown(secondCore.close);
+    final readOnly = MeowoRepository(core: secondCore, libraryRoot: ctx.dir.path);
+    expect(readOnly.readOnly, isTrue);
+    final roInfo = await readOnly.getBookReaderInfo(docId);
+    expect(roInfo.available, isTrue);
+    expect(roInfo.pageLabels, ['i', 'ii']);
+    final readOnlyController = EditorController(
+      repository: readOnly,
+      opened: readOnly.openDocument(docId),
+      readOnly: true,
+    );
+    addTearDown(readOnlyController.dispose);
+    await readOnlyController.initialize();
+    await readOnlyController.loadReaderInfo();
+    expect(readOnlyController.pageLabelOrNumber(0), 'i');
+    expect(readOnlyController.pageLabelOrNumber(1), 'ii');
+    expect(readOnlyController.readOnly, isTrue);
   });
 
   test('encrypted raster book search falls back to stored text including read-only', () async {

@@ -31,6 +31,18 @@ Map<String, dynamic> _assetJson(
   'references': references,
 };
 
+class _MalformedCatalogCore implements MeowoCore {
+  _MalformedCatalogCore(this.response);
+
+  final Map<String, dynamic> response;
+
+  @override
+  Map<String, dynamic> call(String op, [Map<String, dynamic>? args]) => response;
+
+  @override
+  void close() {}
+}
+
 void main() {
   test('repository manages document lifecycle, folders and search', () async {
     final harness = await createHarness();
@@ -89,6 +101,108 @@ void main() {
     repo.purgeDocument(id);
     expect(repo.listDocuments(trash: true), isEmpty);
     expect(File('${harness.dir.path}/documents/$id.meowo').existsSync(), isFalse);
+  });
+
+  test('list documents returns search snippets sync, async and read-only', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = MeowoRepository(core: harness.core, libraryRoot: harness.dir.path);
+    final created = repo.createDocument(title: 'Alpha Physics', kind: DocumentKind.paged);
+    final id = created.document.id;
+    final page = repo.getPage(id, pageId: created.pages.single.id);
+    final layer = page.layers.single.id;
+    repo.saveDocument(
+      id,
+      SaveBatch()
+        ..upsertElement(
+          layer,
+          0,
+          const TextElement(
+            id: 'snippet-text',
+            x: 40,
+            y: 40,
+            w: 280,
+            h: 100,
+            markdown: 'Quantum mechanics introduces wave functions.',
+          ),
+        ),
+    );
+    final titleOnly = repo.createDocument(title: 'UniqueTitleOnly', kind: DocumentKind.paged);
+
+    final sync = repo.listDocuments(query: '  quantum  ');
+    expect(sync.map((doc) => doc.id), [id]);
+    final snippet = sync.single.snippets.single;
+    expect(snippet.match, 'Quantum');
+    expect(snippet.text, '${snippet.before}${snippet.match}${snippet.after}');
+    expect(snippet.text.toLowerCase(), contains('quantum mechanics'));
+    expect(snippet.after.toLowerCase(), contains('introduces'));
+    expect(repo.listDocuments(query: 'QUANTUM').single.snippets.single.match, 'Quantum');
+
+    final unfiltered = repo.listDocuments();
+    expect(unfiltered.every((doc) => doc.snippets.isEmpty), isTrue);
+    final blankQuery = repo.listDocuments(query: '   ');
+    expect(blankQuery.every((doc) => doc.snippets.isEmpty), isTrue);
+    expect(repo.listDocuments(query: 'no-such-term-xyz'), isEmpty);
+
+    final titleHit = repo.listDocuments(query: 'UniqueTitleOnly');
+    expect(titleHit.map((doc) => doc.id), [titleOnly.document.id]);
+    expect(titleHit.single.snippets, isEmpty);
+
+    final asyncDocs = await repo.listDocumentsAsync(query: '  quantum  ');
+    expect(asyncDocs.map((doc) => doc.id), sync.map((doc) => doc.id));
+    expect(asyncDocs.single.snippets.single.toJson(), snippet.toJson());
+    final asyncTitleHit = await repo.listDocumentsAsync(query: 'UniqueTitleOnly');
+    expect(asyncTitleHit.single.snippets, isEmpty);
+
+    final secondCore = await MeowoCore.open(harness.dir.path);
+    addTearDown(secondCore.close);
+    final readOnly = MeowoRepository(core: secondCore, libraryRoot: harness.dir.path);
+    expect(readOnly.readOnly, isTrue);
+    final roSync = readOnly.listDocuments(query: 'quantum');
+    expect(roSync.single.id, id);
+    expect(roSync.single.snippets.single.toJson(), snippet.toJson());
+    final roAsync = await readOnly.listDocumentsAsync(query: 'quantum');
+    expect(roAsync.single.id, id);
+    expect(roAsync.single.snippets.single.toJson(), snippet.toJson());
+  });
+
+  test('sync list documents wraps malformed responses as bad_core', () {
+    final malformed = <Map<String, dynamic>>[
+      {'items': 'bad'},
+      {
+        'items': ['bad'],
+      },
+      {
+        'items': [
+          {'id': 'doc', 'snippets': 'bad'},
+        ],
+      },
+      {
+        'items': [
+          {
+            'id': 'doc',
+            'snippets': [
+              {'before': '', 'match': '', 'after': ''},
+            ],
+          },
+        ],
+      },
+    ];
+    for (final response in malformed) {
+      final repo = MeowoRepository(
+        core: _MalformedCatalogCore(response),
+        libraryRoot: '/tmp',
+      );
+      expect(
+        () => repo.listDocuments(),
+        throwsA(
+          isA<MeowoException>()
+              .having((error) => error.code, 'code', 'bad_core')
+              .having((error) => error.message, 'message', contains('list_documents')),
+        ),
+        reason: '$response',
+      );
+    }
   });
 
   test('save batch persists entities incrementally and exports snapshot', () async {

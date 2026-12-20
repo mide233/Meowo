@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/l10n/l10n.dart';
 
 void main() {
   test('English and Chinese ARB files share the same non-empty keys', () {
@@ -15,7 +17,15 @@ void main() {
       expect((en[key] as String).trim(), isNotEmpty, reason: 'empty en[$key]');
       expect((zh[key] as String).trim(), isNotEmpty, reason: 'empty zh[$key]');
     }
-    for (final key in ['readerLayoutScroll', 'readerLayoutPaged', 'fitTextBox']) {
+    for (final key in [
+      'readerLayoutScroll',
+      'readerLayoutPaged',
+      'fitTextBox',
+      'searchMatchContext',
+      'exportAnnotatedPages',
+      'exportNotePages',
+      'exportBookmarkedPages',
+    ]) {
       expect(en[key], isA<String>(), reason: key);
       expect(zh[key], isA<String>(), reason: key);
     }
@@ -25,5 +35,24 @@ void main() {
     expect(zh['readerLayoutPaged'], '分页阅读');
     expect(en['fitTextBox'], 'Fit text box');
     expect(zh['fitTextBox'], '适应文本框');
+    expect(en['searchMatchContext'], 'Match context: {snippet}');
+    expect(en['exportAnnotatedPages'], 'Annotated pages ({n})');
+    expect(en['exportNotePages'], 'Note pages ({n})');
+    expect(en['exportBookmarkedPages'], 'Bookmarked pages ({n})');
+    expect(zh['searchMatchContext'], '匹配上下文：{snippet}');
+    expect(zh['exportAnnotatedPages'], '有标注的页面（{n}）');
+    expect(zh['exportNotePages'], '笔记页（{n}）');
+    expect(zh['exportBookmarkedPages'], '已加书签的页面（{n}）');
+  });
+
+  test('reader page label tokens use Object placeholders without new keys', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    final zh = lookupAppLocalizations(const Locale('zh'));
+    expect(en.readingProgressFormat('iv', 12), 'Page iv of 12');
+    expect(zh.readingProgressFormat('iv', 12), '第 iv / 12 页');
+    expect(en.pageIndicator('Cover', 4), 'Page Cover of 4');
+    expect(zh.pageIndicator('Cover', 4), '第 Cover / 4 页');
+    expect(en.readingProgressFormat(3, 12), 'Page 3 of 12');
+    expect(zh.readingProgressFormat(3, 12), '第 3 / 12 页');
   });
 }

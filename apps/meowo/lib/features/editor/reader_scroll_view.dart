@@ -13,6 +13,7 @@ import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'page_painter.dart';
 import 'reader_text_selection.dart';
+import 'reader_ui.dart';
 
 const double kReaderScrollHorizontalMargin = 16.0;
 const double kReaderScrollMaxContentWidth = 920.0;
@@ -425,6 +426,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   int? _pinnedAnchorIndex;
   int? _pendingResizeAnchorIndex;
   int _scrollSessionId = 0;
+  bool _readerInfoLoadScheduled = false;
   int _debugTileBuildCount = 0;
   final Set<int> _debugBuiltPageIndexes = {};
 
@@ -506,6 +508,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _observedActiveSearchMatchIndex = controller.activeSearchMatchIndex;
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
+    _scheduleReaderInfoLoad();
   }
 
   @override
@@ -523,7 +526,29 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         if (!outgoing.isDisposed) outgoing.clearTextSelection();
         if (!incoming.isDisposed) incoming.clearTextSelection();
       });
+      _scheduleReaderInfoLoad();
     }
+  }
+
+  bool get _shouldAutoLoadReaderInfo {
+    final active = controller;
+    return !active.isDisposed &&
+        active.meta.isBook &&
+        active.readerMode &&
+        active.readerInfo == null &&
+        !active.readerInfoLoading &&
+        active.readerInfoError == null;
+  }
+
+  void _scheduleReaderInfoLoad() {
+    if (_disposed || !mounted || _readerInfoLoadScheduled) return;
+    if (!_shouldAutoLoadReaderInfo) return;
+    _readerInfoLoadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _readerInfoLoadScheduled = false;
+      if (!mounted || _disposed) return;
+      maybeAutoLoadReaderInfo(controller);
+    });
   }
 
   int? _outgoingAnchorIndexFor(EditorController oldController) {
@@ -1110,6 +1135,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
   void _onControllerChanged() {
     if (!mounted || _disposed || controller.isDisposed) return;
+    _scheduleReaderInfoLoad();
     final activeScroll = controller.meta.isBook &&
         controller.readerMode &&
         controller.readerLayout == ReaderLayout.scroll;
@@ -2374,8 +2400,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     final pageLabel = widget.summary.isNotePage
         ? l10n.notePageLabel
         : l10n.sourcePageLabel;
+    final pageToken = controller.pageLabelOrNumber(widget.index);
     final semanticsLabel =
-        '${l10n.readingProgressFormat(widget.index + 1, controller.pages.length)} · $pageLabel';
+        '${l10n.readingProgressFormat(pageToken, controller.pages.length)} · $pageLabel';
     final pageRect = Rect.fromLTWH(
       widget.pageLeft,
       0,

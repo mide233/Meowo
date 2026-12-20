@@ -371,7 +371,10 @@ class MeowoRepository {
       query: query,
       sort: sort,
     ));
-    return _parseDocumentSummaryItems(result, strict: false);
+    return _parseResponse(
+      'list_documents',
+      () => _parseDocumentSummaryItems(result, strict: true),
+    );
   }
 
   /// Runs `list_documents` in a short-lived worker isolate so catalog refresh
@@ -403,13 +406,17 @@ class MeowoRepository {
     required String? folderId,
     required String? query,
     required String sort,
-  }) => {
-    'trash': trash,
-    'favorites': favorites,
-    if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
-    if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-    'sort': sort,
-  };
+  }) {
+    final trimmedQuery = query?.trim() ?? '';
+    return {
+      'trash': trash,
+      'favorites': favorites,
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+      if (trimmedQuery.isNotEmpty) 'query': trimmedQuery,
+      if (trimmedQuery.isNotEmpty) 'includeSnippets': true,
+      'sort': sort,
+    };
+  }
 
   List<DocumentSummary> _parseDocumentSummaryItems(
     Map<String, dynamic> result, {

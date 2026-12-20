@@ -320,7 +320,9 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
       final sourceIndex = entry.key;
       final docIndex = _documentIndexForSource(sourceIndex);
       final page = docIndex >= 0 ? controller.pages[docIndex] : null;
-      final pageNumber = docIndex >= 0 ? docIndex + 1 : sourceIndex + 1;
+      final pageToken = docIndex >= 0
+          ? controller.pageLabelOrNumber(docIndex)
+          : '${sourceIndex + 1}';
       final label = page?.isNotePage ?? false
           ? l10n.notePageLabel
           : l10n.sourcePageLabel;
@@ -331,7 +333,9 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
           color: scheme.surfaceContainerHigh,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Text(
-            '${l10n.readingProgressFormat(pageNumber, controller.pages.length)} · $label',
+            '${l10n.readingProgressFormat(pageToken, controller.pages.length)} · $label',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ),
@@ -791,14 +795,21 @@ class _OutlineSheetState extends State<OutlineSheet> {
                                       if (docIndex >= 0)
                                         Padding(
                                           padding: const EdgeInsets.only(left: 8),
-                                          child: Text(
-                                            '${docIndex + 1}',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: scheme.onSurfaceVariant,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 120,
+                                            ),
+                                            child: Text(
+                                              controller.pageLabelOrNumber(docIndex),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: scheme.onSurfaceVariant,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -1044,8 +1055,36 @@ class BookmarksSheet extends StatefulWidget {
 
 class _BookmarksSheetState extends State<BookmarksSheet> {
   String? _error;
+  bool _disposed = false;
 
   EditorController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleReaderInfoLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant BookmarksSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _scheduleReaderInfoLoad();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _scheduleReaderInfoLoad() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      maybeAutoLoadReaderInfo(widget.controller);
+    });
+  }
 
   Future<void> _editLabel(BookmarkEntry entry) async {
     final label = await showBookmarkLabelDialog(
@@ -1125,8 +1164,11 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                             );
                             if (pageIndex < 0) return const SizedBox.shrink();
                             final page = controller.pages[pageIndex];
+                            final pageToken = controller.pageLabelOrNumber(
+                              pageIndex,
+                            );
                             final pageLabel = l10n.readingProgressFormat(
-                              pageIndex + 1,
+                              pageToken,
                               controller.pages.length,
                             );
                             final kindLabel = page.isNotePage

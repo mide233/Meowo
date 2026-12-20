@@ -219,6 +219,151 @@ void main() {
     });
   });
 
+  group('document search snippets', () {
+    Map<String, dynamic> summaryJson({Object? snippets, bool includeSnippets = false}) => {
+      'id': 'doc-1',
+      'title': 'Physics',
+      'kind': 'paged',
+      'createdAt': 1,
+      'updatedAt': 2,
+      'folderId': null,
+      'favorite': false,
+      'deletedAt': null,
+      'lastOpened': null,
+      'pageCount': 3,
+      'bookFormat': null,
+      'author': 'Ada',
+      if (includeSnippets) 'snippets': snippets,
+    };
+
+    test('snippet parses, composes text and roundtrips', () {
+      const snippet = DocumentSearchSnippet(
+        before: 'Intro ',
+        match: 'Quantum',
+        after: ' mechanics',
+      );
+      expect(snippet.text, 'Intro Quantum mechanics');
+      expect(snippet.toJson(), {
+        'before': 'Intro ',
+        'match': 'Quantum',
+        'after': ' mechanics',
+      });
+      final parsed = DocumentSearchSnippet.fromJson(snippet.toJson());
+      expect(parsed.before, 'Intro ');
+      expect(parsed.match, 'Quantum');
+      expect(parsed.after, ' mechanics');
+      expect(parsed.text, snippet.text);
+
+      for (final bad in <Map<String, dynamic>>[
+        {'match': 'x', 'after': ''},
+        {'before': 'x', 'after': ''},
+        {'before': 'x', 'match': 'y'},
+        {'before': 1, 'match': 'x', 'after': ''},
+        {'before': '', 'match': 2, 'after': ''},
+        {'before': '', 'match': 'x', 'after': null},
+        {'before': '', 'match': '', 'after': ''},
+      ]) {
+        expect(
+          () => DocumentSearchSnippet.fromJson(bad),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
+
+    test('DocumentSummary snippets default to empty, parse strictly and stay unmodifiable', () {
+      final absent = DocumentSummary.fromJson(summaryJson());
+      expect(absent.snippets, isEmpty);
+      final explicitNull = DocumentSummary.fromJson(
+        summaryJson(snippets: null, includeSnippets: true),
+      );
+      expect(explicitNull.snippets, isEmpty);
+      final empty = DocumentSummary.fromJson(
+        summaryJson(snippets: <Object>[], includeSnippets: true),
+      );
+      expect(empty.snippets, isEmpty);
+
+      final raw = summaryJson(
+        snippets: [
+          {'before': 'a ', 'match': 'Alpha', 'after': ' b'},
+          {'before': '', 'match': 'Beta', 'after': ''},
+          {'before': '', 'match': 'Gamma', 'after': ' end'},
+        ],
+        includeSnippets: true,
+      );
+      final parsed = DocumentSummary.fromJson(raw);
+      expect(parsed.snippets, hasLength(3));
+      expect(parsed.snippets[0].text, 'a Alpha b');
+      expect(parsed.snippets[1].text, 'Beta');
+      expect(parsed.snippets[2].text, 'Gamma end');
+      expect(() => parsed.snippets.add(parsed.snippets.first), throwsUnsupportedError);
+
+      final json = parsed.toJson();
+      expect(json['snippets'], [
+        {'before': 'a ', 'match': 'Alpha', 'after': ' b'},
+        {'before': '', 'match': 'Beta', 'after': ''},
+        {'before': '', 'match': 'Gamma', 'after': ' end'},
+      ]);
+      final restored = DocumentSummary.fromJson(json);
+      expect(restored.snippets.map((s) => s.text), ['a Alpha b', 'Beta', 'Gamma end']);
+      expect(restored.title, parsed.title);
+      expect(restored.kind, DocumentKind.paged);
+
+      final mutable = [
+        const DocumentSearchSnippet(before: '', match: 'X', after: ''),
+      ];
+      final constructed = DocumentSummary(
+        id: 'doc',
+        title: 'Title',
+        kind: DocumentKind.paged,
+        createdAt: 1,
+        updatedAt: 1,
+        folderId: null,
+        favorite: false,
+        deletedAt: null,
+        lastOpened: null,
+        pageCount: 1,
+        bookFormat: null,
+        author: null,
+        snippets: mutable,
+      );
+      mutable.add(const DocumentSearchSnippet(before: '', match: 'Y', after: ''));
+      expect(constructed.snippets, hasLength(1));
+      expect(() => constructed.snippets.add(mutable.first), throwsUnsupportedError);
+
+      final malformedSnippets = <Object?>[
+        'bad',
+        5,
+        {'before': '', 'match': 'x', 'after': ''},
+        ['bad'],
+        [null],
+        [5],
+        [
+          {'before': 1, 'match': 'x', 'after': ''},
+        ],
+        [
+          {'before': '', 'match': null, 'after': ''},
+        ],
+        [
+          {'before': '', 'match': 'x'},
+        ],
+        [
+          {'before': '', 'match': '', 'after': ''},
+        ],
+        [for (var i = 0; i < 4; i++) {'before': '', 'match': 'm$i', 'after': ''}],
+      ];
+      for (final bad in malformedSnippets) {
+        expect(
+          () => DocumentSummary.fromJson(
+            summaryJson(snippets: bad, includeSnippets: true),
+          ),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
+    });
+  });
+
   group('ink geometry', () {
     test('pressure curve interpolation clamps values', () {
       const curve = [Offset(0, 0), Offset(0.5, 1), Offset(1, 0.5)];

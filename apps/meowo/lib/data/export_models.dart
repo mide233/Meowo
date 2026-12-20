@@ -152,6 +152,91 @@ List<int> parsePageRange(String input, int pageCount) {
   return result;
 }
 
+/// Export scopes offered by the PDF export range chooser.
+enum PdfExportScope { all, current, custom, annotated, notes, bookmarked }
+
+/// Immutable page metadata captured when the export dialog opens. The resolver
+/// never reads live controller state, so page edits or bookmark changes while
+/// the dialog is open cannot alter the chosen export scope.
+class PdfExportPageSnapshot {
+  const PdfExportPageSnapshot({
+    required this.id,
+    this.isNotePage = false,
+    this.annotationCount = 0,
+  });
+
+  factory PdfExportPageSnapshot.fromPage(PageSummary page) =>
+      PdfExportPageSnapshot(
+        id: page.id,
+        isNotePage: page.isNotePage,
+        annotationCount: page.annotationCount,
+      );
+
+  final String id;
+  final bool isNotePage;
+  final int annotationCount;
+}
+
+/// Resolves [scope] against immutable [pages] into sorted, unique, in-range
+/// zero-based page indexes.
+///
+/// [PdfExportScope.custom] accepts either a [customRange] string (parsed with
+/// [parsePageRange], preserving its localized [PageRangeFormatException]
+/// failures) or a set/iterable of zero-based [customIndexes]. Out-of-range
+/// and duplicate indexes are ignored. A scope with no matching pages resolves
+/// to an empty list; custom range syntax errors throw
+/// [PageRangeFormatException] unchanged.
+List<int> resolvePdfExportScope({
+  required PdfExportScope scope,
+  required List<PdfExportPageSnapshot> pages,
+  Set<String> bookmarkedPageIds = const <String>{},
+  int? currentIndex,
+  Iterable<int>? customIndexes,
+  String? customRange,
+}) {
+  final pageCount = pages.length;
+  List<int> normalize(Iterable<int> candidates) {
+    final unique = <int>{};
+    for (final index in candidates) {
+      if (index >= 0 && index < pageCount) unique.add(index);
+    }
+    final sorted = unique.toList()..sort();
+    return List<int>.unmodifiable(sorted);
+  }
+
+  switch (scope) {
+    case PdfExportScope.all:
+      if (pageCount == 0) return const <int>[];
+      return List<int>.unmodifiable(
+        List<int>.generate(pageCount, (index) => index),
+      );
+    case PdfExportScope.current:
+      if (currentIndex == null) return const <int>[];
+      return normalize([currentIndex]);
+    case PdfExportScope.custom:
+      if (customRange != null) {
+        return List<int>.unmodifiable(parsePageRange(customRange, pageCount));
+      }
+      return normalize(customIndexes ?? const <int>[]);
+    case PdfExportScope.annotated:
+      return normalize([
+        for (var i = 0; i < pageCount; i++)
+          if (pages[i].annotationCount > 0) i,
+      ]);
+    case PdfExportScope.notes:
+      return normalize([
+        for (var i = 0; i < pageCount; i++)
+          if (pages[i].isNotePage) i,
+      ]);
+    case PdfExportScope.bookmarked:
+      if (bookmarkedPageIds.isEmpty) return const <int>[];
+      return normalize([
+        for (var i = 0; i < pageCount; i++)
+          if (bookmarkedPageIds.contains(pages[i].id)) i,
+      ]);
+  }
+}
+
 String compactPageRanges(Iterable<int> pages) {
   final sorted = pages.toSet().toList()..sort();
   if (sorted.isEmpty) return '—';

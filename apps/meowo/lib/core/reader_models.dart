@@ -312,24 +312,32 @@ BookOutlineNode _parseOutlineNode(dynamic raw, _OutlineBudget budget, int depth)
   );
 }
 
+const int maxBookReaderInfoPageLabels = 5000;
+
 class BookReaderInfo {
   BookReaderInfo({
     required this.available,
     this.reason = '',
     this.pageCount = 0,
     List<BookOutlineNode> outline = const [],
-  }) : outline = List.unmodifiable(outline);
+    List<String> pageLabels = const [],
+  }) : outline = List.unmodifiable(outline),
+       pageLabels = pageLabels.isEmpty
+           ? const []
+           : List.unmodifiable(pageLabels);
 
   final bool available;
   final String reason;
   final int pageCount;
   final List<BookOutlineNode> outline;
+  final List<String> pageLabels;
 
   Map<String, dynamic> toJson() => {
     'available': available,
     'reason': reason,
     'pageCount': pageCount,
     'outline': [for (final node in outline) node.toJson()],
+    'pageLabels': [for (final label in pageLabels) label],
   };
 
   factory BookReaderInfo.fromJson(dynamic raw) {
@@ -354,11 +362,33 @@ class BookReaderInfo {
         outline.add(_parseOutlineNode(rawNode, budget, 0));
       }
     }
+    final rawPageLabels = map['pageLabels'];
+    final pageLabels = <String>[];
+    if (rawPageLabels != null) {
+      if (rawPageLabels is! List) {
+        throw const FormatException('Invalid BookReaderInfo.pageLabels');
+      }
+      if (rawPageLabels.length > maxBookReaderInfoPageLabels) {
+        throw const FormatException('BookReaderInfo.pageLabels too large');
+      }
+      if (rawPageLabels.isNotEmpty && rawPageLabels.length != pageCount) {
+        throw const FormatException(
+          'Invalid BookReaderInfo.pageLabels length',
+        );
+      }
+      for (final rawLabel in rawPageLabels) {
+        if (rawLabel is! String) {
+          throw const FormatException('Invalid BookReaderInfo.pageLabels');
+        }
+        pageLabels.add(rawLabel);
+      }
+    }
     return BookReaderInfo(
       available: _optionalBool(map, 'available', 'BookReaderInfo'),
       reason: _optionalString(map, 'reason', 'BookReaderInfo'),
       pageCount: pageCount,
       outline: outline,
+      pageLabels: pageLabels,
     );
   }
 }

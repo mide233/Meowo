@@ -211,13 +211,19 @@ class _ControlledCatalogRepository extends MeowoRepository {
   }
 }
 
-DocumentSummary _summary(String id, String title, {bool favorite = false}) {
+DocumentSummary _summary(
+  String id,
+  String title, {
+  bool favorite = false,
+  int updatedAt = 1,
+  List<DocumentSearchSnippet> snippets = const [],
+}) {
   return DocumentSummary(
     id: id,
     title: title,
     kind: DocumentKind.paged,
     createdAt: 1,
-    updatedAt: 1,
+    updatedAt: updatedAt,
     folderId: null,
     favorite: favorite,
     deletedAt: null,
@@ -225,6 +231,7 @@ DocumentSummary _summary(String id, String title, {bool favorite = false}) {
     pageCount: 1,
     bookFormat: null,
     author: null,
+    snippets: snippets,
   );
 }
 
@@ -911,5 +918,171 @@ void main() {
     expect(workspace.loading, isFalse);
     expect(workspace.documents.single.id, 'b');
     expect(notifications, greaterThanOrEqualTo(1));
+  });
+
+  test('catalog query and snippets activate only with latest applied documents', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final documentGates = <Completer<List<DocumentSummary>>>[];
+    repository.onDocuments = () {
+      final gate = Completer<List<DocumentSummary>>();
+      documentGates.add(gate);
+      return gate.future;
+    };
+    repository.onFolders = () async => const <FolderInfo>[];
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+
+    const initSnippet = DocumentSearchSnippet(before: 'init ', match: 'Init', after: '');
+    const alphaSnippet = DocumentSearchSnippet(
+      before: 'one ',
+      match: 'Alpha',
+      after: ' two',
+    );
+    const fastSnippet = DocumentSearchSnippet(before: '', match: 'Fast', after: ' s');
+    const slowSnippet = DocumentSearchSnippet(before: '', match: 'Slow', after: ' s');
+    const latestSnippet = DocumentSearchSnippet(before: '', match: 'Latest', after: ' l');
+
+    final init = workspace.initialize();
+    expect(documentGates, hasLength(1));
+    documentGates[0].complete([
+      _summary('init', 'Initial', snippets: const [initSnippet]),
+    ]);
+    await init;
+    expect(workspace.catalogQuery, '');
+    expect(workspace.snippetsActive, isFalse);
+
+    final firstSearch = workspace.setQuery('  alpha  ');
+    expect(documentGates, hasLength(2));
+    expect(workspace.query, '  alpha  ');
+    expect(workspace.catalogQuery, '');
+    expect(workspace.snippetsActive, isFalse);
+    expect(workspace.documents.single.id, 'init');
+    documentGates[1].complete([
+      _summary('alpha', 'Alpha', snippets: const [alphaSnippet]),
+    ]);
+    await firstSearch;
+    expect(workspace.error, isNull);
+    expect(workspace.catalogQuery, 'alpha');
+    expect(workspace.snippetsActive, isTrue);
+    expect(workspace.documents.single.snippets.single.match, 'Alpha');
+
+    final slow = workspace.setQuery('slow');
+    final fast = workspace.setQuery('fast');
+    expect(documentGates, hasLength(4));
+    expect(repository.documentRequests[2].query, 'slow');
+    expect(repository.documentRequests[3].query, 'fast');
+    expect(workspace.catalogQuery, 'alpha');
+    expect(workspace.snippetsActive, isFalse);
+    expect(workspace.documents.single.id, 'alpha');
+    documentGates[3].complete([
+      _summary('fast', 'Fast', snippets: const [fastSnippet]),
+    ]);
+    await fast;
+    expect(workspace.documents.single.id, 'fast');
+    expect(workspace.catalogQuery, 'fast');
+    expect(workspace.snippetsActive, isTrue);
+    expect(workspace.documents.single.snippets.single.match, 'Fast');
+    documentGates[2].complete([
+      _summary('slow', 'Slow', snippets: const [slowSnippet]),
+    ]);
+    await slow;
+    expect(workspace.documents.single.id, 'fast');
+    expect(workspace.catalogQuery, 'fast');
+    expect(workspace.snippetsActive, isTrue);
+    expect(workspace.documents.single.snippets.single.match, 'Fast');
+
+    final slowError = workspace.setQuery('slow-error');
+    final latest = workspace.setQuery('latest');
+    expect(documentGates, hasLength(6));
+    documentGates[5].complete([
+      _summary('latest', 'Latest', snippets: const [latestSnippet]),
+    ]);
+    await latest;
+    expect(workspace.catalogQuery, 'latest');
+    expect(workspace.snippetsActive, isTrue);
+    expect(workspace.documents.single.snippets.single.match, 'Latest');
+    documentGates[4].completeError(
+      MeowoException('storage_failed', 'stale failure'),
+    );
+    await slowError;
+    expect(workspace.error, isNull);
+    expect(workspace.documents.single.id, 'latest');
+    expect(workspace.catalogQuery, 'latest');
+    expect(workspace.snippetsActive, isTrue);
+
+    repository.onDocuments = () async =>
+        throw MeowoException('storage_failed', 'catalog down');
+    await workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.error, 'catalog down');
+    expect(workspace.documents.single.id, 'latest');
+    expect(workspace.documents.single.snippets.single.match, 'Latest');
+    expect(workspace.catalogQuery, 'latest');
+    expect(workspace.snippetsActive, isFalse);
+
+    repository.onDocuments = () async => [
+      _summary('latest', 'Latest', snippets: const [latestSnippet]),
+    ];
+    await workspace.refresh(reloadReadingProgress: false);
+    expect(workspace.error, isNull);
+    expect(workspace.catalogQuery, 'latest');
+    expect(workspace.snippetsActive, isTrue);
+
+    await workspace.setQuery('');
+    expect(workspace.catalogQuery, '');
+    expect(workspace.snippetsActive, isFalse);
+  });
+
+  test('open tab metadata merge preserves catalog search snippets', () async {
+    final harness = await _createHarness();
+    addTearDown(harness.dispose);
+    final repository = _ControlledCatalogRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    repository.onDocuments = () async => const <DocumentSummary>[];
+    repository.onFolders = () async => const <FolderInfo>[];
+    final workspace = WorkspaceController(repository: repository);
+    addTearDown(workspace.dispose);
+    await workspace.initialize();
+
+    final created = harness.repository.createDocument(
+      title: 'Original',
+      kind: DocumentKind.paged,
+    );
+    final id = created.document.id;
+    await workspace.openDocument(id);
+    final tab = workspace.activeTab!;
+    expect(tab.meta.title, 'Original');
+
+    const snippet = DocumentSearchSnippet(
+      before: 'context ',
+      match: 'Match',
+      after: ' tail',
+    );
+    repository.onDocuments = () async => [
+      _summary(
+        id,
+        'Older Snapshot',
+        updatedAt: tab.meta.updatedAt - 10,
+        snippets: const [snippet],
+      ),
+    ];
+    await workspace.setQuery('match');
+    expect(workspace.catalogQuery, 'match');
+    expect(workspace.snippetsActive, isTrue);
+    expect(workspace.documents.single.title, 'Original');
+    expect(workspace.documents.single.updatedAt, tab.meta.updatedAt);
+    expect(workspace.documents.single.snippets.single.match, 'Match');
+    expect(workspace.documents.single.snippets.single.before, 'context ');
+
+    await workspace.renameDocument(id, 'Renamed');
+    expect(workspace.documents.single.title, 'Renamed');
+    expect(workspace.documents.single.snippets.single.text, 'context Match tail');
+    expect(workspace.snippetsActive, isTrue);
   });
 }

@@ -19,6 +19,7 @@ import 'ink_geometry.dart';
 import 'markdown_dialog.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
+import 'pdf_export_scope.dart';
 import 'pressure_curve_dialog.dart';
 import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
@@ -1645,7 +1646,7 @@ class EditorScreenState extends State<EditorScreen> {
     if (!await _ensureSaved()) return;
     if (!mounted) return;
     final l10n = context.l10n;
-    final pages = List<PageSummary>.of(controller.pages);
+    final pages = List<PageSummary>.unmodifiable(controller.pages);
     if (pages.isEmpty) {
       _showErrorSnackText(l10n.exportRangeNoExportPages);
       return;
@@ -1656,7 +1657,18 @@ class EditorScreenState extends State<EditorScreen> {
     } else if (pages.length == 1) {
       indexes = const [0];
     } else {
-      indexes = await _choosePdfRange(pages.length, controller.pageIndex);
+      final pageSnapshots = List<PdfExportPageSnapshot>.unmodifiable(
+        pages.map(PdfExportPageSnapshot.fromPage),
+      );
+      final bookmarkedPageIds = Set<String>.unmodifiable({
+        for (final bookmark in controller.bookmarks) bookmark.pageId,
+      });
+      indexes = await showPdfExportScopeDialog(
+        context,
+        pages: pageSnapshots,
+        bookmarkedPageIds: bookmarkedPageIds,
+        currentIndex: controller.pageIndex,
+      );
       if (indexes == null || !mounted) return;
     }
     final stem = truncateUtf8(
@@ -1799,13 +1811,6 @@ class EditorScreenState extends State<EditorScreen> {
     return l10n.durationMinutes((seconds / 60).toStringAsFixed(1));
   }
 
-  Future<List<int>?> _choosePdfRange(int pageCount, int currentIndex) {
-    return showDialog<List<int>>(
-      context: context,
-      builder: (context) => _PdfRangeDialog(pageCount: pageCount, currentIndex: currentIndex),
-    );
-  }
-
   Future<void> _showPdfReport(PdfExportResult result, String path) async {
     final l10n = context.l10n;
     await showDialog<void>(
@@ -1911,145 +1916,6 @@ class _PdfProgressDialog extends StatelessWidget {
         ),
       ],
       ),
-    );
-  }
-}
-
-
-class _PdfRangeDialog extends StatefulWidget {
-  const _PdfRangeDialog({required this.pageCount, required this.currentIndex});
-  final int pageCount;
-  final int currentIndex;
-
-  @override
-  State<_PdfRangeDialog> createState() => _PdfRangeDialogState();
-}
-
-class _PdfRangeDialogState extends State<_PdfRangeDialog> {
-  final _rangeController = TextEditingController();
-  String _mode = 'all';
-  PageRangeFormatException? _error;
-
-  @override
-  void dispose() {
-    _rangeController.dispose();
-    super.dispose();
-  }
-
-  String _rangeError(AppLocalizations l10n, PageRangeFormatException error) {
-    return switch (error.code) {
-      'empty' => l10n.exportRangeEmpty,
-      'empty_item' => l10n.exportRangeEmptyItem,
-      'token' => l10n.exportRangeToken(error.token ?? ''),
-      'start_at_one' => l10n.exportRangeStartAtOne,
-      'start_end' => l10n.exportRangeStartEnd(error.token ?? ''),
-      'out_of_bounds' => l10n.exportRangeOutOfBounds(error.page ?? 0, error.total ?? widget.pageCount),
-      'no_pages' => l10n.exportRangeNoPages,
-      'no_export_pages' => l10n.exportRangeNoExportPages,
-      _ => l10n.exportRangeNoPages,
-    };
-  }
-
-  List<int> _resolve() {
-    switch (_mode) {
-      case 'current':
-        return [widget.currentIndex.clamp(0, widget.pageCount - 1).toInt()];
-      case 'custom':
-        return parsePageRange(_rangeController.text, widget.pageCount);
-      default:
-        return List<int>.generate(widget.pageCount, (index) => index);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final error = _error;
-    return AlertDialog(
-      title: Text(l10n.exportPdfTitle),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.exportPdfRangeBody),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  label: Text(l10n.exportAllPages(widget.pageCount)),
-                  selected: _mode == 'all',
-                  onSelected: (_) => setState(() {
-                    _mode = 'all';
-                    _error = null;
-                  }),
-                ),
-                ChoiceChip(
-                  label: Text(l10n.exportCurrentPage(widget.currentIndex + 1)),
-                  selected: _mode == 'current',
-                  onSelected: (_) => setState(() {
-                    _mode = 'current';
-                    _error = null;
-                  }),
-                ),
-                ChoiceChip(
-                  label: Text(l10n.exportCustomRange),
-                  selected: _mode == 'custom',
-                  onSelected: (_) => setState(() {
-                    _mode = 'custom';
-                    _error = null;
-                  }),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_mode == 'custom')
-              TextField(
-                controller: _rangeController,
-                decoration: InputDecoration(
-                  hintText: l10n.exportRangeHint,
-                  errorText: error == null ? null : _rangeError(l10n, error),
-                ),
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-              ),
-            if (_mode != 'custom' && error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  _rangeError(l10n, error),
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          onPressed: () {
-            try {
-              Navigator.pop(context, _resolve());
-            } on PageRangeFormatException catch (caught) {
-              setState(() => _error = caught);
-            } on FormatException {
-              setState(
-                () => _error = PageRangeFormatException(
-                  'token',
-                  token: _rangeController.text.trim(),
-                ),
-              );
-            }
-          },
-          child: Text(l10n.exportButton),
-        ),
-      ],
     );
   }
 }

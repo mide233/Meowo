@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/features/editor/reader_page_labels.dart';
 
 PageModel _page({
   String id = 'p1',
@@ -34,6 +35,20 @@ PageModel _page({
             elements: elements,
           ),
         ],
+  );
+}
+
+PageSummary _summary(int index, {bool note = false, int? sourceIndex}) {
+  return PageSummary(
+    id: 'summary-$index',
+    index: index,
+    width: 300,
+    height: 400,
+    background: PageBackground.blank,
+    isNotePage: note,
+    sourceIndex: sourceIndex,
+    sourceAssetId: null,
+    hasBody: false,
   );
 }
 
@@ -504,6 +519,280 @@ void main() {
         () => BookReaderInfo.fromJson({'available': true, 'outline': flat}),
         throwsFormatException,
       );
+    });
+
+    test('pageLabels default empty, roundtrip as unmodifiable strings', () {
+      final plain = BookReaderInfo(available: false);
+      expect(plain.pageLabels, isEmpty);
+      expect(plain.pageLabels, isA<List<String>>());
+      expect(plain.toJson()['pageLabels'], isEmpty);
+      expect(
+        BookReaderInfo.fromJson({'available': false}).pageLabels,
+        isEmpty,
+      );
+      expect(
+        BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 2,
+          'pageLabels': null,
+        }).pageLabels,
+        isEmpty,
+      );
+      expect(
+        BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 2,
+          'pageLabels': <String>[],
+        }).pageLabels,
+        isEmpty,
+      );
+      expect(
+        BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 0,
+          'pageLabels': <String>[],
+        }).pageLabels,
+        isEmpty,
+      );
+
+      final source = <String>['  i  ', 'ii'];
+      final info = BookReaderInfo(
+        available: true,
+        pageCount: 2,
+        pageLabels: source,
+      );
+      source.add('iii');
+      expect(info.pageLabels, ['  i  ', 'ii']);
+      expect(() => info.pageLabels.add('iii'), throwsUnsupportedError);
+      final json = jsonDecode(jsonEncode(info.toJson())) as Map<String, dynamic>;
+      expect(json['pageLabels'], ['  i  ', 'ii']);
+      final restored = BookReaderInfo.fromJson(json);
+      expect(restored.pageCount, 2);
+      expect(restored.pageLabels, ['  i  ', 'ii']);
+      expect(() => restored.pageLabels.clear(), throwsUnsupportedError);
+    });
+
+    test('pageLabels JSON is strict about list, elements, length and cap', () {
+      final valid5000 = List<String>.generate(5000, (i) => '$i');
+      expect(
+        BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 5000,
+          'pageLabels': valid5000,
+        }).pageLabels.length,
+        5000,
+      );
+
+      for (final bad in <dynamic>[
+        'labels',
+        {'0': 'i'},
+        42,
+        true,
+      ]) {
+        expect(
+          () => BookReaderInfo.fromJson({
+            'available': true,
+            'pageCount': 1,
+            'pageLabels': bad,
+          }),
+          throwsFormatException,
+        );
+      }
+      for (final badList in <List<dynamic>>[
+        [1],
+        ['1', null],
+        ['1', true],
+        [<String, String>{'label': '1'}],
+      ]) {
+        expect(
+          () => BookReaderInfo.fromJson({
+            'available': true,
+            'pageCount': badList.length,
+            'pageLabels': badList,
+          }),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 3,
+          'pageLabels': ['1', '2'],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 0,
+          'pageLabels': ['1'],
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => BookReaderInfo.fromJson({
+          'available': true,
+          'pageCount': 5001,
+          'pageLabels': List<String>.generate(5001, (i) => '$i'),
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => BookReaderInfo.fromJson({
+          'available': false,
+          'pageCount': 0,
+          'pageLabels': List<String>.generate(5001, (i) => '$i'),
+        }),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('reader page labels', () {
+    test('normalizes trimming, length and UTF-8 bytes', () {
+      expect(normalizeReaderPageLabel('  Chapter 1  '), 'Chapter 1');
+      expect(normalizeReaderPageLabel(' A  B '), 'A  B');
+      expect(normalizeReaderPageLabel('\u00A0iv\u00A0'), 'iv');
+      expect(normalizeReaderPageLabel('  '), isNull);
+      expect(normalizeReaderPageLabel(''), isNull);
+      expect(normalizeReaderPageLabel('a' * maxPageLabelBytes), 'a' * 128);
+      expect(normalizeReaderPageLabel('a' * 129), isNull);
+      expect(normalizeReaderPageLabel('é' * 64), 'é' * 64);
+      expect(normalizeReaderPageLabel('${'é' * 64}a'), isNull);
+      expect(normalizeReaderPageLabel('😀' * 32), '😀' * 32);
+      expect(normalizeReaderPageLabel('😀' * 33), isNull);
+      expect(normalizeReaderPageLabel('  ${'a' * 128}  '), 'a' * 128);
+      expect(normalizeReaderPageLabel('\u200B'), isNull);
+      expect(normalizeReaderPageLabel('\uFEFF\u2060\u202E'), isNull);
+      expect(normalizeReaderPageLabel(' \u200B\u00A0 '), isNull);
+      expect(normalizeReaderPageLabel('\u200Biv\u200B'), '\u200Biv\u200B');
+      expect(normalizeReaderPageLabel('\u{1F600}\u200D\u{1F600}'), '\u{1F600}\u200D\u{1F600}');
+    });
+
+    test('rejects controls and malformed UTF-16', () {
+      for (final raw in [
+        'a\nb',
+        'a\tb',
+        'a\rb',
+        'a\u0000b',
+        'a\u001Fb',
+        'a\u007Fb',
+        'a\u0080b',
+        'a\u009Fb',
+        '\n12',
+        '\t12',
+        '\u0000',
+      ]) {
+        expect(normalizeReaderPageLabel(raw), isNull, reason: raw);
+      }
+      expect(normalizeReaderPageLabel(String.fromCharCode(0xD800)), isNull);
+      expect(normalizeReaderPageLabel(String.fromCharCode(0xDC00)), isNull);
+      expect(
+        normalizeReaderPageLabel('${String.fromCharCode(0xD800)}a'),
+        isNull,
+      );
+      expect(
+        normalizeReaderPageLabel('a${String.fromCharCode(0xDC00)}'),
+        isNull,
+      );
+      expect(normalizeReaderPageLabel('\u{1F600}'), '\u{1F600}');
+    });
+
+    test('builds usable unique normalized source labels and maps documents', () {
+      expect(ReaderPageLabelIndex.fromInfo(null).isEmpty, isTrue);
+      expect(
+        ReaderPageLabelIndex.fromInfo(
+          BookReaderInfo(
+            available: false,
+            pageCount: 2,
+            pageLabels: const ['i', 'ii'],
+          ),
+        ).isEmpty,
+        isTrue,
+      );
+      expect(
+        ReaderPageLabelIndex.fromInfo(
+          BookReaderInfo(
+            available: true,
+            pageCount: 3,
+            pageLabels: const ['i', 'ii'],
+          ),
+        ).isEmpty,
+        isTrue,
+      );
+      expect(
+        ReaderPageLabelIndex.fromInfo(
+          BookReaderInfo(
+            available: true,
+            pageCount: 0,
+            pageLabels: const ['i'],
+          ),
+        ).isEmpty,
+        isTrue,
+      );
+      expect(
+        ReaderPageLabelIndex.fromInfo(
+          BookReaderInfo(
+            available: true,
+            pageCount: 5001,
+            pageLabels: List<String>.filled(5001, 'x'),
+          ),
+        ).isEmpty,
+        isTrue,
+      );
+
+      final info = BookReaderInfo(
+        available: true,
+        pageCount: 4,
+        pageLabels: const ['  Cover  ', 'iv', '', 'v\n'],
+      );
+      final index = ReaderPageLabelIndex.fromInfo(info);
+      expect(index.length, 2);
+      expect(index.customLabelForSourceIndex(0), 'Cover');
+      expect(index.customLabelForSourceIndex(1), 'iv');
+      expect(index.customLabelForSourceIndex(2), isNull);
+      expect(index.customLabelForSourceIndex(3), isNull);
+      expect(index.customLabelForSourceIndex(null), isNull);
+      expect(index.customLabelForSourceIndex(-1), isNull);
+      expect(index.customLabelForSourceIndex(4), isNull);
+
+      final pages = [
+        _summary(0, sourceIndex: 0),
+        _summary(1, note: true),
+        _summary(2, sourceIndex: 1),
+        _summary(3, sourceIndex: 3),
+        _summary(4, sourceIndex: null),
+        _summary(5, note: true, sourceIndex: 0),
+      ];
+      expect(index.customLabelForDocumentIndex(0, pages), 'Cover');
+      expect(index.customLabelForDocumentIndex(1, pages), isNull);
+      expect(index.customLabelForDocumentIndex(2, pages), 'iv');
+      expect(index.customLabelForDocumentIndex(3, pages), isNull);
+      expect(index.customLabelForDocumentIndex(4, pages), isNull);
+      expect(index.customLabelForDocumentIndex(5, pages), isNull);
+      expect(index.customLabelForDocumentIndex(-1, pages), isNull);
+      expect(index.customLabelForDocumentIndex(6, pages), isNull);
+    });
+
+    test('duplicate normalized labels are unusable for every occurrence', () {
+      final index = ReaderPageLabelIndex.fromInfo(
+        BookReaderInfo(
+          available: true,
+          pageCount: 5,
+          pageLabels: const ['iv', ' iv ', 'v', 'V', ''],
+        ),
+      );
+      expect(index.length, 2);
+      expect(index.customLabelForSourceIndex(0), isNull);
+      expect(index.customLabelForSourceIndex(1), isNull);
+      expect(index.customLabelForSourceIndex(2), 'v');
+      expect(index.customLabelForSourceIndex(3), 'V');
+      expect(index.customLabelForSourceIndex(4), isNull);
+    });
+
+    test('labels are trimmed before byte validation', () {
+      expect(normalizeReaderPageLabel(' ${'a' * 128} '), 'a' * 128);
+      expect(normalizeReaderPageLabel(' ${'a' * 129} '), isNull);
     });
   });
 

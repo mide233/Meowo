@@ -756,7 +756,10 @@ class EditorBottomBar extends StatelessWidget {
                                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 child: Text(
-                                  l10n.pageIndicator(controller.pageIndex + 1, controller.pages.length),
+                                  l10n.pageIndicator(
+                                    controller.pageLabelOrNumber(controller.pageIndex),
+                                    controller.pages.length,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   softWrap: false,

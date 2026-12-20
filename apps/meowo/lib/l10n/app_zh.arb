@@ -454,6 +454,10 @@
   "bringToFront": "置于顶层",
   "sendToBack": "置于底层",
   "pageBackground": "页面背景",
+  "searchMatchContext": "匹配上下文：{snippet}",
+  "exportAnnotatedPages": "有标注的页面（{n}）",
+  "exportNotePages": "笔记页（{n}）",
+  "exportBookmarkedPages": "已加书签的页面（{n}）",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
