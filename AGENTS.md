@@ -4,10 +4,11 @@
 
 ## 开始前必读
 
-1. `README.md`（项目 overview、当前 Alpha.17 最终状态、命令与限制）
+1. `README.md`（项目 overview、当前 Alpha.18 最终状态、命令与限制）
 2. `docs/agent/README.md`（文档索引、当前状态、限制）
-3. `docs/agent/HANDOFF.md`（Alpha.17 交接：分支/提交、契约、文件地图、最终验证/产物与限制）
-4. `docs/agent/architecture.md`（分层、并发/只读/发布/异步/缓存、富 Markdown 共享绘制、连续滚动资源窗口、Alpha.17 只读 Markdown 导出/搜索闭环/书签复制、Alpha.16 片段/页标签/导出范围历史、Alpha.15 滚动选择/清理/文本框适应历史）
+3. `docs/agent/HANDOFF.md`（Alpha.18/Alpha.17 交接：分支/提交、契约、文件地图、最终验证/产物与限制）
+4. `docs/agent/reports/2026-12-20-alpha18-audit-refactor-upgrade.md`（**Alpha.18 全量审计、重构与体验升级交付报告**：零拷贝 BLOB PDF 流、MuPDF 泄漏修复、`flushSync`/`MeowoApplication` SAF 加固、120Hz `_CanvasLiveInk`、零结珠贝塞尔荧光笔、解析交点/扫描胶囊橡皮、QuickShape、触控笔/多指手势、无摩擦 PDF 高亮/摘录/目录筛选/返回栈/进度条速览、GTest 126/126、Flutter 532/532、Pixel 3 XL 真机实测）
+5. `docs/agent/architecture.md`（分层、并发/只读/发布/异步/缓存、富 Markdown 共享绘制、连续滚动资源窗口、Alpha.17 只读 Markdown 导出/搜索闭环/书签复制、Alpha.16/Alpha.15 历史）
 5. `docs/agent/format.md`（schema v2、严格校验、不变量、原子发布、settings `reading.*`/`bookmarks.*`/`editor.recentColors`/`reader.layout`、Alpha.17 Markdown 导出输出语义与临时发布安全；Alpha.17 无 schema/设置变更）
 6. `docs/agent/protocol.md`（C ABI 6 函数、JSON 操作/错误语义、只读白名单、worker 只读回退、`search_book_text` mode、Alpha.17 加性只读 `export_markdown`、Alpha.16 历史加性字段 `includeSnippets`/`pageLabels`）
 7. `docs/agent/ux.md`（界面/形状/样式/多选/背景/笔刷预设与最近颜色/附件面板/富 Markdown/连续滚动阅读与滚动内选择/搜索定位/文本框适应/Alpha.17 搜索自动滚动、持久搜索条、分页命中定位、书签复制 Markdown、Markdown 导出入口、Alpha.16 搜索片段/页码标签/导出范围历史、快捷键/无障碍/本地化）

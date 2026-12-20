@@ -1,6 +1,16 @@
-# HANDOFF · Alpha.17 Search Follow-through, Bookmarks Markdown & Read-only Markdown Notes Export（交付/接手入口）
+# HANDOFF · Alpha.18 全量审计、重构与专业笔迹/阅读体验升级（交付/接手入口）
 
 - 更新日期：2026-12-20
+- 分支：`dev-agent`（基线 Alpha.17 `c3c9a3b`；本地提交，未 push、未发布）
+- 当前版本：**`1.0.0-alpha.18+18`**（核心 `1.0.0-alpha.18`）
+- Alpha.18 代码提交：`ab543c7`（原生核心修复 + 零拷贝 BLOB PDF 流）、`102d09c`（生命周期 `flushSync` + Android SAF `MeowoApplication` 加固 + 编辑器正确性与 Alpha.17 真机两条观察修复）、`8c053a4`（大文件模块化拆分 + 120Hz `_CanvasLiveInk`）、`ebbc912`（零结珠贝塞尔荧光笔、解析交点/扫描胶囊橡皮、QuickShape、触控笔/多指手势、PDF 长按一键高亮/摘录、目录筛选、返回栈、进度条速览、快捷选色圆点、Markdown 格式条）；docs/release 为 HEAD 本地提交。
+- Alpha.18 验证状态：**Delivered / Verified**。`scripts/verify.sh --bench` exit 0（Android bridge 静态校验通过、C++23 Debug 零告警、CTest **1/1**、GTest **126/126、9 套件**、`flutter gen-l10n` 新增 11 键、`flutter analyze` **No issues found**、Flutter **532/532、33 文件**）；Release 基准（`save_single_element_avg_ms` 5.22 ms、峰值 RSS 139.42 MiB）与大 PDF 压力（120 MiB SVG 195.29 ms / 0 临时文件 / 13.51 MiB 峰值 RSS）exit 0；`dist/` 已更新为 `meowo-1.0.0-alpha.18-android-arm64.apk`（32,915,830 B）与 `meowo-1.0.0-alpha.18-linux-x64.tar.gz`（41,978,824 B）且 `SHA256SUMS` 与 `--verify-only` 通过；Linux 8 秒 `xvfb-run` 冒烟 `exit 124` 无崩溃；已在真实 **Google Pixel 3 XL（Android 15 / API 35，arm64-v8a）** 安装精确 `dist/` APK 完成端到端验证且 logcat 零 FATAL/ANR/E/flutter。详见 `docs/agent/reports/2026-12-20-alpha18-audit-refactor-upgrade.md`。
+
+---
+
+## 以下为 Alpha.17 历史交接详情（保留参考）
+
+- 历史日期：2026-12-20
 - 分支：`dev-agent`（已合并 `feat/alpha11-reading-studio`；基线 Alpha.16 `f1f1f4c`；本地提交，未 push、未发布）
 - 工作目录：`/home/mide/local_playground/Meowo`
 - 当前版本：**`1.0.0-alpha.17+17`**（核心 `1.0.0-alpha.17`）
