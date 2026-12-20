@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <system_error>
@@ -20,7 +21,134 @@ namespace {
 constexpr int kMaxPagedPages = 500;
 constexpr int kMaxLayersPerPage = 5;
 constexpr double kMaxPageDimensionPt = 20000.0;
+constexpr double kMaxPageMarginPt = 1200.0;
 constexpr size_t kMaxPageTextContentBytes = 256ull * 1024ull;
+constexpr uint32_t kStrokePointsBlobMagic = 0x3154504Du;  // "MPT1" little-endian
+constexpr size_t kStrokePointsBlobHeaderBytes = 8;
+constexpr size_t kStrokePointsBlobPointBytes = 12;
+
+void write_le_u32(uint8_t* dst, uint32_t value) {
+  dst[0] = static_cast<uint8_t>(value & 0xFFu);
+  dst[1] = static_cast<uint8_t>((value >> 8) & 0xFFu);
+  dst[2] = static_cast<uint8_t>((value >> 16) & 0xFFu);
+  dst[3] = static_cast<uint8_t>((value >> 24) & 0xFFu);
+}
+
+uint32_t read_le_u32(const uint8_t* src) {
+  return static_cast<uint32_t>(src[0]) |
+         (static_cast<uint32_t>(src[1]) << 8) |
+         (static_cast<uint32_t>(src[2]) << 16) |
+         (static_cast<uint32_t>(src[3]) << 24);
+}
+
+void write_le_f32(uint8_t* dst, float value) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  write_le_u32(dst, bits);
+}
+
+float read_le_f32(const uint8_t* src) {
+  const uint32_t bits = read_le_u32(src);
+  float value = 0.0f;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+std::vector<uint8_t> pack_stroke_points_blob(const json& points) {
+  if (points.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max())) {
+    throw CoreError("bad_request", "Too many stroke points");
+  }
+  const uint32_t count = static_cast<uint32_t>(points.size());
+  std::vector<uint8_t> out(kStrokePointsBlobHeaderBytes +
+                           static_cast<size_t>(count) * kStrokePointsBlobPointBytes);
+  write_le_u32(out.data(), kStrokePointsBlobMagic);
+  write_le_u32(out.data() + 4, count);
+  uint8_t* cursor = out.data() + kStrokePointsBlobHeaderBytes;
+  for (const auto& pt : points) {
+    const float x = static_cast<float>(pt[0].get<double>());
+    const float y = static_cast<float>(pt[1].get<double>());
+    const float p = pt.size() >= 3 ? static_cast<float>(pt[2].get<double>()) : 1.0f;
+    write_le_f32(cursor, x);
+    write_le_f32(cursor + 4, y);
+    write_le_f32(cursor + 8, p);
+    cursor += kStrokePointsBlobPointBytes;
+  }
+  return out;
+}
+
+json unpack_stroke_points_blob(const std::vector<uint8_t>& blob) {
+  if (blob.size() < kStrokePointsBlobHeaderBytes) {
+    throw CoreError("invalid_document_format", "Corrupt stroke points_blob header");
+  }
+  const uint32_t magic = read_le_u32(blob.data());
+  if (magic != kStrokePointsBlobMagic) {
+    throw CoreError("invalid_document_format", "Unknown stroke points_blob magic");
+  }
+  const uint32_t count = read_le_u32(blob.data() + 4);
+  const size_t expected =
+      kStrokePointsBlobHeaderBytes +
+      static_cast<size_t>(count) * kStrokePointsBlobPointBytes;
+  if (blob.size() != expected) {
+    throw CoreError("invalid_document_format", "Stroke points_blob size mismatch");
+  }
+  json points = json::array();
+  const uint8_t* cursor = blob.data() + kStrokePointsBlobHeaderBytes;
+  for (uint32_t i = 0; i < count; ++i) {
+    const double x = static_cast<double>(read_le_f32(cursor));
+    const double y = static_cast<double>(read_le_f32(cursor + 4));
+    const double p = static_cast<double>(read_le_f32(cursor + 8));
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(p)) {
+      throw CoreError("invalid_document_format", "Non-finite value in points_blob");
+    }
+    points.push_back(json::array({x, y, p}));
+    cursor += kStrokePointsBlobPointBytes;
+  }
+  return points;
+}
+
+struct ParsedMargins {
+  double top = 0.0;
+  double right = 0.0;
+  double bottom = 0.0;
+  double left = 0.0;
+
+  bool is_zero() const {
+    return top == 0.0 && right == 0.0 && bottom == 0.0 && left == 0.0;
+  }
+
+  json to_json() const {
+    return json{{"top", top}, {"right", right}, {"bottom", bottom}, {"left", left}};
+  }
+};
+
+ParsedMargins parse_and_validate_margins(const json& obj, const char* error_code) {
+  ParsedMargins out;
+  if (!obj.is_object()) {
+    throw CoreError(error_code, "Page margins must be an object");
+  }
+  for (const auto& item : obj.items()) {
+    const std::string& key = item.key();
+    if (key != "top" && key != "right" && key != "bottom" && key != "left") {
+      throw CoreError(error_code, "Unknown page margin side: " + key);
+    }
+    if (!item.value().is_number()) {
+      throw CoreError(error_code, "Page margin value must be a number");
+    }
+    const double value = item.value().get<double>();
+    if (!std::isfinite(value) || value < 0.0 || value > kMaxPageMarginPt) {
+      throw CoreError(error_code, "Page margin value out of range");
+    }
+    if (key == "top") out.top = value;
+    else if (key == "right") out.right = value;
+    else if (key == "bottom") out.bottom = value;
+    else if (key == "left") out.left = value;
+  }
+  return out;
+}
+
+bool db_is_schema_v3(Database& db) {
+  return pragma_int(db, "user_version") >= 3;
+}
 
 const char* kDocumentSchema = R"SQL(
 CREATE TABLE document (
@@ -43,7 +171,8 @@ CREATE TABLE pages (
   source_index INTEGER,
   source_asset_id TEXT,
   body_json TEXT,
-  text_content TEXT NOT NULL DEFAULT ''
+  text_content TEXT NOT NULL DEFAULT '',
+  margin_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX pages_order_idx ON pages(page_index);
 CREATE TABLE layers (
@@ -61,7 +190,8 @@ CREATE TABLE elements (
   layer_id TEXT NOT NULL REFERENCES layers(id) ON DELETE CASCADE,
   element_index INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('stroke', 'text', 'image', 'attachment')),
-  data_json TEXT NOT NULL
+  data_json TEXT NOT NULL,
+  points_blob BLOB
 );
 CREATE INDEX elements_layer_idx ON elements(layer_id, element_index);
 CREATE TABLE assets (
@@ -139,6 +269,9 @@ void validate_page_payload(const json& page) {
     if (text.size() > kMaxPageTextContentBytes) {
       throw CoreError("bad_request", "textContent exceeds 256 KiB");
     }
+  }
+  if (page.contains("margins") && !page["margins"].is_null()) {
+    parse_and_validate_margins(page["margins"], "bad_request");
   }
   int64_field(page, "index", 0, 0, std::numeric_limits<int>::max());
 }
@@ -369,7 +502,7 @@ void validate_kind(const std::string& kind) {
 void validate_page_fields(const json& page) { validate_page_payload(page); }
 
 void insert_or_update_page(Database& db, const json& page, bool insert_only,
-                           const std::string& text_content) {
+                           const std::string& text_content, bool v3) {
   validate_page_fields(page);
   const std::string id = require_string_field(page, "id");
   const int index =
@@ -400,20 +533,43 @@ void insert_or_update_page(Database& db, const json& page, bool insert_only,
     if (!page["body"].is_object()) throw CoreError("bad_request", "body must be an object or null");
     body_json = page["body"].dump();
   }
+  std::string margin_json = "{}";
+  if (page.contains("margins") && !page["margins"].is_null()) {
+    const ParsedMargins parsed =
+        parse_and_validate_margins(page["margins"], "bad_request");
+    if (!parsed.is_zero()) margin_json = parsed.to_json().dump();
+  }
   bool update_text = insert_only || page.contains("textContent");
   std::string sql;
   if (insert_only) {
-    sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
-          "source_index, source_asset_id, body_json, text_content) "
-          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+    if (v3) {
+      sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
+            "source_index, source_asset_id, body_json, text_content, margin_json) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+    } else {
+      sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
+            "source_index, source_asset_id, body_json, text_content) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+    }
   } else {
-    sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
-          "source_index, source_asset_id, body_json, text_content) "
-          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-          "ON CONFLICT(id) DO UPDATE SET page_index=excluded.page_index, "
-          "width=excluded.width, height=excluded.height, background=excluded.background, "
-          "is_note_page=excluded.is_note_page, source_index=excluded.source_index, "
-          "source_asset_id=excluded.source_asset_id, body_json=excluded.body_json";
+    if (v3) {
+      sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
+            "source_index, source_asset_id, body_json, text_content, margin_json) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET page_index=excluded.page_index, "
+            "width=excluded.width, height=excluded.height, background=excluded.background, "
+            "is_note_page=excluded.is_note_page, source_index=excluded.source_index, "
+            "source_asset_id=excluded.source_asset_id, body_json=excluded.body_json, "
+            "margin_json=excluded.margin_json";
+    } else {
+      sql = "INSERT INTO pages(id, page_index, width, height, background, is_note_page, "
+            "source_index, source_asset_id, body_json, text_content) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET page_index=excluded.page_index, "
+            "width=excluded.width, height=excluded.height, background=excluded.background, "
+            "is_note_page=excluded.is_note_page, source_index=excluded.source_index, "
+            "source_asset_id=excluded.source_asset_id, body_json=excluded.body_json";
+    }
     if (update_text) sql += ", text_content=excluded.text_content";
     sql += ";";
   }
@@ -432,6 +588,7 @@ void insert_or_update_page(Database& db, const json& page, bool insert_only,
   stmt.bind_text_optional(8, source_asset);
   stmt.bind_text_optional(9, body_json);
   stmt.bind_text(10, text_content);
+  if (v3) stmt.bind_text(11, margin_json);
   stmt.step_done();
 }
 
@@ -473,7 +630,7 @@ void insert_or_update_layer(Database& db, const json& layer) {
   stmt.step_done();
 }
 
-void insert_or_update_element(Database& db, const json& item) {
+void insert_or_update_element(Database& db, const json& item, bool v3) {
   if (!item.is_object()) throw CoreError("bad_request", "Element must be an object");
   const std::string id = require_string_field(item, "id");
   const std::string layer_id = require_string_field(item, "layerId");
@@ -497,6 +654,39 @@ void insert_or_update_element(Database& db, const json& item) {
     if (!layer_exists.step_row()) {
       throw CoreError("bad_request", "Element references a missing layer");
     }
+  }
+  if (v3) {
+    std::vector<uint8_t> packed_points;
+    bool has_points_blob = false;
+    std::string stored_json;
+    if (type == "stroke" && data.contains("points") && data["points"].is_array()) {
+      packed_points = pack_stroke_points_blob(data["points"]);
+      has_points_blob = true;
+      json slim = data;
+      slim.erase("points");
+      stored_json = slim.dump();
+    } else {
+      stored_json = data.dump();
+    }
+    Statement stmt(
+        db.get(),
+        "INSERT INTO elements(id, layer_id, element_index, kind, data_json, points_blob) "
+        "VALUES(?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET layer_id=excluded.layer_id, "
+        "element_index=excluded.element_index, kind=excluded.kind, "
+        "data_json=excluded.data_json, points_blob=excluded.points_blob;");
+    stmt.bind_text(1, id);
+    stmt.bind_text(2, layer_id);
+    stmt.bind_int(3, index);
+    stmt.bind_text(4, type);
+    stmt.bind_text(5, stored_json);
+    if (has_points_blob) {
+      stmt.bind_blob(6, packed_points.data(), packed_points.size());
+    } else {
+      stmt.bind_null(6);
+    }
+    stmt.step_done();
+    return;
   }
   Statement stmt(
       db.get(),
@@ -767,28 +957,32 @@ void validate_document_db(Database& db, const fs::path& path) {
       throw CoreError("invalid_document_format",
                       "Not a Meowo document: " + path.filename().string());
     }
-    if (version != kDocumentSchemaVersion) {
+    if (version != 2 && version != kDocumentSchemaVersion) {
       throw CoreError(version == 1 ? "legacy_document_format"
                                    : "unsupported_document_version",
                       "Unsupported document version " + std::to_string(version));
+    }
+    std::vector<std::string> required_page_columns = {
+        "id", "page_index", "width", "height", "background",
+        "is_note_page", "source_index", "source_asset_id",
+        "body_json", "text_content"};
+    std::vector<std::string> required_element_columns = {
+        "id", "layer_id", "element_index", "kind", "data_json"};
+    if (version >= 3) {
+      required_page_columns.push_back("margin_json");
+      required_element_columns.push_back("points_blob");
     }
     const bool schema_complete =
         table_has_columns(db, "document",
                           {"id", "title", "kind", "created_at", "updated_at",
                            "paper_json", "book_json", "brushes_json"},
                           {"id"}) &&
-        table_has_columns(db, "pages",
-                          {"id", "page_index", "width", "height", "background",
-                           "is_note_page", "source_index", "source_asset_id",
-                           "body_json", "text_content"},
-                          {"id"}) &&
+        table_has_columns(db, "pages", required_page_columns, {"id"}) &&
         table_has_columns(db, "layers",
                           {"id", "page_id", "layer_index", "name", "visible",
                            "locked", "opacity"},
                           {"id"}) &&
-        table_has_columns(db, "elements",
-                          {"id", "layer_id", "element_index", "kind", "data_json"},
-                          {"id"}) &&
+        table_has_columns(db, "elements", required_element_columns, {"id"}) &&
         table_has_columns(db, "assets",
                           {"id", "name", "mime", "kind", "size", "bytes"},
                           {"id"});
@@ -908,6 +1102,19 @@ Database open_document_db(const fs::path& path, bool read_only) {
   db.exec("PRAGMA foreign_keys=ON;");
   db.exec("PRAGMA journal_mode=WAL;");
   db.exec("PRAGMA synchronous=FULL;");
+  if (pragma_int(db, "user_version") == 2) {
+    // Non-destructive atomic v2 -> v3 online migration (D-054).
+    // Read-only opens never reach this path and leave v2 files untouched.
+    Transaction tx(db);
+    if (!table_has_column(db, "pages", "margin_json")) {
+      db.exec("ALTER TABLE pages ADD COLUMN margin_json TEXT NOT NULL DEFAULT '{}';");
+    }
+    if (!table_has_column(db, "elements", "points_blob")) {
+      db.exec("ALTER TABLE elements ADD COLUMN points_blob BLOB;");
+    }
+    db.exec("PRAGMA user_version=" + std::to_string(kDocumentSchemaVersion) + ";");
+    tx.commit();
+  }
   return db;
 }
 
@@ -941,7 +1148,7 @@ void insert_document_row(Database& db, const json& document) {
 
 void insert_page_row(Database& db, const json& page) {
   const auto text = optional_string_field(page, "textContent");
-  insert_or_update_page(db, page, true, text.value_or(""));
+  insert_or_update_page(db, page, true, text.value_or(""), db_is_schema_v3(db));
 }
 
 void insert_layer_row(Database& db, const json& layer) {
@@ -983,17 +1190,27 @@ json load_document_meta(Database& db) {
 }
 
 json load_pages(Database& db) {
-  Statement stmt(
-      db.get(),
-      "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-      "p.is_note_page, p.source_index, p.source_asset_id, "
-      "(p.body_json IS NOT NULL AND p.body_json != ''), "
-      "COALESCE(c.cnt, 0) "
-      "FROM pages p "
-      "LEFT JOIN (SELECT l.page_id AS page_id, COUNT(*) AS cnt "
-      "           FROM elements e JOIN layers l ON l.id = e.layer_id "
-      "           GROUP BY l.page_id) c ON c.page_id = p.id "
-      "ORDER BY p.page_index, p.id;");
+  const bool v3 = db_is_schema_v3(db);
+  const char* sql = v3
+      ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+        "p.is_note_page, p.source_index, p.source_asset_id, "
+        "(p.body_json IS NOT NULL AND p.body_json != ''), "
+        "COALESCE(c.cnt, 0), p.margin_json "
+        "FROM pages p "
+        "LEFT JOIN (SELECT l.page_id AS page_id, COUNT(*) AS cnt "
+        "           FROM elements e JOIN layers l ON l.id = e.layer_id "
+        "           GROUP BY l.page_id) c ON c.page_id = p.id "
+        "ORDER BY p.page_index, p.id;"
+      : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+        "p.is_note_page, p.source_index, p.source_asset_id, "
+        "(p.body_json IS NOT NULL AND p.body_json != ''), "
+        "COALESCE(c.cnt, 0) "
+        "FROM pages p "
+        "LEFT JOIN (SELECT l.page_id AS page_id, COUNT(*) AS cnt "
+        "           FROM elements e JOIN layers l ON l.id = e.layer_id "
+        "           GROUP BY l.page_id) c ON c.page_id = p.id "
+        "ORDER BY p.page_index, p.id;";
+  Statement stmt(db.get(), sql);
   json pages = json::array();
   while (stmt.step_row()) {
     json page{{"id", stmt.column_text(0)},
@@ -1006,6 +1223,15 @@ json load_pages(Database& db) {
               {"sourceAssetId", stmt.is_null(7) ? json(nullptr) : json(stmt.column_text(7))},
               {"hasBody", stmt.column_int(8) != 0},
               {"annotationCount", stmt.column_int64(9)}};
+    if (v3 && !stmt.is_null(10)) {
+      const std::string raw_margin = stmt.column_text(10);
+      if (!raw_margin.empty() && raw_margin != "{}") {
+        const json parsed_json = parse_json_strict(raw_margin, "pages.margin_json");
+        const ParsedMargins parsed =
+            parse_and_validate_margins(parsed_json, "invalid_document_format");
+        if (!parsed.is_zero()) page["margins"] = parsed.to_json();
+      }
+    }
     pages.push_back(std::move(page));
   }
   return pages;
@@ -1026,10 +1252,13 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
     if (!stmt.step_row()) throw CoreError("page_not_found", "Page not found");
     resolved_id = stmt.column_text(0);
   }
+  const bool v3 = db_is_schema_v3(db);
   Statement page_stmt(
       db.get(),
-      "SELECT id, page_index, width, height, background, is_note_page, source_index, "
-      "source_asset_id, body_json, text_content FROM pages WHERE id=?;");
+      v3 ? "SELECT id, page_index, width, height, background, is_note_page, source_index, "
+           "source_asset_id, body_json, text_content, margin_json FROM pages WHERE id=?;"
+         : "SELECT id, page_index, width, height, background, is_note_page, source_index, "
+           "source_asset_id, body_json, text_content FROM pages WHERE id=?;");
   page_stmt.bind_text(1, resolved_id);
   if (!page_stmt.step_row()) throw CoreError("page_not_found", "Page not found");
   json body = nullptr;
@@ -1052,6 +1281,15 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
             {"sourceAssetId", page_stmt.is_null(7) ? json(nullptr) : json(page_stmt.column_text(7))},
             {"body", std::move(body)},
             {"textContent", text_content}};
+  if (v3 && !page_stmt.is_null(10)) {
+    const std::string raw_margin = page_stmt.column_text(10);
+    if (!raw_margin.empty() && raw_margin != "{}") {
+      const json parsed_json = parse_json_strict(raw_margin, "pages.margin_json");
+      const ParsedMargins parsed =
+          parse_and_validate_margins(parsed_json, "invalid_document_format");
+      if (!parsed.is_zero()) page["margins"] = parsed.to_json();
+    }
+  }
 
   json layers = json::array();
   Statement layer_stmt(
@@ -1069,23 +1307,28 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
     json elements = json::array();
     Statement element_stmt(
         db.get(),
-        "SELECT id, kind, data_json FROM elements WHERE layer_id=? "
-        "ORDER BY element_index, id;");
+        v3 ? "SELECT id, kind, data_json, points_blob FROM elements WHERE layer_id=? "
+             "ORDER BY element_index, id;"
+           : "SELECT id, kind, data_json FROM elements WHERE layer_id=? "
+             "ORDER BY element_index, id;");
     element_stmt.bind_text(1, layer["id"].get<std::string>());
     while (element_stmt.step_row()) {
       const std::string element_id = element_stmt.column_text(0);
       const std::string kind = element_stmt.column_text(1);
-      const json parsed = parse_json_strict(element_stmt.column_text(2), "elements.data_json");
+      json parsed = parse_json_strict(element_stmt.column_text(2), "elements.data_json");
       if (!parsed.is_object() || json_string(parsed, "id") != element_id ||
           json_string(parsed, "type") != kind) {
         throw CoreError("invalid_document_format", "Element metadata does not match its row");
+      }
+      if (v3 && kind == "stroke" && !element_stmt.is_null(3)) {
+        parsed["points"] = unpack_stroke_points_blob(element_stmt.column_blob(3));
       }
       try {
         validate_element_payload(parsed);
       } catch (const CoreError&) {
         throw CoreError("invalid_document_format", "Element data is invalid");
       }
-      elements.push_back(parsed);
+      elements.push_back(std::move(parsed));
     }
     layer["elements"] = std::move(elements);
     layers.push_back(std::move(layer));
@@ -1097,6 +1340,7 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
 SaveDocumentResult save_document_file_detailed(const fs::path& path,
                                                const json& request) {
   Database db = open_document_db(path);
+  const bool v3 = db_is_schema_v3(db);
   Transaction tx(db);
 
   const json before_meta = load_document_meta(db);
@@ -1244,7 +1488,7 @@ SaveDocumentResult save_document_file_detailed(const fs::path& path,
         }
       }
       const auto text_content = optional_string_field(page, "textContent");
-      insert_or_update_page(db, page, false, text_content.value_or(""));
+      insert_or_update_page(db, page, false, text_content.value_or(""), v3);
     }
   }
 
@@ -1285,7 +1529,7 @@ SaveDocumentResult save_document_file_detailed(const fs::path& path,
           if (el_type == "text" || el_type == "attachment") catalog_dirty = true;
         }
       }
-      insert_or_update_element(db, item);
+      insert_or_update_element(db, item, v3);
     }
   }
 

@@ -451,3 +451,184 @@ TEST(DocumentStore, StrokeBrushKindsAreValidatedAndRoundTrip) {
                                               {"brush", 42}}}}})}}),
                     "bad_request");
 }
+
+TEST(DocumentStore, MigratesSchemaV2ToV3AtomicallyAndReadsV2ReadOnlyWithoutMutation) {
+  TempDir dir;
+  // Create a fresh workspace so documents/ exists, then synthesize a genuine
+  // Schema v2 .meowo database with legacy JSON points and no v3 columns.
+  const std::string doc_id = "legacy-v2-doc";
+  {
+    Core init(dir.path);
+    (void)init;
+  }
+  const fs::path v2_path = dir.path / "documents" / (doc_id + ".meowo");
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(v2_path.string().c_str(), &db), SQLITE_OK);
+    const char* sql = R"SQL(
+      PRAGMA application_id = 1296387927;
+      PRAGMA user_version = 2;
+      CREATE TABLE document (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        paper_json TEXT NOT NULL, book_json TEXT, brushes_json TEXT NOT NULL
+      );
+      CREATE TABLE pages (
+        id TEXT PRIMARY KEY, page_index INTEGER NOT NULL, width REAL NOT NULL,
+        height REAL NOT NULL, background TEXT NOT NULL DEFAULT 'blank',
+        is_note_page INTEGER NOT NULL DEFAULT 0, source_index INTEGER,
+        source_asset_id TEXT, body_json TEXT, text_content TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE layers (
+        id TEXT PRIMARY KEY, page_id TEXT NOT NULL, layer_index INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '', visible INTEGER NOT NULL DEFAULT 1,
+        locked INTEGER NOT NULL DEFAULT 0, opacity REAL NOT NULL DEFAULT 1.0
+      );
+      CREATE TABLE elements (
+        id TEXT PRIMARY KEY, layer_id TEXT NOT NULL, element_index INTEGER NOT NULL,
+        kind TEXT NOT NULL, data_json TEXT NOT NULL
+      );
+      CREATE TABLE assets (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL,
+        kind TEXT NOT NULL, size INTEGER NOT NULL, bytes BLOB NOT NULL
+      );
+      INSERT INTO document VALUES ('legacy-v2-doc', 'Legacy V2', 'paged', 1000, 1000,
+        '{"preset":"A4","width":595.276,"height":841.89,"landscape":false,"background":"blank"}',
+        NULL, '{"pen":{"curve":[[0,0],[1,1]]},"highlighter":{"curve":[[0,0],[1,1]]}}');
+      INSERT INTO pages VALUES ('p1', 0, 595.276, 841.89, 'blank', 0, NULL, NULL, NULL, '');
+      INSERT INTO layers VALUES ('l1', 'p1', 0, 'Layer 1', 1, 0, 1.0);
+      INSERT INTO elements VALUES ('s1', 'l1', 0, 'stroke',
+        '{"id":"s1","type":"stroke","color":"#222222","width":2.5,"highlighter":false,"opacity":1.0,"points":[[12.5,24.5,0.6],[98.0,140.0,0.9]]}');
+    )SQL";
+    char* err = nullptr;
+    ASSERT_EQ(sqlite3_exec(db, sql, nullptr, nullptr, &err), SQLITE_OK)
+        << (err ? err : "");
+    sqlite3_close(db);
+  }
+
+  // 1) Read-only instance reads the v2 document cleanly WITHOUT mutating user_version.
+  {
+    Core holder(dir.path);
+    Core ro(dir.path);
+    EXPECT_EQ(ro.call({{"op", "workspace_info"}})["readOnly"], true);
+    const json opened = ro.call({{"op", "open_document"}, {"id", doc_id}});
+    EXPECT_EQ(opened["document"]["title"], "Legacy V2");
+    ASSERT_EQ(opened["pages"].size(), 1u);
+    const json page = ro.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", "p1"}});
+    ASSERT_EQ(page["layers"][0]["elements"].size(), 1u);
+    EXPECT_EQ(page["layers"][0]["elements"][0]["points"].size(), 2u);
+    EXPECT_NEAR(page["layers"][0]["elements"][0]["points"][0][0].get<double>(), 12.5, 0.01);
+
+    sqlite3* check_db = nullptr;
+    ASSERT_EQ(sqlite3_open_v2(v2_path.string().c_str(), &check_db, SQLITE_OPEN_READONLY, nullptr),
+              SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(check_db, "PRAGMA user_version;", -1, &st, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int64(st, 0), 2);
+    sqlite3_finalize(st);
+    sqlite3_close(check_db);
+  }
+
+  // 2) Writable save migrates v2 -> v3 atomically, preserves existing v2 stroke,
+  //    and packs new strokes into binary points_blob.
+  {
+    Core rw(dir.path);
+    rw.call({{"op", "save_document"}, {"documentId", doc_id},
+             {"upsertElements", json::array({json{
+                  {"id", "s2"}, {"layerId", "l1"}, {"index", 1},
+                  {"data", {{"id", "s2"}, {"type", "stroke"}, {"color", "#0000FF"},
+                            {"width", 3.0}, {"highlighter", false}, {"opacity", 1.0},
+                            {"brush", "fountain"},
+                            {"points", json::array({json::array({-20.0, 10.0, 0.4}),
+                                                    json::array({50.0, 60.0, 0.8})})}}}}})}});
+    const json page = rw.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", "p1"}});
+    ASSERT_EQ(page["layers"][0]["elements"].size(), 2u);
+    EXPECT_EQ(page["layers"][0]["elements"][0]["id"], "s1");
+    EXPECT_EQ(page["layers"][0]["elements"][0]["points"].size(), 2u);
+    EXPECT_EQ(page["layers"][0]["elements"][1]["id"], "s2");
+    EXPECT_EQ(page["layers"][0]["elements"][1]["points"].size(), 2u);
+    EXPECT_NEAR(page["layers"][0]["elements"][1]["points"][0][0].get<double>(), -20.0, 0.01);
+
+    sqlite3* check_db = nullptr;
+    ASSERT_EQ(sqlite3_open_v2(v2_path.string().c_str(), &check_db, SQLITE_OPEN_READONLY, nullptr),
+              SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(check_db, "PRAGMA user_version;", -1, &st, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int64(st, 0), 3);
+    sqlite3_finalize(st);
+    sqlite3_close(check_db);
+  }
+}
+
+TEST(DocumentStore, PacksStrokePointsInBinaryBlobAndValidatesMargins) {
+  TempDir dir;
+  Core core(dir.path);
+  const json created = core.call({{"op", "create_document"}, {"title", "BinaryPoints"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer = page["layers"][0]["id"];
+
+  json pts = json::array();
+  for (int i = 0; i < 200; ++i) {
+    pts.push_back(json::array({-10.0 + i * 2.5, 5.0 + i * 1.25, 0.25 + (i % 50) * 0.015}));
+  }
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"upsertPages", json::array({json{
+                  {"id", page_id}, {"index", 0},
+                  {"width", page["width"]}, {"height", page["height"]},
+                  {"background", "blank"}, {"isNotePage", false},
+                  {"margins", {{"top", 20.0}, {"right", 220.0}, {"bottom", 100.0}, {"left", 40.0}}}}})},
+             {"upsertElements", json::array({json{
+                  {"id", "s-packed"}, {"layerId", layer}, {"index", 0},
+                  {"data", {{"id", "s-packed"}, {"type", "stroke"}, {"color", "#111111"},
+                            {"width", 2.0}, {"highlighter", false}, {"opacity", 1.0},
+                            {"points", pts}}}}})}});
+
+  // Verify on-disk SQLite representation uses MPT1 binary blob and slim data_json.
+  const fs::path doc_path = dir.path / "documents" / (id + ".meowo");
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2(doc_path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+  sqlite3_stmt* st = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT data_json, points_blob FROM elements WHERE id='s-packed';",
+                               -1, &st, nullptr), SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+  const std::string raw_json(reinterpret_cast<const char*>(sqlite3_column_text(st, 0)));
+  EXPECT_EQ(raw_json.find("\"points\""), std::string::npos);
+  const int blob_len = sqlite3_column_bytes(st, 1);
+  EXPECT_EQ(blob_len, 8 + 200 * 12);
+  const char* blob_ptr = reinterpret_cast<const char*>(sqlite3_column_blob(st, 1));
+  ASSERT_NE(blob_ptr, nullptr);
+  EXPECT_EQ(std::string(blob_ptr, 4), "MPT1");
+  sqlite3_finalize(st);
+  sqlite3_close(db);
+
+  // Verify round-trip via get_page & open_document.
+  const json reloaded = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  ASSERT_TRUE(reloaded.contains("margins"));
+  EXPECT_DOUBLE_EQ(reloaded["margins"]["top"].get<double>(), 20.0);
+  EXPECT_DOUBLE_EQ(reloaded["margins"]["right"].get<double>(), 220.0);
+  EXPECT_DOUBLE_EQ(reloaded["margins"]["bottom"].get<double>(), 100.0);
+  EXPECT_DOUBLE_EQ(reloaded["margins"]["left"].get<double>(), 40.0);
+  ASSERT_EQ(reloaded["layers"][0]["elements"][0]["points"].size(), 200u);
+  EXPECT_NEAR(reloaded["layers"][0]["elements"][0]["points"][0][0].get<double>(), -10.0, 0.002);
+  EXPECT_NEAR(reloaded["layers"][0]["elements"][0]["points"][199][1].get<double>(), 5.0 + 199 * 1.25, 0.002);
+
+  // Invalid margins are strictly rejected.
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({json{
+                                    {"id", page_id}, {"index", 0},
+                                    {"width", page["width"]}, {"height", page["height"]},
+                                    {"background", "blank"}, {"isNotePage", false},
+                                    {"margins", {{"right", -5.0}}}}})}}),
+                    "bad_request");
+  EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", id},
+                               {"upsertPages", json::array({json{
+                                    {"id", page_id}, {"index", 0},
+                                    {"width", page["width"]}, {"height", page["height"]},
+                                    {"background", "blank"}, {"isNotePage", false},
+                                    {"margins", {{"right", 1500.0}}}}})}}),
+                    "bad_request");
+}

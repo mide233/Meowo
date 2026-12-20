@@ -62,6 +62,7 @@ class Statement {
   void bind_int64(int index, int64_t value);
   void bind_int(int index, int value) { bind_int64(index, value); }
   void bind_double(int index, double value);
+  void bind_blob(int index, const void* data, size_t size);
   void bind_null(int index);
 
   bool step_row();
@@ -73,6 +74,7 @@ class Statement {
   int64_t column_int64(int column) const;
   int column_int(int column) const { return static_cast<int>(column_int64(column)); }
   double column_double(int column) const;
+  std::vector<uint8_t> column_blob(int column) const;
 
  private:
   sqlite3_stmt* stmt_ = nullptr;
@@ -104,5 +106,7 @@ bool sqlite_error_code_is_corrupt(int code);
 bool table_has_columns(Database& db, const std::string& table,
                        const std::vector<std::string>& required_columns,
                        const std::vector<std::string>& primary_key_columns);
+bool table_has_column(Database& db, const std::string& table,
+                      const std::string& column);
 
 }  // namespace meowo

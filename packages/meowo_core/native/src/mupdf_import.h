@@ -66,6 +66,22 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_blob(
     sqlite3* db, int64_t rowid, int64_t size,
     const std::vector<int>& pageIndexes);
 
+struct MuPdfEpubReflowPage {
+  bool ok = false;
+  std::string error;
+  int pageCount = 0;
+  int pageIndex = 0;
+  double width = 0;
+  double height = 0;
+  std::string svg;
+  std::string text;
+};
+
+// Zero-copy dynamic EPUB reflow layout + SVG render from SQLite BLOB.
+MuPdfEpubReflowPage render_epub_reflow_page_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size, int pageIndex, double width,
+    double height, double fontSize);
+
 // Renders a PDF or EPUB to page-0001.png ... in outputDir using MuPDF.
 // The caller owns outputDir and must clean it up. Text is written alongside
 // each page as page-0001.txt. MuPDF uses longjmp internally; this function

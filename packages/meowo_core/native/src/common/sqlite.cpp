@@ -241,6 +241,13 @@ void Statement::bind_double(int index, double value) {
   }
 }
 
+void Statement::bind_blob(int index, const void* data, size_t size) {
+  if (sqlite3_bind_blob64(stmt_, index, data, static_cast<sqlite3_uint64>(size),
+                          SQLITE_TRANSIENT) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind blob parameter");
+  }
+}
+
 void Statement::bind_null(int index) {
   if (sqlite3_bind_null(stmt_, index) != SQLITE_OK) {
     throw CoreError("storage_failed", "Unable to bind null parameter");
@@ -282,6 +289,14 @@ int64_t Statement::column_int64(int column) const {
 
 double Statement::column_double(int column) const {
   return sqlite3_column_double(stmt_, column);
+}
+
+std::vector<uint8_t> Statement::column_blob(int column) const {
+  const void* ptr = sqlite3_column_blob(stmt_, column);
+  const int bytes = sqlite3_column_bytes(stmt_, column);
+  if (!ptr || bytes <= 0) return {};
+  const auto* raw = static_cast<const uint8_t*>(ptr);
+  return std::vector<uint8_t>(raw, raw + static_cast<size_t>(bytes));
 }
 
 Transaction::Transaction(Database& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }
@@ -357,6 +372,16 @@ bool table_has_columns(Database& db, const std::string& table,
   std::set<std::string> expected_pk(primary_key_columns.begin(),
                                     primary_key_columns.end());
   return pk_columns == expected_pk;
+}
+
+bool table_has_column(Database& db, const std::string& table,
+                      const std::string& column) {
+  if (!table_exists(db, table)) return false;
+  Statement stmt(db.get(), ("PRAGMA table_info(\"" + table + "\");").c_str());
+  while (stmt.step_row()) {
+    if (stmt.column_text(1) == column) return true;
+  }
+  return false;
 }
 
 }  // namespace meowo

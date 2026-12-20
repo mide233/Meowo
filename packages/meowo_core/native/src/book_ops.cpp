@@ -1136,6 +1136,8 @@ json Workspace::export_pdf(const json& request) {
   const std::string doc_id = require_string_field(request, "documentId");
   const std::string target = require_path_field(request, "targetPath");
   const bool overwrite = optional_bool_field(request, "overwrite", false);
+  const bool preserve_text_layer =
+      optional_bool_field(request, "preserveTextLayer", false);
   const std::string overlay_dir =
       optional_path_field(request, "overlayDir").value_or("");
   const std::string progress_path =
@@ -1258,6 +1260,7 @@ json Workspace::export_pdf(const json& request) {
   export_request.targetPath = temp_target.string();
   export_request.sourcePath = use_source ? source_temp.path().string() : "";
   export_request.sourceEncrypted = encrypted;
+  export_request.preserveTextLayer = preserve_text_layer;
   export_request.progressPath = progress_path;
   export_request.cancelPath = cancel_path;
   std::vector<std::string> pre_warnings;
@@ -1275,6 +1278,13 @@ json Workspace::export_pdf(const json& request) {
     if (!(out.width > 0) || !(out.height > 0)) {
       out.width = 595.276;
       out.height = 841.89;
+    }
+    if (!has_region && page.contains("margins") && page["margins"].is_object()) {
+      const json& m = page["margins"];
+      out.marginTop = std::clamp(m.value("top", 0.0), 0.0, 1200.0);
+      out.marginRight = std::clamp(m.value("right", 0.0), 0.0, 1200.0);
+      out.marginBottom = std::clamp(m.value("bottom", 0.0), 0.0, 1200.0);
+      out.marginLeft = std::clamp(m.value("left", 0.0), 0.0, 1200.0);
     }
     if (!overlay_dir.empty()) {
       const fs::path overlay =
@@ -1594,6 +1604,55 @@ json Workspace::search_book_text(const json& request) {
               {"mode", "vector"},
               {"matches", std::move(matches)},
               {"truncated", result.truncated}};
+}
+
+json Workspace::get_epub_reflow_page(const json& request) {
+  const std::string document_id = require_string_field(request, "documentId");
+  const int page_index = static_cast<int>(
+      int64_field(request, "pageIndex", 0, 0, std::numeric_limits<int>::max()));
+  const double width = optional_number_field(request, "width").value_or(420.0);
+  const double height = optional_number_field(request, "height").value_or(680.0);
+  const double font_size =
+      optional_number_field(request, "fontSize").value_or(14.0);
+  if (!std::isfinite(width) || width < 160.0 || width > 2400.0 ||
+      !std::isfinite(height) || height < 200.0 || height > 3200.0 ||
+      !std::isfinite(font_size) || font_size < 8.0 || font_size > 36.0) {
+    throw CoreError("bad_request", "EPUB reflow viewport or fontSize is out of range");
+  }
+
+  Database doc = open_document_db(document_path(document_id), true);
+  const json meta = load_document_meta(doc);
+  if (json_string(meta, "kind") != "book" || !meta.contains("book") ||
+      !meta["book"].is_object()) {
+    throw CoreError("not_a_book", "Document is not a book");
+  }
+  const json& book = meta["book"];
+  if (json_string(book, "format") != "epub") {
+    throw CoreError("vector_unavailable", "Document is not a reflowable EPUB book");
+  }
+  const std::string asset_id = json_string(book, "assetId");
+  if (asset_id.empty()) {
+    throw CoreError("source_unavailable", "EPUB source asset is missing");
+  }
+  sqlite3_int64 rowid = 0;
+  int64_t blob_size = 0;
+  if (!resolve_sqlite_blob_asset(doc.get(), asset_id, kMaxVectorSourceBytes,
+                                 rowid, blob_size)) {
+    throw CoreError("source_unavailable", "EPUB source asset cannot be streamed");
+  }
+  const MuPdfEpubReflowPage page = render_epub_reflow_page_from_blob(
+      doc.get(), rowid, blob_size, page_index, width, height, font_size);
+  if (!page.ok) {
+    throw CoreError("source_open_failed",
+                    page.error.empty() ? "Unable to render reflowable EPUB page"
+                                       : page.error);
+  }
+  return json{{"pageCount", page.pageCount},
+              {"pageIndex", page.pageIndex},
+              {"width", page.width},
+              {"height", page.height},
+              {"svg", page.svg},
+              {"text", page.text}};
 }
 
 }  // namespace meowo

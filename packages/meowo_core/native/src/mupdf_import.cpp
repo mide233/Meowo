@@ -782,4 +782,118 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_from_blob(
   return render_pdf_pages_svg_impl(nullptr, db, rowid, size, pageIndexes);
 }
 
+MuPdfEpubReflowPage render_epub_reflow_page_from_blob(
+    sqlite3* db, int64_t rowid, int64_t size, int pageIndex, double width,
+    double height, double fontSize) {
+  MuPdfEpubReflowPage out;
+  fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+  if (!ctx) {
+    out.error = "无法创建 MuPDF 上下文";
+    return out;
+  }
+
+  fz_document* doc = nullptr;
+  fz_var(doc);
+  struct DocCleanup {
+    fz_context* ctx;
+    fz_document** doc;
+    DocCleanup(fz_context* context, fz_document** document)
+        : ctx(context), doc(document) {}
+    ~DocCleanup() {
+      if (*doc) {
+        fz_drop_document(ctx, *doc);
+        *doc = nullptr;
+      }
+      fz_drop_context(ctx);
+    }
+  } cleanup(ctx, &doc);
+
+  bool setup_ok = false;
+  int page_count = 0;
+  fz_var(setup_ok);
+  fz_var(page_count);
+  fz_try(ctx) {
+    fz_register_document_handlers(ctx);
+    fz_stream* stm = open_sqlite_blob_stream(ctx, db, rowid, size);
+    if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "无法打开 EPUB 资产流");
+    fz_try(ctx) {
+      doc = fz_open_document_with_stream(ctx, "source.epub", stm);
+    }
+    fz_always(ctx) {
+      fz_drop_stream(ctx, stm);
+    }
+    fz_catch(ctx) {
+      fz_rethrow(ctx);
+    }
+    if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开 EPUB");
+    if (fz_is_document_reflowable(ctx, doc)) {
+      fz_layout_document(ctx, doc, static_cast<float>(width),
+                         static_cast<float>(height),
+                         static_cast<float>(fontSize));
+    }
+    page_count = fz_count_pages(ctx, doc);
+    if (page_count <= 0) fz_throw(ctx, FZ_ERROR_ARGUMENT, "EPUB 没有可渲染页面");
+    setup_ok = true;
+  }
+  fz_catch(ctx) {
+    copy_caught_message(ctx, out.error);
+  }
+  if (!setup_ok) {
+    if (out.error.empty()) out.error = "MuPDF 无法打开 EPUB";
+    return out;
+  }
+
+  const int clamped_index = std::clamp(pageIndex, 0, page_count - 1);
+  out.pageCount = page_count;
+  out.pageIndex = clamped_index;
+
+  MuPdfVectorPage svg_page;
+  render_pdf_page_svg(ctx, doc, clamped_index, svg_page);
+  if (!svg_page.ok) {
+    out.error = svg_page.error.empty() ? "EPUB 重排渲染失败" : svg_page.error;
+    return out;
+  }
+  out.width = svg_page.width;
+  out.height = svg_page.height;
+  out.svg = std::move(svg_page.svg);
+
+  // Best-effort plain text extraction for the reflowed page (bounded 256 KiB).
+  fz_page* page = nullptr;
+  fz_stext_page* stext = nullptr;
+  fz_buffer* text_buf = nullptr;
+  std::string extracted_text;
+  fz_var(page);
+  fz_var(stext);
+  fz_var(text_buf);
+  fz_try(ctx) {
+    page = fz_load_page(ctx, doc, clamped_index);
+    if (page) {
+      stext = fz_new_stext_page_from_page(ctx, page, nullptr);
+      if (stext) {
+        text_buf = fz_new_buffer_from_stext_page(ctx, stext);
+        if (text_buf) {
+          unsigned char* ptr = nullptr;
+          const size_t len = fz_buffer_storage(ctx, text_buf, &ptr);
+          if (ptr && len > 0) {
+            constexpr size_t kMaxTextBytes = 256ull * 1024ull;
+            const size_t copy_len = std::min(len, kMaxTextBytes);
+            extracted_text.assign(reinterpret_cast<const char*>(ptr), copy_len);
+          }
+        }
+      }
+    }
+  }
+  fz_always(ctx) {
+    if (text_buf) fz_drop_buffer(ctx, text_buf);
+    if (stext) fz_drop_stext_page(ctx, stext);
+    if (page) fz_drop_page(ctx, page);
+  }
+  fz_catch(ctx) {
+    extracted_text.clear();
+  }
+  out.text = truncate_utf8(sanitize_utf8(extracted_text), 256ull * 1024ull);
+  out.ok = true;
+  return out;
+}
+
 }  // namespace meowo

@@ -3417,4 +3417,53 @@ TEST(BookReader, PageLabelsWorkInReadOnlyAndWorkerModes) {
   expect_page_labels(worker_info, {"Sec I", "Sec II"});
 }
 
+TEST(BookReader, RendersReflowableEpubWithDynamicFontSize) {
+  TempDir temp;
+  std::string epub_id;
+  {
+    Core writer(temp.path);
+    const fs::path epub = fixture_path("sample.epub");
+    epub_id = import_pdf(writer, epub);
+
+    const json small_font = writer.call({{"op", "get_epub_reflow_page"},
+                                         {"documentId", epub_id},
+                                         {"pageIndex", 0},
+                                         {"width", 360.0},
+                                         {"height", 560.0},
+                                         {"fontSize", 11.0}});
+    EXPECT_GT(small_font["pageCount"].get<int>(), 0);
+    EXPECT_EQ(small_font["pageIndex"].get<int>(), 0);
+    EXPECT_NE(small_font["svg"].get<std::string>().find("<svg"), std::string::npos);
+    EXPECT_FALSE(small_font["text"].get<std::string>().empty());
+
+    const json large_font = writer.call({{"op", "get_epub_reflow_page"},
+                                         {"documentId", epub_id},
+                                         {"pageIndex", 0},
+                                         {"width", 360.0},
+                                         {"height", 560.0},
+                                         {"fontSize", 24.0}});
+    EXPECT_GE(large_font["pageCount"].get<int>(), small_font["pageCount"].get<int>());
+    EXPECT_NE(large_font["svg"].get<std::string>().find("<svg"), std::string::npos);
+
+    // Out-of-range parameters are rejected.
+    EXPECT_CORE_ERROR(writer.call({{"op", "get_epub_reflow_page"},
+                                   {"documentId", epub_id},
+                                   {"fontSize", 4.0}}),
+                      "bad_request");
+  }
+
+  // Must also work in read-only mode without writes.
+  Core holder(temp.path);
+  Core ro(temp.path);
+  EXPECT_EQ(ro.call({{"op", "workspace_info"}})["readOnly"], true);
+  const json ro_page = ro.call({{"op", "get_epub_reflow_page"},
+                                {"documentId", epub_id},
+                                {"pageIndex", 0},
+                                {"width", 400.0},
+                                {"height", 640.0},
+                                {"fontSize", 16.0}});
+  EXPECT_GT(ro_page["pageCount"].get<int>(), 0);
+  EXPECT_NE(ro_page["svg"].get<std::string>().find("<svg"), std::string::npos);
+}
+
 #endif

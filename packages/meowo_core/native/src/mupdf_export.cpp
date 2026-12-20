@@ -217,6 +217,7 @@ struct FlattenDevice {
   fz_device super;
   fz_device* target = nullptr;
   CancelState* cancel = nullptr;
+  bool preserve_text = false;
   int unsupported = 0;
 };
 
@@ -307,6 +308,10 @@ void flatten_fill_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                        float alpha, fz_color_params cp) {
   FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_fill_text(ctx, self->target, text, ctm, cs, color, alpha, cp);
+    return;
+  }
   for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
     flatten_abort_if_cancelled(ctx, self);
     fz_fill_path(ctx, self->target, path, 0, fz_identity, cs, color, alpha,
@@ -319,6 +324,10 @@ void flatten_stroke_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                          fz_color_params cp) {
   FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_stroke_text(ctx, self->target, text, stroke, ctm, cs, color, alpha, cp);
+    return;
+  }
   for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
     flatten_abort_if_cancelled(ctx, self);
     fz_stroke_path(ctx, self->target, path, stroke, fz_identity, cs, color,
@@ -329,6 +338,10 @@ void flatten_clip_text(fz_context* ctx, fz_device* dev, const fz_text* text,
                        fz_matrix ctm, fz_rect scissor) {
   FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_clip_text(ctx, self->target, text, ctm, scissor);
+    return;
+  }
   fz_path* combined = fz_new_path(ctx);
   fz_try(ctx) {
     for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
@@ -345,6 +358,10 @@ void flatten_clip_stroke_text(fz_context* ctx, fz_device* dev,
                               fz_rect scissor) {
   FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_clip_stroke_text(ctx, self->target, text, stroke, ctm, scissor);
+    return;
+  }
   fz_path* combined = fz_new_path(ctx);
   fz_try(ctx) {
     for_each_glyph(ctx, self, text, ctm, [&](fz_path* path) {
@@ -356,9 +373,13 @@ void flatten_clip_stroke_text(fz_context* ctx, fz_device* dev,
   fz_always(ctx) { fz_drop_path(ctx, combined); }
   fz_catch(ctx) { fz_rethrow(ctx); }
 }
-void flatten_ignore_text(fz_context* ctx, fz_device* dev, const fz_text*,
-                         fz_matrix) {
+void flatten_ignore_text(fz_context* ctx, fz_device* dev, const fz_text* text,
+                         fz_matrix ctm) {
+  FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_ignore_text(ctx, self->target, text, ctm);
+  }
 }
 
 void flatten_fill_shade(fz_context* ctx, fz_device* dev, fz_shade* shade,
@@ -457,19 +478,28 @@ void flatten_begin_structure(fz_context* ctx, fz_device* dev, fz_structure,
 void flatten_end_structure(fz_context* ctx, fz_device* dev) {
   flatten_check_cancel(ctx, dev);
 }
-void flatten_begin_metatext(fz_context* ctx, fz_device* dev, fz_metatext,
-                            const char*) {
+void flatten_begin_metatext(fz_context* ctx, fz_device* dev, fz_metatext type,
+                            const char* text) {
+  FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_begin_metatext(ctx, self->target, type, text);
+  }
 }
 void flatten_end_metatext(fz_context* ctx, fz_device* dev) {
+  FlattenDevice* self = flatten_cast(dev);
   flatten_check_cancel(ctx, dev);
+  if (self->preserve_text) {
+    fz_end_metatext(ctx, self->target);
+  }
 }
 
 fz_device* new_flatten_device(fz_context* ctx, fz_device* target,
-                              CancelState* cancel) {
+                              CancelState* cancel, bool preserve_text) {
   FlattenDevice* dev = fz_new_derived_device(ctx, FlattenDevice);
   dev->target = fz_keep_device(ctx, target);
   dev->cancel = cancel;
+  dev->preserve_text = preserve_text;
   dev->unsupported = 0;
   dev->super.close_device = flatten_close;
   dev->super.drop_device = flatten_drop;
@@ -804,13 +834,23 @@ void prepare_overlay(const BookExportPage& page, std::string& bytes,
 
 void append_overlay_image(fz_context* ctx, pdf_document* doc,
                           pdf_obj* resources, fz_buffer* content,
+                          const BookExportPage& page,
                           double display_width, double display_height,
                           const std::string& bytes, bool& failed,
                           char* error_buf, size_t error_size) {
   if (bytes.empty()) return;
-  const fz_matrix placement{static_cast<float>(display_width), 0, 0,
-                            static_cast<float>(-display_height), 0,
-                            static_cast<float>(display_height)};
+  const double m_left = std::max(0.0, page.marginLeft);
+  const double m_top = std::max(0.0, page.marginTop);
+  const double m_right = std::max(0.0, page.marginRight);
+  const double m_bottom = std::max(0.0, page.marginBottom);
+  const double total_w = display_width + m_left + m_right;
+  const double total_h = display_height + m_top + m_bottom;
+  const fz_matrix placement{static_cast<float>(total_w),
+                            0,
+                            0,
+                            static_cast<float>(-total_h),
+                            static_cast<float>(-m_left),
+                            static_cast<float>(display_height + m_bottom)};
   if (!append_image(ctx, doc, resources, content, bytes, placement, error_buf,
                     error_size)) {
     failed = true;
@@ -831,7 +871,7 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
   fz_append_string(ctx, content, "q\n");
   append_matrix(ctx, content, outer);
   if (page.overlayBelowInk) {
-    append_overlay_image(ctx, doc, resources, content, display_width,
+    append_overlay_image(ctx, doc, resources, content, page, display_width,
                          display_height, overlay_bytes, overlay_failed,
                          overlay_error, overlay_error_size);
     append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
@@ -839,7 +879,7 @@ void append_page_overlays(fz_context* ctx, pdf_document* doc,
   } else {
     append_strokes(ctx, doc, resources, content, page.strokes, stroke_plan,
                    cancel);
-    append_overlay_image(ctx, doc, resources, content, display_width,
+    append_overlay_image(ctx, doc, resources, content, page, display_width,
                          display_height, overlay_bytes, overlay_failed,
                          overlay_error, overlay_error_size);
   }
@@ -1121,7 +1161,8 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         source_content = fz_new_buffer(ctx, 4096);
         pdf_device =
             pdf_new_pdf_device(ctx, output, inverse, resources, source_content);
-        flatten = new_flatten_device(ctx, pdf_device, &cancel_state);
+        flatten = new_flatten_device(ctx, pdf_device, &cancel_state,
+                                     request.preserveTextLayer);
         // fz_run_page includes contents + annotation/widget appearances, just
         // like PNG import and SVG rendering; flattening turns all of them into
         // static page content instead of dropping visible annotations/forms.
@@ -1170,8 +1211,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         // wrapped in q/Q), so outer maps display coordinates to PDF user
         // space exactly once for both strokes and the overlay image.
         append_page_overlays(ctx, output, resources, content, page, outer,
-                             display_bounds.x1 - display_bounds.x0,
-                             display_bounds.y1 - display_bounds.y0,
+                             page_width, page_height,
                              overlay_bytes, stroke_plan, &cancel_state,
                              overlay_failed, overlay_error,
                              sizeof(overlay_error));
@@ -1184,6 +1224,21 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
         output_page = pdf_new_dict(ctx, output, 8);
         pdf_dict_put(ctx, output_page, PDF_NAME(Type), PDF_NAME(Page));
         copy_page_attributes(ctx, output, source_page_obj, output_page);
+        if (page.marginTop > 0.0 || page.marginRight > 0.0 ||
+            page.marginBottom > 0.0 || page.marginLeft > 0.0) {
+          const fz_rect expanded_display = fz_make_rect(
+              static_cast<float>(display_bounds.x0 - page.marginLeft * sx),
+              static_cast<float>(display_bounds.y0 - page.marginTop * sy),
+              static_cast<float>(display_bounds.x1 + page.marginRight * sx),
+              static_cast<float>(display_bounds.y1 + page.marginBottom * sy));
+          const fz_rect expanded_pdf =
+              fz_transform_rect(expanded_display, inverse);
+          pdf_dict_put_rect(ctx, output_page, PDF_NAME(MediaBox), expanded_pdf);
+          pdf_dict_put_rect(ctx, output_page, PDF_NAME(CropBox), expanded_pdf);
+          pdf_dict_del(ctx, output_page, PDF_NAME(BleedBox));
+          pdf_dict_del(ctx, output_page, PDF_NAME(TrimBox));
+          pdf_dict_del(ctx, output_page, PDF_NAME(ArtBox));
+        }
         pdf_dict_put_drop(ctx, output_page, PDF_NAME(Resources), resources);
         resources = nullptr;
         pdf_dict_put_drop(ctx, output_page, PDF_NAME(Contents),
@@ -1277,6 +1332,12 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     char raster_error[512] = {};
     const double display_width = page.width > 0 ? page.width : 595.276;
     const double display_height = page.height > 0 ? page.height : 841.89;
+    const double m_left = std::max(0.0, page.marginLeft);
+    const double m_top = std::max(0.0, page.marginTop);
+    const double m_right = std::max(0.0, page.marginRight);
+    const double m_bottom = std::max(0.0, page.marginBottom);
+    const double expanded_width = display_width + m_left + m_right;
+    const double expanded_height = display_height + m_top + m_bottom;
     fz_var(resources);
     fz_var(content);
     fz_var(page_obj);
@@ -1286,22 +1347,26 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     const double sx = page.width > 0 ? display_width / page.width : 1.0;
     const double sy = page.height > 0 ? display_height / page.height : 1.0;
     // Display coordinates use a top-left origin; PDF page space uses a
-    // bottom-left origin. Every overlay (fallback bitmap and ink strokes) is
-    // drawn in display coordinates, so this flip must also apply when there
-    // is no source PDF page to provide the transform.
-    const fz_matrix flip =
-        fz_concat(fz_scale(1.0f, -1.0f),
-                  fz_translate(0.0f, static_cast<float>(display_height)));
+    // bottom-left origin. Origin-invariant margins expand the page box around
+    // [0, W] x [0, H] by translating the flipped origin by (m_left, H + m_bottom).
+    const fz_matrix flip = fz_concat(
+        fz_scale(1.0f, -1.0f),
+        fz_translate(static_cast<float>(m_left),
+                     static_cast<float>(display_height + m_bottom)));
     const fz_matrix outer =
-        fz_concat(flip, fz_scale(static_cast<float>(sx),
-                                 static_cast<float>(sy)));
+        fz_concat(fz_scale(static_cast<float>(sx), static_cast<float>(sy)),
+                  flip);
 
     fz_try(ctx) {
       resources = pdf_new_dict(ctx, output, 4);
       content = fz_new_buffer(ctx, 4096);
       if (!page.notePage && !fallback_png.empty()) {
-        const fz_matrix placement{static_cast<float>(display_width), 0, 0,
-                                  static_cast<float>(display_height), 0, 0};
+        const fz_matrix placement{static_cast<float>(display_width),
+                                  0,
+                                  0,
+                                  static_cast<float>(display_height),
+                                  static_cast<float>(m_left),
+                                  static_cast<float>(m_bottom)};
         if (!append_image(ctx, output, resources, content, fallback_png,
                           placement, fallback_embed_error,
                           sizeof(fallback_embed_error))) {
@@ -1315,8 +1380,8 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       page_obj = pdf_new_dict(ctx, output, 6);
       pdf_dict_put(ctx, page_obj, PDF_NAME(Type), PDF_NAME(Page));
       pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
-                        fz_make_rect(0, 0, static_cast<float>(display_width),
-                                     static_cast<float>(display_height)));
+                        fz_make_rect(0, 0, static_cast<float>(expanded_width),
+                                     static_cast<float>(expanded_height)));
       pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Resources), resources);
       resources = nullptr;
       pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),

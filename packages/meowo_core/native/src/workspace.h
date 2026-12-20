@@ -111,6 +111,7 @@ class Workspace {
   json get_book_reader_info(const json& request);
   json get_book_page_reader_data(const json& request);
   json search_book_text(const json& request);
+  json get_epub_reflow_page(const json& request);
 
   friend struct BookOpsAccess;
 };

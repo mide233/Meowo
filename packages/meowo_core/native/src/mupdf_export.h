@@ -33,6 +33,10 @@ struct BookExportPage {
   bool notePage = false;
   double width = 0;   // document page width in points
   double height = 0;  // document page height in points
+  double marginTop = 0;
+  double marginRight = 0;
+  double marginBottom = 0;
+  double marginLeft = 0;
   int sourceIndex = -1;
   bool forceFallback = false;
   std::string fallbackReason;
@@ -54,6 +58,10 @@ struct BookExportRequest {
   // the file and may remove it as soon as build_book_pdf returns.
   std::string sourcePath;
   bool sourceEncrypted = false;
+  // When true, vector PDF source pages preserve selectable/searchable text
+  // operators instead of outlining glyphs into paths. Default false keeps
+  // legacy flattened-archive semantics unless explicitly requested.
+  bool preserveTextLayer = false;
   std::vector<BookExportPage> pages;
   std::string progressPath;
   std::string cancelPath;

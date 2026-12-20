@@ -150,7 +150,7 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   Core core(temp.path);
   const json info = core.call({{"op", "workspace_info"}});
   EXPECT_EQ(info["schema"], 2);
-  EXPECT_EQ(info["documentSchema"], 2);
+  EXPECT_EQ(info["documentSchema"], 3);
   EXPECT_EQ(info["readOnly"], false);
 
   const json created = core.call({{"op", "create_document"},
@@ -408,7 +408,7 @@ TEST(Workspace, ExportsConsistentStandaloneSnapshot) {
   sqlite3_finalize(stmt);
   ASSERT_EQ(sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nullptr), SQLITE_OK);
   ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-  EXPECT_EQ(sqlite3_column_int64(stmt, 0), 2);
+  EXPECT_EQ(sqlite3_column_int64(stmt, 0), 3);
   sqlite3_finalize(stmt);
   sqlite3_close(db);
 

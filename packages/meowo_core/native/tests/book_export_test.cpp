@@ -442,4 +442,57 @@ TEST(BookExport, RejectsSpecialTargetsPreservesTargetOnCancelAndValidatesOptions
   EXPECT_TRUE(fs::exists(overlay_out));
 }
 
+TEST(BookExport, PreservesSearchableTextLayerAndExpandsMargins) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "searchable.pdf";
+  write_geometry_pdf(pdf);
+  const json imported = core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const std::string page_id = opened["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+
+  // Book source pages allow origin-invariant margin expansion + ink inside the margin!
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"upsertPages", json::array({json{
+                  {"id", page_id}, {"index", 0},
+                  {"width", page["width"]}, {"height", page["height"]},
+                  {"background", page["background"]}, {"isNotePage", false},
+                  {"sourceIndex", page["sourceIndex"]},
+                  {"sourceAssetId", page["sourceAssetId"]},
+                  {"margins", {{"top", 0.0}, {"right", 180.0}, {"bottom", 120.0}, {"left", 0.0}}}}})},
+             {"upsertElements", json::array({json{
+                  {"id", "margin-ink"}, {"layerId", layer_id}, {"index", 0},
+                  {"data", {{"id", "margin-ink"}, {"type", "stroke"}, {"color", "#0000FF"},
+                            {"width", 10.0}, {"highlighter", false}, {"opacity", 1.0},
+                            {"points", json::array({json::array({300.0, 60.0, 1.0}),
+                                                    json::array({380.0, 60.0, 1.0})})}}}}})}});
+
+  const fs::path target = temp.path / "searchable-margins-out.pdf";
+  const json result = core.call({{"op", "export_pdf"},
+                                 {"documentId", id},
+                                 {"targetPath", target.string()},
+                                 {"preserveTextLayer", true},
+                                 {"pageIndexes", json::array({0})}});
+  EXPECT_EQ(result["exportedPages"], json::array({1}));
+  EXPECT_EQ(result["vectorPages"], json::array({1}));
+  EXPECT_TRUE(result["fallbackPages"].empty());
+  ASSERT_TRUE(fs::exists(target));
+
+  // Original searchable text must be preserved!
+  const std::string extracted = pdf_page_text(target, 0);
+  EXPECT_NE(extracted.find("GEOMETRY_SECRET"), std::string::npos);
+
+  // Page dimensions must grow by right +180 and bottom +120, and blue ink must render in right margin!
+  const RgbImage rendered = render_pdf_page(target, 0);
+  EXPECT_EQ(rendered.width, 240 + 180);
+  EXPECT_EQ(rendered.height, 360 + 120);
+  const unsigned char* margin_px = rendered.pixel(340, 60);
+  EXPECT_LT(margin_px[0], 80);
+  EXPECT_LT(margin_px[1], 80);
+  EXPECT_GT(margin_px[2], 150);
+}
+
 #endif

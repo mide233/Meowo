@@ -1031,6 +1031,7 @@ json Workspace::invoke(const json& request) {
       "list_assets",   "extract_asset",  "export_document", "export_markdown",
       "statistics",    "probe_book",     "render_book_pages_svg", "export_pdf",
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
+      "get_epub_reflow_page",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1076,6 +1077,7 @@ json Workspace::invoke(const json& request) {
   if (op == "get_book_reader_info") return get_book_reader_info(request);
   if (op == "get_book_page_reader_data") return get_book_page_reader_data(request);
   if (op == "search_book_text") return search_book_text(request);
+  if (op == "get_epub_reflow_page") return get_epub_reflow_page(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
