@@ -14,6 +14,7 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 
@@ -271,20 +272,27 @@ class ReaderTopChrome extends StatelessWidget {
                         key: const ValueKey('reader-back'),
                         tooltip: l10n.backToLibrary,
                         visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: MeowoControl.toolbarIconConstraints,
                         onPressed: actions.onBack,
-                        icon: const Icon(Icons.arrow_back, size: 21),
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          size: MeowoIconSize.md,
+                        ),
                       ),
                       IconButton(
                         key: const ValueKey('reader-outline'),
                         tooltip: l10n.readerOutline,
                         visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: MeowoControl.toolbarIconConstraints,
                         isSelected: navPanelOpen,
                         onPressed: actions.onOpenOutline,
                         icon: Icon(
                           navPanelOpen
                               ? Icons.view_sidebar
                               : Icons.view_sidebar_outlined,
-                          size: 20,
+                          size: MeowoIconSize.md,
                           color: navPanelOpen ? scheme.primary : null,
                         ),
                       ),
@@ -306,7 +314,7 @@ class ReaderTopChrome extends StatelessWidget {
                             label: l10n.readOnlyBanner,
                             child: Icon(
                               Icons.lock_outline,
-                              size: 16,
+                              size: MeowoIconSize.xs,
                               color: scheme.outline,
                             ),
                           ),
@@ -316,15 +324,23 @@ class ReaderTopChrome extends StatelessWidget {
                   key: const ValueKey('reader-save-failed'),
                   tooltip: l10n.saveFailedBody,
                   visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   onPressed: controller.retrySave,
-                  icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
+                  icon: Icon(
+                    Icons.error_outline,
+                    size: MeowoIconSize.md,
+                    color: scheme.error,
+                  ),
                 ),
               IconButton(
                 key: const ValueKey('reader-search'),
                 tooltip: l10n.readerSearch,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: actions.onOpenSearch,
-                icon: const Icon(Icons.search, size: 20),
+                icon: const Icon(Icons.search, size: MeowoIconSize.md),
               ),
               IconButton(
                 key: const ValueKey('reader-bookmark'),
@@ -332,6 +348,8 @@ class ReaderTopChrome extends StatelessWidget {
                     ? l10n.readerBookmarkRemove
                     : l10n.readerBookmarkAdd,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: controller.readOnly ? null : actions.onToggleBookmark,
                 icon: MeowoIconSwap(
                   child: Icon(
@@ -339,7 +357,7 @@ class ReaderTopChrome extends StatelessWidget {
                         ? Icons.bookmark
                         : Icons.bookmark_border,
                     key: ValueKey(controller.isCurrentPageBookmarked),
-                    size: 20,
+                    size: MeowoIconSize.md,
                     color: controller.isCurrentPageBookmarked
                         ? scheme.primary
                         : null,
@@ -352,19 +370,22 @@ class ReaderTopChrome extends StatelessWidget {
                     ? l10n.readerTools
                     : l10n.readerAnnotate,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: onExitReadingMode,
                 icon: Icon(
                   controller.readOnly
                       ? Icons.build_outlined
                       : Icons.edit_outlined,
-                  size: 20,
+                  size: MeowoIconSize.md,
                 ),
               ),
               MeowoAnchoredMenuButton<String>(
                 key: const ValueKey('reader-more'),
                 tooltip: l10n.more,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.more_vert, size: 21),
+                icon: const Icon(Icons.more_vert, size: MeowoIconSize.md),
+                iconSize: MeowoIconSize.md,
                 constraints: const BoxConstraints(minWidth: 210, maxWidth: 280),
                 onSelected: (value) {
                   switch (value) {
@@ -537,7 +558,7 @@ class _ReaderMenuRow extends StatelessWidget {
       children: [
         Icon(
           icon,
-          size: 19,
+          size: MeowoIconSize.sm,
           color: accent ? scheme.primary : scheme.onSurfaceVariant,
         ),
         const SizedBox(width: 12),
@@ -546,16 +567,15 @@ class _ReaderMenuRow extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
-              color: accent ? scheme.primary : scheme.onSurface,
+            style: MeowoType.bodyStyle(
+              accent ? scheme.primary : scheme.onSurface,
+              weight: accent ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
         ),
         if (selected) ...[
           const SizedBox(width: 8),
-          Icon(Icons.check, size: 16, color: scheme.primary),
+          Icon(Icons.check, size: MeowoIconSize.xs, color: scheme.primary),
         ],
       ],
     );

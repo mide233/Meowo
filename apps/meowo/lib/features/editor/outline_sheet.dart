@@ -189,8 +189,8 @@ class _OutlineSheetState extends State<OutlineSheet> {
                 clearTooltip: l10n.searchClear,
                 clearButtonKey: const ValueKey('outline-filter-clear'),
                 fillColor: MeowoSurface.blockColor(scheme),
-                height: 36,
-                fontSize: 13,
+                height: MeowoControl.compactHeight,
+                fontSize: MeowoType.label,
                 onChanged: (value) {
                   setState(() => _filterQuery = value);
                 },
@@ -318,10 +318,10 @@ class _OutlineSheetState extends State<OutlineSheet> {
                                                   ? Duration.zero
                                                   : MeowoMotion.enterFast,
                                               curve: MeowoMotion.standard,
-                                              child: const Icon(
-                                                Icons.chevron_right,
-                                                size: 20,
-                                              ),
+                                                child: const Icon(
+                                                  Icons.chevron_right,
+                                                  size: MeowoIconSize.sm,
+                                                ),
                                             ),
                                           )
                                         else
@@ -334,20 +334,20 @@ class _OutlineSheetState extends State<OutlineSheet> {
                                             child: Padding(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                    vertical: 10,
+                                                    vertical: 9,
                                                   ),
                                               child: Text(
                                                 title,
                                                 maxLines: 3,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontWeight: selected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w400,
-                                                  color: selected
+                                                style: MeowoType.labelStyle(
+                                                  selected
                                                       ? scheme
                                                             .onPrimaryContainer
                                                       : scheme.onSurface,
+                                                  weight: selected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w400,
                                                 ),
                                               ),
                                             ),
@@ -368,17 +368,14 @@ class _OutlineSheetState extends State<OutlineSheet> {
                                                 ),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: selected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w400,
-                                                  color: selected
+                                                style: MeowoType.captionStyle(
+                                                  selected
                                                       ? scheme.primary
                                                       : scheme.onSurfaceVariant,
-                                                  fontFeatures: const [
-                                                    FontFeature.tabularFigures(),
-                                                  ],
+                                                  weight: selected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w400,
+                                                  tabularFigures: true,
                                                 ),
                                               ),
                                             ),
@@ -391,7 +388,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
                                             ),
                                             child: Icon(
                                               Icons.open_in_new,
-                                              size: 15,
+                                              size: MeowoIconSize.xs,
                                               color: scheme.onSurfaceVariant,
                                             ),
                                           ),

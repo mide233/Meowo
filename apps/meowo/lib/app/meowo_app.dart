@@ -16,6 +16,7 @@ import '../platform/open_temp_cleanup.dart';
 import '../ui/motion.dart';
 import '../ui/surfaces.dart';
 import '../ui/theme.dart';
+import '../ui/tokens.dart';
 import 'workspace_controller.dart';
 
 class MeowoApp extends StatefulWidget {
@@ -764,7 +765,7 @@ class _TabsBarState extends State<_TabsBar> {
                         children: [
                           Icon(
                             Icons.auto_stories_outlined,
-                            size: 18,
+                            size: MeowoIconSize.sm,
                             color: workspace.activeTab == null
                                 ? scheme.onPrimaryContainer
                                 : scheme.onSurfaceVariant,
@@ -774,14 +775,13 @@ class _TabsBarState extends State<_TabsBar> {
                             ExcludeSemantics(
                               child: Text(
                                 l10n.libraryTab,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: workspace.activeTab == null
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: workspace.activeTab == null
+                                style: MeowoType.labelStyle(
+                                  workspace.activeTab == null
                                       ? scheme.onPrimaryContainer
                                       : scheme.onSurface,
+                                  weight: workspace.activeTab == null
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
                                 ),
                               ),
                             ),
@@ -888,7 +888,9 @@ class _TabsBarState extends State<_TabsBar> {
               key: const ValueKey('tabs-split-swap'),
               tooltip: l10n.splitScreenSwap,
               visualDensity: VisualDensity.compact,
-              iconSize: 18,
+              padding: EdgeInsets.zero,
+              constraints: MeowoControl.toolbarIconConstraints,
+              iconSize: MeowoIconSize.md,
               onPressed: importing ? null : widget.onSwapSplit,
               icon: const Icon(Icons.swap_horiz),
             ),
@@ -899,7 +901,9 @@ class _TabsBarState extends State<_TabsBar> {
                 ? l10n.splitScreenClose
                 : l10n.splitScreenOpen,
             visualDensity: VisualDensity.compact,
-            iconSize: 18,
+            padding: EdgeInsets.zero,
+            constraints: MeowoControl.toolbarIconConstraints,
+            iconSize: MeowoIconSize.md,
             isSelected: workspace.isSplitScreen,
             onPressed: importing ? null : widget.onToggleSplit,
             icon: MeowoIconSwap(
@@ -922,7 +926,7 @@ class _TabsBarState extends State<_TabsBar> {
           ? scheme.surface
           : scheme.surfaceContainerLow.withValues(alpha: 0.65),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
+        constraints: const BoxConstraints(minHeight: MeowoControl.topBarHeight),
         padding: EdgeInsetsDirectional.fromSTEB(
           widget.showLibraryTab ? 6 : 24,
           4,
@@ -992,8 +996,8 @@ class _TabsBarState extends State<_TabsBar> {
             curve: MeowoMotion.standard,
             constraints: BoxConstraints(
               maxWidth: maxWidth,
-              minHeight: 34,
-              maxHeight: 34,
+              minHeight: MeowoControl.tabHeight,
+              maxHeight: MeowoControl.tabHeight,
             ),
             padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
             decoration: ShapeDecoration(
@@ -1022,7 +1026,7 @@ class _TabsBarState extends State<_TabsBar> {
               children: [
                 Icon(
                   kindIcon,
-                  size: 15,
+                  size: MeowoIconSize.xs,
                   color: active ? scheme.primary : scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
@@ -1032,10 +1036,9 @@ class _TabsBarState extends State<_TabsBar> {
                       tab.meta.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                        color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+                      style: MeowoType.labelStyle(
+                        active ? scheme.onSurface : scheme.onSurfaceVariant,
+                        weight: active ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
                   ),
@@ -1043,8 +1046,8 @@ class _TabsBarState extends State<_TabsBar> {
                 IconButton(
                   tooltip: l10n.closeTab,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
-                  iconSize: 15,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  iconSize: MeowoIconSize.xs,
                   onPressed: importing ? null : () => widget.onClose(tab),
                   icon: const Icon(Icons.close),
                 ),

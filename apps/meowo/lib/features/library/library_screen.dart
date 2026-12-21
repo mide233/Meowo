@@ -18,6 +18,7 @@ import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
+import '../../ui/tokens.dart';
 import '../editor/study_dialogs.dart';
 import 'document_cover_cache.dart';
 
@@ -399,7 +400,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final icon = trash
         ? Icons.delete_outline
         : (favorites
-              ? Icons.star_outline_rounded
+              ? Icons.star_outline
               : (inFolder
                     ? Icons.folder_open_outlined
                     : Icons.auto_stories_outlined));
@@ -965,12 +966,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       key: const ValueKey('library-view-toggle'),
       tooltip: _listView ? l10n.viewGrid : l10n.viewList,
       visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: MeowoControl.toolbarIconConstraints,
       onPressed: () => setState(() => _listView = !_listView),
       icon: MeowoIconSwap(
         child: Icon(
           _listView ? Icons.grid_view_outlined : Icons.view_agenda_outlined,
           key: ValueKey(_listView),
-          size: 20,
+          size: MeowoIconSize.md,
         ),
       ),
     );
@@ -1132,7 +1135,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final l10n = context.l10n;
     return MeowoAnchoredMenuButton<LibrarySort>(
       tooltip: l10n.sortBy,
-      icon: const Icon(Icons.sort, size: 21),
+      icon: const Icon(Icons.sort, size: MeowoIconSize.md),
+      iconSize: MeowoIconSize.md,
       constraints: const BoxConstraints(minWidth: 196, maxWidth: 260),
       onSelected: (value) {
         _clearSelection();
@@ -1190,13 +1194,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 padding: const EdgeInsetsDirectional.only(start: 4),
                 child: IconButton(
                   tooltip: _selecting ? l10n.clearSelection : l10n.select,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   onPressed: () =>
                       _selecting ? _clearSelection() : _startSelection(),
                   icon: MeowoIconSwap(
                     child: Icon(
                       _selecting ? Icons.close : Icons.checklist,
                       key: ValueKey(_selecting),
-                      size: 21,
+                      size: MeowoIconSize.md,
                     ),
                   ),
                 ),
@@ -1234,33 +1241,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ],
       child: Container(
+        height: MeowoControl.compactHeight,
         padding: compact
-            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 8)
-            : const EdgeInsetsDirectional.fromSTEB(10, 8, 14, 8),
-        decoration: BoxDecoration(
+            ? const EdgeInsets.symmetric(horizontal: 9)
+            : const EdgeInsetsDirectional.fromSTEB(10, 0, 14, 0),
+        decoration: ShapeDecoration(
           color: workspace.readOnly
               ? Theme.of(context).colorScheme.surfaceContainerHighest
               : Theme.of(context).colorScheme.primary,
-          borderRadius: BorderRadius.circular(12),
+          shape: MeowoSurface.superellipse(MeowoRadius.sm),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               Icons.add,
-              size: 18,
+              size: MeowoIconSize.sm,
               color: workspace.readOnly
                   ? Theme.of(context).colorScheme.onSurfaceVariant
                   : Theme.of(context).colorScheme.onPrimary,
             ),
             if (!compact) ...[
-              const SizedBox(width: 4),
+              const SizedBox(width: 5),
               Text(
                 l10n.newDocument,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onPrimary,
+                style: MeowoType.labelStyle(
+                  workspace.readOnly
+                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                      : Theme.of(context).colorScheme.onPrimary,
+                  weight: FontWeight.w600,
                 ),
               ),
             ],
@@ -1272,6 +1281,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _importButton(BuildContext context, {bool compact = false}) {
     final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
     return MeowoAnchoredMenuButton<ImportKind>(
       tooltip: l10n.importFile,
       enabled: !workspace.readOnly && !workspace.importing,
@@ -1283,7 +1293,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.picture_as_pdf_outlined),
+            leading: const Icon(
+              Icons.picture_as_pdf_outlined,
+              size: MeowoIconSize.sm,
+            ),
             title: Text(l10n.importPdf),
           ),
         ),
@@ -1292,7 +1305,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.menu_book_outlined),
+            leading: const Icon(
+              Icons.menu_book_outlined,
+              size: MeowoIconSize.sm,
+            ),
             title: Text(l10n.importEpub),
           ),
         ),
@@ -1301,7 +1317,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.code),
+            leading: const Icon(Icons.code, size: MeowoIconSize.sm),
             title: Text(l10n.importMarkdown),
           ),
         ),
@@ -1310,21 +1326,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.inventory_2_outlined),
+            leading: const Icon(
+              Icons.inventory_2_outlined,
+              size: MeowoIconSize.sm,
+            ),
             title: Text(l10n.importMeowo),
           ),
         ),
       ],
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        height: MeowoControl.compactHeight,
+        width: MeowoControl.compactHeight,
+        alignment: Alignment.center,
+        decoration: ShapeDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          shape: MeowoSurface.superellipse(
+            MeowoRadius.sm,
+            side: BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.85,
+            ),
+          ),
         ),
         child: Icon(
           Icons.file_open_outlined,
-          size: 19,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          size: MeowoIconSize.sm,
+          color: scheme.onSurfaceVariant,
         ),
       ),
     );
@@ -1833,7 +1860,7 @@ class _LocationList extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final folders = _flatten(workspace.folders, null, 0);
-    const double primaryStride = 44.0;
+    const double primaryStride = MeowoControl.sidebarRowHeight;
     final int primarySelectedIndex = workspace.selectedFolderId != null
         ? -1
         : switch (workspace.filter) {
@@ -1851,7 +1878,7 @@ class _LocationList extends StatelessWidget {
               children: [
                 _LocationTile(
                   icon: Icons.auto_stories_outlined,
-                  activeIcon: Icons.auto_stories_rounded,
+                  activeIcon: Icons.auto_stories,
                   label: l10n.allDocuments,
                   count: workspace.allDocumentCount,
                   selected: primarySelectedIndex == 0,
@@ -1862,8 +1889,8 @@ class _LocationList extends StatelessWidget {
                   },
                 ),
                 _LocationTile(
-                  icon: Icons.star_outline_rounded,
-                  activeIcon: Icons.star_rounded,
+                  icon: Icons.star_outline,
+                  activeIcon: Icons.star,
                   label: l10n.favorites,
                   count: workspace.favoriteDocumentCount,
                   selected: primarySelectedIndex == 1,
@@ -1875,7 +1902,7 @@ class _LocationList extends StatelessWidget {
                 ),
                 _LocationTile(
                   icon: Icons.delete_outline,
-                  activeIcon: Icons.delete_rounded,
+                  activeIcon: Icons.delete,
                   label: l10n.trash,
                   count: workspace.trashDocumentCount,
                   selected: primarySelectedIndex == 2,
@@ -2037,7 +2064,7 @@ class _LocationTile extends StatelessWidget {
                   children: [
                     Icon(
                       selected ? (activeIcon ?? icon) : icon,
-                      size: 20,
+                      size: MeowoIconSize.md,
                       color: selected
                           ? scheme.primary
                           : scheme.onSurfaceVariant,
@@ -2048,27 +2075,19 @@ class _LocationTile extends StatelessWidget {
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: scheme.onSurface,
+                        style: MeowoType.labelStyle(
+                          scheme.onSurface,
+                          weight: selected ? FontWeight.w600 : FontWeight.w500,
                         ),
                       ),
                     ),
                     if (showCount)
                       Text(
                         '$count',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: selected
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                        style: MeowoType.captionStyle(
+                          selected ? scheme.primary : scheme.onSurfaceVariant,
+                          weight: selected ? FontWeight.w600 : FontWeight.w500,
+                          tabularFigures: true,
                         ),
                       ),
                   ],
@@ -2130,8 +2149,8 @@ class _FolderTile extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        selected ? Icons.folder_rounded : Icons.folder_outlined,
-                        size: 19,
+                        selected ? Icons.folder : Icons.folder_outlined,
+                        size: MeowoIconSize.sm,
                         color: selected
                             ? scheme.primary
                             : scheme.onSurfaceVariant,
@@ -2142,12 +2161,11 @@ class _FolderTile extends StatelessWidget {
                           folder.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: selected
+                          style: MeowoType.labelStyle(
+                            scheme.onSurface,
+                            weight: selected
                                 ? FontWeight.w600
                                 : FontWeight.w400,
-                            color: scheme.onSurface,
                           ),
                         ),
                       ),
@@ -2156,17 +2174,14 @@ class _FolderTile extends StatelessWidget {
                           padding: const EdgeInsetsDirectional.only(end: 2),
                           child: Text(
                             '${workspace.folderDocumentCount(folder.id)}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: selected
+                            style: MeowoType.captionStyle(
+                              selected
                                   ? scheme.primary
                                   : scheme.onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                              weight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              tabularFigures: true,
                             ),
                           ),
                         ),
@@ -2174,7 +2189,8 @@ class _FolderTile extends StatelessWidget {
                         tooltip: l10n.more,
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.more_vert),
-                        iconSize: 18,
+                        iconSize: MeowoIconSize.sm,
+                        iconConstraints: MeowoControl.cardIconConstraints,
                         constraints: const BoxConstraints(
                           minWidth: 168,
                           maxWidth: 224,
@@ -2310,16 +2326,15 @@ class _DocumentCard extends StatelessWidget {
       tooltip: fav ? l10n.unfavorite : l10n.favorite,
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.compact,
-      constraints: BoxConstraints(
-        minWidth: compact ? 32 : 36,
-        minHeight: compact ? 32 : 36,
-      ),
+      constraints: compact
+          ? MeowoControl.cardIconConstraints
+          : MeowoControl.toolbarIconConstraints,
       onPressed: onToggleFavorite,
       icon: MeowoIconSwap(
         child: Icon(
           fav ? Icons.star : Icons.star_border,
           key: ValueKey(fav),
-          size: compact ? 18 : 20,
+          size: compact ? MeowoIconSize.sm : MeowoIconSize.md,
           color: fav
               ? scheme.primary
               : scheme.onSurfaceVariant.withValues(alpha: 0.72),
@@ -2334,20 +2349,20 @@ class _DocumentCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       key: ValueKey('doc-folder-chip-${document.id}'),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(MeowoRadius.xs),
       onTap: onOpenFolder,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
         decoration: BoxDecoration(
           color: scheme.secondaryContainer.withValues(alpha: 0.65),
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(MeowoRadius.xs),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               Icons.folder_outlined,
-              size: 11,
+              size: 12,
               color: scheme.onSecondaryContainer,
             ),
             const SizedBox(width: 3),
@@ -2356,11 +2371,7 @@ class _DocumentCard extends StatelessWidget {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSecondaryContainer,
-                ),
+                style: MeowoType.badgeStyle(scheme.onSecondaryContainer),
               ),
             ),
           ],
@@ -2384,7 +2395,8 @@ class _DocumentCard extends StatelessWidget {
     return MeowoAnchoredMenuButton<String>(
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.compact,
-      iconSize: 19,
+      iconSize: MeowoIconSize.sm,
+      iconConstraints: MeowoControl.cardIconConstraints,
       tooltip: l10n.more,
       icon: Icon(Icons.more_horiz, color: scheme.onSurfaceVariant),
       constraints: const BoxConstraints(minWidth: 176, maxWidth: 240),
@@ -2605,7 +2617,10 @@ class _DocumentCard extends StatelessWidget {
             author,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            style: MeowoType.captionStyle(
+              scheme.onSurfaceVariant,
+              weight: FontWeight.w400,
+            ),
           ),
         ],
         if (activeSnippet != null) ...[
@@ -2649,14 +2664,17 @@ class _DocumentCard extends StatelessWidget {
           children: [
             Text(
               '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              style: MeowoType.captionStyle(
+                scheme.onSurfaceVariant,
+                weight: FontWeight.w400,
+              ),
             ),
             Text(
               dateText,
-              style: TextStyle(
-                fontSize: 11,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                fontFeatures: const [FontFeature.tabularFigures()],
+              style: MeowoType.captionStyle(
+                scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                weight: FontWeight.w400,
+                tabularFigures: true,
               ),
             ),
             if (folderName != null && folderName!.isNotEmpty)
@@ -2678,11 +2696,10 @@ class _DocumentCard extends StatelessWidget {
                     progressLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.primary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    style: MeowoType.captionStyle(
+                      scheme.primary,
+                      weight: FontWeight.w600,
+                      tabularFigures: true,
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -3058,11 +3075,8 @@ class _DocumentCard extends StatelessWidget {
                               ),
                               child: Text(
                                 badgeLabel,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.3,
-                                  color: scheme.onSurfaceVariant,
+                                style: MeowoType.badgeStyle(
+                                  scheme.onSurfaceVariant,
                                 ),
                               ),
                             ),

@@ -10,6 +10,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import '../../ui/text_limits.dart';
 import 'bookmarks_markdown.dart';
 import 'editor_controller.dart';

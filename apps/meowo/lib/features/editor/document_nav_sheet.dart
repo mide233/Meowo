@@ -7,6 +7,7 @@ import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
 import 'reader_sheets.dart';
@@ -55,70 +56,79 @@ class DocumentNavPanel extends StatelessWidget {
         ),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-            child: Row(
-              children: [
-                if (isBook)
-                  Expanded(
-                    child: MeowoSegmentedControl<DocumentNavTab>(
-                      value: effectiveTab,
-                      onChanged: onTabChanged,
-                      height: 36,
-                      segments: [
-                        MeowoSegment(
-                          key: const ValueKey('nav-tab-pages'),
-                          value: DocumentNavTab.pages,
-                          icon: Icons.grid_view_outlined,
-                          label: l10n.pagePickerTitle,
-                        ),
-                        MeowoSegment(
-                          key: const ValueKey('nav-tab-outline'),
-                          value: DocumentNavTab.outline,
-                          icon: Icons.toc,
-                          label: l10n.readerOutline,
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.grid_view_outlined,
-                          size: 18,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            l10n.pagePickerTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
+          SizedBox(
+            height: MeowoControl.inspectorHeaderHeight,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 6, 0),
+              child: Row(
+                children: [
+                  if (isBook)
+                    Expanded(
+                      child: MeowoSegmentedControl<DocumentNavTab>(
+                        value: effectiveTab,
+                        onChanged: onTabChanged,
+                        height: MeowoControl.compactHeight,
+                        segments: [
+                          MeowoSegment(
+                            key: const ValueKey('nav-tab-pages'),
+                            value: DocumentNavTab.pages,
+                            icon: Icons.grid_view_outlined,
+                            label: l10n.pagePickerTitle,
                           ),
-                        ),
-                      ],
+                          MeowoSegment(
+                            key: const ValueKey('nav-tab-outline'),
+                            value: DocumentNavTab.outline,
+                            icon: Icons.toc,
+                            label: l10n.readerOutline,
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.grid_view_outlined,
+                            size: MeowoIconSize.md,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.pagePickerTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                if (isBook && effectiveTab == DocumentNavTab.pages)
+                  if (isBook && effectiveTab == DocumentNavTab.pages)
+                    IconButton(
+                      tooltip: l10n.bookSourceHint,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      onPressed: () =>
+                          showMessageDialog(context, l10n.bookSourceHint),
+                      icon: const Icon(
+                        Icons.info_outline,
+                        size: MeowoIconSize.sm,
+                      ),
+                    ),
                   IconButton(
-                    tooltip: l10n.bookSourceHint,
+                    key: const ValueKey('page-picker-close'),
+                    tooltip: l10n.close,
                     visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        showMessageDialog(context, l10n.bookSourceHint),
-                    icon: const Icon(Icons.info_outline, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close, size: MeowoIconSize.md),
                   ),
-                IconButton(
-                  key: const ValueKey('page-picker-close'),
-                  tooltip: l10n.close,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 19),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           Divider(

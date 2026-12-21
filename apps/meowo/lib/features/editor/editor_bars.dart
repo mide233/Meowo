@@ -12,6 +12,7 @@ import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
+import '../../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'text_style_dialog.dart';
@@ -19,7 +20,7 @@ import 'tool_nibs.dart';
 
 /// Shared top bar height used by both Note/Annotate [EditorTopBar] and Book
 /// [ReaderTopChrome] so switching tabs or modes never shifts the top chrome.
-const double kMeowoWorkspaceTopBarHeight = 48.0;
+const double kMeowoWorkspaceTopBarHeight = MeowoControl.topBarHeight;
 
 class EditorScreenActions {
   const EditorScreenActions({
@@ -168,8 +169,10 @@ class EditorTopBar extends StatelessWidget {
               IconButton(
                 tooltip: l10n.backToLibrary,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: actions.onBack,
-                icon: const Icon(Icons.arrow_back, size: 21),
+                icon: const Icon(Icons.arrow_back, size: MeowoIconSize.md),
               ),
               if (onToggleNavPanel != null && !controller.meta.isInfinite)
                 IconButton(
@@ -178,13 +181,15 @@ class EditorTopBar extends StatelessWidget {
                       ? l10n.readerOutline
                       : l10n.pageOverview,
                   visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   isSelected: navPanelOpen,
                   onPressed: onToggleNavPanel,
                   icon: Icon(
                     navPanelOpen
                         ? Icons.view_sidebar
                         : Icons.view_sidebar_outlined,
-                    size: 20,
+                    size: MeowoIconSize.md,
                     color: navPanelOpen ? scheme.primary : null,
                   ),
                 ),
@@ -236,23 +241,29 @@ class EditorTopBar extends StatelessWidget {
               IconButton(
                 tooltip: l10n.undo,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: controller.canUndo ? controller.undo : null,
-                icon: const Icon(Icons.undo, size: 20),
+                icon: const Icon(Icons.undo, size: MeowoIconSize.md),
               ),
               IconButton(
                 tooltip: l10n.redo,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 onPressed: controller.canRedo ? controller.redo : null,
-                icon: const Icon(Icons.redo, size: 20),
+                icon: const Icon(Icons.redo, size: MeowoIconSize.md),
               ),
               IconButton(
                 tooltip: l10n.layers,
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: MeowoControl.toolbarIconConstraints,
                 isSelected: layersPanelOpen,
                 onPressed: actions.onToggleLayers,
                 icon: Icon(
                   layersPanelOpen ? Icons.layers : Icons.layers_outlined,
-                  size: 20,
+                  size: MeowoIconSize.md,
                   color: layersPanelOpen ? scheme.primary : null,
                 ),
               ),
@@ -261,12 +272,18 @@ class EditorTopBar extends StatelessWidget {
                   key: const ValueKey('editor-reading-mode'),
                   tooltip: l10n.readingMode,
                   visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   onPressed: actions.onEnterReadingMode,
-                  icon: const Icon(Icons.chrome_reader_mode_outlined, size: 20),
+                  icon: const Icon(
+                    Icons.chrome_reader_mode_outlined,
+                    size: MeowoIconSize.md,
+                  ),
                 ),
               MeowoAnchoredMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
-                icon: const Icon(Icons.more_vert, size: 21),
+                icon: const Icon(Icons.more_vert, size: MeowoIconSize.md),
+                iconSize: MeowoIconSize.md,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
                 onSelected: (value) => _exportSelected(context, value),
@@ -325,13 +342,13 @@ class EditorTopBar extends StatelessWidget {
                   ],
                   if (onToggleFocus != null && !compact)
                     PopupMenuItem(
-                      height: 40,
+                      height: MeowoControl.menuRowHeight,
                       key: const ValueKey('editor-focus-toggle'),
                       value: 'focus',
                       child: _EditorMenuRow(
                         icon: focusMode
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
+                            ? Icons.fullscreen_exit
+                            : Icons.fullscreen,
                         label: focusMode ? l10n.exitFocusMode : l10n.focusMode,
                         selected: focusMode,
                       ),
@@ -621,23 +638,22 @@ class _EditorMenuRow extends StatelessWidget {
         : (accent ? scheme.primary : scheme.onSurfaceVariant);
     return Row(
       children: [
-        Icon(icon, size: 19, color: iconColor),
+        Icon(icon, size: MeowoIconSize.sm, color: iconColor),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
-              color: fg,
+            style: MeowoType.bodyStyle(
+              fg,
+              weight: accent ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
         ),
         if (selected) ...[
           const SizedBox(width: 8),
-          Icon(Icons.check, size: 16, color: scheme.primary),
+          Icon(Icons.check, size: MeowoIconSize.xs, color: scheme.primary),
         ],
       ],
     );

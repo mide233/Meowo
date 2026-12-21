@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'motion.dart';
 import 'surfaces.dart';
+import 'tokens.dart';
 
 /// Item descriptor for [MeowoSegmentedControl].
 class MeowoSegment<T> {
@@ -385,18 +386,19 @@ class _SegmentItem<T> extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (segment.icon != null) ...[
-                    Icon(segment.icon, size: 15, color: iconColor),
+                    Icon(
+                      segment.icon,
+                      size: MeowoIconSize.xs,
+                      color: iconColor,
+                    ),
                     const SizedBox(width: 5),
                   ],
                   Flexible(
                     child: AnimatedDefaultTextStyle(
                       duration: reduced ? Duration.zero : MeowoMotion.exitFast,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: textColor,
+                      style: MeowoType.labelStyle(
+                        textColor,
+                        weight: selected ? FontWeight.w600 : FontWeight.w500,
                       ),
                       child: Text(
                         segment.label,
@@ -777,8 +779,8 @@ class MeowoPillSearchField extends StatelessWidget {
     required this.onChanged,
     required this.onClear,
     this.fillColor,
-    this.height = 40,
-    this.fontSize = 13.5,
+    this.height = MeowoControl.standardHeight,
+    this.fontSize = MeowoType.body,
     this.clearButtonKey,
   });
 
@@ -839,8 +841,8 @@ class MeowoPillSearchField extends StatelessWidget {
         prefixIcon: Padding(
           padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
           child: Icon(
-            Icons.search_rounded,
-            size: 19,
+            Icons.search,
+            size: MeowoIconSize.sm,
             color: scheme.onSurfaceVariant,
           ),
         ),
@@ -859,9 +861,9 @@ class MeowoPillSearchField extends StatelessWidget {
                     minHeight: 34,
                   ),
                   icon: Icon(
-                    Icons.cancel_rounded,
-                    size: 17,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+                    Icons.close,
+                    size: MeowoIconSize.xs,
+                    color: scheme.onSurfaceVariant,
                   ),
                   onPressed: onClear,
                 ),

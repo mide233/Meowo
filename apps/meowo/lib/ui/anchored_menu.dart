@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 
 import 'motion.dart';
 import 'surfaces.dart';
+import 'tokens.dart';
 
 /// Placement preference relative to the trigger button anchor.
 enum MeowoMenuPlacement {
@@ -39,6 +40,7 @@ class MeowoAnchoredMenuButton<T> extends StatefulWidget {
     this.iconSize,
     this.padding,
     this.visualDensity,
+    this.iconConstraints,
     this.child,
     this.enabled = true,
     this.constraints = const BoxConstraints(minWidth: 184, maxWidth: 280),
@@ -53,6 +55,7 @@ class MeowoAnchoredMenuButton<T> extends StatefulWidget {
   final double? iconSize;
   final EdgeInsetsGeometry? padding;
   final VisualDensity? visualDensity;
+  final BoxConstraints? iconConstraints;
   final Widget? child;
   final bool enabled;
   final BoxConstraints constraints;
@@ -116,9 +119,10 @@ class _MeowoAnchoredMenuButtonState<T>
     return IconButton(
       tooltip: widget.tooltip,
       icon: widget.icon!,
-      iconSize: widget.iconSize,
-      padding: widget.padding,
-      visualDensity: widget.visualDensity,
+      iconSize: widget.iconSize ?? MeowoIconSize.md,
+      padding: widget.padding ?? EdgeInsets.zero,
+      constraints: widget.iconConstraints ?? MeowoControl.toolbarIconConstraints,
+      visualDensity: widget.visualDensity ?? VisualDensity.compact,
       onPressed: widget.enabled ? _showMenu : null,
     );
   }

@@ -395,24 +395,56 @@ abstract final class MeowoTheme {
       ),
       textTheme: const TextTheme(
         headlineSmall: TextStyle(
+          fontSize: 24,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
+          height: 1.2,
         ),
         titleLarge: TextStyle(
+          fontSize: 20,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.2,
-        ),
-        titleMedium: TextStyle(
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.1,
-        ),
-        titleSmall: TextStyle(
-          fontWeight: FontWeight.w600,
           height: 1.25,
         ),
+        titleMedium: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.1,
+          height: 1.3,
+        ),
+        titleSmall: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.3,
+        ),
+        bodyLarge: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.35,
+        ),
+        bodyMedium: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w400,
+          height: 1.35,
+        ),
+        bodySmall: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w400,
+          height: 1.3,
+        ),
         labelLarge: TextStyle(
+          fontSize: 13,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.1,
+        ),
+        labelMedium: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+        labelSmall: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
         ),
       ),
     );

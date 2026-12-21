@@ -818,8 +818,8 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                         visualDensity: VisualDensity.compact,
                         onPressed: _submitJump,
                         icon: Icon(
-                          Icons.arrow_forward_rounded,
-                          size: 17,
+                          Icons.arrow_forward,
+                          size: MeowoIconSize.sm,
                           color: scheme.primary,
                         ),
                       ),
@@ -833,20 +833,28 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     key: const ValueKey('page-picker-add-note'),
                     onPressed: controller.readOnly ? null : _insertNotePage,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(36, 36),
+                      minimumSize: const Size(
+                        MeowoControl.compactHeight,
+                        MeowoControl.compactHeight,
+                      ),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       backgroundColor: MeowoSurface.blockColor(scheme),
                       side: BorderSide.none,
-                      shape: MeowoSurface.superellipse(12),
+                      shape: MeowoSurface.superellipse(MeowoRadius.sm),
                     ),
-                    child: const Icon(Icons.note_add_outlined, size: 18),
+                    child: const Icon(
+                      Icons.note_add_outlined,
+                      size: MeowoIconSize.sm,
+                    ),
                   ),
                 ),
                 IconButton(
                   key: const ValueKey('page-picker-view-toggle'),
                   tooltip: _listView ? l10n.viewGrid : l10n.viewList,
                   visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: MeowoControl.toolbarIconConstraints,
                   onPressed: () {
                     setState(() {
                       _listView = !_listView;
@@ -862,7 +870,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                           ? Icons.grid_view_outlined
                           : Icons.view_agenda_outlined,
                       key: ValueKey(_listView),
-                      size: 19,
+                      size: MeowoIconSize.md,
                     ),
                   ),
                 ),
@@ -873,7 +881,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                 padding: const EdgeInsets.only(top: 4, left: 4),
                 child: Text(
                   _jumpError!,
-                  style: TextStyle(color: scheme.error, fontSize: 11.5),
+                  style: MeowoType.captionStyle(scheme.error),
                 ),
               ),
             const SizedBox(height: 6),
@@ -886,10 +894,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   padding: const EdgeInsetsDirectional.only(end: 3),
                   child: Text(
                     pageCountText(l10n, pages.length),
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 11.5,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    style: MeowoType.captionStyle(
+                      scheme.onSurfaceVariant,
+                      tabularFigures: true,
                     ),
                   ),
                 ),
@@ -905,7 +912,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     side: BorderSide.none,
                     backgroundColor: MeowoSurface.blockColor(scheme),
                     selectedColor: scheme.primaryContainer,
-                    shape: MeowoSurface.superellipse(100),
+                    shape: MeowoSurface.superellipse(MeowoRadius.pill),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     padding: const EdgeInsets.symmetric(
@@ -915,12 +922,11 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     labelPadding: const EdgeInsets.symmetric(horizontal: 2),
                     label: Text(
                       item.$2,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: _filter == item.$1
+                      style: MeowoType.captionStyle(
+                        _filter == item.$1
                             ? scheme.onPrimaryContainer
                             : scheme.onSurfaceVariant,
-                        fontWeight: _filter == item.$1
+                        weight: _filter == item.$1
                             ? FontWeight.w600
                             : FontWeight.w500,
                       ),

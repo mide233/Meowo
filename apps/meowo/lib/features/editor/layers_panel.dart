@@ -38,24 +38,45 @@ class LayersPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.layers_outlined, size: 20, color: scheme.primary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(l10n.layers, style: Theme.of(context).textTheme.titleMedium),
-                    ),
-                    IconButton(
-                      key: const ValueKey('layer-add'),
-                      tooltip: l10n.layerAdd,
-                      onPressed: controller.readOnly ? null : controller.addLayer,
-                      icon: const Icon(Icons.add),
-                    ),
-                    if (onClose != null)
-                      IconButton(tooltip: l10n.close, onPressed: onClose, icon: const Icon(Icons.close)),
-                  ],
+              SizedBox(
+                height: MeowoControl.inspectorHeaderHeight,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 6, 0),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.layers_outlined,
+                        size: MeowoIconSize.md,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.layers,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('layer-add'),
+                        tooltip: l10n.layerAdd,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        onPressed:
+                            controller.readOnly ? null : controller.addLayer,
+                        icon: const Icon(Icons.add, size: MeowoIconSize.md),
+                      ),
+                      if (onClose != null)
+                        IconButton(
+                          tooltip: l10n.close,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: MeowoControl.toolbarIconConstraints,
+                          onPressed: onClose,
+                          icon: const Icon(Icons.close, size: MeowoIconSize.md),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const Divider(height: 1),
@@ -90,6 +111,8 @@ class LayersPanel extends StatelessWidget {
                             children: [
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: MeowoControl.cardIconConstraints,
                                 tooltip: layer.visible ? l10n.layerHide : l10n.layerShow,
                                 onPressed: controller.readOnly
                                     ? null
@@ -100,12 +123,14 @@ class LayersPanel extends StatelessWidget {
                                         ? Icons.visibility_outlined
                                         : Icons.visibility_off_outlined,
                                     key: ValueKey(layer.visible),
-                                    size: 19,
+                                    size: MeowoIconSize.sm,
                                   ),
                                 ),
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: MeowoControl.cardIconConstraints,
                                 tooltip: layer.locked ? l10n.layerUnlock : l10n.layerLock,
                                 onPressed: controller.readOnly
                                     ? null
@@ -116,7 +141,7 @@ class LayersPanel extends StatelessWidget {
                                         ? Icons.lock_outline
                                         : Icons.lock_open_outlined,
                                     key: ValueKey(layer.locked),
-                                    size: 18,
+                                    size: MeowoIconSize.sm,
                                   ),
                                 ),
                               ),
@@ -128,15 +153,22 @@ class LayersPanel extends StatelessWidget {
                                   child: InkWell(
                                     onTap: () => controller.selectLayer(layer.id),
                                     child: Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 8,
+                                      ),
                                       child: ExcludeSemantics(
                                         child: Text(
                                           displayName,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                                            color: layer.visible ? null : scheme.onSurfaceVariant,
+                                          style: MeowoType.bodyStyle(
+                                            layer.visible
+                                                ? scheme.onSurface
+                                                : scheme.onSurfaceVariant,
+                                            weight: active
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
                                           ),
                                         ),
                                       ),
@@ -149,7 +181,13 @@ class LayersPanel extends StatelessWidget {
                                   tooltip: l10n.more,
                                   padding: EdgeInsets.zero,
                                   visualDensity: VisualDensity.compact,
-                                  icon: const Icon(Icons.more_vert, size: 19),
+                                  iconConstraints:
+                                      MeowoControl.cardIconConstraints,
+                                  icon: const Icon(
+                                    Icons.more_vert,
+                                    size: MeowoIconSize.sm,
+                                  ),
+                                  iconSize: MeowoIconSize.sm,
                                   constraints: const BoxConstraints(
                                     minWidth: 168,
                                     maxWidth: 220,
@@ -243,7 +281,7 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
     final l10n = context.l10n;
     return Row(
       children: [
-        const Icon(Icons.opacity, size: 15),
+        const Icon(Icons.opacity, size: MeowoIconSize.xs),
         const SizedBox(width: 8),
         Expanded(
           child: MeowoExpressiveSlider(
@@ -270,14 +308,14 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
           ),
         ),
         SizedBox(
-          width: 48,
+          width: 44,
           child: Text(
             '${(_value * 100).round()}%',
             textAlign: TextAlign.right,
             maxLines: 1,
-            style: const TextStyle(
-              fontSize: 11,
-              fontFeatures: [FontFeature.tabularFigures()],
+            style: MeowoType.captionStyle(
+              Theme.of(context).colorScheme.onSurfaceVariant,
+              tabularFigures: true,
             ),
           ),
         ),
