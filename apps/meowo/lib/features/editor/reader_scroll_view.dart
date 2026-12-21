@@ -118,30 +118,21 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   void _applyZoomScrollTarget(double targetV, double targetH) {
     final vCtrl = _scrollController;
     if (vCtrl != null && vCtrl.hasClients) {
-      final pos = vCtrl.position;
-      final immediateV =
-          targetV.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
-      if ((immediateV - pos.pixels).abs() > 0.25) {
-        _programmaticScroll = true;
-        try {
-          vCtrl.jumpTo(immediateV);
-        } finally {
-          _programmaticScroll = false;
-        }
-      }
+      // Update pixels directly BEFORE setState/layout so we never clamp against
+      // the OLD zoom's maxScrollExtent (which caused rapid 0.4x -> 3.0x zoom on
+      // deep pages to momentarily clamp onto an earlier page) and never fire
+      // _onScrollChanged during the zoom transition.
+      vCtrl.position.correctPixels(targetV);
     }
     if (_horizontalController.hasClients) {
-      final pos = _horizontalController.position;
-      final immediateH =
-          targetH.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
-      if ((immediateH - pos.pixels).abs() > 0.25) {
-        _horizontalController.jumpTo(immediateH);
-      }
+      _horizontalController.position.correctPixels(targetH);
     }
     _pendingZoomScrollV = targetV;
     _pendingZoomScrollH = targetH;
     _pendingRestoreOffset = null;
     _pinnedAnchorIndex = null;
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
     _scheduleZoomOffsetSync();
   }
 
@@ -242,6 +233,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       final targetH = _pendingZoomScrollH;
       _pendingZoomScrollV = null;
       _pendingZoomScrollH = null;
+      if (_scrollPinching) return;
       final vCtrl = _scrollController;
       if (targetV != null && vCtrl != null && vCtrl.hasClients) {
         final pos = vCtrl.position;
@@ -291,10 +283,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       return candidate;
     }
     final viewport = metrics.viewport;
-    final h0 = _horizontalController.hasClients
-        ? _horizontalController.position.pixels
-        : 0.0;
-    final v0 = vCtrl.position.pixels;
+    final h0 = _pendingZoomScrollH ??
+        (_horizontalController.hasClients
+            ? _horizontalController.position.pixels
+            : 0.0);
+    final v0 = _pendingZoomScrollV ?? vCtrl.position.pixels;
 
     // Keep transformed page horizontally centered when narrower than viewport,
     // and strictly within [viewport.width - scaledPageWidth, 0] when wider so
@@ -311,16 +304,33 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       tx = candidate.dx.clamp(minTx, maxTx).toDouble();
     }
 
-    // Keep transformed scroll extent within vertical document bounds.
+    // Keep transformed scroll extent within BOTH document bounds and the
+    // currently visible viewport span so vigorous pinch-in / pinch-out can
+    // never drift far into off-screen pages and teleport on release.
     final scaledTotalH = metrics.totalExtent * scale;
-    final double ty;
+    final double docMinTy;
+    final double docMaxTy;
     if (scaledTotalH <= viewport.height) {
-      ty = scale * v0;
+      docMinTy = scale * v0;
+      docMaxTy = scale * v0;
     } else {
-      final minTy = viewport.height - scale * (metrics.totalExtent - v0);
-      final maxTy = scale * v0;
-      ty = candidate.dy.clamp(minTy, maxTy).toDouble();
+      docMinTy = viewport.height - scale * (metrics.totalExtent - v0);
+      docMaxTy = scale * v0;
     }
+    final double viewMinTy;
+    final double viewMaxTy;
+    if (scale >= 1.0) {
+      viewMinTy = viewport.height * (1.0 - scale);
+      viewMaxTy = 0.0;
+    } else {
+      viewMinTy = 0.0;
+      viewMaxTy = viewport.height * (1.0 - scale);
+    }
+    final minTy = math.max(docMinTy, viewMinTy);
+    final maxTy = math.min(docMaxTy, viewMaxTy);
+    final double ty = minTy <= maxTy
+        ? candidate.dy.clamp(minTy, maxTy).toDouble()
+        : candidate.dy.clamp(docMinTy, docMaxTy).toDouble();
     return Offset(tx, ty);
   }
 
@@ -344,23 +354,31 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         finalScale > 0) {
       final viewport = oldMetrics.viewport;
       final focus = viewport.center(Offset.zero);
+      final baseMetrics = (oldMetrics.zoom - _scrollZoom).abs() < 0.0001
+          ? oldMetrics
+          : ReaderScrollMetrics(
+              pages: pages,
+              viewport: viewport,
+              zoom: _scrollZoom,
+            );
       // Invert the live GPU transform at viewport center to find the exact
       // pre-pinch viewport point currently sitting at the center of the screen.
       final basePt = (focus - finalTranslation) / finalScale;
-      final oldV = vCtrl.position.pixels;
-      final oldH = _horizontalController.hasClients
-          ? _horizontalController.position.pixels
-          : 0.0;
+      final oldV = _pendingZoomScrollV ?? vCtrl.position.pixels;
+      final oldH = _pendingZoomScrollH ??
+          (_horizontalController.hasClients
+              ? _horizontalController.position.pixels
+              : 0.0);
 
       final contentY = oldV + basePt.dy;
-      final pageIndex = oldMetrics.pageAtScrollOffset(contentY);
-      final oldPageTop = oldMetrics.offsetForPage(pageIndex);
-      final oldPageHeight = math.max(1.0, oldMetrics.extentFor(pageIndex));
+      final pageIndex = baseMetrics.pageAtScrollOffset(contentY);
+      final oldPageTop = baseMetrics.offsetForPage(pageIndex);
+      final oldPageHeight = math.max(1.0, baseMetrics.extentFor(pageIndex));
       final pageFracY = (contentY - oldPageTop) / oldPageHeight;
 
       final contentX = oldH + basePt.dx;
-      final oldPageWidth = math.max(1.0, oldMetrics.pageWidth);
-      final pageFracX = (contentX - oldMetrics.pageLeft) / oldPageWidth;
+      final oldPageWidth = math.max(1.0, baseMetrics.pageWidth);
+      final pageFracX = (contentX - baseMetrics.pageLeft) / oldPageWidth;
 
       final newMetrics = ReaderScrollMetrics(
         pages: pages,
@@ -1302,9 +1320,15 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     }
     if (pageChanged) {
       _observedControllerPageIndex = controllerIndex;
-      if (_syncingFromScroll) {
+      if (_syncingFromScroll || controller.lastPageChangeWasScrollAnchor) {
         _lastSyncedAnchorIndex = controllerIndex;
-        _lastAnchorPageId = _pageIdAt(controllerIndex);
+        if (controllerIndex == currentAnchor) {
+          _lastAnchorPageId = _pageIdAt(controllerIndex);
+        } else {
+          // A delayed async scroll-anchor load finished after the user already
+          // moved/zoomed; never jump back to the stale page.
+          _scheduleAnchorSync();
+        }
       } else if (controllerIndex == currentAnchor) {
         // Completion of an asynchronous scroll anchor commit.
         _lastSyncedAnchorIndex = controllerIndex;
@@ -1506,7 +1530,12 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         controller.readerLayout != ReaderLayout.scroll) {
       return;
     }
-    if (_programmaticScroll) return;
+    if (_programmaticScroll ||
+        _scrollPinching ||
+        _pinchLockActive ||
+        _zoomSyncScheduled) {
+      return;
+    }
     _pendingSearchTargetIndex = null;
     _pendingSearchTargetPagePoint = null;
     _resetTextSelectionGesture();
@@ -2033,7 +2062,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                 controller.tool == EditorTool.eraser);
         final showZoomPill =
             !showInkBar && (effectiveZoom - 1.0).abs() > 0.015;
-        if (!showInkBar && !showZoomPill) return scrollBody;
+        final showOverlayBar = showInkBar || showZoomPill;
         final scheme = Theme.of(context).colorScheme;
         final l10n = context.l10n;
         final zoomPercentLabel = '${(effectiveZoom * 100).round()}%';
@@ -2042,10 +2071,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
-            Positioned(
-              right: 14,
-              bottom: 74,
-              child: Material(
+            if (showOverlayBar)
+              Positioned(
+                right: 14,
+                bottom: 74,
+                child: Material(
                 key: ValueKey(
                   showInkBar ? 'reader-scroll-ink-bar' : 'reader-scroll-zoom-bar',
                 ),

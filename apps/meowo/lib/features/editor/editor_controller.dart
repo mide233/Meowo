@@ -170,6 +170,9 @@ class EditorController extends ChangeNotifier {
   String? _readerScrollAnchorCandidatePageId;
   int _readerWindowGeneration = 0;
   int _readerAnchorGeneration = 0;
+  bool _lastPageChangeWasScrollAnchor = false;
+
+  bool get lastPageChangeWasScrollAnchor => _lastPageChangeWasScrollAnchor;
   int _debugReaderPageLoads = 0;
   int _debugReaderCancelledLoads = 0;
   int _debugReaderWindowUpdates = 0;
@@ -1227,7 +1230,14 @@ class EditorController extends ChangeNotifier {
     _resetEraseState();
     if (notify) _scheduleReaderData();
     _persistReadingPositionBestEffort();
-    if (notify) _notify();
+    if (notify) {
+      _lastPageChangeWasScrollAnchor = true;
+      try {
+        _notify();
+      } finally {
+        _lastPageChangeWasScrollAnchor = false;
+      }
+    }
     return true;
   }
 

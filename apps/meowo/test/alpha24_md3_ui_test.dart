@@ -350,6 +350,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
   });
+
+  testWidgets('Vigorous back-to-back scroll zoom right after opening deep page never flies to other pages', (tester) async {
+    _setPhoneSurface(tester, const Size(1238, 825));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final pdfFile = File('${harness.dir.path}/many_30p.pdf');
+      _writeManyPageTestPdf(pdfFile, 30);
+      final imported = await harness.repository.importBook(pdfFile.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+      await workspace.activeTab!.goToPage(19); // Page 20/30
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pump();
+    final controller = workspace.activeTab!;
+    controller.setReaderLayout(ReaderLayout.scroll);
+    // Deliberately pump only ONE frame (freshly loaded, adjacent pages unloaded).
+    await tester.pump();
+
+    final scrollFinder = find.byType(ReaderScrollView);
+    expect(scrollFinder, findsOneWidget);
+    final scrollState = tester.state<ReaderScrollViewState>(scrollFinder);
+    final center = tester.getCenter(scrollFinder);
+
+    // 6 aggressive pinch cycles: 1.0 -> 0.4 -> 3.5 -> 0.45 -> 3.0 -> 0.4 -> 3.2
+    // with simultaneous vertical drift and minimal inter-pinch delay.
+    final cycles = <(double startHalf, double endHalf, double driftY)>[
+      (220, 75, 160),   // vigorous zoom OUT to ~0.4x with downward drift
+      (60, 260, -140),  // vigorous zoom IN to ~3.0x with upward drift
+      (240, 70, 180),   // vigorous zoom OUT to ~0.4x
+      (65, 250, -150),  // vigorous zoom IN to ~3.0x
+      (220, 80, 120),   // zoom OUT
+      (70, 240, -120),  // zoom IN
+    ];
+    for (final (startHalf, endHalf, driftY) in cycles) {
+      final g1 = await tester.startGesture(center + Offset(-startHalf, 0));
+      final g2 = await tester.startGesture(center + Offset(startHalf, 0));
+      await tester.pump();
+      for (var s = 1; s <= 5; s++) {
+        final t = s / 5.0;
+        final half = startHalf + (endHalf - startHalf) * t;
+        final dy = driftY * t;
+        await g1.moveTo(center + Offset(-half, dy));
+        await g2.moveTo(center + Offset(half, dy));
+        await tester.pump();
+      }
+      await g1.up();
+      await g2.up();
+      await tester.pump(); // Only 1 frame before next vigorous pinch!
+      expect(
+        (scrollState.debugAnchorIndex - 19).abs(),
+        lessThanOrEqualTo(1),
+        reason: 'Anchor flew to page ${scrollState.debugAnchorIndex + 1} (expected ~20)',
+      );
+    }
+
+    await tester.pumpAndSettle();
+    expect((scrollState.debugAnchorIndex - 19).abs(), lessThanOrEqualTo(1));
+  });
 }
 
 class _SnapshotOnlyCoverRepo extends MeowoRepository {
@@ -381,4 +448,32 @@ class _SnapshotOnlyCoverRepo extends MeowoRepository {
     String targetPath,
   ) =>
       _inner.extractAssetAsync(documentId, assetId, targetPath);
+}
+
+void _writeManyPageTestPdf(File file, int pageCount) {
+  final objects = <String>[
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Count $pageCount /Kids [${[for (var i = 0; i < pageCount; i++) '${3 + i} 0 R'].join(' ')}] >>\nendobj\n',
+    for (var i = 0; i < pageCount; i++)
+      '${3 + i} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n',
+  ];
+  final buffer = StringBuffer('%PDF-1.4\n');
+  final offsets = <int>[0];
+  for (final obj in objects) {
+    offsets.add(buffer.length);
+    buffer.write(obj);
+  }
+  final xref = buffer.length;
+  buffer.writeln('xref');
+  buffer.writeln('0 ${objects.length + 1}');
+  buffer.writeln('0000000000 65535 f ');
+  for (var i = 1; i < offsets.length; i++) {
+    buffer.writeln('${offsets[i].toString().padLeft(10, '0')} 00000 n ');
+  }
+  buffer.writeln('trailer');
+  buffer.writeln('<< /Size ${objects.length + 1} /Root 1 0 R >>');
+  buffer.writeln('startxref');
+  buffer.writeln('$xref');
+  buffer.writeln('%%EOF');
+  file.writeAsStringSync(buffer.toString());
 }
