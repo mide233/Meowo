@@ -183,7 +183,8 @@ class _MeowoShellState extends State<MeowoShell>
   static final Listenable _idleTabListenable = ChangeNotifier();
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
-  final GlobalKey _shellStackKey = GlobalKey();
+  final GlobalKey _libraryRootKey = GlobalKey();
+  final GlobalKey _editorRootKey = GlobalKey();
   final GlobalKey _libraryTabsSlotKey = GlobalKey();
   final GlobalKey _editorTabsSlotKey = GlobalKey();
   late final AnimationController _tabsFlightController;
@@ -192,6 +193,7 @@ class _MeowoShellState extends State<MeowoShell>
   double _lastTabsViewportWidth = -1;
   Rect? _lastLibraryTabsRect;
   Rect? _lastEditorTabsRect;
+  Rect? _lastInfiniteEditorTabsRect;
   Rect? _tabsFlightFrom;
   Rect? _tabsFlightTo;
   bool _tabsFlightActive = false;
@@ -226,6 +228,7 @@ class _MeowoShellState extends State<MeowoShell>
             });
             _recordActiveTabsRect(
               inLibrary: workspace.activeTab == null,
+              isInfinite: workspace.activeTab?.meta.isInfinite ?? false,
             );
           }
         }
@@ -288,33 +291,70 @@ class _MeowoShellState extends State<MeowoShell>
     super.dispose();
   }
 
-  Rect? _measureRectInShell(GlobalKey key) {
-    final stackBox =
-        _shellStackKey.currentContext?.findRenderObject() as RenderBox?;
-    final targetBox = key.currentContext?.findRenderObject() as RenderBox?;
-    if (stackBox == null ||
+  /// Measures [slotKey] relative to its enclosing screen root [rootKey].
+  /// Because [rootKey] lives *inside* the `AnimatedSwitcher` transform and
+  /// fills the exact resting shell bounds, this coordinate is mathematically
+  /// immune to scale/slide transitions even on Frame 0!
+  Rect? _measureRectInRoot(GlobalKey slotKey, GlobalKey rootKey) {
+    final rootBox = rootKey.currentContext?.findRenderObject() as RenderBox?;
+    final targetBox = slotKey.currentContext?.findRenderObject() as RenderBox?;
+    if (rootBox == null ||
         targetBox == null ||
-        !stackBox.hasSize ||
+        !rootBox.hasSize ||
         !targetBox.hasSize ||
         targetBox.size.isEmpty) {
       return null;
     }
-    final offset = targetBox.localToGlobal(Offset.zero, ancestor: stackBox);
+    final offset = targetBox.localToGlobal(Offset.zero, ancestor: rootBox);
     return offset & targetBox.size;
   }
 
-  void _recordActiveTabsRect({required bool inLibrary}) {
-    if (_tabsFlightActive) return;
+  Rect _insetLibraryTabsRect(Rect r, double viewportWidth) {
+    final libPad = viewportWidth >= 900 ? 24.0 : 14.0;
+    final left = r.left + libPad;
+    final right = (r.right - libPad).clamp(left + 80.0, r.right);
+    return Rect.fromLTRB(left, r.top, right, r.bottom);
+  }
+
+  void _recordActiveTabsRect({
+    required bool inLibrary,
+    bool isInfinite = false,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _tabsFlightActive) return;
-      final measured = _measureRectInShell(
+      if (!mounted) return;
+      final measured = _measureRectInRoot(
         inLibrary ? _libraryTabsSlotKey : _editorTabsSlotKey,
+        inLibrary ? _libraryRootKey : _editorRootKey,
       );
       if (measured == null || measured.isEmpty) return;
       if (inLibrary) {
         _lastLibraryTabsRect = measured;
+        if (_tabsFlightActive &&
+            _shellTransition != _ShellTransitionKind.enterDocument) {
+          final nextTo = _insetLibraryTabsRect(
+            measured,
+            _lastTabsViewportWidth > 0 ? _lastTabsViewportWidth : 1000,
+          );
+          if (_tabsFlightTo == null ||
+              (_tabsFlightTo!.left - nextTo.left).abs() > 0.5 ||
+              (_tabsFlightTo!.top - nextTo.top).abs() > 0.5) {
+            setState(() => _tabsFlightTo = nextTo);
+          }
+        }
       } else {
-        _lastEditorTabsRect = measured;
+        if (isInfinite) {
+          _lastInfiniteEditorTabsRect = measured;
+        } else {
+          _lastEditorTabsRect = measured;
+        }
+        if (_tabsFlightActive &&
+            _shellTransition == _ShellTransitionKind.enterDocument) {
+          if (_tabsFlightTo == null ||
+              (_tabsFlightTo!.left - measured.left).abs() > 0.5 ||
+              (_tabsFlightTo!.top - measured.top).abs() > 0.5) {
+            setState(() => _tabsFlightTo = measured);
+          }
+        }
       }
     });
   }
@@ -488,9 +528,12 @@ class _MeowoShellState extends State<MeowoShell>
                     ),
                   )
                 : null;
-            body = LibraryScreen(
-              workspace: workspace,
-              topTabsBar: libTabs,
+            body = KeyedSubtree(
+              key: _libraryRootKey,
+              child: LibraryScreen(
+                workspace: workspace,
+                topTabsBar: libTabs,
+              ),
             );
           } else if (splitActive) {
             final leftFlex = (workspace.splitRatio * 1000).round().clamp(250, 750);
@@ -565,17 +608,21 @@ class _MeowoShellState extends State<MeowoShell>
                     ),
                   )
                 : null;
-            body = EditorScreen(
-              key: _editorKey,
-              controller: currentTab,
-              workspace: workspace,
-              leadingTabsSlot: editorTabs,
+            body = KeyedSubtree(
+              key: _editorRootKey,
+              child: EditorScreen(
+                key: _editorKey,
+                controller: currentTab,
+                workspace: workspace,
+                leadingTabsSlot: editorTabs,
+              ),
             );
           }
           if ((viewportWidth - _lastTabsViewportWidth).abs() > 1.0) {
             _lastTabsViewportWidth = viewportWidth;
             _lastLibraryTabsRect = null;
             _lastEditorTabsRect = null;
+            _lastInfiniteEditorTabsRect = null;
           }
           final hideRedundantSinglePhoneTab =
               MediaQuery.sizeOf(context).width < 600 &&
@@ -615,13 +662,7 @@ class _MeowoShellState extends State<MeowoShell>
                 _hadTabsInPreviousBuild &&
                 _shellTransition != _ShellTransitionKind.closeDocument;
             if (connectTabs) {
-              final libPad = viewportWidth >= 900 ? 24.0 : 14.0;
-              Rect insetLibraryRect(Rect r) {
-                final left = r.left + libPad;
-                final right = (r.right - libPad).clamp(left + 80.0, r.right);
-                return Rect.fromLTRB(left, r.top, right, r.bottom);
-              }
-
+              final targetIsInfinite = currentTab?.meta.isInfinite ?? false;
               final libOuterFallback = Rect.fromLTWH(
                 viewportWidth >= 900 ? 252.0 : 0.0,
                 0.0,
@@ -629,9 +670,12 @@ class _MeowoShellState extends State<MeowoShell>
                 MeowoControl.topBarHeight,
               );
               final editorFallback = Rect.fromLTWH(
-                76.0,
+                targetIsInfinite ? 40.0 : 76.0,
                 0.0,
-                (viewportWidth - 320.0).clamp(180.0, viewportWidth - 76.0),
+                (viewportWidth - (targetIsInfinite ? 284.0 : 320.0)).clamp(
+                  180.0,
+                  viewportWidth - 76.0,
+                ),
                 MeowoControl.topBarHeight,
               );
               Rect? currentMidFlightRect;
@@ -649,24 +693,40 @@ class _MeowoShellState extends State<MeowoShell>
               }
               final measuredFrom = _tabsFlightActive
                   ? null
-                  : _measureRectInShell(
+                  : _measureRectInRoot(
                       enteringDoc ? _libraryTabsSlotKey : _editorTabsSlotKey,
+                      enteringDoc ? _libraryRootKey : _editorRootKey,
                     );
-              final rawLibFrom = measuredFrom ?? _lastLibraryTabsRect ?? libOuterFallback;
+              if (measuredFrom != null && !measuredFrom.isEmpty) {
+                if (enteringDoc) {
+                  _lastLibraryTabsRect = measuredFrom;
+                } else if (targetIsInfinite) {
+                  _lastInfiniteEditorTabsRect = measuredFrom;
+                } else {
+                  _lastEditorTabsRect = measuredFrom;
+                }
+              }
+              final rawLibFrom =
+                  measuredFrom ?? _lastLibraryTabsRect ?? libOuterFallback;
               final rawLibTo = _lastLibraryTabsRect ?? libOuterFallback;
+              final cachedEditorTo = targetIsInfinite
+                  ? _lastInfiniteEditorTabsRect
+                  : _lastEditorTabsRect;
               _tabsFlightFrom =
                   currentMidFlightRect ??
                   (enteringDoc
-                      ? insetLibraryRect(rawLibFrom)
-                      : (measuredFrom ?? _lastEditorTabsRect ?? editorFallback));
+                      ? _insetLibraryTabsRect(rawLibFrom, viewportWidth)
+                      : (measuredFrom ??
+                            _lastEditorTabsRect ??
+                            editorFallback));
               _tabsFlightTo = enteringDoc
-                  ? (_lastEditorTabsRect ?? editorFallback)
-                  : insetLibraryRect(rawLibTo);
+                  ? (cachedEditorTo ?? editorFallback)
+                  : _insetLibraryTabsRect(rawLibTo, viewportWidth);
               _tabsFlightActive = true;
               _tabsSlotVisibility.visible = false;
               _tabsFlightController.duration = enteringDoc
-                  ? const Duration(milliseconds: 320)
-                  : const Duration(milliseconds: 260);
+                  ? const Duration(milliseconds: 260)
+                  : const Duration(milliseconds: 240);
               _tabsFlightController.forward(from: 0.0);
             } else if (_tabsFlightActive) {
               _tabsFlightActive = false;
@@ -675,12 +735,13 @@ class _MeowoShellState extends State<MeowoShell>
             }
           }
           _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
-          if (!_tabsFlightActive) {
-            if (tabsInsideLibrary) {
-              _recordActiveTabsRect(inLibrary: true);
-            } else if (inlineTabsInEditor) {
-              _recordActiveTabsRect(inLibrary: false);
-            }
+          if (tabsInsideLibrary) {
+            _recordActiveTabsRect(inLibrary: true);
+          } else if (inlineTabsInEditor) {
+            _recordActiveTabsRect(
+              inLibrary: false,
+              isInfinite: currentTab.meta.isInfinite,
+            );
           }
           return PopScope(
             canPop: currentTab == null && !importing,
@@ -707,7 +768,6 @@ class _MeowoShellState extends State<MeowoShell>
                     ),
                     Expanded(
                       child: Stack(
-                        key: _shellStackKey,
                         fit: StackFit.expand,
                         children: [
                           Builder(
@@ -721,11 +781,11 @@ class _MeowoShellState extends State<MeowoShell>
                                   ? MeowoMotion.exitFast
                                   : switch (transition) {
                                       _ShellTransitionKind.enterDocument =>
-                                        const Duration(milliseconds: 320),
-                                      _ShellTransitionKind.returnToLibrary =>
                                         const Duration(milliseconds: 260),
+                                      _ShellTransitionKind.returnToLibrary =>
+                                        const Duration(milliseconds: 240),
                                       _ShellTransitionKind.closeDocument =>
-                                        const Duration(milliseconds: 250),
+                                        const Duration(milliseconds: 220),
                                     };
                               return AnimatedSwitcher(
                                 duration: duration,
@@ -752,118 +812,110 @@ class _MeowoShellState extends State<MeowoShell>
                                       ),
                                     );
                                   }
-                                  return IgnorePointer(
-                                    ignoring: !isIncoming,
-                                    child: AnimatedBuilder(
-                                      animation: animation,
-                                      child: child,
-                                      builder: (context, content) {
-                                        final t = animation.value.clamp(
-                                          0.0,
-                                          1.0,
-                                        );
-                                        if (transition ==
-                                            _ShellTransitionKind
-                                                .enterDocument) {
-                                          if (isIncoming) {
-                                            final scale = 0.91 + 0.09 * t;
-                                            final dy = (1.0 - t) * 32.0;
-                                            final opacity = (t / 0.50).clamp(
-                                              0.0,
-                                              1.0,
-                                            );
-                                            final radius = (1.0 - t) * 26.0;
-                                            return Opacity(
-                                              opacity: opacity,
-                                              child: Transform.translate(
-                                                offset: Offset(0, dy),
-                                                child: Transform.scale(
-                                                  scale: scale,
-                                                  child: radius > 0.5
-                                                      ? ClipRSuperellipse(
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                radius,
-                                                              ),
-                                                          child: content,
-                                                        )
-                                                      : content,
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                          final scale = 0.955 + 0.045 * t;
-                                          return Opacity(
-                                            opacity: (t / 0.65).clamp(0.0, 1.0),
-                                            child: Transform.scale(
-                                              scale: scale,
-                                              child: content,
+                                  // 100% GPU compositor-layer transitions
+                                  // (FadeTransition + SlideTransition +
+                                  // ScaleTransition over RepaintBoundary) —
+                                  // zero per-frame widget rebuilds, zero
+                                  // ClipRSuperellipse / Opacity saveLayer
+                                  // rasterization stalls on 144Hz tablets.
+                                  if (transition ==
+                                      _ShellTransitionKind.enterDocument) {
+                                    if (isIncoming) {
+                                      final fade = CurvedAnimation(
+                                        parent: animation,
+                                        curve: const Interval(0.0, 0.50),
+                                      );
+                                      return IgnorePointer(
+                                        ignoring: false,
+                                        child: FadeTransition(
+                                          opacity: fade,
+                                          child: SlideTransition(
+                                            position: Tween<Offset>(
+                                              begin: const Offset(0, 0.032),
+                                              end: Offset.zero,
+                                            ).animate(animation),
+                                            child: ScaleTransition(
+                                              scale: Tween<double>(
+                                                begin: 0.96,
+                                                end: 1.0,
+                                              ).animate(animation),
+                                              child: child,
                                             ),
-                                          );
-                                        }
-
-                                        final isClose =
-                                            transition ==
-                                            _ShellTransitionKind.closeDocument;
-                                        if (!isIncoming) {
-                                          final progress = 1.0 - t;
-                                          final minScale = isClose
-                                              ? 0.85
-                                              : 0.90;
-                                          final maxDrop = isClose ? 48.0 : 28.0;
-                                          final scale =
-                                              1.0 -
-                                              (1.0 - minScale) * progress;
-                                          final dy = maxDrop * progress;
-                                          final radius =
-                                              (isClose ? 30.0 : 24.0) *
-                                              progress;
-                                          final opacity =
-                                              (1.0 -
-                                                      (progress /
-                                                              (isClose
-                                                                  ? 0.65
-                                                                  : 0.72))
-                                                          .clamp(0.0, 1.0))
-                                                  .clamp(0.0, 1.0);
-                                          return Opacity(
-                                            opacity: opacity,
-                                            child: Transform.translate(
-                                              offset: Offset(0, dy),
-                                              child: Transform.scale(
-                                                scale: scale,
-                                                child: radius > 0.5
-                                                    ? ClipRSuperellipse(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              radius,
-                                                            ),
-                                                        child: content,
-                                                      )
-                                                    : content,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                        final scale = 0.955 + 0.045 * t;
-                                        final opacity = (0.25 + 0.75 * t).clamp(
-                                          0.0,
-                                          1.0,
-                                        );
-                                        return Opacity(
-                                          opacity: opacity,
-                                          child: Transform.scale(
-                                            scale: scale,
-                                            child: content,
                                           ),
-                                        );
-                                      },
+                                        ),
+                                      );
+                                    }
+                                    return IgnorePointer(
+                                      ignoring: true,
+                                      child: FadeTransition(
+                                        opacity: CurvedAnimation(
+                                          parent: animation,
+                                          curve: const Interval(0.25, 1.0),
+                                        ),
+                                        child: ScaleTransition(
+                                          scale: Tween<double>(
+                                            begin: 0.975,
+                                            end: 1.0,
+                                          ).animate(animation),
+                                          child: child,
+                                        ),
+                                      ),
+                                    );
+                                  }
+
+                                  final isClose =
+                                      transition ==
+                                      _ShellTransitionKind.closeDocument;
+                                  if (!isIncoming) {
+                                    return IgnorePointer(
+                                      ignoring: true,
+                                      child: FadeTransition(
+                                        opacity: CurvedAnimation(
+                                          parent: animation,
+                                          curve: Interval(
+                                            isClose ? 0.30 : 0.22,
+                                            1.0,
+                                          ),
+                                        ),
+                                        child: SlideTransition(
+                                          position: Tween<Offset>(
+                                            begin: Offset(
+                                              0,
+                                              isClose ? 0.055 : 0.030,
+                                            ),
+                                            end: Offset.zero,
+                                          ).animate(animation),
+                                          child: ScaleTransition(
+                                            scale: Tween<double>(
+                                              begin: isClose ? 0.92 : 0.955,
+                                              end: 1.0,
+                                            ).animate(animation),
+                                            child: child,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return IgnorePointer(
+                                    ignoring: false,
+                                    child: FadeTransition(
+                                      opacity: Tween<double>(
+                                        begin: 0.35,
+                                        end: 1.0,
+                                      ).animate(animation),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 0.975,
+                                          end: 1.0,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
                                     ),
                                   );
                                 },
                                 child: KeyedSubtree(
                                   key: ValueKey(shellViewKey),
-                                  child: body,
+                                  child: RepaintBoundary(child: body),
                                 ),
                               );
                             },
@@ -872,30 +924,43 @@ class _MeowoShellState extends State<MeowoShell>
                               _tabsFlightFrom != null &&
                               _tabsFlightTo != null &&
                               workspace.tabs.isNotEmpty)
-                            AnimatedBuilder(
-                              animation: _tabsFlightController,
-                              builder: (context, child) {
-                                final t = MeowoMotion.standard.transform(
-                                  _tabsFlightController.value.clamp(0.0, 1.0),
-                                );
-                                final rect = Rect.lerp(
-                                  _tabsFlightFrom!,
-                                  _tabsFlightTo!,
-                                  t,
-                                )!;
-                                return Positioned(
-                                  left: rect.left,
-                                  top: rect.top,
-                                  width: rect.width,
-                                  height: rect.height,
-                                  child: IgnorePointer(child: child),
-                                );
-                              },
-                              child: Material(
-                                color: Colors.transparent,
-                                child: buildTabsBar(
-                                  inline: true,
-                                  showLibraryTab: false,
+                            Positioned(
+                              left: _tabsFlightTo!.left,
+                              top: _tabsFlightTo!.top,
+                              width: _tabsFlightTo!.width,
+                              height: _tabsFlightTo!.height,
+                              child: IgnorePointer(
+                                child: AnimatedBuilder(
+                                  animation: _tabsFlightController,
+                                  builder: (context, child) {
+                                    final t = MeowoMotion.standard.transform(
+                                      _tabsFlightController.value.clamp(
+                                        0.0,
+                                        1.0,
+                                      ),
+                                    );
+                                    final dx =
+                                        (_tabsFlightFrom!.left -
+                                            _tabsFlightTo!.left) *
+                                        (1.0 - t);
+                                    final dy =
+                                        (_tabsFlightFrom!.top -
+                                            _tabsFlightTo!.top) *
+                                        (1.0 - t);
+                                    return Transform.translate(
+                                      offset: Offset(dx, dy),
+                                      child: child,
+                                    );
+                                  },
+                                  child: RepaintBoundary(
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: buildTabsBar(
+                                        inline: true,
+                                        showLibraryTab: false,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1289,12 +1354,10 @@ class _TabsBarState extends State<_TabsBar> {
     return Material(
       color: scheme.surface,
       child: Container(
-        constraints: const BoxConstraints(minHeight: MeowoControl.topBarHeight),
-        padding: EdgeInsetsDirectional.fromSTEB(
-          widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
-          4,
-          widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
-          4,
+        height: MeowoControl.topBarHeight,
+        alignment: Alignment.center,
+        padding: EdgeInsetsDirectional.symmetric(
+          horizontal: widget.showLibraryTab ? 6 : (wideLib ? 24 : 14),
         ),
         decoration: widget.showLibraryTab
             ? null

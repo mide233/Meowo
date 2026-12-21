@@ -2182,34 +2182,25 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                   );
                 },
                 child: showOverlayBar
-                    ? ClipRRect(
+                    ? Container(
                         key: ValueKey(
                           showInkBar
-                              ? 'reader-scroll-ink-bar-clip'
-                              : 'reader-scroll-zoom-bar-clip',
+                              ? 'reader-scroll-ink-bar'
+                              : 'reader-scroll-zoom-bar',
                         ),
-                        borderRadius: BorderRadius.circular(24),
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                          child: Container(
-                            key: ValueKey(
-                              showInkBar
-                                  ? 'reader-scroll-ink-bar'
-                                  : 'reader-scroll-zoom-bar',
+                        decoration: MeowoSurface.floatingGlassDecoration(
+                          context,
+                          radius: 24,
+                          lightAlpha: 0.96,
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
                             ),
-                            decoration: MeowoSurface.floatingGlassDecoration(
-                              context,
-                              radius: 24,
-                              lightAlpha: 0.88,
-                            ),
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              child: Row(
+                            child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   if (showInkBar) ...[
@@ -2356,9 +2347,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                               ),
                             ),
                           ),
-                          ),
-                        ),
-                      )
+                        )
                     : const SizedBox.shrink(),
               ),
             ),

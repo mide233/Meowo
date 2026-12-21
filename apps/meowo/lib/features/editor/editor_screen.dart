@@ -87,8 +87,7 @@ class EditorScreenState extends State<EditorScreen>
       return;
     }
     try {
-      final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
-      final image = renderObject.toImageSync(pixelRatio: dpr);
+      final image = renderObject.toImageSync(pixelRatio: 1.0);
       _outgoingSnapshot?.dispose();
       _outgoingSnapshot = image;
     } catch (_) {
@@ -555,82 +554,101 @@ class EditorScreenState extends State<EditorScreen>
         (_tabTransitionKind == TabViewportTransitionKind.switchPrev ? -1.0 : 1.0) *
         (isRtl ? -1.0 : 1.0);
 
-    final incomingLayer = RepaintBoundary(
+    final curved = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: MeowoMotion.standard,
+    );
+    final Widget incomingLayer = RepaintBoundary(
       key: _tabSnapshotKey,
-      child: AnimatedBuilder(
-        animation: _tabTransitionController,
-        builder: (context, inner) {
-          final raw = _tabTransitionController.value;
-          if (raw >= 1.0) return inner!;
-          final t = MeowoMotion.standard.transform(raw);
-          if (isClose) {
-            final scale = 0.955 + 0.045 * t;
-            final opacity = (0.30 + 0.70 * t).clamp(0.0, 1.0);
-            return Opacity(
-              opacity: opacity,
-              child: Transform.scale(scale: scale, child: inner),
-            );
-          }
-          final dx = (1.0 - t) * 56.0 * dirSign;
-          final scale = 0.975 + 0.025 * t;
-          final opacity = ((raw - 0.05) / 0.75).clamp(0.0, 1.0);
-          return Opacity(
-            opacity: _outgoingSnapshot != null ? opacity : (0.35 + 0.65 * t),
-            child: Transform.translate(
-              offset: Offset(dx, 0),
-              child: Transform.scale(scale: scale, child: inner),
+      child: isClose
+          ? FadeTransition(
+              opacity: Tween<double>(begin: 0.30, end: 1.0).animate(curved),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+                child: child,
+              ),
+            )
+          : FadeTransition(
+              opacity: Tween<double>(
+                begin: _outgoingSnapshot != null ? 0.0 : 0.35,
+                end: 1.0,
+              ).animate(
+                CurvedAnimation(
+                  parent: _tabTransitionController,
+                  curve: const Interval(0.05, 0.80),
+                ),
+              ),
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0.045 * dirSign, 0),
+                  end: Offset.zero,
+                ).animate(curved),
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.98, end: 1.0).animate(curved),
+                  child: child,
+                ),
+              ),
             ),
-          );
-        },
-        child: child,
-      ),
     );
 
     final Widget? outgoingLayer = _outgoingSnapshot == null
         ? null
         : Positioned.fill(
             child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _tabTransitionController,
-                builder: (context, inner) {
-                  final raw = _tabTransitionController.value;
-                  final t = MeowoMotion.standard.transform(raw);
-                  if (isClose) {
-                    final outOpacity = (1.0 - (raw / 0.72).clamp(0.0, 1.0));
-                    final scale = 1.0 - 0.12 * t;
-                    final dy = 40.0 * t;
-                    final radius = 24.0 * t;
-                    return Opacity(
-                      opacity: outOpacity,
-                      child: Transform.translate(
-                        offset: Offset(0, dy),
-                        child: Transform.scale(
-                          scale: scale,
-                          child: ClipRSuperellipse(
-                            borderRadius: BorderRadius.circular(radius),
-                            child: inner,
+              child: RepaintBoundary(
+                child: isClose
+                    ? FadeTransition(
+                        opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
+                          CurvedAnimation(
+                            parent: _tabTransitionController,
+                            curve: const Interval(0.0, 0.72),
+                          ),
+                        ),
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: Offset.zero,
+                            end: const Offset(0, 0.045),
+                          ).animate(curved),
+                          child: ScaleTransition(
+                            scale: Tween<double>(
+                              begin: 1.0,
+                              end: 0.90,
+                            ).animate(curved),
+                            child: RawImage(
+                              image: _outgoingSnapshot,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.topCenter,
+                              filterQuality: FilterQuality.low,
+                            ),
+                          ),
+                        ),
+                      )
+                    : FadeTransition(
+                        opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
+                          CurvedAnimation(
+                            parent: _tabTransitionController,
+                            curve: const Interval(0.0, 0.65),
+                          ),
+                        ),
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: Offset.zero,
+                            end: Offset(-0.035 * dirSign, 0),
+                          ).animate(curved),
+                          child: ScaleTransition(
+                            scale: Tween<double>(
+                              begin: 1.0,
+                              end: 0.975,
+                            ).animate(curved),
+                            child: RawImage(
+                              image: _outgoingSnapshot,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.topCenter,
+                              filterQuality: FilterQuality.low,
+                            ),
                           ),
                         ),
                       ),
-                    );
-                  }
-                  final outOpacity = (1.0 - (raw / 0.65).clamp(0.0, 1.0));
-                  final dx = -44.0 * t * dirSign;
-                  final scale = 1.0 - 0.025 * t;
-                  return Opacity(
-                    opacity: outOpacity,
-                    child: Transform.translate(
-                      offset: Offset(dx, 0),
-                      child: Transform.scale(scale: scale, child: inner),
-                    ),
-                  );
-                },
-                child: RawImage(
-                  image: _outgoingSnapshot,
-                  fit: BoxFit.cover,
-                  alignment: Alignment.topCenter,
-                  filterQuality: FilterQuality.medium,
-                ),
               ),
             ),
           );

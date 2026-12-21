@@ -242,31 +242,28 @@ class ReaderTopChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Material(
-          key: const ValueKey('reader-top-bar'),
-          color: scheme.surface.withValues(alpha: 0.84),
-          elevation: 0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: MeowoSurface.dividerColor(scheme),
-                  width: 0.8,
-                ),
-              ),
+    return Material(
+      key: const ValueKey('reader-top-bar'),
+      color: scheme.surface.withValues(alpha: 0.96),
+      elevation: 0,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.8,
             ),
-            child: SafeArea(
-              bottom: false,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: kMeowoWorkspaceTopBarHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Row(
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMeowoWorkspaceTopBarHeight,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
                     children: [
                       IconButton(
                         key: const ValueKey('reader-back'),
@@ -530,8 +527,6 @@ class ReaderTopChrome extends StatelessWidget {
         ),
         ),
       ),
-    ),
-    ),
     ),
     );
   }
@@ -918,23 +913,20 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                 )
               : const SizedBox.shrink(),
         ),
-        ClipRect(
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: Material(
-              key: const ValueKey('reader-bottom-bar'),
-              color: scheme.surface.withValues(alpha: 0.84),
-              elevation: 0,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: MeowoSurface.dividerColor(scheme),
-                      width: 0.8,
-                    ),
-                  ),
+        Material(
+          key: const ValueKey('reader-bottom-bar'),
+          color: scheme.surface.withValues(alpha: 0.96),
+          elevation: 0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: MeowoSurface.dividerColor(scheme),
+                  width: 0.8,
                 ),
-                child: SafeArea(
+              ),
+            ),
+            child: SafeArea(
                   top: false,
                   minimum: const EdgeInsets.only(bottom: 12),
                   child: Column(
@@ -1125,8 +1117,6 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                 ),
               ),
             ),
-          ),
-        ),
       ],
     );
   }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2680,23 +2679,17 @@ class _EditorGlassPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: DecoratedBox(
-          decoration: MeowoSurface.floatingGlassDecoration(
-            context,
-            radius: 18,
-            lightAlpha: 0.86,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: child,
-            ),
-          ),
+    return DecoratedBox(
+      decoration: MeowoSurface.floatingGlassDecoration(
+        context,
+        radius: 18,
+        lightAlpha: 0.96,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: child,
         ),
       ),
     );
