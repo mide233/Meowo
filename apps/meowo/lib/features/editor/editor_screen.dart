@@ -360,22 +360,62 @@ class EditorScreenState extends State<EditorScreen> {
           ): () {
             if (controller.meta.isBook) unawaited(_openSearch());
           },
-          const SingleActivator(LogicalKeyboardKey.equal): () =>
-              _canvasKey.currentState?.zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.equal, shift: true): () =>
-              _canvasKey.currentState?.zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.add): () =>
-              _canvasKey.currentState?.zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.numpadAdd): () =>
-              _canvasKey.currentState?.zoomBy(1.25),
-          const SingleActivator(LogicalKeyboardKey.minus): () =>
-              _canvasKey.currentState?.zoomBy(0.8),
-          const SingleActivator(LogicalKeyboardKey.numpadSubtract): () =>
-              _canvasKey.currentState?.zoomBy(0.8),
-          const SingleActivator(LogicalKeyboardKey.digit0): () =>
-              _canvasKey.currentState?.resetToFit(),
-          const SingleActivator(LogicalKeyboardKey.numpad0): () =>
-              _canvasKey.currentState?.resetToFit(),
+          const SingleActivator(LogicalKeyboardKey.equal): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(1.25);
+            } else {
+              _canvasKey.currentState?.zoomBy(1.25);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.equal, shift: true): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(1.25);
+            } else {
+              _canvasKey.currentState?.zoomBy(1.25);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.add): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(1.25);
+            } else {
+              _canvasKey.currentState?.zoomBy(1.25);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.numpadAdd): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(1.25);
+            } else {
+              _canvasKey.currentState?.zoomBy(1.25);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.minus): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(0.8);
+            } else {
+              _canvasKey.currentState?.zoomBy(0.8);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.numpadSubtract): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.zoomBy(0.8);
+            } else {
+              _canvasKey.currentState?.zoomBy(0.8);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.digit0): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.resetZoom();
+            } else {
+              _canvasKey.currentState?.resetToFit();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.numpad0): () {
+            if (_readerScrollActive) {
+              _readerScrollKey.currentState?.resetZoom();
+            } else {
+              _canvasKey.currentState?.resetToFit();
+            }
+          },
         };
         if (controller.readerMode) {
           return CallbackShortcuts(
@@ -1112,15 +1152,24 @@ class EditorScreenState extends State<EditorScreen> {
       case LogicalKeyboardKey.equal ||
             LogicalKeyboardKey.add ||
             LogicalKeyboardKey.numpadAdd:
-        if (scrollView != null) return KeyEventResult.handled;
+        if (scrollView != null) {
+          scrollView.zoomBy(1.25);
+          return KeyEventResult.handled;
+        }
         canvas!.zoomBy(1.25);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
-        if (scrollView != null) return KeyEventResult.handled;
+        if (scrollView != null) {
+          scrollView.zoomBy(0.8);
+          return KeyEventResult.handled;
+        }
         canvas!.zoomBy(0.8);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
-        if (scrollView != null) return KeyEventResult.handled;
+        if (scrollView != null) {
+          scrollView.resetZoom();
+          return KeyEventResult.handled;
+        }
         canvas!.resetToFit();
         return KeyEventResult.handled;
       default:

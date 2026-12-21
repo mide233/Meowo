@@ -743,7 +743,13 @@ class EditorController extends ChangeNotifier {
     if (maxDim * targetScale > 2048.0) {
       targetScale = (2048.0 / maxDim).clamp(baseScale, 8.0).toDouble();
     }
-    if (targetScale <= baseScale * 1.1) return;
+    if (targetScale <= baseScale * 1.1) {
+      if (_zoomTile != null && _zoomTile!.pageId == page.id) {
+        _clearZoomTile();
+        _notify();
+      }
+      return;
+    }
 
     final existing = _zoomTile;
     if (existing != null &&

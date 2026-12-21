@@ -7,7 +7,9 @@ import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/epub_reflow_view.dart';
+import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
@@ -191,6 +193,130 @@ void main() {
       }
     });
     expect(coverCache.peek(summary), isNotNull);
+  });
+
+  testWidgets('CanvasView mid-zoom pinch crossing viewport width stays continuous with zero jump', (tester) async {
+    _setPhoneSurface(tester, const Size(1238, 825));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final epubPath = File(
+      '${Directory.current.path}/../../packages/meowo_core/native/tests/fixtures/sample.epub',
+    );
+    if (!epubPath.existsSync()) return;
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final imported = await harness.repository.importBook(epubPath.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final state = tester.state<CanvasViewState>(find.byType(CanvasView));
+    expect(state.zoom, closeTo(1.0, 0.01));
+
+    // Start an off-center 2-finger pinch (natural right-hand tablet grip) and
+    // smoothly expand past the pageWidth == viewport.width threshold (~225%).
+    const focusX = 820.0;
+    const focusY = 420.0;
+    final g1 = await tester.startGesture(const Offset(focusX - 40, focusY));
+    final g2 = await tester.startGesture(const Offset(focusX + 40, focusY));
+    await tester.pump();
+
+    var prevRect = state.pagePixelRect!;
+    var crossedViewportWidth = false;
+    for (var step = 1; step <= 18; step++) {
+      final halfSpan = 40.0 + step * 12.0; // 80 -> 512 (zooms past 3x)
+      await g1.moveTo(Offset(focusX - halfSpan, focusY));
+      await g2.moveTo(Offset(focusX + halfSpan, focusY));
+      await tester.pump();
+      final currRect = state.pagePixelRect!;
+      if (prevRect.width <= 1238.0 && currRect.width > 1238.0) {
+        crossedViewportWidth = true;
+      }
+      // Every single pinch frame must move smoothly (no sideways teleport).
+      expect(
+        (currRect.center.dx - prevRect.center.dx).abs(),
+        lessThan(45.0),
+        reason: 'Step $step jumped horizontally from ${prevRect.center.dx} to ${currRect.center.dx} (width=${currRect.width})',
+      );
+      prevRect = currRect;
+    }
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+
+    expect(crossedViewportWidth, isTrue);
+    expect(state.zoom, greaterThan(2.5));
+  });
+
+  testWidgets('Continuous scroll reader supports 2-finger pinch zoom and zoom pill reset', (tester) async {
+    _setPhoneSurface(tester, const Size(1000, 800));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final epubPath = File(
+      '${Directory.current.path}/../../packages/meowo_core/native/tests/fixtures/sample.epub',
+    );
+    if (!epubPath.existsSync()) return;
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final imported = await harness.repository.importBook(epubPath.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final controller = workspace.activeTab!;
+    controller.setReaderLayout(ReaderLayout.scroll);
+    await tester.pumpAndSettle();
+
+    final scrollFinder = find.byType(ReaderScrollView);
+    expect(scrollFinder, findsOneWidget);
+    final scrollState = tester.state<ReaderScrollViewState>(scrollFinder);
+    expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsNothing);
+
+    // Pinch outward with 2 touch pointers on the continuous scroll surface.
+    final center = tester.getCenter(scrollFinder);
+    final g1 = await tester.startGesture(center + const Offset(-60, 0));
+    final g2 = await tester.startGesture(center + const Offset(60, 0));
+    await tester.pump();
+    for (var i = 1; i <= 8; i++) {
+      final dx = 60.0 + i * 18.0; // 120 -> 408
+      await g1.moveTo(center + Offset(-dx, 0));
+      await g2.moveTo(center + Offset(dx, 0));
+      await tester.pump();
+    }
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+
+    expect(scrollState.scrollZoom, greaterThan(1.8));
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scroll-zoom-reset')), findsOneWidget);
+
+    // Tap '+' to zoom further and verify max zoom > 2.5 works smoothly.
+    final beforePlus = scrollState.scrollZoom;
+    await tester.tap(find.byKey(const ValueKey('scroll-zoom-in')));
+    await tester.pumpAndSettle();
+    expect(scrollState.scrollZoom, greaterThan(beforePlus));
+
+    // Tap percentage pill to reset back to 100%.
+    await tester.tap(find.byKey(const ValueKey('scroll-zoom-reset')));
+    await tester.pumpAndSettle();
+    expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsNothing);
   });
 }
 

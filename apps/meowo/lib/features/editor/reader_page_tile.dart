@@ -25,6 +25,7 @@ class ReaderPageTile extends StatefulWidget {
     this.onCommitScrollStroke,
     this.onEraseScrollSegment,
     this.onEraseScrollEnd,
+    this.pinchActive = false,
   });
 
   final EditorController controller;
@@ -64,6 +65,7 @@ class ReaderPageTile extends StatefulWidget {
   final void Function(int pageIndex, Offset from, Offset to)?
       onEraseScrollSegment;
   final VoidCallback? onEraseScrollEnd;
+  final bool pinchActive;
 
   @override
   State<ReaderPageTile> createState() => ReaderPageTileState();
@@ -110,6 +112,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   @override
   void didUpdateWidget(covariant ReaderPageTile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.pinchActive && !oldWidget.pinchActive) {
+      _cancelTileInk();
+    }
     if (oldWidget.index != widget.index) {
       widget.onTileIndexChanged?.call(_token, widget.index);
     }
@@ -423,7 +428,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     double scale, {
     required bool stylusOnly,
   }) {
-    if (controller.readOnly || !scale.isFinite || scale <= 0) return;
+    if (widget.pinchActive || controller.readOnly || !scale.isFinite || scale <= 0) return;
     final isStylus = event.kind == PointerDeviceKind.stylus;
     final isInvertedStylus = event.kind == PointerDeviceKind.invertedStylus;
     if (stylusOnly && !isStylus && !isInvertedStylus) return;

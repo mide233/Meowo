@@ -822,20 +822,23 @@ RgbaRenderResult BookSessionCache::render_page_rgba(
 
   // MuPDF 1.26.3's `fz_get_pixmap_from_image` for `image->scalable` (inline
   // <svg> in fixed-layout EPUBs) returns a subarea pixmap without updating
-  // `local_ctm`, causing clipped tiles to stretch/misalign. When a clipped tile
-  // is requested on a page containing a scalable image, render the full page at
-  // a bounded high-res scale (never triggering subarea cropping inside MuPDF)
-  // and crop the exact target sub-rectangle in memory.
+  // `local_ctm`, causing clipped tiles to stretch/misalign. EPUB pages can also
+  // wrap scalable SVG/HTML boxes inside clip/group nodes. When a clipped tile
+  // is requested on a scalable-image page or any EPUB page, render the full
+  // page at a bounded high-res scale (never triggering subarea cropping inside
+  // MuPDF) and crop the exact target sub-rectangle in memory.
   const bool is_clipped = (clip_w > 0 && clip_h > 0) &&
                           (target_bbox.x0 != page_bbox.x0 ||
                            target_bbox.y0 != page_bbox.y0 ||
                            target_bbox.x1 != page_bbox.x1 ||
                            target_bbox.y1 != page_bbox.y1);
-  const bool use_full_then_crop = is_clipped && dl->has_scalable_image;
+  bool use_full_then_crop =
+      is_clipped && (dl->has_scalable_image || format == "epub");
+  fz_var(use_full_then_crop);
 
   fz_try(session->ctx) {
     if (use_full_then_crop) {
-      constexpr float kMaxFullScalableDim = 3400.0f;
+      constexpr float kMaxFullScalableDim = 3800.0f;
       const float page_w_pts = std::max(1.0f, dl->bounds.x1 - dl->bounds.x0);
       const float page_h_pts = std::max(1.0f, dl->bounds.y1 - dl->bounds.y0);
       const float render_scale =
@@ -863,19 +866,19 @@ RgbaRenderResult BookSessionCache::render_page_rgba(
                            static_cast<double>(fscale);
       const int32_t cx0 = std::clamp(
           static_cast<int32_t>(
-              std::floor((target_bbox.x0 - page_bbox.x0) * ratio)),
+              std::lround((target_bbox.x0 - page_bbox.x0) * ratio)),
           0, std::max(0, full_w - 1));
       const int32_t cy0 = std::clamp(
           static_cast<int32_t>(
-              std::floor((target_bbox.y0 - page_bbox.y0) * ratio)),
+              std::lround((target_bbox.y0 - page_bbox.y0) * ratio)),
           0, std::max(0, full_h - 1));
       const int32_t cx1 = std::clamp(
           static_cast<int32_t>(
-              std::ceil((target_bbox.x1 - page_bbox.x0) * ratio)),
+              std::lround((target_bbox.x1 - page_bbox.x0) * ratio)),
           cx0 + 1, full_w);
       const int32_t cy1 = std::clamp(
           static_cast<int32_t>(
-              std::ceil((target_bbox.y1 - page_bbox.y0) * ratio)),
+              std::lround((target_bbox.y1 - page_bbox.y0) * ratio)),
           cy0 + 1, full_h);
       const int32_t crop_w = cx1 - cx0;
       const int32_t crop_h = cy1 - cy0;

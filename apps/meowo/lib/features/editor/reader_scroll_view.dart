@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
@@ -43,6 +44,7 @@ class ReaderScrollView extends StatefulWidget {
 
 class ReaderScrollViewState extends State<ReaderScrollView> {
   ScrollController? _scrollController;
+  final ScrollController _horizontalController = ScrollController();
   ReaderScrollMetrics? _metrics;
   Timer? _anchorTimer;
   Timer? _windowTimer;
@@ -69,14 +71,245 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   bool _readerInfoLoadScheduled = false;
   int _debugTileBuildCount = 0;
   final Set<int> _debugBuiltPageIndexes = {};
-  double _scrollZoom = 1.0;
+  double _scrollZoom = kReaderScrollMinZoom;
+  final Map<int, Offset> _pinchTouches = {};
+  bool _scrollPinching = false;
+  Offset _pinchLastCenter = Offset.zero;
+  double _pinchLastDistance = 1.0;
+  double _trackpadBaseZoom = kReaderScrollMinZoom;
+  DateTime? _lastPinchEndTime;
+  double? _pendingZoomScrollV;
+  double? _pendingZoomScrollH;
+  bool _zoomSyncScheduled = false;
 
   double get scrollZoom => _scrollZoom;
 
-  void setScrollZoom(double nextZoom) {
-    final clamped = nextZoom.clamp(1.0, 2.5).toDouble();
-    if ((clamped - _scrollZoom).abs() < 0.01) return;
-    setState(() => _scrollZoom = clamped);
+  bool get _recentlyPinched {
+    final ended = _lastPinchEndTime;
+    if (ended == null) return false;
+    return DateTime.now().difference(ended) < const Duration(milliseconds: 220);
+  }
+
+  void _handleTapBlank() {
+    if (_scrollPinching || _recentlyPinched) return;
+    widget.onReaderChromeToggle?.call();
+  }
+
+  void setScrollZoom(
+    double nextZoom, {
+    Offset? focalViewportPoint,
+    Offset panDelta = Offset.zero,
+  }) {
+    if (_disposed || !mounted) return;
+    final clamped = nextZoom.isFinite
+        ? nextZoom.clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom).toDouble()
+        : kReaderScrollMinZoom;
+    final snapped = clamped <= kReaderScrollMinZoom + 0.01
+        ? kReaderScrollMinZoom
+        : clamped;
+    final zoomChanged = (snapped - _scrollZoom).abs() >= 0.002;
+    final hasPan = panDelta.distanceSquared > 0.25;
+    if (!zoomChanged && !hasPan) return;
+
+    final oldMetrics = _metrics;
+    final vCtrl = _scrollController;
+    final pages = controller.pages;
+    if (oldMetrics != null &&
+        vCtrl != null &&
+        vCtrl.hasClients &&
+        pages.isNotEmpty &&
+        oldMetrics.viewport.width > 0 &&
+        oldMetrics.viewport.height > 0) {
+      final viewport = oldMetrics.viewport;
+      final focus = focalViewportPoint ?? viewport.center(Offset.zero);
+      final baseMetrics = (oldMetrics.zoom - _scrollZoom).abs() < 0.0001
+          ? oldMetrics
+          : ReaderScrollMetrics(
+              pages: pages,
+              viewport: viewport,
+              zoom: _scrollZoom,
+            );
+      final oldV = _pendingZoomScrollV ?? vCtrl.position.pixels;
+      final oldH = _pendingZoomScrollH ??
+          (_horizontalController.hasClients
+              ? _horizontalController.position.pixels
+              : 0.0);
+
+      final contentY = oldV + focus.dy;
+      final pageIndex = baseMetrics.pageAtScrollOffset(contentY);
+      final oldPageTop = baseMetrics.offsetForPage(pageIndex);
+      final oldPageHeight = math.max(1.0, baseMetrics.extentFor(pageIndex));
+      final pageFracY = (contentY - oldPageTop) / oldPageHeight;
+
+      final contentX = oldH + focus.dx;
+      final oldPageWidth = math.max(1.0, baseMetrics.pageWidth);
+      final pageFracX = (contentX - baseMetrics.pageLeft) / oldPageWidth;
+
+      final newMetrics = ReaderScrollMetrics(
+        pages: pages,
+        viewport: viewport,
+        zoom: snapped,
+      );
+      final targetV = (newMetrics.offsetForPage(pageIndex) +
+              pageFracY * newMetrics.extentFor(pageIndex) -
+              focus.dy -
+              panDelta.dy)
+          .clamp(0.0, newMetrics.maxScrollExtent)
+          .toDouble();
+      final maxH = math.max(0.0, newMetrics.contentWidth - viewport.width);
+      final targetH = snapped <= kReaderScrollMinZoom + 0.01
+          ? 0.0
+          : (newMetrics.pageLeft +
+                  pageFracX * newMetrics.pageWidth -
+                  focus.dx -
+                  panDelta.dx)
+              .clamp(0.0, maxH)
+              .toDouble();
+      _pendingZoomScrollV = targetV;
+      _pendingZoomScrollH = targetH;
+      _pendingRestoreOffset = null;
+      _pinnedAnchorIndex = null;
+      _scheduleZoomOffsetSync();
+    }
+
+    if (zoomChanged) {
+      setState(() => _scrollZoom = snapped);
+    }
+  }
+
+  void zoomBy(double factor) {
+    if (!factor.isFinite || factor <= 0) return;
+    setScrollZoom(_scrollZoom * factor);
+  }
+
+  void resetZoom() {
+    setScrollZoom(kReaderScrollMinZoom);
+  }
+
+  void _scheduleZoomOffsetSync() {
+    if (_zoomSyncScheduled || _disposed) return;
+    _zoomSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _zoomSyncScheduled = false;
+      if (!mounted || _disposed) return;
+      final targetV = _pendingZoomScrollV;
+      final targetH = _pendingZoomScrollH;
+      _pendingZoomScrollV = null;
+      _pendingZoomScrollH = null;
+      final vCtrl = _scrollController;
+      if (targetV != null && vCtrl != null && vCtrl.hasClients) {
+        final pos = vCtrl.position;
+        final clampedV = targetV
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent)
+            .toDouble();
+        if ((clampedV - pos.pixels).abs() > 0.25) {
+          _programmaticScroll = true;
+          try {
+            vCtrl.jumpTo(clampedV);
+          } finally {
+            _programmaticScroll = false;
+          }
+        }
+        final metrics = _metrics;
+        if (metrics != null && metrics.pageCount > 0) {
+          final anchor = _clampedIndex(
+            metrics.anchorPageForScrollOffset(clampedV),
+          );
+          _anchorIndex = anchor;
+          _lastAnchorPageId = _pageIdAt(anchor);
+          controller.noteReaderScrollAnchor(anchor);
+          _scheduleWindowUpdate();
+          _scheduleAnchorSync();
+        }
+      }
+      if (targetH != null && _horizontalController.hasClients) {
+        final pos = _horizontalController.position;
+        final clampedH = targetH
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent)
+            .toDouble();
+        if ((clampedH - pos.pixels).abs() > 0.25) {
+          _horizontalController.jumpTo(clampedH);
+        }
+      }
+    });
+  }
+
+  void _onScrollPointerDown(PointerDownEvent event) {
+    _requestKeyboardFocus();
+    if (event.kind == PointerDeviceKind.touch) {
+      _pinchTouches[event.pointer] = event.localPosition;
+      if (_pinchTouches.length >= 2) {
+        final pts = _pinchTouches.values.take(2).toList(growable: false);
+        _pinchLastCenter = (pts[0] + pts[1]) / 2;
+        _pinchLastDistance = math.max(1.0, (pts[0] - pts[1]).distance);
+        if (!_scrollPinching) {
+          _cancelActiveTextGesture();
+          setState(() => _scrollPinching = true);
+        }
+      }
+    }
+  }
+
+  void _onScrollPointerMove(PointerMoveEvent event) {
+    if (!_pinchTouches.containsKey(event.pointer)) return;
+    _pinchTouches[event.pointer] = event.localPosition;
+    if (!_scrollPinching || _pinchTouches.length < 2) return;
+    final pts = _pinchTouches.values.take(2).toList(growable: false);
+    final center = (pts[0] + pts[1]) / 2;
+    final distance = math.max(1.0, (pts[0] - pts[1]).distance);
+    final ratio = distance / math.max(1.0, _pinchLastDistance);
+    final panDelta = center - _pinchLastCenter;
+    _pinchLastCenter = center;
+    _pinchLastDistance = distance;
+    setScrollZoom(
+      _scrollZoom * ratio,
+      focalViewportPoint: center,
+      panDelta: panDelta,
+    );
+  }
+
+  void _onScrollPointerEnd(int pointer) {
+    if (_pinchTouches.remove(pointer) == null) return;
+    if (_scrollPinching && _pinchTouches.length < 2) {
+      _lastPinchEndTime = DateTime.now();
+      setState(() => _scrollPinching = false);
+    } else if (_pinchTouches.length >= 2) {
+      final pts = _pinchTouches.values.take(2).toList(growable: false);
+      _pinchLastCenter = (pts[0] + pts[1]) / 2;
+      _pinchLastDistance = math.max(1.0, (pts[0] - pts[1]).distance);
+    }
+  }
+
+  void _onScrollPointerSignal(PointerSignalEvent event) {
+    _requestKeyboardFocus();
+    if (event is PointerScrollEvent) {
+      final kb = HardwareKeyboard.instance;
+      if (kb.isControlPressed || kb.isMetaPressed) {
+        final dy = event.scrollDelta.dy;
+        if (dy == 0) return;
+        final factor = dy < 0 ? 1.15 : (1 / 1.15);
+        setScrollZoom(
+          _scrollZoom * factor,
+          focalViewportPoint: event.localPosition,
+        );
+      }
+    }
+  }
+
+  void _onScrollPanZoomStart(PointerPanZoomStartEvent event) {
+    _requestKeyboardFocus();
+    _trackpadBaseZoom = _scrollZoom;
+  }
+
+  void _onScrollPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if ((event.scale - 1.0).abs() > 0.005 || event.panDelta != Offset.zero) {
+      final targetZoom = _trackpadBaseZoom * event.scale;
+      setScrollZoom(
+        targetZoom,
+        focalViewportPoint: event.localPosition,
+        panDelta: event.panDelta,
+      );
+    }
   }
 
   void _onCommitScrollStroke(
@@ -334,6 +567,14 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
     _resetTextSelectionGesture();
+    _pinchTouches.clear();
+    _scrollPinching = false;
+    _scrollZoom = kReaderScrollMinZoom;
+    _pendingZoomScrollV = null;
+    _pendingZoomScrollH = null;
+    if (_horizontalController.hasClients) {
+      _horizontalController.jumpTo(0);
+    }
     _scrollSessionId++;
     _mountedTiles.clear();
     _staticPictureRecordCount = 0;
@@ -356,6 +597,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     controller.removeListener(_onControllerChanged);
     _scrollController?.removeListener(_onScrollChanged);
     _scrollController?.dispose();
+    _horizontalController.dispose();
     if (!outgoing.isDisposed) {
       scheduleMicrotask(() {
         if (!outgoing.isDisposed) outgoing.clearTextSelection();
@@ -1497,7 +1739,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               pageHeight: pageHeight,
               itemHeight: itemHeight,
               pageLeft: metrics.pageLeft,
-              onTapBlank: () => widget.onReaderChromeToggle?.call(),
+              onTapBlank: _handleTapBlank,
               onExternalLinkTap: widget.onExternalLinkTap,
               onSaveFailure: widget.onSaveFailure,
               onFocusRequested: _requestKeyboardFocus,
@@ -1522,62 +1764,82 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onCommitScrollStroke: _onCommitScrollStroke,
               onEraseScrollSegment: _onEraseScrollSegment,
               onEraseScrollEnd: _onEraseScrollEnd,
+              pinchActive: _scrollPinching,
             );
           },
           childCount: pages.length,
         );
+        final verticalPhysics = _scrollPinching
+            ? const NeverScrollableScrollPhysics()
+            : const ClampingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              );
+        final canHorizontalScroll =
+            !_scrollPinching &&
+            _scrollZoom > kReaderScrollMinZoom + 0.01 &&
+            metrics.contentWidth > viewport.width + 0.5;
+        final horizontalPhysics = canHorizontalScroll
+            ? const ClampingScrollPhysics()
+            : const NeverScrollableScrollPhysics();
         Widget scrollBody = Scrollbar(
           key: const ValueKey('reader-scrollbar'),
           controller: _scrollController,
           interactive: true,
-          child: Listener(
-            onPointerDown: (_) => _requestKeyboardFocus(),
-            onPointerSignal: (_) => _requestKeyboardFocus(),
-            child: KeyedSubtree(
-              key: ValueKey(
-                'reader-scroll-session-${controller.documentId}-$_scrollSessionId',
-              ),
-              child: CustomScrollView(
-                key: const ValueKey('reader-scroll-list'),
-                controller: _scrollController,
-                physics: const ClampingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.only(
-                      top: metrics.topPadding,
-                      bottom: metrics.bottomPadding,
-                    ),
-                    sliver: _ReaderMetricsSliverList(
-                      delegate: delegate,
-                      metrics: metrics,
-                    ),
+          child: KeyedSubtree(
+            key: ValueKey(
+              'reader-scroll-session-${controller.documentId}-$_scrollSessionId',
+            ),
+            child: CustomScrollView(
+              key: const ValueKey('reader-scroll-list'),
+              controller: _scrollController,
+              physics: verticalPhysics,
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.only(
+                    top: metrics.topPadding,
+                    bottom: metrics.bottomPadding,
                   ),
-                ],
-              ),
+                  sliver: _ReaderMetricsSliverList(
+                    delegate: delegate,
+                    metrics: metrics,
+                  ),
+                ),
+              ],
             ),
           ),
         );
-        if (_scrollZoom > 1.01 && metrics.contentWidth > viewport.width) {
-          scrollBody = SingleChildScrollView(
+        scrollBody = Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _onScrollPointerDown,
+          onPointerMove: _onScrollPointerMove,
+          onPointerUp: (event) => _onScrollPointerEnd(event.pointer),
+          onPointerCancel: (event) => _onScrollPointerEnd(event.pointer),
+          onPointerSignal: _onScrollPointerSignal,
+          onPointerPanZoomStart: _onScrollPanZoomStart,
+          onPointerPanZoomUpdate: _onScrollPanZoomUpdate,
+          child: SingleChildScrollView(
+            key: const ValueKey('reader-scroll-horizontal'),
+            controller: _horizontalController,
             scrollDirection: Axis.horizontal,
+            physics: horizontalPhysics,
             child: SizedBox(
               width: metrics.contentWidth,
               height: viewport.height,
               child: scrollBody,
             ),
-          );
-        }
-        final showScrollTools =
+          ),
+        );
+        final showInkBar =
             !controller.readOnly &&
             (controller.tool == EditorTool.pen ||
                 controller.tool == EditorTool.highlighter ||
-                controller.tool == EditorTool.eraser ||
-                _scrollZoom > 1.01);
-        if (!showScrollTools) return scrollBody;
+                controller.tool == EditorTool.eraser);
+        final showZoomPill =
+            !showInkBar && _scrollZoom > kReaderScrollMinZoom + 0.01;
+        if (!showInkBar && !showZoomPill) return scrollBody;
         final scheme = Theme.of(context).colorScheme;
         final l10n = context.l10n;
+        final zoomPercentLabel = '${(_scrollZoom * 100).round()}%';
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
@@ -1585,7 +1847,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               right: 14,
               bottom: 74,
               child: Material(
-                key: const ValueKey('reader-scroll-ink-bar'),
+                key: ValueKey(
+                  showInkBar ? 'reader-scroll-ink-bar' : 'reader-scroll-zoom-bar',
+                ),
                 color: scheme.surface.withValues(alpha: 0.94),
                 elevation: 4,
                 borderRadius: BorderRadius.circular(24),
@@ -1594,61 +1858,83 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        key: const ValueKey('scroll-tool-hand'),
-                        tooltip: l10n.scrollBrowse,
-                        visualDensity: VisualDensity.compact,
-                        isSelected: controller.tool == EditorTool.hand,
-                        icon: const Icon(Icons.pan_tool_outlined, size: 18),
-                        onPressed: () => controller.setTool(EditorTool.hand),
-                      ),
-                      IconButton(
-                        key: const ValueKey('scroll-tool-pen'),
-                        tooltip: l10n.toolPen,
-                        visualDensity: VisualDensity.compact,
-                        isSelected: controller.tool == EditorTool.pen,
-                        icon: const Icon(Icons.edit_outlined, size: 18),
-                        onPressed: () => controller.setTool(EditorTool.pen),
-                      ),
-                      IconButton(
-                        key: const ValueKey('scroll-tool-highlighter'),
-                        tooltip: l10n.toolHighlighter,
-                        visualDensity: VisualDensity.compact,
-                        isSelected: controller.tool == EditorTool.highlighter,
-                        icon: const Icon(Icons.border_color_outlined, size: 18),
-                        onPressed: () =>
-                            controller.setTool(EditorTool.highlighter),
-                      ),
-                      IconButton(
-                        key: const ValueKey('scroll-tool-eraser'),
-                        tooltip: l10n.toolEraser,
-                        visualDensity: VisualDensity.compact,
-                        isSelected: controller.tool == EditorTool.eraser,
-                        icon: const Icon(Icons.auto_fix_normal_outlined, size: 18),
-                        onPressed: () => controller.setTool(EditorTool.eraser),
-                      ),
-                      IconButton(
-                        key: const ValueKey('scroll-tool-undo'),
-                        tooltip: l10n.undo,
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.undo, size: 18),
-                        onPressed: controller.canUndo ? controller.undo : null,
-                      ),
+                      if (showInkBar) ...[
+                        IconButton(
+                          key: const ValueKey('scroll-tool-hand'),
+                          tooltip: l10n.scrollBrowse,
+                          visualDensity: VisualDensity.compact,
+                          isSelected: controller.tool == EditorTool.hand,
+                          icon: const Icon(Icons.pan_tool_outlined, size: 18),
+                          onPressed: () => controller.setTool(EditorTool.hand),
+                        ),
+                        IconButton(
+                          key: const ValueKey('scroll-tool-pen'),
+                          tooltip: l10n.toolPen,
+                          visualDensity: VisualDensity.compact,
+                          isSelected: controller.tool == EditorTool.pen,
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          onPressed: () => controller.setTool(EditorTool.pen),
+                        ),
+                        IconButton(
+                          key: const ValueKey('scroll-tool-highlighter'),
+                          tooltip: l10n.toolHighlighter,
+                          visualDensity: VisualDensity.compact,
+                          isSelected: controller.tool == EditorTool.highlighter,
+                          icon: const Icon(Icons.border_color_outlined, size: 18),
+                          onPressed: () =>
+                              controller.setTool(EditorTool.highlighter),
+                        ),
+                        IconButton(
+                          key: const ValueKey('scroll-tool-eraser'),
+                          tooltip: l10n.toolEraser,
+                          visualDensity: VisualDensity.compact,
+                          isSelected: controller.tool == EditorTool.eraser,
+                          icon: const Icon(Icons.auto_fix_normal_outlined, size: 18),
+                          onPressed: () => controller.setTool(EditorTool.eraser),
+                        ),
+                        IconButton(
+                          key: const ValueKey('scroll-tool-undo'),
+                          tooltip: l10n.undo,
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.undo, size: 18),
+                          onPressed: controller.canUndo ? controller.undo : null,
+                        ),
+                      ],
                       IconButton(
                         key: const ValueKey('scroll-zoom-out'),
                         tooltip: '${l10n.zoom} -',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.remove, size: 18),
-                        onPressed: _scrollZoom > 1.01
+                        onPressed: _scrollZoom > kReaderScrollMinZoom + 0.01
                             ? () => setScrollZoom(_scrollZoom - 0.25)
                             : null,
+                      ),
+                      TextButton(
+                        key: const ValueKey('scroll-zoom-reset'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: scheme.onSurface,
+                        ),
+                        onPressed: _scrollZoom > kReaderScrollMinZoom + 0.01
+                            ? resetZoom
+                            : null,
+                        child: Text(
+                          zoomPercentLabel,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [ui.FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                       IconButton(
                         key: const ValueKey('scroll-zoom-in'),
                         tooltip: '${l10n.zoom} +',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.add, size: 18),
-                        onPressed: _scrollZoom < 2.49
+                        onPressed: _scrollZoom < kReaderScrollMaxZoom - 0.01
                             ? () => setScrollZoom(_scrollZoom + 0.25)
                             : null,
                       ),

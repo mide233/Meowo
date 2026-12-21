@@ -6,6 +6,8 @@ const double kReaderScrollPageGap = 20.0;
 const double kReaderScrollTopPadding = 80.0;
 const double kReaderScrollBottomPadding = 80.0;
 const double kReaderScrollReadingLineFraction = 0.25;
+const double kReaderScrollMinZoom = 1.0;
+const double kReaderScrollMaxZoom = 4.0;
 
 /// Pure, deterministic fit-width vertical layout metrics for the continuous
 /// book reader.
@@ -30,9 +32,9 @@ class ReaderScrollMetrics {
     final safeBottom =
         bottomPadding.isFinite && bottomPadding >= 0 ? bottomPadding : 0.0;
     final safeGap = pageGap.isFinite && pageGap >= 0 ? pageGap : 0.0;
-    _effectiveZoom = zoom.isFinite && zoom >= 1.0
-        ? zoom.clamp(1.0, 2.5).toDouble()
-        : 1.0;
+    _effectiveZoom = zoom.isFinite && zoom >= kReaderScrollMinZoom
+        ? zoom.clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom).toDouble()
+        : kReaderScrollMinZoom;
     _effectiveTopPadding = safeTop;
     _effectiveBottomPadding = safeBottom;
     _effectivePageGap = safeGap;

@@ -165,10 +165,8 @@ class CanvasViewState extends State<CanvasView> {
   bool _handMovedEnough = false;
   final Map<int, Offset> _touches = {};
   bool _viewGesture = false;
-  double _baseZoom = 1.0;
-  Offset _baseOffset = Offset.zero;
-  Offset _baseCenter = Offset.zero;
-  double _baseDistance = 1.0;
+  Offset _pinchLastCenter = Offset.zero;
+  double _pinchLastDistance = 1.0;
   bool? _pinchZoomingOut;
 
   bool _swipePending = false;
@@ -675,18 +673,31 @@ class CanvasViewState extends State<CanvasView> {
     final topShift = _pageMargins.top * scale;
     double dx;
     double dy;
-    if (pageWidth <= viewport.width) {
+    final overflowX = pageWidth - viewport.width;
+    if (overflowX <= 0) {
       dx = (viewport.width - pageWidth) / 2 + leftShift;
     } else {
+      // Ramp overscroll slack smoothly from 0 at pageWidth == viewport.width
+      // up to viewCenter.dx so crossing viewport width during mid-zoom never
+      // jumps horizontally, while zoomed views still allow centering edge hits.
+      final slackX = math.min(viewCenter.dx, overflowX);
       dx = offset.dx
-          .clamp(viewCenter.dx - pageWidth + leftShift, viewCenter.dx + leftShift)
+          .clamp(
+            viewport.width - pageWidth - slackX + leftShift,
+            slackX + leftShift,
+          )
           .toDouble();
     }
-    if (pageHeight <= viewport.height) {
+    final overflowY = pageHeight - viewport.height;
+    if (overflowY <= 0) {
       dy = (viewport.height - pageHeight) / 2 + topShift;
     } else {
+      final slackY = math.min(viewCenter.dy, overflowY);
       dy = offset.dy
-          .clamp(viewCenter.dy - pageHeight + topShift, viewCenter.dy + topShift)
+          .clamp(
+            viewport.height - pageHeight - slackY + topShift,
+            slackY + topShift,
+          )
           .toDouble();
     }
     return Offset(dx, dy);
@@ -1293,10 +1304,8 @@ class CanvasViewState extends State<CanvasView> {
     _cancelActiveGesture();
     final points = _touches.values.take(2).toList();
     if (points.length < 2) return;
-    _baseZoom = _zoom;
-    _baseOffset = _offset;
-    _baseCenter = (points[0] + points[1]) / 2;
-    _baseDistance = math.max(1.0, (points[0] - points[1]).distance);
+    _pinchLastCenter = (points[0] + points[1]) / 2;
+    _pinchLastDistance = math.max(1.0, (points[0] - points[1]).distance);
     _viewGesture = true;
     _pinchZoomingOut = null;
     _panning = false;
@@ -1307,28 +1316,30 @@ class CanvasViewState extends State<CanvasView> {
     if (points.length < 2) return;
     final center = (points[0] + points[1]) / 2;
     final distance = math.max(1.0, (points[0] - points[1]).distance);
-    var nextZoom = _isInfinite
-        ? (_baseZoom * distance / _baseDistance).clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
-        : (_baseZoom * distance / _baseDistance).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
+    final prevScale = _lastScale;
+    if (prevScale <= 0) {
+      _pinchLastCenter = center;
+      _pinchLastDistance = distance;
+      return;
+    }
+    final ratio = distance / math.max(1.0, _pinchLastDistance);
+    final nextZoom = _isInfinite
+        ? (_zoom * ratio).clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
+        : (_zoom * ratio).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
     final zoomDelta = nextZoom - _zoom;
     final intendedZoomOut = zoomDelta < -0.008
         ? true
         : (zoomDelta > 0.008 ? false : (_pinchZoomingOut ?? false));
-    var zoomingOut = intendedZoomOut;
-    if (!_isInfinite &&
-        _pinchZoomingOut != null &&
-        intendedZoomOut != _pinchZoomingOut) {
-      _baseZoom = _zoom;
-      _baseOffset = _offset;
-      _baseCenter = center;
-      _baseDistance = distance;
-      nextZoom = _zoom;
-      zoomingOut = false;
-    }
     if (zoomDelta.abs() > 0.008) {
       _pinchZoomingOut = intendedZoomOut;
     }
-    final pagePoint = (_baseCenter - _baseOffset) / (_fitScale * _baseZoom);
+    final zoomingOut = intendedZoomOut && zoomDelta < -0.001;
+    // Anchor incrementally to the actual visible offset on the previous frame
+    // so clamping never builds hidden drift or jumps when pageWidth crosses
+    // viewport.width mid-pinch.
+    final pagePoint = (_pinchLastCenter - _offset) / prevScale;
+    _pinchLastCenter = center;
+    _pinchLastDistance = distance;
     setState(() {
       if (!_isInfinite && nextZoom <= 1.0001) {
         _zoom = 1.0;

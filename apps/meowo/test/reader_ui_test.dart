@@ -3111,10 +3111,11 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pump();
     expect(state.debugScrollOffset, closeTo(initialOffset, 0.5));
-    // Fit-width only: zoom keys are ignored in continuous scroll.
+    // Zooming in and resetting with '=' then '0' restores the initial offset.
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
     await tester.pump();
+    expect(state.scrollZoom, closeTo(1.0, 0.01));
     expect(state.debugScrollOffset, closeTo(initialOffset, 0.5));
 
     await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
