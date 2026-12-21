@@ -220,6 +220,14 @@ class EditorTopBar extends StatelessWidget {
                 onPressed: actions.onToggleLayers,
                 icon: const Icon(Icons.layers_outlined, size: 21),
               ),
+              if (controller.meta.isBook && !compact)
+                IconButton(
+                  key: const ValueKey('editor-reading-mode'),
+                  tooltip: l10n.readingMode,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: actions.onEnterReadingMode,
+                  icon: const Icon(Icons.chrome_reader_mode_outlined, size: 21),
+                ),
               if (onToggleFocus != null && !compact)
                 IconButton(
                   key: const ValueKey('editor-focus-toggle'),
@@ -238,42 +246,122 @@ class EditorTopBar extends StatelessWidget {
                 ),
               PopupMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
-                icon: Icon(controller.meta.isBook ? Icons.more_vert : Icons.ios_share, size: 21),
+                icon: const Icon(Icons.more_vert, size: 21),
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
                   if (controller.meta.isBook) ...[
-                    PopupMenuItem(value: 'search', child: Text(l10n.readerSearch)),
-                    PopupMenuItem(value: 'outline', child: Text(l10n.readerOutline)),
-                    PopupMenuItem(value: 'pageText', child: Text(l10n.readerPageText)),
-                    PopupMenuItem(value: 'overview', child: Text(l10n.pageOverview)),
-                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'readingMode',
+                      child: _EditorMenuRow(
+                        icon: Icons.chrome_reader_mode_outlined,
+                        label: l10n.readingMode,
+                        highlight: true,
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'search',
+                      child: _EditorMenuRow(
+                        icon: Icons.search,
+                        label: l10n.readerSearch,
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'outline',
+                      child: _EditorMenuRow(
+                        icon: Icons.toc,
+                        label: l10n.readerOutline,
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'overview',
+                      child: _EditorMenuRow(
+                        icon: Icons.grid_view_outlined,
+                        label: l10n.pageOverview,
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'bookmark',
                       enabled: !controller.readOnly,
-                      child: Text(
-                        controller.isCurrentPageBookmarked
+                      child: _EditorMenuRow(
+                        icon: controller.isCurrentPageBookmarked
+                            ? Icons.bookmark
+                            : Icons.bookmark_border,
+                        label: controller.isCurrentPageBookmarked
                             ? l10n.readerBookmarkRemove
                             : l10n.readerBookmarkAdd,
+                        selected: controller.isCurrentPageBookmarked,
+                        enabled: !controller.readOnly,
                       ),
                     ),
-                    PopupMenuItem(value: 'bookmarks', child: Text(l10n.readerBookmarks)),
-                    PopupMenuItem(value: 'readingMode', child: Text(l10n.readingMode)),
+                    PopupMenuItem(
+                      value: 'bookmarks',
+                      child: _EditorMenuRow(
+                        icon: Icons.bookmarks_outlined,
+                        label: l10n.readerBookmarks,
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'pageText',
+                      child: _EditorMenuRow(
+                        icon: Icons.article_outlined,
+                        label: l10n.readerPageText,
+                      ),
+                    ),
                     const PopupMenuDivider(),
                   ],
-                  PopupMenuItem(value: 'pdf', child: Text(l10n.exportPdf)),
-                  PopupMenuItem(value: 'png', child: Text(l10n.exportPng)),
-                  PopupMenuItem(value: 'meowo', child: Text(l10n.exportMeowo)),
-                  PopupMenuItem(value: 'markdown', child: Text(l10n.exportMarkdown)),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(value: 'attachments', child: Text(l10n.attachments)),
+                  PopupMenuItem(
+                    value: 'attachments',
+                    child: _EditorMenuRow(
+                      icon: Icons.attach_file,
+                      label: l10n.attachments,
+                    ),
+                  ),
                   if (!controller.readOnly && !controller.meta.isInfinite)
                     PopupMenuItem(
                       key: const ValueKey('menu-page-margins'),
                       value: 'margins',
-                      child: Text(l10n.pageMargins),
+                      child: _EditorMenuRow(
+                        icon: Icons.padding_outlined,
+                        label: l10n.pageMargins,
+                      ),
                     ),
                   if (!controller.readOnly)
-                    PopupMenuItem(value: 'pressure', child: Text(l10n.pressureCurve)),
+                    PopupMenuItem(
+                      value: 'pressure',
+                      child: _EditorMenuRow(
+                        icon: Icons.show_chart,
+                        label: l10n.pressureCurve,
+                      ),
+                    ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'pdf',
+                    child: _EditorMenuRow(
+                      icon: Icons.picture_as_pdf_outlined,
+                      label: l10n.exportPdf,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'png',
+                    child: _EditorMenuRow(
+                      icon: Icons.image_outlined,
+                      label: l10n.exportPng,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'markdown',
+                    child: _EditorMenuRow(
+                      icon: Icons.description_outlined,
+                      label: l10n.exportMarkdown,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'meowo',
+                    child: _EditorMenuRow(
+                      icon: Icons.inventory_2_outlined,
+                      label: l10n.exportMeowo,
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -284,53 +372,155 @@ class EditorTopBar extends StatelessWidget {
   }
 }
 
-class _SaveIndicator extends StatelessWidget {
+class _EditorMenuRow extends StatelessWidget {
+  const _EditorMenuRow({
+    required this.icon,
+    required this.label,
+    this.selected = false,
+    this.highlight = false,
+    this.enabled = true,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool highlight;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = selected || highlight;
+    final fg = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.38)
+        : (accent ? scheme.primary : scheme.onSurface);
+    final iconColor = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.38)
+        : (accent ? scheme.primary : scheme.onSurfaceVariant);
+    return Row(
+      children: [
+        Icon(icon, size: 19, color: iconColor),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
+              color: fg,
+            ),
+          ),
+        ),
+        if (selected) ...[
+          const SizedBox(width: 8),
+          Icon(Icons.check, size: 16, color: scheme.primary),
+        ],
+      ],
+    );
+  }
+}
+
+class _SaveIndicator extends StatefulWidget {
   const _SaveIndicator({required this.controller, required this.compact});
 
   final EditorController controller;
   final bool compact;
 
   @override
+  State<_SaveIndicator> createState() => _SaveIndicatorState();
+}
+
+class _SaveIndicatorState extends State<_SaveIndicator> {
+  SaveStatus _lastStatus = SaveStatus.saved;
+  bool _showSavedBrief = false;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastStatus = widget.controller.saveStatus;
+  }
+
+  @override
+  void didUpdateWidget(covariant _SaveIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.controller.saveStatus;
+    if (oldWidget.controller != widget.controller) {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _showSavedBrief = false;
+      _lastStatus = next;
+      return;
+    }
+    if (next == _lastStatus) return;
+    if (_lastStatus == SaveStatus.saving && next == SaveStatus.saved) {
+      _hideTimer?.cancel();
+      _showSavedBrief = true;
+      _hideTimer = Timer(const Duration(milliseconds: 900), () {
+        if (!mounted) return;
+        setState(() => _showSavedBrief = false);
+      });
+    } else if (next == SaveStatus.saving || next == SaveStatus.failed) {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _showSavedBrief = false;
+    }
+    _lastStatus = next;
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final Widget content = switch (controller.saveStatus) {
+    final status = widget.controller.saveStatus;
+    final compact = widget.compact;
+    final Widget content = switch (status) {
       SaveStatus.saved =>
-        compact
-            ? Tooltip(
-                key: const ValueKey('save-saved-compact'),
-                message: l10n.saveSaved,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Icon(
-                    Icons.cloud_done_outlined,
-                    size: 16,
-                    color: scheme.outline,
-                  ),
-                ),
-              )
-            : Padding(
-                key: const ValueKey('save-saved'),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.cloud_done_outlined,
-                      size: 15,
-                      color: scheme.outline,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      l10n.saveSaved,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
+        _showSavedBrief
+            ? (compact
+                  ? Tooltip(
+                      key: const ValueKey('save-saved-compact'),
+                      message: l10n.saveSaved,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 5),
+                        child: Icon(
+                          Icons.check_circle_outline,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
+                    )
+                  : Padding(
+                      key: const ValueKey('save-saved'),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.check_circle_outline,
+                            size: 15,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            l10n.saveSaved,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ))
+            : const SizedBox.shrink(key: ValueKey('save-idle')),
       SaveStatus.saving =>
         compact
             ? const Padding(
@@ -362,23 +552,29 @@ class _SaveIndicator extends StatelessWidget {
         key: const ValueKey('save-failed'),
         tooltip: l10n.saveFailedBody,
         visualDensity: VisualDensity.compact,
-        onPressed: controller.retrySave,
+        onPressed: widget.controller.retrySave,
         icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
       ),
     };
-    return AnimatedSwitcher(
-      duration: MeowoMotion.enterFast,
-      reverseDuration: MeowoMotion.exitFast,
-      switchInCurve: MeowoMotion.standard,
-      switchOutCurve: MeowoMotion.exit,
-      transitionBuilder: (child, anim) => FadeTransition(
-        opacity: anim,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
-          child: child,
+    final reduced = MeowoMotion.reduce(context);
+    return AnimatedSize(
+      duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+      curve: MeowoMotion.standard,
+      alignment: AlignmentDirectional.centerEnd,
+      child: AnimatedSwitcher(
+        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        switchInCurve: MeowoMotion.standard,
+        switchOutCurve: MeowoMotion.exit,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+            child: child,
+          ),
         ),
+        child: content,
       ),
-      child: content,
     );
   }
 }

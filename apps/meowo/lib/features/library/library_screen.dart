@@ -29,6 +29,7 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
+  final _narrowScaffoldKey = GlobalKey<ScaffoldState>();
   final _search = TextEditingController();
   Timer? _debounce;
   bool _selecting = false;
@@ -184,21 +185,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       const _Logo(),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              context.l10n.appTitle,
-                              style: Theme.of(context).textTheme.titleMedium,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              context.l10n.appTagline,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
-                            ),
-                          ],
+                        child: Text(
+                          context.l10n.appTitle,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
@@ -226,7 +217,65 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _narrowLayout(BuildContext context) {
-    return _buildMain(context, wide: false);
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      key: _narrowScaffoldKey,
+      drawer: Drawer(
+        width: 288,
+        backgroundColor: scheme.surface,
+        surfaceTintColor: Colors.transparent,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 18, 14, 10),
+                child: Row(
+                  children: [
+                    const _Logo(size: 34),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        context.l10n.appTitle,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _LocationList(
+                  workspace: workspace,
+                  onChanged: () {
+                    _clearSelection();
+                    Navigator.of(context).maybePop();
+                  },
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  leading: const Icon(Icons.settings_outlined),
+                  title: Text(context.l10n.settings),
+                  dense: true,
+                  onTap: () {
+                    Navigator.of(context).maybePop();
+                    _showSettings();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: _buildMain(context, wide: false),
+    );
   }
 
   Widget _buildReadOnlyBanner(BuildContext context, AppLocalizations l10n, ColorScheme scheme) {
@@ -363,7 +412,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _buildFolderHeaderBar(BuildContext context) {
+  Widget _buildFolderHeaderBar(BuildContext context, {bool wide = true}) {
     final folder = workspace.folderById(workspace.selectedFolderId);
     if (folder == null) return const SizedBox.shrink();
     final l10n = context.l10n;
@@ -372,7 +421,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final depth = ancestors.length;
     return Padding(
       key: const ValueKey('folder-header-bar'),
-      padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+      padding: wide
+          ? const EdgeInsets.fromLTRB(28, 0, 28, 8)
+          : const EdgeInsets.fromLTRB(14, 4, 14, 4),
       child: Wrap(
         spacing: 6,
         runSpacing: 6,
@@ -584,17 +635,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
         SliverToBoxAdapter(child: _buildReadOnlyBanner(context, l10n, scheme)),
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
           child: Row(
             children: [
-              const _Logo(size: 34),
+              IconButton(
+                key: const ValueKey('library-drawer-button'),
+                tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+                onPressed: () => _narrowScaffoldKey.currentState?.openDrawer(),
+                icon: const Icon(Icons.menu),
+              ),
+              const SizedBox(width: 2),
+              const _Logo(size: 32),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   l10n.appTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               IconButton(
@@ -620,52 +680,124 @@ class _LibraryScreenState extends State<LibraryScreen> {
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChipButton(
-                  label: l10n.allDocuments,
-                  selected: workspace.filter == LibraryFilter.all && workspace.selectedFolderId == null,
-                  onTap: () {
-                    _clearSelection();
-                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
-                  },
+          child: Builder(
+            builder: (context) {
+              final allCount = workspace.allDocumentCount;
+              final favCount = workspace.favoriteDocumentCount;
+              final topFolders = workspace.folders
+                  .where((f) => f.parentId == null)
+                  .toList();
+              final selectedFolder = workspace.folderById(
+                workspace.selectedFolderId,
+              );
+              final inlineFolders = <FolderInfo>[
+                ...topFolders,
+                if (selectedFolder != null && selectedFolder.parentId != null)
+                  selectedFolder,
+              ];
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _FilterChipButton(
+                      label: l10n.allDocuments,
+                      count: allCount,
+                      selected:
+                          workspace.filter == LibraryFilter.all &&
+                          workspace.selectedFolderId == null,
+                      onTap: () {
+                        _clearSelection();
+                        unawaited(
+                          _guard(() => workspace.setFilter(LibraryFilter.all)),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _FilterChipButton(
+                      label: l10n.favorites,
+                      count: favCount,
+                      selected: workspace.filter == LibraryFilter.favorites,
+                      onTap: () {
+                        _clearSelection();
+                        unawaited(
+                          _guard(
+                            () => workspace.setFilter(LibraryFilter.favorites),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _FilterChipButton(
+                      label: l10n.trash,
+                      selected: workspace.filter == LibraryFilter.trash,
+                      onTap: () {
+                        _clearSelection();
+                        unawaited(
+                          _guard(
+                            () => workspace.setFilter(LibraryFilter.trash),
+                          ),
+                        );
+                      },
+                    ),
+                    if (inlineFolders.isNotEmpty || !workspace.readOnly) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Container(
+                          width: 1,
+                          height: 20,
+                          color: scheme.outlineVariant.withValues(alpha: 0.7),
+                        ),
+                      ),
+                      for (final folder in inlineFolders) ...[
+                        _FilterChipButton(
+                          key: ValueKey('narrow-folder-chip-${folder.id}'),
+                          icon: workspace.selectedFolderId == folder.id
+                              ? Icons.folder
+                              : Icons.folder_outlined,
+                          label: folder.name,
+                          count: workspace.folderDocumentCount(folder.id),
+                          selected: workspace.selectedFolderId == folder.id,
+                          onTap: () {
+                            _clearSelection();
+                            final nextId =
+                                workspace.selectedFolderId == folder.id
+                                ? null
+                                : folder.id;
+                            unawaited(
+                              _guard(() => workspace.setFolder(nextId)),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (!workspace.readOnly)
+                        ActionChip(
+                          key: const ValueKey('narrow-new-folder-chip'),
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(
+                            Icons.create_new_folder_outlined,
+                            size: 16,
+                          ),
+                          label: Text(l10n.newFolder),
+                          onPressed: () => _LocationList._showFolderDialog(
+                            context,
+                            workspace,
+                            parentId: null,
+                            existing: null,
+                          ),
+                        ),
+                    ],
+                  ],
                 ),
-                const SizedBox(width: 6),
-                _FilterChipButton(
-                  label: l10n.favorites,
-                  selected: workspace.filter == LibraryFilter.favorites,
-                  onTap: () {
-                    _clearSelection();
-                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.favorites)));
-                  },
-                ),
-                const SizedBox(width: 6),
-                _FilterChipButton(
-                  label: l10n.trash,
-                  selected: workspace.filter == LibraryFilter.trash,
-                  onTap: () {
-                    _clearSelection();
-                    unawaited(_guard(() => workspace.setFilter(LibraryFilter.trash)));
-                  },
-                ),
-                if (workspace.selectedFolderId != null) ...[
-                  const SizedBox(width: 6),
-                  _FilterChipButton(
-                    label: _folderName(workspace.selectedFolderId!),
-                    selected: true,
-                    onTap: () {
-                      _clearSelection();
-                      unawaited(_guard(() => workspace.setFolder(null)));
-                    },
-                  ),
-                ],
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
+      if (workspace.selectedFolderId != null && !_selecting)
+        SliverToBoxAdapter(
+          child: _buildFolderHeaderBar(context, wide: false),
+        ),
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
@@ -2108,15 +2240,54 @@ class _FolderTile extends StatelessWidget {
 }
 
 class _FilterChipButton extends StatelessWidget {
-  const _FilterChipButton({required this.label, required this.selected, required this.onTap});
+  const _FilterChipButton({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.count,
+  });
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon;
+  final int? count;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasCount = count != null && count! > 0;
     return ChoiceChip(
-      label: Text(label),
+      avatar: icon == null
+          ? null
+          : Icon(
+              icon,
+              size: 16,
+              color: selected
+                  ? scheme.onPrimaryContainer
+                  : scheme.onSurfaceVariant,
+            ),
+      label: hasCount
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label),
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: selected
+                        ? scheme.onPrimaryContainer.withValues(alpha: 0.85)
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            )
+          : Text(label),
       selected: selected,
       onSelected: (_) => onTap(),
     );

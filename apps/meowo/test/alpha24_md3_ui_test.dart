@@ -810,6 +810,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(workspace.selectedFolderId, folderId);
     expect(find.byKey(const ValueKey('folder-header-bar')), findsOneWidget);
+    // Sidebar has no subtitle under main title.
+    expect(find.text('Local-first notes & reader'), findsNothing);
+    expect(find.text('本地优先笔记与阅读'), findsNothing);
+  });
+
+  testWidgets('Portrait tablet library exposes inline folder chips, navigation drawer and breadcrumb bar', (tester) async {
+    _setPhoneSurface(tester, const Size(825, 1238));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String folderId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      folderId = harness.repository.createFolder('Lectures').id;
+      final doc = harness.repository
+          .createDocument(title: 'Week 1', kind: DocumentKind.paged)
+          .document;
+      harness.repository.moveDocument(doc.id, folderId);
+      await workspace.refresh();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Portrait tablet exposes both drawer button and inline folder chip.
+    expect(find.byKey(const ValueKey('library-drawer-button')), findsOneWidget);
+    expect(find.byKey(ValueKey('narrow-folder-chip-$folderId')), findsOneWidget);
+    expect(find.byKey(const ValueKey('narrow-new-folder-chip')), findsOneWidget);
+
+    // 1 tap enters folder and shows breadcrumb bar in portrait mode.
+    await tester.tap(find.byKey(ValueKey('narrow-folder-chip-$folderId')));
+    await tester.pumpAndSettle();
+    expect(workspace.selectedFolderId, folderId);
+    expect(find.byKey(const ValueKey('folder-header-bar')), findsOneWidget);
+
+    // Tapping menu opens navigation drawer with folders and settings.
+    await tester.tap(find.byKey(const ValueKey('library-drawer-button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+  });
+
+  testWidgets('Save indicator hides at rest without cloud icon and PagePickerSheet toggles Grid/List', (tester) async {
+    _setPhoneSurface(tester, const Size(1238, 825));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final doc = harness.repository
+          .createDocument(title: 'Studio Note', kind: DocumentKind.paged)
+          .document;
+      await workspace.openDocument(doc.id);
+      workspace.activeTab!.addPageAfterCurrent();
+      await workspace.activeTab!.flush();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Save indicator is hidden when saved and never uses a cloud sync icon.
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
+    expect(find.byKey(const ValueKey('save-idle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('save-saved')), findsNothing);
+
+    // Open Page Overview popup and toggle from Grid to Rectangular List view.
+    await tester.tap(find.byKey(const ValueKey('page-count-button')));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('page-picker-sheet'));
+    expect(find.descendant(of: sheet, matching: find.byType(GridView)), findsOneWidget);
+    expect(find.byKey(const ValueKey('page-picker-view-toggle')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('page-picker-view-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.byType(ListView)), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.byType(GridView)), findsNothing);
+
+    // Toggle back to Grid view cleanly.
+    await tester.tap(find.byKey(const ValueKey('page-picker-view-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.byType(GridView)), findsOneWidget);
   });
 }
 

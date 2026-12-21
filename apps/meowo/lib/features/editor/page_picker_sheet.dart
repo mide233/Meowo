@@ -10,17 +10,24 @@ class PagePickerSheet extends StatefulWidget {
 }
 
 class _PagePickerSheetState extends State<PagePickerSheet> {
-  final ScrollController _scrollController = ScrollController();
+  final ScrollController _gridScrollController = ScrollController();
+  final ScrollController _listScrollController = ScrollController();
   final TextEditingController _jumpController = TextEditingController();
   final GlobalKey _gridKey = GlobalKey();
+  final GlobalKey _listKey = GlobalKey();
   final Map<String, GlobalKey> _tileKeys = {};
   String _filter = 'all';
+  bool _listView = false;
   String? _jumpError;
   String? _errorText;
   Timer? _autoScrollTimer;
   double _autoScrollVelocity = 0;
   bool _scrolledToCurrent = false;
   bool _disposed = false;
+
+  ScrollController get _scrollController =>
+      _listView ? _listScrollController : _gridScrollController;
+  GlobalKey get _viewKey => _listView ? _listKey : _gridKey;
 
   EditorController get controller => widget.controller;
 
@@ -43,7 +50,8 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   void dispose() {
     _disposed = true;
     _stopAutoScroll();
-    _scrollController.dispose();
+    _gridScrollController.dispose();
+    _listScrollController.dispose();
     _jumpController.dispose();
     super.dispose();
   }
@@ -68,7 +76,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       filteredCount++;
     }
     if (filteredIndex < 0) return;
-    final targetContext = _tileKeys[currentId]?.currentContext;
+    final targetContext = _tileKeys['${_listView ? 'list' : 'grid'}:$currentId']?.currentContext;
     if (targetContext != null) {
       _scrolledToCurrent = true;
       unawaited(
@@ -80,34 +88,49 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       );
       return;
     }
-    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _viewKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !_scrollController.hasClients || box.size.width <= 0) {
       if (attempt < 6) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent(attempt + 1));
       }
       return;
     }
-    final width = box.size.width;
-    final columns = width < 420
-        ? 2
-        : width < 700
-        ? 3
-        : 4;
-    const padding = 14.0;
-    const spacing = 12.0;
-    final cellWidth = (width - padding * 2 - spacing * (columns - 1)) / columns;
-    final cellHeight = cellWidth / 0.68;
-    final row = filteredIndex ~/ columns;
-    final target = padding +
-        row * (cellHeight + spacing) +
-        cellHeight / 2 -
-        box.size.height / 2;
+    final double target;
+    if (_listView) {
+      const padding = 14.0;
+      const itemHeight = 92.0;
+      const spacing = 10.0;
+      target =
+          padding +
+          filteredIndex * (itemHeight + spacing) +
+          itemHeight / 2 -
+          box.size.height / 2;
+    } else {
+      final width = box.size.width;
+      final columns = width < 420
+          ? 2
+          : width < 700
+          ? 3
+          : 4;
+      const padding = 14.0;
+      const spacing = 12.0;
+      final cellWidth =
+          (width - padding * 2 - spacing * (columns - 1)) / columns;
+      final cellHeight = cellWidth / 0.68;
+      final row = filteredIndex ~/ columns;
+      target =
+          padding +
+          row * (cellHeight + spacing) +
+          cellHeight / 2 -
+          box.size.height / 2;
+    }
     final max = _scrollController.position.maxScrollExtent;
     _scrollController.jumpTo(target.clamp(0.0, max).toDouble());
     _scrolledToCurrent = true;
   }
 
-  GlobalKey _tileKeyFor(String pageId) => _tileKeys.putIfAbsent(pageId, GlobalKey.new);
+  GlobalKey _tileKeyFor(String pageId, {required bool listMode}) =>
+      _tileKeys.putIfAbsent('${listMode ? 'list' : 'grid'}:$pageId', GlobalKey.new);
 
   bool _matchesFilter(PageSummary page) {
     return switch (_filter) {
@@ -206,7 +229,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _viewKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) {
       _autoScrollVelocity = 0;
       return;
@@ -437,147 +460,257 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                         : LayoutBuilder(
                             builder: (context, constraints) {
                               final width = constraints.maxWidth;
-                              final columns = width < 420
-                                  ? 2
-                                  : width < 700
-                                  ? 3
-                                  : 4;
-                              return GridView.builder(
-                                key: _gridKey,
-                                controller: _scrollController,
-                                padding: const EdgeInsets.all(14),
-                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: columns,
-                                  mainAxisSpacing: 12,
-                                  crossAxisSpacing: 12,
-                                  childAspectRatio: 0.68,
-                                ),
-                                itemCount: entries.length + (controller.readOnly ? 0 : 1),
-                                itemBuilder: (context, gridIndex) {
-                                  if (gridIndex >= entries.length) {
-                                    final lastIndex = pages.length - 1;
-                                    return DragTarget<int>(
-                                      key: const ValueKey('page-drop-end'),
-                                      onWillAcceptWithDetails: (details) =>
-                                          !controller.readOnly &&
-                                          details.data != lastIndex &&
-                                          controller.canReorderPage(details.data),
-                                      onAcceptWithDetails: (details) =>
-                                          _applyReorder(details.data, lastIndex),
-                                      builder: (context, candidates, rejects) {
-                                        final active = candidates.isNotEmpty;
-                                        return Container(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(14),
-                                            color: active
-                                                ? scheme.secondaryContainer
-                                                : scheme.surfaceContainerLow,
-                                            border: Border.all(
-                                              color: active
-                                                  ? scheme.primary
-                                                  : scheme.outlineVariant,
-                                              width: active ? 2 : 1,
-                                            ),
-                                          ),
-                                          child: Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              Icon(Icons.move_down, color: scheme.onSurfaceVariant),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                l10n.moveToEnd,
-                                                textAlign: TextAlign.center,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: scheme.onSurfaceVariant,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  }
-                                  final entry = entries[gridIndex];
-                                  final summary = entry.page;
-                                  final canReorder = controller.canReorderPage(entry.index);
-                                  final selected = summary.id == controller.page?.id;
-                                  Widget tile = _PageTile(
-                                    key: _tileKeyFor(summary.id),
-                                    controller: controller,
-                                    summary: summary,
-                                    displayIndex: entry.index,
-                                    totalPages: pages.length,
-                                    selected: selected,
-                                    bookmarked: controller.isPageBookmarked(summary.id),
-                                    onTap: () => Navigator.of(context).pop(entry.index),
-                                    onAction: (action) => _runPageAction(action, summary, entry.index),
-                                  );
-                                  Widget keyedTile = KeyedSubtree(
-                                    key: ValueKey(summary.id),
-                                    child: tile,
-                                  );
-                                  if (canReorder) {
-                                    keyedTile = LongPressDraggable<int>(
-                                      data: entry.index,
-                                      dragAnchorStrategy: pointerDragAnchorStrategy,
-                                      feedback: Material(
-                                        elevation: 6,
+                              final reduced = MeowoMotion.reduce(context);
+                              Widget buildEndDropTarget({required bool listMode}) {
+                                final lastIndex = pages.length - 1;
+                                return DragTarget<int>(
+                                  key: const ValueKey('page-drop-end'),
+                                  onWillAcceptWithDetails: (details) =>
+                                      !controller.readOnly &&
+                                      details.data != lastIndex &&
+                                      controller.canReorderPage(details.data),
+                                  onAcceptWithDetails: (details) =>
+                                      _applyReorder(details.data, lastIndex),
+                                  builder: (context, candidates, rejects) {
+                                    final active = candidates.isNotEmpty;
+                                    return Container(
+                                      height: listMode ? 56 : null,
+                                      decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(14),
-                                        child: SizedBox(
-                                          width: 140,
-                                          height: 170,
-                                          child: Center(
-                                            child: Text(
-                                              controller.pageLabelOrNumber(
-                                                entry.index,
-                                              ),
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              textAlign: TextAlign.center,
-                                              style: const TextStyle(
-                                                fontSize: 24,
-                                                fontWeight: FontWeight.w700,
-                                              ),
+                                        color: active
+                                            ? scheme.secondaryContainer
+                                            : scheme.surfaceContainerLow,
+                                        border: Border.all(
+                                          color: active
+                                              ? scheme.primary
+                                              : scheme.outlineVariant,
+                                          width: active ? 2 : 1,
+                                        ),
+                                      ),
+                                      child: listMode
+                                          ? Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Icon(
+                                                  Icons.move_down,
+                                                  size: 18,
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  l10n.moveToEnd,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Icon(
+                                                  Icons.move_down,
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  l10n.moveToEnd,
+                                                  textAlign: TextAlign.center,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                    );
+                                  },
+                                );
+                              }
+
+                              Widget buildReorderableEntry(
+                                ({int index, PageSummary page}) entry, {
+                                required bool listMode,
+                              }) {
+                                final summary = entry.page;
+                                final canReorder = controller.canReorderPage(
+                                  entry.index,
+                                );
+                                final selected =
+                                    summary.id == controller.page?.id;
+                                final Widget tile = _PageTile(
+                                  key: _tileKeyFor(
+                                    summary.id,
+                                    listMode: listMode,
+                                  ),
+                                  controller: controller,
+                                  summary: summary,
+                                  displayIndex: entry.index,
+                                  totalPages: pages.length,
+                                  selected: selected,
+                                  bookmarked: controller.isPageBookmarked(
+                                    summary.id,
+                                  ),
+                                  listLayout: listMode,
+                                  canReorder: canReorder,
+                                  onTap: () =>
+                                      Navigator.of(context).pop(entry.index),
+                                  onAction: (action) => _runPageAction(
+                                    action,
+                                    summary,
+                                    entry.index,
+                                  ),
+                                );
+                                Widget keyedTile = KeyedSubtree(
+                                  key: ValueKey(summary.id),
+                                  child: tile,
+                                );
+                                if (canReorder) {
+                                  keyedTile = LongPressDraggable<int>(
+                                    data: entry.index,
+                                    dragAnchorStrategy:
+                                        pointerDragAnchorStrategy,
+                                    feedback: Material(
+                                      elevation: 6,
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: SizedBox(
+                                        width: listMode ? 220 : 140,
+                                        height: listMode ? 68 : 170,
+                                        child: Center(
+                                          child: Text(
+                                            controller.pageLabelOrNumber(
+                                              entry.index,
+                                            ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 22,
+                                              fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                         ),
                                       ),
-                                      childWhenDragging: Opacity(opacity: 0.35, child: keyedTile),
-                                      onDragStarted: _onDragStarted,
-                                      onDragUpdate: _onDragUpdate,
-                                      onDragEnd: (_) => _stopAutoScroll(),
-                                      onDragCompleted: _stopAutoScroll,
+                                    ),
+                                    childWhenDragging: Opacity(
+                                      opacity: 0.35,
+                                      child: keyedTile,
+                                    ),
+                                    onDragStarted: _onDragStarted,
+                                    onDragUpdate: _onDragUpdate,
+                                    onDragEnd: (_) => _stopAutoScroll(),
+                                    onDragCompleted: _stopAutoScroll,
+                                    child: keyedTile,
+                                  );
+                                }
+                                return DragTarget<int>(
+                                  onWillAcceptWithDetails: (details) =>
+                                      !controller.readOnly &&
+                                      details.data != entry.index &&
+                                      controller.canReorderPage(details.data),
+                                  onAcceptWithDetails: (details) =>
+                                      _applyReorder(details.data, entry.index),
+                                  builder: (context, candidates, rejects) {
+                                    final active = candidates.isNotEmpty;
+                                    return AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 120,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                          color: active
+                                              ? scheme.primary
+                                              : Colors.transparent,
+                                          width: 2,
+                                        ),
+                                      ),
                                       child: keyedTile,
                                     );
-                                  }
-                                  return DragTarget<int>(
-                                    onWillAcceptWithDetails: (details) =>
-                                        !controller.readOnly &&
-                                        details.data != entry.index &&
-                                        controller.canReorderPage(details.data),
-                                    onAcceptWithDetails: (details) =>
-                                        _applyReorder(details.data, entry.index),
-                                    builder: (context, candidates, rejects) {
-                                      final active = candidates.isNotEmpty;
-                                      return AnimatedContainer(
-                                        duration: const Duration(milliseconds: 120),
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(16),
-                                          border: Border.all(
-                                            color: active
-                                                ? scheme.primary
-                                                : Colors.transparent,
-                                            width: 2,
-                                          ),
-                                        ),
-                                        child: keyedTile,
+                                  },
+                                );
+                              }
+
+                              final itemCount =
+                                  entries.length +
+                                  (controller.readOnly ? 0 : 1);
+                              final Widget content;
+                              if (_listView) {
+                                content = ListView.separated(
+                                  key: _listKey,
+                                  controller: _listScrollController,
+                                  padding: const EdgeInsets.all(14),
+                                  itemCount: itemCount,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 10),
+                                  itemBuilder: (context, listIndex) {
+                                    if (listIndex >= entries.length) {
+                                      return buildEndDropTarget(listMode: true);
+                                    }
+                                    return buildReorderableEntry(
+                                      entries[listIndex],
+                                      listMode: true,
+                                    );
+                                  },
+                                );
+                              } else {
+                                final columns = width < 420
+                                    ? 2
+                                    : width < 700
+                                    ? 3
+                                    : 4;
+                                content = GridView.builder(
+                                  key: _gridKey,
+                                  controller: _gridScrollController,
+                                  padding: const EdgeInsets.all(14),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: columns,
+                                        mainAxisSpacing: 12,
+                                        crossAxisSpacing: 12,
+                                        childAspectRatio: 0.68,
+                                      ),
+                                  itemCount: itemCount,
+                                  itemBuilder: (context, gridIndex) {
+                                    if (gridIndex >= entries.length) {
+                                      return buildEndDropTarget(
+                                        listMode: false,
                                       );
-                                    },
-                                  );
-                                },
+                                    }
+                                    return buildReorderableEntry(
+                                      entries[gridIndex],
+                                      listMode: false,
+                                    );
+                                  },
+                                );
+                              }
+                              return AnimatedSwitcher(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : MeowoMotion.enterFast,
+                                reverseDuration: reduced
+                                    ? Duration.zero
+                                    : MeowoMotion.exitFast,
+                                switchInCurve: MeowoMotion.standard,
+                                switchOutCurve: MeowoMotion.exit,
+                                child: KeyedSubtree(
+                                  key: ValueKey(
+                                    _listView
+                                        ? 'page-picker-list'
+                                        : 'page-picker-grid',
+                                  ),
+                                  child: content,
+                                ),
                               );
                             },
                           ),
@@ -707,14 +840,42 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              key: const ValueKey('page-picker-add-note'),
-              onPressed: controller.readOnly ? null : _insertNotePage,
-              icon: const Icon(Icons.note_add_outlined, size: 18),
-              label: Text(l10n.addNotePage),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('page-picker-add-note'),
+                    onPressed: controller.readOnly ? null : _insertNotePage,
+                    icon: const Icon(Icons.note_add_outlined, size: 18),
+                    label: Text(l10n.addNotePage),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('page-picker-view-toggle'),
+                tooltip: _listView ? l10n.viewGrid : l10n.viewList,
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  setState(() {
+                    _listView = !_listView;
+                    _scrolledToCurrent = false;
+                  });
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _scrollToCurrent(),
+                  );
+                },
+                icon: MeowoIconSwap(
+                  child: Icon(
+                    _listView
+                        ? Icons.grid_view_outlined
+                        : Icons.view_agenda_outlined,
+                    key: ValueKey(_listView),
+                  ),
+                ),
+              ),
+            ],
           ),
           if (_errorText != null)
             Padding(
@@ -764,6 +925,8 @@ class _PageTile extends StatefulWidget {
     required this.totalPages,
     required this.selected,
     required this.bookmarked,
+    this.listLayout = false,
+    this.canReorder = false,
     required this.onTap,
     required this.onAction,
   });
@@ -774,6 +937,8 @@ class _PageTile extends StatefulWidget {
   final int totalPages;
   final bool selected;
   final bool bookmarked;
+  final bool listLayout;
+  final bool canReorder;
   final VoidCallback onTap;
   final ValueChanged<String> onAction;
 
@@ -824,6 +989,267 @@ class _PageTileState extends State<_PageTile> {
       if (widget.bookmarked) l10n.bookmarkMarker,
     ].join(' · ');
     final canWrite = !widget.controller.readOnly;
+    Widget buildThumbnail({required double placeholderSize}) {
+      return FutureBuilder<Uint8List?>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.hasData && snapshot.data != null) {
+            return Center(
+              child: Image.memory(
+                snapshot.data!,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+              ),
+            );
+          }
+          return Center(
+            child: Icon(
+              summary.hasBody ? Icons.notes : Icons.description_outlined,
+              color: scheme.outline,
+              size: placeholderSize,
+            ),
+          );
+        },
+      );
+    }
+
+    Widget buildActionMenu() {
+      return PopupMenuButton<String>(
+        key: ValueKey('page-actions-${summary.id}'),
+        tooltip: l10n.pageActions,
+        padding: EdgeInsets.zero,
+        iconSize: 18,
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        onSelected: widget.onAction,
+        itemBuilder: (context) {
+          final isBook = widget.controller.meta.isBook;
+          final isNote = summary.isNotePage;
+          final bookmarked = widget.bookmarked;
+          return [
+            if (isBook) ...[
+              PopupMenuItem(
+                value: 'bookmark',
+                child: Text(
+                  bookmarked
+                      ? l10n.readerBookmarkRemove
+                      : l10n.readerBookmarkAdd,
+                ),
+              ),
+              if (bookmarked)
+                PopupMenuItem(
+                  value: 'editBookmark',
+                  child: Text(l10n.bookmarkEditLabel),
+                ),
+              const PopupMenuDivider(),
+            ],
+            PopupMenuItem(value: 'insert', child: Text(l10n.addNotePage)),
+            PopupMenuItem(
+              value: 'background',
+              enabled: !isBook || isNote,
+              child: Text(l10n.pageBackground),
+            ),
+            PopupMenuItem(
+              value: 'duplicate',
+              enabled: !isBook || isNote,
+              child: Text(l10n.duplicatePage),
+            ),
+            PopupMenuItem(
+              value: 'delete',
+              enabled: widget.totalPages > 1 && (!isBook || isNote),
+              child: Text(l10n.deletePage),
+            ),
+          ];
+        },
+      );
+    }
+
+    if (widget.listLayout) {
+      return Semantics(
+        button: true,
+        selected: widget.selected,
+        label: semanticLabel,
+        child: Material(
+          color: widget.selected
+              ? scheme.primaryContainer.withValues(alpha: 0.22)
+              : scheme.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: widget.selected ? scheme.primary : scheme.outlineVariant,
+              width: widget.selected ? 2 : 1,
+            ),
+          ),
+          child: InkWell(
+            onTap: widget.onTap,
+            child: SizedBox(
+              height: 92,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 56,
+                      height: 76,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Container(
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerLowest,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            padding: const EdgeInsets.all(3),
+                            child: buildThumbnail(placeholderSize: 22),
+                          ),
+                          MeowoSurface.imageInnerOutline(
+                            context,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: ExcludeSemantics(
+                                  child: Text(
+                                    pageToken,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                      color: widget.selected
+                                          ? scheme.primary
+                                          : scheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (label != null) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: summary.isNotePage
+                                        ? scheme.tertiaryContainer
+                                              .withValues(alpha: 0.7)
+                                        : scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: ExcludeSemantics(
+                                    child: Text(
+                                      label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                        color: summary.isNotePage
+                                            ? scheme.onTertiaryContainer
+                                            : scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (widget.bookmarked) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.bookmark,
+                                  key: ValueKey('page-bookmark-${summary.id}'),
+                                  size: 16,
+                                  color: scheme.primary,
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Container(
+                                key: ValueKey('page-annotations-${summary.id}'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: scheme.outlineVariant.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.edit_note,
+                                      size: 13,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    ExcludeSemantics(
+                                      child: Text(
+                                        annotations,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (summary.hasBody) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.notes,
+                                  size: 14,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (widget.canReorder)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Icon(
+                          Icons.drag_indicator,
+                          size: 18,
+                          color: scheme.outline,
+                        ),
+                      ),
+                    if (canWrite) buildActionMenu(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Semantics(
       button: true,
       selected: widget.selected,
@@ -850,28 +1276,7 @@ class _PageTileState extends State<_PageTile> {
                       child: Container(
                         color: scheme.surfaceContainerLowest,
                         padding: const EdgeInsets.all(8),
-                        child: FutureBuilder<Uint8List?>(
-                          future: _future,
-                          builder: (context, snapshot) {
-                            if (snapshot.hasData && snapshot.data != null) {
-                              return Center(
-                                child: Image.memory(
-                                  snapshot.data!,
-                                  fit: BoxFit.contain,
-                                  filterQuality: FilterQuality.medium,
-                                  gaplessPlayback: true,
-                                ),
-                              );
-                            }
-                            return Center(
-                              child: Icon(
-                                summary.hasBody ? Icons.notes : Icons.description_outlined,
-                                color: scheme.outline,
-                                size: 30,
-                              ),
-                            );
-                          },
-                        ),
+                        child: buildThumbnail(placeholderSize: 30),
                       ),
                     ),
                     if (widget.bookmarked)
@@ -953,57 +1358,7 @@ class _PageTileState extends State<_PageTile> {
                           ),
                         ),
                       ),
-                    if (canWrite)
-                      PopupMenuButton<String>(
-                        key: ValueKey('page-actions-${summary.id}'),
-                        tooltip: l10n.pageActions,
-                        padding: EdgeInsets.zero,
-                        iconSize: 18,
-                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                        onSelected: widget.onAction,
-                        itemBuilder: (context) {
-                          final isBook = widget.controller.meta.isBook;
-                          final isNote = summary.isNotePage;
-                          final bookmarked = widget.bookmarked;
-                          return [
-                            if (isBook) ...[
-                              PopupMenuItem(
-                                value: 'bookmark',
-                                child: Text(
-                                  bookmarked
-                                      ? l10n.readerBookmarkRemove
-                                      : l10n.readerBookmarkAdd,
-                                ),
-                              ),
-                              if (bookmarked)
-                                PopupMenuItem(
-                                  value: 'editBookmark',
-                                  child: Text(l10n.bookmarkEditLabel),
-                                ),
-                              const PopupMenuDivider(),
-                            ],
-                            PopupMenuItem(
-                              value: 'insert',
-                              child: Text(l10n.addNotePage),
-                            ),
-                            PopupMenuItem(
-                              value: 'background',
-                              enabled: !isBook || isNote,
-                              child: Text(l10n.pageBackground),
-                            ),
-                            PopupMenuItem(
-                              value: 'duplicate',
-                              enabled: !isBook || isNote,
-                              child: Text(l10n.duplicatePage),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              enabled: widget.totalPages > 1 && (!isBook || isNote),
-                              child: Text(l10n.deletePage),
-                            ),
-                          ];
-                        },
-                      ),
+                    if (canWrite) buildActionMenu(),
                   ],
                 ),
               ),

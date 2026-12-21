@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
@@ -63,8 +65,36 @@ class EditorScreenState extends State<EditorScreen>
   final _readerScrollFocusNode = FocusNode(
     debugLabel: 'meowo-reader-scroll-focus',
   );
+  final _tabSnapshotKey = GlobalKey();
   late final AnimationController _tabTransitionController;
   int _activeTabSlideDir = 1;
+  String? _lastTransitionDocId;
+  ui.Image? _outgoingSnapshot;
+
+  void captureOutgoingTabSnapshot() {
+    if (!mounted || MeowoMotion.reduce(context)) return;
+    final renderObject = _tabSnapshotKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderRepaintBoundary ||
+        !renderObject.hasSize ||
+        renderObject.size.isEmpty) {
+      return;
+    }
+    try {
+      final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
+      final image = renderObject.toImageSync(pixelRatio: dpr);
+      _outgoingSnapshot?.dispose();
+      _outgoingSnapshot = image;
+    } catch (_) {
+      // Safe fallback in headless tests or uncomposited frames.
+    }
+  }
+
+  void clearOutgoingTabSnapshot() {
+    if (_outgoingSnapshot == null) return;
+    _outgoingSnapshot?.dispose();
+    _outgoingSnapshot = null;
+    if (mounted) setState(() {});
+  }
 
   CanvasViewState? get _canvasState => _canvasKey.currentState;
   final _zoomNotifier = ValueNotifier<double>(1.0);
@@ -87,11 +117,18 @@ class EditorScreenState extends State<EditorScreen>
   @override
   void initState() {
     super.initState();
+    _lastTransitionDocId = widget.controller.documentId;
     _tabTransitionController = AnimationController(
       vsync: this,
       duration: MeowoMotion.enterMedium,
       value: 1.0,
-    );
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && _outgoingSnapshot != null) {
+          _outgoingSnapshot?.dispose();
+          _outgoingSnapshot = null;
+          if (mounted) setState(() {});
+        }
+      });
     controller.notice.addListener(_onNotice);
   }
 
@@ -107,17 +144,27 @@ class EditorScreenState extends State<EditorScreen>
       _focusMode = false;
       _layersPanelOpen = true;
       _zoomNotifier.value = 1.0;
-      if (oldWidget.controller.documentId != widget.controller.documentId) {
+      if (oldWidget.controller.documentId != widget.controller.documentId &&
+          _lastTransitionDocId != widget.controller.documentId) {
+        _lastTransitionDocId = widget.controller.documentId;
         _activeTabSlideDir = widget.tabSwitchDirection >= 0 ? 1 : -1;
-        if (!MeowoMotion.reduce(context)) {
+        if (MeowoMotion.reduce(context)) {
+          _outgoingSnapshot?.dispose();
+          _outgoingSnapshot = null;
+          _tabTransitionController.value = 1.0;
+        } else {
           _tabTransitionController.forward(from: 0.0);
         }
+      } else {
+        _lastTransitionDocId = widget.controller.documentId;
       }
     }
   }
 
   @override
   void dispose() {
+    _outgoingSnapshot?.dispose();
+    _outgoingSnapshot = null;
     _tabTransitionController.dispose();
     controller.notice.removeListener(_onNotice);
     _canvasFocusNode.dispose();
@@ -474,24 +521,65 @@ class EditorScreenState extends State<EditorScreen>
             : _buildAnnotateMode(context, actions, l10n);
         return CallbackShortcuts(
           bindings: shortcuts,
-          child: AnimatedBuilder(
-            animation: _tabTransitionController,
-            builder: (context, child) {
-              if (_tabTransitionController.isCompleted) {
-                return child!;
-              }
-              final t = MeowoMotion.standard.transform(
-                _tabTransitionController.value,
-              );
-              return Opacity(
-                opacity: (0.72 + 0.28 * t).clamp(0.0, 1.0),
-                child: Transform.translate(
-                  offset: Offset((1.0 - t) * 26.0 * _activeTabSlideDir, 0),
-                  child: child,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                key: _tabSnapshotKey,
+                child: AnimatedBuilder(
+                  animation: _tabTransitionController,
+                  builder: (context, child) {
+                    final raw = _tabTransitionController.value;
+                    final t = raw >= 1.0
+                        ? 1.0
+                        : MeowoMotion.standard.transform(raw);
+                    final dx = raw >= 1.0
+                        ? 0.0
+                        : (1.0 - t) * 32.0 * _activeTabSlideDir;
+                    final opacity = raw >= 1.0
+                        ? 1.0
+                        : (_outgoingSnapshot != null
+                              ? (0.18 + 0.82 * t).clamp(0.0, 1.0)
+                              : (0.76 + 0.24 * t).clamp(0.0, 1.0));
+                    return Transform.translate(
+                      offset: Offset(dx, 0),
+                      child: Opacity(opacity: opacity, child: child),
+                    );
+                  },
+                  child: modeContent,
                 ),
-              );
-            },
-            child: modeContent,
+              ),
+              if (_outgoingSnapshot != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _tabTransitionController,
+                      builder: (context, child) {
+                        final raw = _tabTransitionController.value;
+                        final t = MeowoMotion.standard.transform(raw);
+                        final outOpacity = (1.0 - (raw * 1.45).clamp(0.0, 1.0));
+                        final outScale = 1.0 - 0.015 * t;
+                        final outDx = -28.0 * _activeTabSlideDir * t;
+                        return Opacity(
+                          opacity: outOpacity,
+                          child: Transform.translate(
+                            offset: Offset(outDx, 0),
+                            child: Transform.scale(
+                              scale: outScale,
+                              child: child,
+                            ),
+                          ),
+                        );
+                      },
+                      child: RawImage(
+                        image: _outgoingSnapshot,
+                        fit: BoxFit.fill,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         );
       },

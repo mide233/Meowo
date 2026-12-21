@@ -234,6 +234,7 @@ abstract final class MeowoTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 4,
         shadowColor: scheme.shadow.withValues(alpha: 0.18),
+        menuPadding: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),

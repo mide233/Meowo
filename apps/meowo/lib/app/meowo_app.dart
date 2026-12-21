@@ -310,8 +310,37 @@ class _MeowoShellState extends State<MeowoShell> {
             workspace: workspace,
             inline: inline,
             onShowLibrary: () => _guard(workspace.showLibrary),
-            onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
-            onClose: (tab) => _guard(() => workspace.closeTab(tab)),
+            onActivate: (tab) => _guard(() async {
+              final willSwitch =
+                  tab != workspace.activeTab &&
+                  !identical(tab, workspace.secondaryTab);
+              if (willSwitch) {
+                _editorKey.currentState?.captureOutgoingTabSnapshot();
+              }
+              try {
+                await workspace.activateTab(tab);
+              } finally {
+                if (workspace.activeTab?.documentId == _lastActiveDocId) {
+                  _editorKey.currentState?.clearOutgoingTabSnapshot();
+                }
+              }
+            }),
+            onClose: (tab) => _guard(() async {
+              final closingActiveWithRemaining =
+                  identical(tab, workspace.activeTab) &&
+                  workspace.tabs.length > 1;
+              if (closingActiveWithRemaining) {
+                _editorKey.currentState?.captureOutgoingTabSnapshot();
+              }
+              try {
+                await workspace.closeTab(tab);
+              } finally {
+                if (workspace.activeTab == null ||
+                    workspace.activeTab?.documentId == _lastActiveDocId) {
+                  _editorKey.currentState?.clearOutgoingTabSnapshot();
+                }
+              }
+            }),
             onToggleSplit: () => _guard(
               () => workspace.toggleSplitScreen(
                 notesSuffix: l10n.splitNotesSuffix,

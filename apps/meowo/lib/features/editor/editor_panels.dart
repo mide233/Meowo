@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import 'editor_controller.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';

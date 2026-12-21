@@ -316,9 +316,30 @@ class ReaderTopChrome extends StatelessWidget {
                         ? Icons.bookmark
                         : Icons.bookmark_border,
                     key: ValueKey(controller.isCurrentPageBookmarked),
+                    color: controller.isCurrentPageBookmarked
+                        ? scheme.primary
+                        : null,
                   ),
                 ),
               ),
+              if (controller.meta.isBook &&
+                  onToggleReaderLayout != null &&
+                  MediaQuery.sizeOf(context).width >= 600)
+                IconButton(
+                  key: const ValueKey('reader-layout-bar-toggle'),
+                  tooltip: controller.readerLayout == ReaderLayout.scroll
+                      ? l10n.readerLayoutPaged
+                      : l10n.readerLayoutScroll,
+                  onPressed: onToggleReaderLayout,
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      controller.readerLayout == ReaderLayout.scroll
+                          ? Icons.auto_stories_outlined
+                          : Icons.view_day_outlined,
+                      key: ValueKey(controller.readerLayout),
+                    ),
+                  ),
+                ),
               PopupMenuButton<String>(
                 key: const ValueKey('reader-more'),
                 tooltip: l10n.more,
@@ -353,56 +374,113 @@ class ReaderTopChrome extends StatelessWidget {
                       onExitReadingMode();
                   }
                 },
-                itemBuilder: (context) => [
-                  PopupMenuItem(value: 'pageText', child: Text(l10n.readerPageText)),
-                  PopupMenuItem(value: 'overview', child: Text(l10n.pageOverview)),
-                  PopupMenuItem(value: 'bookmarks', child: Text(l10n.readerBookmarks)),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'selectText',
-                    child: Text(l10n.readerSelectText),
-                  ),
-                  PopupMenuItem(value: 'hand', child: Text(l10n.readerHand)),
-                  if (controller.meta.isBook)
+                itemBuilder: (context) {
+                  final isScroll =
+                      controller.readerLayout == ReaderLayout.scroll;
+                  final isTextSelect =
+                      controller.tool == EditorTool.textSelect;
+                  final isHand = controller.tool == EditorTool.hand;
+                  return [
+                    if (controller.meta.isBook)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-layout-toggle'),
+                        value: 'toggleLayout',
+                        child: _ReaderMenuRow(
+                          icon: isScroll
+                              ? Icons.auto_stories_outlined
+                              : Icons.view_day_outlined,
+                          label: isScroll
+                              ? l10n.readerLayoutPaged
+                              : l10n.readerLayoutScroll,
+                        ),
+                      ),
+                    if (controller.meta.isBook &&
+                        isScroll &&
+                        !controller.readOnly)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-scroll-annotate'),
+                        value: 'scrollAnnotate',
+                        child: _ReaderMenuRow(
+                          icon: Icons.draw_outlined,
+                          label: l10n.scrollAnnotate,
+                        ),
+                      ),
+                    if (controller.meta.book?.format == 'epub')
+                      PopupMenuItem(
+                        key: const ValueKey('reader-epub-reflow-toggle'),
+                        value: 'epubReflow',
+                        child: _ReaderMenuRow(
+                          icon: Icons.format_size,
+                          label: l10n.epubReflowMode,
+                        ),
+                      ),
+                    if (!controller.readOnly && !controller.meta.isInfinite)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-page-margins'),
+                        value: 'margins',
+                        child: _ReaderMenuRow(
+                          icon: Icons.padding_outlined,
+                          label: l10n.pageMargins,
+                        ),
+                      ),
+                    const PopupMenuDivider(),
                     PopupMenuItem(
-                      key: const ValueKey('reader-layout-toggle'),
-                      value: 'toggleLayout',
-                      child: Text(
-                        controller.readerLayout == ReaderLayout.scroll
-                            ? l10n.readerLayoutPaged
-                            : l10n.readerLayoutScroll,
+                      value: 'selectText',
+                      child: _ReaderMenuRow(
+                        icon: Icons.text_fields,
+                        label: l10n.readerSelectText,
+                        selected: isTextSelect,
                       ),
                     ),
-                  if (controller.meta.isBook &&
-                      controller.readerLayout == ReaderLayout.scroll &&
-                      !controller.readOnly)
                     PopupMenuItem(
-                      key: const ValueKey('reader-scroll-annotate'),
-                      value: 'scrollAnnotate',
-                      child: Text(l10n.scrollAnnotate),
+                      value: 'hand',
+                      child: _ReaderMenuRow(
+                        icon: Icons.pan_tool_outlined,
+                        label: l10n.readerHand,
+                        selected: isHand,
+                      ),
                     ),
-                  if (controller.meta.book?.format == 'epub')
                     PopupMenuItem(
-                      key: const ValueKey('reader-epub-reflow-toggle'),
-                      value: 'epubReflow',
-                      child: Text(l10n.epubReflowMode),
+                      value: 'overview',
+                      child: _ReaderMenuRow(
+                        icon: Icons.grid_view_outlined,
+                        label: l10n.pageOverview,
+                      ),
                     ),
-                  if (!controller.readOnly && !controller.meta.isInfinite)
                     PopupMenuItem(
-                      key: const ValueKey('reader-page-margins'),
-                      value: 'margins',
-                      child: Text(l10n.pageMargins),
+                      value: 'bookmarks',
+                      child: _ReaderMenuRow(
+                        icon: Icons.bookmarks_outlined,
+                        label: l10n.readerBookmarks,
+                      ),
                     ),
-                  PopupMenuItem(
-                    value: 'markdown',
-                    child: Text(l10n.exportMarkdown),
-                  ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'annotate',
-                    child: Text(controller.readOnly ? l10n.readerTools : l10n.readerAnnotate),
-                  ),
-                ],
+                    PopupMenuItem(
+                      value: 'pageText',
+                      child: _ReaderMenuRow(
+                        icon: Icons.article_outlined,
+                        label: l10n.readerPageText,
+                      ),
+                    ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'markdown',
+                      child: _ReaderMenuRow(
+                        icon: Icons.description_outlined,
+                        label: l10n.exportMarkdown,
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'annotate',
+                      child: _ReaderMenuRow(
+                        icon: Icons.edit_outlined,
+                        label: controller.readOnly
+                            ? l10n.readerTools
+                            : l10n.readerAnnotate,
+                        highlight: true,
+                      ),
+                    ),
+                  ];
+                },
               ),
             ],
           ),
@@ -411,6 +489,52 @@ class ReaderTopChrome extends StatelessWidget {
     ),
     ),
     ),
+    );
+  }
+}
+
+class _ReaderMenuRow extends StatelessWidget {
+  const _ReaderMenuRow({
+    required this.icon,
+    required this.label,
+    this.selected = false,
+    this.highlight = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = selected || highlight;
+    return Row(
+      children: [
+        Icon(
+          icon,
+          size: 19,
+          color: accent ? scheme.primary : scheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
+              color: accent ? scheme.primary : scheme.onSurface,
+            ),
+          ),
+        ),
+        if (selected) ...[
+          const SizedBox(width: 8),
+          Icon(Icons.check, size: 16, color: scheme.primary),
+        ],
+      ],
     );
   }
 }
