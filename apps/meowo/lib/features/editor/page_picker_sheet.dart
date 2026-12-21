@@ -904,7 +904,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     showCheckmark: false,
                     side: BorderSide.none,
                     backgroundColor: MeowoSurface.blockColor(scheme),
-                    selectedColor: scheme.primary,
+                    selectedColor: scheme.primaryContainer,
                     shape: MeowoSurface.superellipse(100),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -918,7 +918,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                       style: TextStyle(
                         fontSize: 11.5,
                         color: _filter == item.$1
-                            ? scheme.onPrimary
+                            ? scheme.onPrimaryContainer
                             : scheme.onSurfaceVariant,
                         fontWeight: _filter == item.$1
                             ? FontWeight.w600

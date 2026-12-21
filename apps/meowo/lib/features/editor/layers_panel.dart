@@ -145,9 +145,15 @@ class LayersPanel extends StatelessWidget {
                                 ),
                               ),
                               if (!controller.readOnly)
-                                PopupMenuButton<String>(
+                                MeowoAnchoredMenuButton<String>(
                                   tooltip: l10n.more,
                                   padding: EdgeInsets.zero,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.more_vert, size: 19),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 168,
+                                    maxWidth: 220,
+                                  ),
                                   onSelected: (value) {
                                     switch (value) {
                                       case 'rename':
@@ -244,8 +250,8 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
             value: _value.clamp(0.05, 1.0),
             min: 0.05,
             max: 1.0,
-            trackHeight: 8,
-            thumbHeight: 22,
+            trackHeight: 6,
+            thumbHeight: 16,
             semanticLabel: l10n.layerOpacity,
             semanticFormatterCallback: (value) => '${(value * 100).round()}%',
             onChanged: widget.controller.readOnly

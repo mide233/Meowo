@@ -10,6 +10,7 @@ import '../../core/models.dart';
 import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
@@ -259,65 +260,71 @@ class ReaderTopChrome extends StatelessWidget {
             child: SafeArea(
               bottom: false,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 56),
-                child: Row(
-                  children: [
-                    IconButton(
-                      key: const ValueKey('reader-back'),
-                      tooltip: l10n.backToLibrary,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: actions.onBack,
-                      icon: const Icon(Icons.arrow_back),
-                    ),
-                    IconButton(
-                      key: const ValueKey('reader-outline'),
-                      tooltip: l10n.readerOutline,
-                      visualDensity: VisualDensity.compact,
-                      isSelected: navPanelOpen,
-                      onPressed: actions.onOpenOutline,
-                      icon: Icon(
-                        navPanelOpen
-                            ? Icons.view_sidebar
-                            : Icons.view_sidebar_outlined,
-                        color: navPanelOpen ? scheme.primary : null,
+                constraints: const BoxConstraints(
+                  minHeight: kMeowoWorkspaceTopBarHeight,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('reader-back'),
+                        tooltip: l10n.backToLibrary,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: actions.onBack,
+                        icon: const Icon(Icons.arrow_back, size: 21),
                       ),
-                    ),
-                    if (leadingTabsSlot != null)
-                      Expanded(child: leadingTabsSlot!)
-                    else
-                      Expanded(
-                        child: Text(
-                          controller.meta.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium,
+                      IconButton(
+                        key: const ValueKey('reader-outline'),
+                        tooltip: l10n.readerOutline,
+                        visualDensity: VisualDensity.compact,
+                        isSelected: navPanelOpen,
+                        onPressed: actions.onOpenOutline,
+                        icon: Icon(
+                          navPanelOpen
+                              ? Icons.view_sidebar
+                              : Icons.view_sidebar_outlined,
+                          size: 20,
+                          color: navPanelOpen ? scheme.primary : null,
                         ),
                       ),
-                    if (controller.readOnly)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: Semantics(
-                          label: l10n.readOnlyBanner,
-                          child: Icon(
-                            Icons.lock_outline,
-                            size: 16,
-                            color: scheme.outline,
+                      if (leadingTabsSlot != null)
+                        Expanded(child: leadingTabsSlot!)
+                      else
+                        Expanded(
+                          child: Text(
+                            controller.meta.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),
-                      ),
+                      if (controller.readOnly)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: Semantics(
+                            label: l10n.readOnlyBanner,
+                            child: Icon(
+                              Icons.lock_outline,
+                              size: 16,
+                              color: scheme.outline,
+                            ),
+                          ),
+                        ),
               if (controller.saveStatus == SaveStatus.failed)
                 IconButton(
                   key: const ValueKey('reader-save-failed'),
                   tooltip: l10n.saveFailedBody,
+                  visualDensity: VisualDensity.compact,
                   onPressed: controller.retrySave,
-                  icon: Icon(Icons.error_outline, color: scheme.error),
+                  icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
                 ),
               IconButton(
                 key: const ValueKey('reader-search'),
                 tooltip: l10n.readerSearch,
                 visualDensity: VisualDensity.compact,
                 onPressed: actions.onOpenSearch,
-                icon: const Icon(Icons.search),
+                icon: const Icon(Icons.search, size: 20),
               ),
               IconButton(
                 key: const ValueKey('reader-bookmark'),
@@ -332,6 +339,7 @@ class ReaderTopChrome extends StatelessWidget {
                         ? Icons.bookmark
                         : Icons.bookmark_border,
                     key: ValueKey(controller.isCurrentPageBookmarked),
+                    size: 20,
                     color: controller.isCurrentPageBookmarked
                         ? scheme.primary
                         : null,
@@ -349,13 +357,15 @@ class ReaderTopChrome extends StatelessWidget {
                   controller.readOnly
                       ? Icons.build_outlined
                       : Icons.edit_outlined,
+                  size: 20,
                 ),
               ),
-              PopupMenuButton<String>(
+              MeowoAnchoredMenuButton<String>(
                 key: const ValueKey('reader-more'),
                 tooltip: l10n.more,
-                icon: const Icon(Icons.more_vert),
-                popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.more_vert, size: 21),
+                constraints: const BoxConstraints(minWidth: 210, maxWidth: 280),
                 onSelected: (value) {
                   switch (value) {
                     case 'pageText':
@@ -496,6 +506,7 @@ class ReaderTopChrome extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     ),
@@ -1160,9 +1171,9 @@ class _MeowoExpressiveScrubberTrackState
           inactiveColor: scheme.surfaceContainerHighest,
           thumbColor: scheme.primary,
           textDirection: Directionality.of(context),
-          trackHeight: 7.0,
-          thumbHeight: 18.0,
-          gap: 5.0,
+          trackHeight: 5.5,
+          thumbHeight: 15.0,
+          gap: 4.5,
         ),
       ),
     );

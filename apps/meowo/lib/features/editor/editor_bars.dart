@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
@@ -15,6 +16,10 @@ import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'text_style_dialog.dart';
 import 'tool_nibs.dart';
+
+/// Shared top bar height used by both Note/Annotate [EditorTopBar] and Book
+/// [ReaderTopChrome] so switching tabs or modes never shifts the top chrome.
+const double kMeowoWorkspaceTopBarHeight = 48.0;
 
 class EditorScreenActions {
   const EditorScreenActions({
@@ -155,7 +160,7 @@ class EditorTopBar extends StatelessWidget {
     return Material(
       color: scheme.surface,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 46),
+        constraints: const BoxConstraints(minHeight: kMeowoWorkspaceTopBarHeight),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
@@ -259,11 +264,11 @@ class EditorTopBar extends StatelessWidget {
                   onPressed: actions.onEnterReadingMode,
                   icon: const Icon(Icons.chrome_reader_mode_outlined, size: 20),
                 ),
-              PopupMenuButton<String>(
+              MeowoAnchoredMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
                 icon: const Icon(Icons.more_vert, size: 21),
+                visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
-                popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
                   if (controller.meta.isBook) ...[

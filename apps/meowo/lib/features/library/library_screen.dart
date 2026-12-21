@@ -11,6 +11,7 @@ import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
@@ -1129,10 +1130,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _sortButton(BuildContext context) {
     final l10n = context.l10n;
-    return PopupMenuButton<LibrarySort>(
+    return MeowoAnchoredMenuButton<LibrarySort>(
       tooltip: l10n.sortBy,
       icon: const Icon(Icons.sort, size: 21),
-      popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
+      constraints: const BoxConstraints(minWidth: 196, maxWidth: 260),
       onSelected: (value) {
         _clearSelection();
         unawaited(_guard(() => workspace.setSort(value)));
@@ -1207,10 +1208,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _newButton(BuildContext context, {bool compact = false}) {
     final l10n = context.l10n;
-    return PopupMenuButton<DocumentKind>(
+    return MeowoAnchoredMenuButton<DocumentKind>(
       tooltip: l10n.newDocument,
       enabled: !workspace.readOnly,
-      popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
+      constraints: const BoxConstraints(minWidth: 204, maxWidth: 268),
       onSelected: _createDialog,
       itemBuilder: (context) => [
         PopupMenuItem(
@@ -1271,9 +1272,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _importButton(BuildContext context, {bool compact = false}) {
     final l10n = context.l10n;
-    return PopupMenuButton<ImportKind>(
+    return MeowoAnchoredMenuButton<ImportKind>(
       tooltip: l10n.importFile,
       enabled: !workspace.readOnly && !workspace.importing,
+      constraints: const BoxConstraints(minWidth: 204, maxWidth: 268),
       onSelected: (kind) => _guard(() => _pickAndImport(kind)),
       itemBuilder: (context) => [
         PopupMenuItem(
@@ -2168,11 +2170,16 @@ class _FolderTile extends StatelessWidget {
                             ),
                           ),
                         ),
-                      PopupMenuButton<String>(
+                      MeowoAnchoredMenuButton<String>(
                         tooltip: l10n.more,
                         padding: EdgeInsets.zero,
-                  iconSize: 18,
-                  onSelected: (value) {
+                        icon: const Icon(Icons.more_vert),
+                        iconSize: 18,
+                        constraints: const BoxConstraints(
+                          minWidth: 168,
+                          maxWidth: 224,
+                        ),
+                        onSelected: (value) {
                     switch (value) {
                       case 'open':
                         onChanged();
@@ -2374,11 +2381,13 @@ class _DocumentCard extends StatelessWidget {
   Widget _buildMoreMenu(BuildContext context, bool deleted) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return PopupMenuButton<String>(
+    return MeowoAnchoredMenuButton<String>(
       padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
       iconSize: 19,
       tooltip: l10n.more,
       icon: Icon(Icons.more_horiz, color: scheme.onSurfaceVariant),
+      constraints: const BoxConstraints(minWidth: 176, maxWidth: 240),
       onSelected: onMenu,
       itemBuilder: (context) => deleted
           ? [
@@ -2697,10 +2706,27 @@ class _DocumentCard extends StatelessWidget {
       final percent = hasProgress
           ? ((currentPage / pageCount) * 100).round().clamp(1, 100)
           : null;
+      final isLight = scheme.brightness == Brightness.light;
       return Container(
         decoration: ShapeDecoration(
-          color: MeowoSurface.cardColor(scheme),
-          shape: MeowoSurface.superellipse(22),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              scheme.primaryContainer.withValues(alpha: isLight ? 0.30 : 0.22),
+              MeowoSurface.cardColor(scheme),
+            ],
+            stops: const [0.0, 0.52],
+          ),
+          shape: MeowoSurface.superellipse(
+            22,
+            side: BorderSide(
+              color: isLight
+                  ? Colors.black.withValues(alpha: 0.065)
+                  : Colors.white.withValues(alpha: 0.09),
+              width: 0.85,
+            ),
+          ),
           shadows: MeowoSurface.elevatedShadows(context),
         ),
         clipBehavior: Clip.antiAlias,
@@ -2946,6 +2972,7 @@ class _DocumentCard extends StatelessWidget {
             ],
           );
 
+    final isLightCard = scheme.brightness == Brightness.light;
     return Card(
       color: selected
           ? scheme.primaryContainer.withValues(alpha: 0.35)
@@ -2955,7 +2982,12 @@ class _DocumentCard extends StatelessWidget {
         18,
         side: selected
             ? BorderSide(color: scheme.primary, width: 1.8)
-            : BorderSide.none,
+            : BorderSide(
+                color: isLightCard
+                    ? Colors.black.withValues(alpha: 0.07)
+                    : Colors.white.withValues(alpha: 0.09),
+                width: 0.85,
+              ),
       ),
       child: InkWell(
         onTap: onTap,
@@ -2963,69 +2995,82 @@ class _DocumentCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Pure, unobstructed cover stage (favorite & menu live cleanly in
-            // the bottom footer so they never collide with cover artwork).
+            // Concentric inset cover stage inside the white card shell so the
+            // card boundary never dissolves into the page background and cover
+            // thumbnails sit inside a crisp recessed gallery frame.
             Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: ColoredBox(
-                      color: MeowoSurface.blockColor(scheme),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                        child: Center(
-                          child: AspectRatio(
-                            aspectRatio: 0.75,
-                            child: _buildCoverPreview(
-                              context,
-                              fallbackIcon: icon,
-                              isMiniature: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: ClipRSuperellipse(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: isLightCard
+                              ? scheme.surfaceContainerHigh.withValues(
+                                  alpha: 0.72,
+                                )
+                              : scheme.surfaceContainerHighest.withValues(
+                                  alpha: 0.72,
+                                ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                            child: Center(
+                              child: AspectRatio(
+                                aspectRatio: 0.75,
+                                child: _buildCoverPreview(
+                                  context,
+                                  fallbackIcon: icon,
+                                  isMiniature: false,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                      if (selectionMode)
+                        Positioned(
+                          left: 4,
+                          top: 4,
+                          child: Checkbox(
+                            value: selected,
+                            semanticLabel: document.title,
+                            onChanged: (_) => onToggleSelection(),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      if (!selectionMode && badgeLabel != null)
+                        PositionedDirectional(
+                          start: 7,
+                          top: 7,
+                          child: ExcludeSemantics(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2.5,
+                              ),
+                              decoration: ShapeDecoration(
+                                color: MeowoSurface.cardColor(
+                                  scheme,
+                                ).withValues(alpha: 0.94),
+                                shape: MeowoSurface.superellipse(7),
+                              ),
+                              child: Text(
+                                badgeLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  if (selectionMode)
-                    Positioned(
-                      left: 6,
-                      top: 6,
-                      child: Checkbox(
-                        value: selected,
-                        semanticLabel: document.title,
-                        onChanged: (_) => onToggleSelection(),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  if (!selectionMode && badgeLabel != null)
-                    PositionedDirectional(
-                      start: 8,
-                      top: 8,
-                      child: ExcludeSemantics(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2.5,
-                          ),
-                          decoration: ShapeDecoration(
-                            color: MeowoSurface.cardColor(
-                              scheme,
-                            ).withValues(alpha: 0.92),
-                            shape: MeowoSurface.superellipse(8),
-                          ),
-                          child: Text(
-                            badgeLabel,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
             Padding(

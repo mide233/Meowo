@@ -922,7 +922,7 @@ class _TabsBarState extends State<_TabsBar> {
           ? scheme.surface
           : scheme.surfaceContainerLow.withValues(alpha: 0.65),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 48),
         padding: EdgeInsetsDirectional.fromSTEB(
           widget.showLibraryTab ? 6 : 24,
           4,
@@ -934,7 +934,7 @@ class _TabsBarState extends State<_TabsBar> {
             : BoxDecoration(
                 border: Border(
                   bottom: BorderSide(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                    color: MeowoSurface.dividerColor(scheme),
                     width: 0.8,
                   ),
                 ),
@@ -959,10 +959,24 @@ class _TabsBarState extends State<_TabsBar> {
       DocumentKind.infinite => Icons.open_with,
       DocumentKind.paged => Icons.description_outlined,
     };
+    final tabShape = MeowoSurface.superellipse(
+      12,
+      side: active
+          ? BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.85,
+            )
+          : (secondary
+                ? BorderSide(
+                    color: scheme.secondary.withValues(alpha: 0.35),
+                    width: 0.9,
+                  )
+                : BorderSide.none),
+    );
     return Material(
       key: active ? _activeTabKey : null,
       color: Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
+      shape: tabShape,
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         button: true,
@@ -976,25 +990,31 @@ class _TabsBarState extends State<_TabsBar> {
                 ? Duration.zero
                 : MeowoMotion.exitFast,
             curve: MeowoMotion.standard,
-            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 36),
+            constraints: BoxConstraints(
+              maxWidth: maxWidth,
+              minHeight: 34,
+              maxHeight: 34,
+            ),
             padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: active
-                  ? scheme.surfaceContainerLowest
+                  ? MeowoSurface.cardColor(scheme)
                   : (secondary
                         ? scheme.secondaryContainer.withValues(alpha: 0.55)
-                        : Colors.transparent),
-              borderRadius: BorderRadius.circular(12),
-              border: active
-                  ? MeowoSurface.hairlineBorder(context)
-                  : (secondary
-                        ? Border.all(
-                            color: scheme.secondary.withValues(alpha: 0.35),
-                            width: 0.9,
-                          )
-                        : Border.all(color: Colors.transparent, width: 0.9)),
-              boxShadow: active
-                  ? MeowoSurface.elevatedShadows(context)
+                        : scheme.onSurface.withValues(alpha: 0.04)),
+              shape: tabShape,
+              shadows: active
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: scheme.brightness == Brightness.light
+                              ? 0.045
+                              : 0.20,
+                        ),
+                        blurRadius: 6,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
                   : const [],
             ),
             child: Row(

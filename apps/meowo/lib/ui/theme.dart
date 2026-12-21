@@ -280,8 +280,14 @@ abstract final class MeowoTheme {
         shadowColor: Colors.transparent,
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.all(Radius.circular(18)),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          side: BorderSide(
+            color: isLight
+                ? Colors.black.withValues(alpha: 0.065)
+                : Colors.white.withValues(alpha: 0.09),
+            width: 0.85,
+          ),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(

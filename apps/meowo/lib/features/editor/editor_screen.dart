@@ -969,7 +969,8 @@ class EditorScreenState extends State<EditorScreen>
             ),
     );
     final reduced = MeowoMotion.reduce(context);
-    final topChromeHeight = 56.0 + MediaQuery.paddingOf(context).top;
+    final topChromeHeight =
+        kMeowoWorkspaceTopBarHeight + MediaQuery.paddingOf(context).top;
     return Stack(
       children: [
         Positioned.fill(
