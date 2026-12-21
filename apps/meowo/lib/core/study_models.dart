@@ -64,15 +64,16 @@ class FlashcardModel {
         );
       }
     }
-    if (days >= 365) {
-      final y = (days / 365.0).toStringAsFixed(1);
+    final cappedDays = math.min(days, 3650);
+    if (cappedDays >= 365) {
+      final y = (cappedDays / 365.0).toStringAsFixed(1);
       return '${y}y';
     }
-    if (days >= 30) {
-      final mo = (days / 30.0).round();
+    if (cappedDays >= 30) {
+      final mo = (cappedDays / 30.0).round();
       return '${mo}mo';
     }
-    return '${days}d';
+    return '${cappedDays}d';
   }
 
   factory FlashcardModel.fromJson(Map<String, dynamic> json) => FlashcardModel(

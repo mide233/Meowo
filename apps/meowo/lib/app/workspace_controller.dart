@@ -854,13 +854,26 @@ class WorkspaceController extends ChangeNotifier {
     if (_disposed) return false;
     if (ref.hasDocument) {
       try {
+        // Do not silently revive or open soft-deleted (trashed) documents.
+        final trashed = repository.listDocuments(trash: true);
+        if (trashed.any((d) => d.id == ref.documentId)) {
+          return false;
+        }
         await openDocumentAtPage(ref.documentId!, pageIndex: ref.pageIndex);
         return true;
-      } catch (_) {
+      } catch (error) {
+        if (error is MeowoException && error.code == 'save_failed') {
+          rethrow;
+        }
         // Fall through to memo if document was deleted/purged.
       }
     }
     if (ref.hasMemo) {
+      try {
+        repository.getMemo(ref.memoId!);
+      } catch (_) {
+        return false;
+      }
       if (activeTab != null) {
         try {
           await showLibrary();

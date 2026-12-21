@@ -3040,6 +3040,7 @@ class EditorController extends ChangeNotifier {
   void setReaderMode(bool enabled) {
     if (_disposed) return;
     if (_readerMode == enabled) return;
+    _commitLiveGestures();
     final wasScroll = _meta.isBook && _readerLayout == ReaderLayout.scroll;
     _readerMode = enabled;
     if (!enabled) {
@@ -5864,6 +5865,7 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
+    _commitLiveGestures();
     if (_isScrollReaderActive) {
       unawaited(_commitPendingScrollAnchorCandidate(loadMissing: false));
     }

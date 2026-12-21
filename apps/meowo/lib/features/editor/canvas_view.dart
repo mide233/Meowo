@@ -412,12 +412,22 @@ class CanvasViewState extends State<CanvasView>
   /// box (stripping wide academic margins without touching document data).
   /// Calling again when already cropped smoothly resets to fit-page.
   bool smartCropToTextBounds() {
-    if (_isInfinite || _viewportSize.isEmpty || controller.page == null) {
+    if (_isInfinite ||
+        _viewportSize.width <= 24 ||
+        _viewportSize.height <= 24 ||
+        controller.page == null) {
       return false;
     }
-    if (_zoom > 1.08) {
+    if (_zoom > 1.04) {
       animateResetToFit();
       return true;
+    }
+    final page = controller.page!;
+    if (!page.width.isFinite ||
+        !page.height.isFinite ||
+        page.width <= 0 ||
+        page.height <= 0) {
+      return false;
     }
     final lines = controller.currentTextLines;
     if (lines.isEmpty) return false;
@@ -425,20 +435,28 @@ class CanvasViewState extends State<CanvasView>
     for (final line in lines) {
       if (line.text.trim().isEmpty) continue;
       final b = line.bbox;
-      if (b.isEmpty || !b.left.isFinite || !b.top.isFinite) continue;
+      if (!b.left.isFinite ||
+          !b.top.isFinite ||
+          !b.right.isFinite ||
+          !b.bottom.isFinite ||
+          b.width <= 0 ||
+          b.height <= 0) {
+        continue;
+      }
       union = union == null ? b : union.expandToInclude(b);
     }
     if (union == null || union.width < 20 || union.height < 10) return false;
-    final page = controller.page!;
-    final padded = Rect.fromLTRB(
-      math.max(0.0, union.left - 14.0),
-      math.max(0.0, union.top - 18.0),
-      math.min(page.width, union.right + 14.0),
-      math.min(page.height, union.bottom + 18.0),
-    );
-    if (padded.width <= 1 || _fitScale <= 0) return false;
+    final left = math.max(0.0, union.left - 14.0);
+    final top = math.max(0.0, union.top - 18.0);
+    final right = math.min(page.width, union.right + 14.0);
+    final bottom = math.min(page.height, union.bottom + 18.0);
+    if (right - left <= 1.0 || bottom - top <= 1.0) return false;
+    final padded = Rect.fromLTRB(left, top, right, bottom);
+    if (_fitScale <= 0) return false;
     final targetScale = (_viewportSize.width - 16.0) / padded.width;
-    final targetZoom = (targetScale / _fitScale).clamp(1.05, 4.5).toDouble();
+    final rawZoom = targetScale / _fitScale;
+    if (!rawZoom.isFinite || rawZoom <= 1.04) return false;
+    final targetZoom = rawZoom.clamp(1.06, 4.5).toDouble();
     final finalScale = _fitScale * targetZoom;
     final desiredOffset = Offset(
       _viewportSize.width * 0.5 - padded.center.dx * finalScale,
@@ -1597,7 +1615,10 @@ class CanvasViewState extends State<CanvasView>
       for (final entry in images.entries)
         '${entry.key}:${identityHashCode(entry.value)}',
     ]..sort();
-    final hiddenElementId = controller.inlineEditingElementId;
+    final hiddenElementId =
+        (!controller.readOnly && !controller.readerMode)
+            ? controller.inlineEditingElementId
+            : null;
     final key = _StaticSceneKey(
       kind: kind,
       paper: paper,

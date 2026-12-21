@@ -24,6 +24,7 @@ constexpr size_t kMaxSourceRefLabelBytes = 64;
 constexpr size_t kMaxSourceRefExcerptBytes = 512;
 constexpr int64_t kMsPerMinute = 60LL * 1000LL;
 constexpr int64_t kMsPerDay = 86400LL * 1000LL;
+constexpr int64_t kMaxValidTimestampMs = 4102444800000LL;  // 2100-01-01T00:00:00Z
 
 std::string validate_fc_utf8(const std::string& value, const char* label,
                              size_t max_bytes, bool allow_empty) {
@@ -86,18 +87,42 @@ json normalize_fc_source_ref(const json& raw) {
   return out;
 }
 
-std::string utc_day_iso_from_ms(int64_t ms) {
-  const std::time_t secs = static_cast<std::time_t>(ms / 1000LL);
-  std::tm utc_tm{};
-#if defined(_WIN32)
-  gmtime_s(&utc_tm, &secs);
-#else
-  gmtime_r(&secs, &utc_tm);
-#endif
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", utc_tm.tm_year + 1900,
-                utc_tm.tm_mon + 1, utc_tm.tm_mday);
+int64_t validate_now_ms(const json& request) {
+  const int64_t value = optional_int64_field(request, "nowMs").value_or(now_ms());
+  if (value < 0 || value > kMaxValidTimestampMs) {
+    throw CoreError("bad_request", "nowMs is out of valid range");
+  }
+  return value;
+}
+
+int64_t floor_div(int64_t a, int64_t b) {
+  int64_t q = a / b;
+  int64_t r = a % b;
+  if (r != 0 && ((r < 0) != (b < 0))) --q;
+  return q;
+}
+
+std::string utc_day_iso_from_days(int64_t z_days) {
+  // Howard Hinnant's civil_from_days algorithm (total, overflow-safe, locale-free).
+  const int64_t z = z_days + 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const unsigned doe = static_cast<unsigned>(z - era * 146097);
+  const unsigned yoe =
+      (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int64_t y = static_cast<int64_t>(yoe) + era * 400;
+  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const unsigned mp = (5 * doy + 2) / 153;
+  const unsigned d = doy - (153 * mp + 2) / 5 + 1;
+  const unsigned m = mp < 10 ? mp + 3 : mp - 9;
+  const int64_t year = y + (m <= 2 ? 1 : 0);
+  char buf[48];
+  std::snprintf(buf, sizeof(buf), "%04lld-%02u-%02u",
+                static_cast<long long>(year), m, d);
   return std::string(buf);
+}
+
+std::string utc_day_iso_from_ms(int64_t ms) {
+  return utc_day_iso_from_days(floor_div(ms, kMsPerDay));
 }
 
 json flashcard_from_row(Statement& stmt) {
@@ -137,11 +162,15 @@ json Workspace::list_flashcards(const json& request) {
         {"decks", json::array()},
     };
   }
-  const auto deck = optional_string_field(request, "deck");
-  const bool due_only = request.contains("dueOnly") &&
-                        request["dueOnly"].is_boolean() &&
-                        request["dueOnly"].get<bool>();
-  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
+  const auto raw_deck = optional_string_field(request, "deck");
+  std::optional<std::string> deck;
+  if (raw_deck) {
+    const std::string cleaned =
+        trim(validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes, true));
+    if (!cleaned.empty()) deck = cleaned;
+  }
+  const bool due_only = optional_bool_field(request, "dueOnly", false);
+  const int64_t now = validate_now_ms(request);
   const int64_t raw_limit =
       optional_int64_field(request, "limit").value_or(200);
   const int64_t limit = std::clamp<int64_t>(raw_limit, 1, 1000);
@@ -149,9 +178,9 @@ json Workspace::list_flashcards(const json& request) {
   std::string where;
   std::vector<std::string> text_binds;
   bool bind_due = false;
-  if (deck && !trim(*deck).empty()) {
+  if (deck) {
     where += " WHERE deck=?";
-    text_binds.push_back(trim(*deck));
+    text_binds.push_back(*deck);
   }
   if (due_only) {
     where += where.empty() ? " WHERE due_at<=?" : " AND due_at<=?";
@@ -282,11 +311,11 @@ json Workspace::update_flashcard(const json& request) {
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid flashcard id");
 
+  const int64_t now = now_ms();
+  Transaction tx(*db_);
   Statement fetch(
       db_->get(),
-      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
-      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
-      "created_at, updated_at FROM flashcards WHERE id=?;");
+      "SELECT id, front_markdown, back_markdown, deck FROM flashcards WHERE id=?;");
   fetch.bind_text(1, id);
   if (!fetch.step_row()) {
     throw CoreError("document_not_found", "Flashcard not found");
@@ -308,8 +337,6 @@ json Workspace::update_flashcard(const json& request) {
         validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes, true));
   }
 
-  const int64_t now = now_ms();
-  Transaction tx(*db_);
   Statement upd(
       db_->get(),
       "UPDATE flashcards SET front_markdown=?, back_markdown=?, deck=?, "
@@ -320,7 +347,6 @@ json Workspace::update_flashcard(const json& request) {
   upd.bind_int64(4, now);
   upd.bind_text(5, id);
   upd.step_done();
-  tx.commit();
 
   Statement reload(
       db_->get(),
@@ -328,8 +354,12 @@ json Workspace::update_flashcard(const json& request) {
       "ease, interval_days, repetitions, due_at, last_reviewed_at, "
       "created_at, updated_at FROM flashcards WHERE id=?;");
   reload.bind_text(1, id);
-  reload.step_row();
-  return json{{"flashcard", flashcard_from_row(reload)}};
+  if (!reload.step_row()) {
+    throw CoreError("document_not_found", "Flashcard not found");
+  }
+  json card_json = flashcard_from_row(reload);
+  tx.commit();
+  return json{{"flashcard", std::move(card_json)}};
 }
 
 json Workspace::delete_flashcard(const json& request) {
@@ -365,23 +395,26 @@ json Workspace::review_flashcard(const json& request) {
     throw CoreError("bad_request", "rating must be an integer 1..4");
   }
   const int rating = static_cast<int>(*rating_opt);
-  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
+  const int64_t now = validate_now_ms(request);
 
+  Transaction tx(*db_);
   Statement fetch(
       db_->get(),
-      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
-      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
-      "created_at, updated_at FROM flashcards WHERE id=?;");
+      "SELECT ease, interval_days, repetitions FROM flashcards WHERE id=?;");
   fetch.bind_text(1, id);
   if (!fetch.step_row()) {
     throw CoreError("document_not_found", "Flashcard not found");
   }
-  double ease = fetch.column_double(5);
-  int64_t interval_days = fetch.column_int64(6);
-  int64_t reps = fetch.column_int64(7);
-  if (!std::isfinite(ease) || ease < 1.3) ease = 2.5;
-  if (interval_days < 0) interval_days = 0;
-  if (reps < 0) reps = 0;
+  double ease = fetch.column_double(0);
+  int64_t interval_days = fetch.column_int64(1);
+  int64_t reps = fetch.column_int64(2);
+  if (!std::isfinite(ease)) {
+    ease = 2.5;
+  } else {
+    ease = std::clamp(ease, 1.3, 3.5);
+  }
+  interval_days = std::clamp<int64_t>(interval_days, 0, 3650);
+  reps = std::clamp<int64_t>(reps, 0, 1000000);
 
   // Classic SM-2 scheduling with 4 intuitive study ratings:
   // 1 = Again (lapse: review again in 10 min)
@@ -403,7 +436,6 @@ json Workspace::review_flashcard(const json& request) {
           1, static_cast<int64_t>(std::llround(interval_days * 1.2)));
     }
     reps += 1;
-    next_due = now + interval_days * kMsPerDay;
   } else if (rating == 3) {
     if (reps == 0) {
       interval_days = 1;
@@ -415,7 +447,6 @@ json Workspace::review_flashcard(const json& request) {
           static_cast<int64_t>(std::llround(interval_days * ease)));
     }
     reps += 1;
-    next_due = now + interval_days * kMsPerDay;
   } else {
     ease = std::min(3.5, ease + 0.15);
     if (reps == 0) {
@@ -428,7 +459,6 @@ json Workspace::review_flashcard(const json& request) {
           static_cast<int64_t>(std::llround(interval_days * ease * 1.3)));
     }
     reps += 1;
-    next_due = now + interval_days * kMsPerDay;
   }
   interval_days = std::min<int64_t>(interval_days, 3650);
   if (rating > 1) {
@@ -436,7 +466,6 @@ json Workspace::review_flashcard(const json& request) {
   }
 
   const std::string day_iso = utc_day_iso_from_ms(now);
-  Transaction tx(*db_);
   Statement upd(
       db_->get(),
       "UPDATE flashcards SET ease=?, interval_days=?, repetitions=?, "
@@ -459,7 +488,6 @@ json Workspace::review_flashcard(const json& request) {
     act.bind_text(1, day_iso);
     act.step_done();
   }
-  tx.commit();
 
   Statement reload(
       db_->get(),
@@ -467,24 +495,31 @@ json Workspace::review_flashcard(const json& request) {
       "ease, interval_days, repetitions, due_at, last_reviewed_at, "
       "created_at, updated_at FROM flashcards WHERE id=?;");
   reload.bind_text(1, id);
-  reload.step_row();
+  if (!reload.step_row()) {
+    throw CoreError("document_not_found", "Flashcard not found");
+  }
+  json card_json = flashcard_from_row(reload);
 
   Statement due_stmt(db_->get(),
                      "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
   due_stmt.bind_int64(1, now);
   due_stmt.step_row();
+  const int64_t due_count = due_stmt.column_int64(0);
+  tx.commit();
 
   return json{
-      {"flashcard", flashcard_from_row(reload)},
-      {"dueCount", due_stmt.column_int64(0)},
+      {"flashcard", std::move(card_json)},
+      {"dueCount", due_count},
   };
 }
 
 json Workspace::get_study_heatmap(const json& request) {
   const int64_t raw_days = optional_int64_field(request, "days").value_or(84);
   const int days = static_cast<int>(std::clamp<int64_t>(raw_days, 7, 365));
-  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
-  const int64_t start_ms = now - static_cast<int64_t>(days - 1) * kMsPerDay;
+  const int64_t now = validate_now_ms(request);
+  const int64_t today_day = floor_div(now, kMsPerDay);
+  const int64_t start_day = today_day - static_cast<int64_t>(days - 1);
+  const int64_t start_ms = start_day * kMsPerDay;
 
   std::unordered_map<std::string, int64_t> counts;
   int64_t total_reviews = 0;
@@ -525,8 +560,8 @@ json Workspace::get_study_heatmap(const json& request) {
   json day_entries = json::array();
   std::vector<int64_t> ordered_counts;
   ordered_counts.reserve(days);
-  for (int i = days - 1; i >= 0; --i) {
-    const std::string iso = utc_day_iso_from_ms(now - static_cast<int64_t>(i) * kMsPerDay);
+  for (int i = 0; i < days; ++i) {
+    const std::string iso = utc_day_iso_from_days(start_day + i);
     const int64_t c = counts.count(iso) ? counts[iso] : 0;
     ordered_counts.push_back(c);
     day_entries.push_back(json{{"dayIso", iso}, {"count", c}});

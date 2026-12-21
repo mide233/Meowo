@@ -132,7 +132,16 @@ Future<void> discardPickedFile(PickedFile file) async {
     final parent = picked.parent;
     final parentName = parent.path.split(Platform.pathSeparator).last;
     if (parentName.startsWith('meowo-sketch-')) {
-      await parent.delete(recursive: true);
+      // Strictly verify the sketch temp directory is a real child of
+      // Directory.systemTemp (never a user folder or symlink) before deleting.
+      final stat = await FileStat.stat(parent.path);
+      if (stat.type == FileSystemEntityType.directory) {
+        final sysTempReal = await Directory.systemTemp.resolveSymbolicLinks();
+        final parentParentReal = await parent.parent.resolveSymbolicLinks();
+        if (parentParentReal == sysTempReal) {
+          await parent.delete(recursive: true);
+        }
+      }
       return;
     }
     if (!Platform.isAndroid) return;

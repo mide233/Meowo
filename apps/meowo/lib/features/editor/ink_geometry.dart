@@ -283,6 +283,9 @@ Offset _snapLineEndpoint(Offset anchor, Offset rawEnd) {
 /// Refines a snapped [QuickShapeMatch] live as the user drags after holding.
 List<Offset> refineQuickShape(QuickShapeMatch match, Offset dragged) {
   if (!dragged.dx.isFinite || !dragged.dy.isFinite) return match.points;
+  // Ignore tiny post-snap hand tremor (< 4pt from hold point) so the snapped
+  // shape never jumps abruptly before the user intentionally drags.
+  if ((dragged - match.handle).distance < 4.0) return match.points;
   switch (match.kind) {
     case QuickShapeKind.line:
       final end = _snapLineEndpoint(match.anchor, dragged);
@@ -293,10 +296,14 @@ List<Offset> refineQuickShape(QuickShapeMatch match, Offset dragged) {
       if ((end - match.anchor).distance < 12.0) return match.points;
       return shapePolyline(ShapeKind.arrow, match.anchor, end) ?? match.points;
     case QuickShapeKind.rectangle:
+      final origBounds = boundsOfPoints(match.points);
+      final origDist = math.max(8.0, (match.handle - match.anchor).distance);
+      final curDist = math.max(8.0, (dragged - match.anchor).distance);
+      final scale = (curDist / origDist).clamp(0.25, 4.0);
+      final halfW = math.max(8.0, origBounds.width * 0.5 * scale);
+      final halfH = math.max(8.0, origBounds.height * 0.5 * scale);
       final cx = match.anchor.dx;
       final cy = match.anchor.dy;
-      final halfW = math.max(8.0, (dragged.dx - cx).abs());
-      final halfH = math.max(8.0, (dragged.dy - cy).abs());
       return shapePolyline(
             ShapeKind.rectangle,
             Offset(cx - halfW, cy - halfH),
@@ -315,8 +322,12 @@ List<Offset> refineQuickShape(QuickShapeMatch match, Offset dragged) {
             ) ??
             match.points;
       }
-      final rx = math.max(8.0, (dragged.dx - cx).abs());
-      final ry = math.max(8.0, (dragged.dy - cy).abs());
+      final origBounds = boundsOfPoints(match.points);
+      final origDist = math.max(8.0, (match.handle - match.anchor).distance);
+      final curDist = math.max(8.0, (dragged - match.anchor).distance);
+      final scale = (curDist / origDist).clamp(0.25, 4.0);
+      final rx = math.max(8.0, origBounds.width * 0.5 * scale);
+      final ry = math.max(8.0, origBounds.height * 0.5 * scale);
       return shapePolyline(
             ShapeKind.ellipse,
             Offset(cx - rx, cy - ry),

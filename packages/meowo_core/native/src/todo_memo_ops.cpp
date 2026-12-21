@@ -647,8 +647,9 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
       *db_, "memo_tags", {"memo_id", "tag"}, {"memo_id", "tag"});
   bool fc_table = table_has_columns(
       *db_, "flashcards",
-      {"id", "front_markdown", "back_markdown", "deck", "ease",
-       "interval_days", "repetitions", "due_at", "created_at", "updated_at"},
+      {"id", "front_markdown", "back_markdown", "deck", "source_ref_json",
+       "ease", "interval_days", "repetitions", "due_at", "last_reviewed_at",
+       "created_at", "updated_at"},
       {"id"});
   bool act_table = table_has_columns(
       *db_, "study_activity",

@@ -93,5 +93,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('study-empty-state')), findsOneWidget);
     });
+
+    test('Sprint 6-7 audit regressions: rotation epsilon, SM-2 3650d preview cap', () {
+      expect(normalizeElementRotation(-1e-16), 0.0);
+      expect(normalizeElementRotation(360.0), 0.0);
+      expect(normalizeElementRotation(-90.0), 270.0);
+      const hugeCard = FlashcardModel(
+        id: 'c1',
+        frontMarkdown: 'Q',
+        backMarkdown: 'A',
+        ease: 3.5,
+        intervalDays: 3000,
+        repetitions: 10,
+        dueAt: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      );
+      expect(hugeCard.previewIntervalLabel(4), '10.0y');
+    });
   });
 }

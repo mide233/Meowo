@@ -653,8 +653,10 @@ List<StrokePoint> _parseStrokePoints(dynamic raw) {
 
 double normalizeElementRotation(double degrees) {
   if (!degrees.isFinite) return 0;
-  final mod = degrees % 360.0;
-  return mod < 0 ? mod + 360.0 : mod;
+  var mod = degrees % 360.0;
+  if (mod < 0) mod += 360.0;
+  if (mod >= 360.0 || mod < 1e-9 || (360.0 - mod) < 1e-9) return 0;
+  return mod;
 }
 
 Offset _rotatePointAround(Offset point, Offset pivot, double radians) {
@@ -998,17 +1000,21 @@ class TextElement extends CanvasElement {
       to.top + (visual.center.dy - from.top) * sy,
     );
     final norm = normalizeElementRotation(rotation);
-    final uniform = ((sx + sy) / 2);
-    final newW = (norm < 1e-4 || (360.0 - norm) < 1e-4)
-        ? w * sx
-        : ((norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4)
-            ? w * sy
-            : w * uniform;
-    final newH = (norm < 1e-4 || (360.0 - norm) < 1e-4)
-        ? h * sy
-        : ((norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4)
-            ? h * sx
-            : h * uniform;
+    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
+    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
+    final uniform = (sx + sy) * 0.5;
+    final double newW;
+    final double newH;
+    if (isAxis) {
+      newW = w * sx;
+      newH = h * sy;
+    } else if (isQuarter) {
+      newW = w * sy;
+      newH = h * sx;
+    } else {
+      newW = w * uniform;
+      newH = h * uniform;
+    }
     return copyWith(
       x: center.dx - newW / 2,
       y: center.dy - newH / 2,
@@ -1310,8 +1316,19 @@ class AttachmentElement extends CanvasElement {
     final uniform = (sx + sy) * 0.5;
     final norm = normalizeElementRotation(rotation);
     final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
-    final newW = isAxis ? w * sx : w * uniform;
-    final newH = isAxis ? h * sy : h * uniform;
+    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
+    final double newW;
+    final double newH;
+    if (isAxis) {
+      newW = w * sx;
+      newH = h * sy;
+    } else if (isQuarter) {
+      newW = w * sy;
+      newH = h * sx;
+    } else {
+      newW = w * uniform;
+      newH = h * uniform;
+    }
     return copyWith(
       x: center.dx - newW / 2,
       y: center.dy - newH / 2,

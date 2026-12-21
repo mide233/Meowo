@@ -3816,51 +3816,79 @@ class _PaperTemplateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ChoiceChip(
-      key: ValueKey('paper-template-${background.name}'),
-      selected: selected,
-      showCheckmark: false,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const EdgeInsets.all(6),
-      labelPadding: EdgeInsets.zero,
-      backgroundColor: MeowoSurface.blockColor(scheme),
-      selectedColor: scheme.primaryContainer.withValues(alpha: 0.48),
-      side: BorderSide(
-        color: selected ? scheme.primary : MeowoSurface.dividerColor(scheme),
-        width: selected ? 1.8 : 0.9,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(MeowoRadius.sm),
-      ),
-      onSelected: (_) => onTap(),
-      label: SizedBox(
-        width: 68,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: SizedBox(
-                width: 54,
-                height: 66,
-                child: CustomPaint(
-                  painter: _PaperTemplatePreviewPainter(background),
+    return Tooltip(
+      message: label,
+      child: ChoiceChip(
+        key: ValueKey('paper-template-${background.name}'),
+        selected: selected,
+        showCheckmark: false,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.all(6),
+        labelPadding: EdgeInsets.zero,
+        backgroundColor: MeowoSurface.blockColor(scheme),
+        selectedColor: scheme.primaryContainer,
+        side: BorderSide(
+          color: selected ? scheme.primary : MeowoSurface.dividerColor(scheme),
+          width: selected ? 1.8 : 0.9,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+        ),
+        onSelected: (_) => onTap(),
+        label: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 70, maxWidth: 108),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  ExcludeSemantics(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: SizedBox(
+                        width: 54,
+                        height: 66,
+                        child: CustomPaint(
+                          painter: _PaperTemplatePreviewPainter(background),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Positioned(
+                      right: -4,
+                      top: -4,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 12,
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
                 ),
               ),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? scheme.primary : scheme.onSurface,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -209,6 +209,8 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
   Future<void> _exportAndClose() async {
     if (_exporting || _strokes.isEmpty) return;
     setState(() => _exporting = true);
+    Directory? dir;
+    var delivered = false;
     try {
       const pixelRatio = 2.0;
       final w = math.max(240, (_canvasSize.width * pixelRatio).round());
@@ -243,8 +245,8 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
         img?.dispose();
         pic.dispose();
       }
-      if (bytes == null) return;
-      final dir = Directory(
+      if (bytes == null || !mounted) return;
+      dir = Directory(
         '${Directory.systemTemp.path}${Platform.pathSeparator}'
         'meowo-sketch-${IdGenerator.next()}',
       );
@@ -254,6 +256,7 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
       final rawBytes = bytes.buffer.asUint8List();
       await file.writeAsBytes(rawBytes, flush: true);
       if (!mounted) return;
+      delivered = true;
       Navigator.of(context).pop(
         PickedFile(
           path: file.path,
@@ -263,6 +266,11 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
         ),
       );
     } finally {
+      if (!delivered && dir != null) {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+      }
       if (mounted) setState(() => _exporting = false);
     }
   }
@@ -362,78 +370,99 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              for (final c in _palette)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => setState(() => _color = c),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _color == c
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: _color == c ? 2.5 : 1,
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var idx = 0; idx < _palette.length; idx++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Semantics(
+                      button: true,
+                      selected: _color == _palette[idx],
+                      label: [
+                        l10n.colorBlack,
+                        l10n.colorOrange,
+                        l10n.colorBlue,
+                        l10n.colorRed,
+                        l10n.colorGreen,
+                      ][idx],
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => setState(() => _color = _palette[idx]),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: _palette[idx],
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _color == _palette[idx]
+                                  ? scheme.primary
+                                  : scheme.outlineVariant,
+                              width: _color == _palette[idx] ? 2.5 : 1,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              const Spacer(),
-              for (var i = 0; i < _widths.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => setState(() => _width = _widths[i]),
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _width == _widths[i]
-                            ? scheme.primaryContainer
-                            : scheme.surfaceContainerHighest,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Container(
-                        width: 4 + i * 3.5,
-                        height: 4 + i * 3.5,
-                        decoration: BoxDecoration(
-                          color: _width == _widths[i]
-                              ? scheme.onPrimaryContainer
-                              : scheme.onSurfaceVariant,
-                          shape: BoxShape.circle,
+                const SizedBox(width: 8),
+                for (var i = 0; i < _widths.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Semantics(
+                      button: true,
+                      selected: _width == _widths[i],
+                      label: '${l10n.strokeWidth} ${i + 1}',
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => setState(() => _width = _widths[i]),
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _width == _widths[i]
+                                ? scheme.primaryContainer
+                                : scheme.surfaceContainerHighest,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Container(
+                            width: 4 + i * 3.5,
+                            height: 4 + i * 3.5,
+                            decoration: BoxDecoration(
+                              color: _width == _widths[i]
+                                  ? scheme.onPrimaryContainer
+                                  : scheme.onSurfaceVariant,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: _brush == BrushKind.fountain
+                      ? l10n.brushFountain
+                      : l10n.brushBallpoint,
+                  constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => setState(() {
+                    _brush = _brush == BrushKind.fountain
+                        ? BrushKind.ballpoint
+                        : BrushKind.fountain;
+                  }),
+                  icon: Icon(
+                    _brush == BrushKind.fountain
+                        ? Icons.brush_rounded
+                        : Icons.edit_rounded,
+                    size: 18,
+                  ),
                 ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: _brush == BrushKind.fountain ? 'Fountain' : 'Ballpoint',
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                padding: EdgeInsets.zero,
-                onPressed: () => setState(() {
-                  _brush = _brush == BrushKind.fountain
-                      ? BrushKind.ballpoint
-                      : BrushKind.fountain;
-                }),
-                icon: Icon(
-                  _brush == BrushKind.fountain
-                      ? Icons.brush_rounded
-                      : Icons.edit_rounded,
-                  size: 18,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

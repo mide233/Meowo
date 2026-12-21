@@ -847,17 +847,27 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                               if (_dirty) _saveSync();
                               final latest = _memo;
                               if (latest != null) {
-                                final front = _basic.text.trim();
-                                final back = _detail.text.trim().isNotEmpty
-                                    ? _detail.text.trim()
-                                    : front;
+                                final rawFront = _basic.text.trim();
+                                final rawDetail = _detail.text.trim();
+                                final front = truncateUtf8Bytes(
+                                  rawDetail.isNotEmpty ? rawFront : '',
+                                  32000,
+                                );
+                                final back = truncateUtf8Bytes(
+                                  rawDetail.isNotEmpty ? rawDetail : rawFront,
+                                  64000,
+                                );
                                 final deck = latest.tags.isNotEmpty
-                                    ? latest.tags.first
+                                    ? truncateUtf8Bytes(
+                                        latest.tags.first,
+                                        60,
+                                        suffix: '',
+                                      )
                                     : '';
                                 final ref = latest.sourceRef ??
                                     SourceRef(
                                       memoId: latest.id,
-                                      excerpt: truncateUtf8Bytes(front, 240),
+                                      excerpt: truncateUtf8Bytes(rawFront, 240),
                                     );
                                 final messenger = ScaffoldMessenger.of(context);
                                 final addedText = l10n.studyFlashcardAdded;
@@ -865,10 +875,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                   showCreateFlashcardDialog(
                                     context,
                                     workspace: widget.workspace,
-                                    initialFront:
-                                        _detail.text.trim().isNotEmpty
-                                            ? front
-                                            : '',
+                                    initialFront: front,
                                     initialBack: back,
                                     initialDeck: deck,
                                     sourceRef: ref,

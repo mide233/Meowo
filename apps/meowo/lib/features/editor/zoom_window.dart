@@ -55,6 +55,32 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   EditorController get controller => widget.controller;
 
   @override
+  void didUpdateWidget(covariant ZoomWindowPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _quickShapeTimer?.cancel();
+      _quickShapeTimer = null;
+      _autoAdvanceTimer?.cancel();
+      _autoAdvanceTimer = null;
+      _activePointer = null;
+      _activeKind = null;
+      _drawing = false;
+      _erasing = false;
+      _eraseLast = null;
+      _panLast = null;
+      _points.clear();
+      _pressures.clear();
+      _snappedPoints = null;
+      _quickShapeMatch = null;
+      _lastLocal = null;
+      _staticPicture?.dispose();
+      _staticPicture = null;
+      _staticKey = null;
+      _syncLiveInk();
+    }
+  }
+
+  @override
   void dispose() {
     _quickShapeTimer?.cancel();
     _autoAdvanceTimer?.cancel();

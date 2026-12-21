@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
-import '../features/editor/markdown_text.dart';
 import '../features/editor/math_box_painter.dart';
 import '../features/editor/math_text.dart';
 import 'surfaces.dart';
@@ -105,7 +104,12 @@ class MeowoRichMarkdownView extends StatelessWidget {
             ),
           ),
         );
-      case _TaskLineSegment(:final taskIndex, :final checked, :final label):
+      case _TaskLineSegment(
+          :final taskIndex,
+          :final lineIndex,
+          :final checked,
+          :final label,
+        ):
         final displayLabel = _replaceInlineMathOutsideCode(label);
         final textStyle = (sheet.p ?? MeowoType.bodyStyle(scheme.onSurface))
             .copyWith(
@@ -120,7 +124,7 @@ class MeowoRichMarkdownView extends StatelessWidget {
           onTap: onMarkdownChanged == null
               ? null
               : () {
-                  final next = toggleMarkdownTaskAt(data, taskIndex);
+                  final next = _toggleTaskAtExactLine(data, lineIndex);
                   if (next != data) onMarkdownChanged!(next);
                 },
           child: Padding(
@@ -178,16 +182,30 @@ final class _MathBlockSegment extends _RichSegment {
 final class _TaskLineSegment extends _RichSegment {
   const _TaskLineSegment({
     required this.taskIndex,
+    required this.lineIndex,
     required this.checked,
     required this.label,
   });
   final int taskIndex;
+  final int lineIndex;
   final bool checked;
   final String label;
 }
 
-final RegExp _kRichFenceRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})');
-final RegExp _kRichTaskRe = RegExp(r'^([ \t]*[-*+][ \t]+)\[([ xX])\][ \t]+(.*)$');
+final RegExp _kRichFenceOpenRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})');
+final RegExp _kRichFenceCloseRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$');
+final RegExp _kRichTaskRe = RegExp(r'^([ \t]*[-*+][ \t]+)\[([ xX])\]([ \t]+.*)$');
+
+String _toggleTaskAtExactLine(String raw, int lineIndex) {
+  final lines = raw.split('\n');
+  if (lineIndex < 0 || lineIndex >= lines.length) return raw;
+  final line = lines[lineIndex];
+  final m = _kRichTaskRe.firstMatch(line);
+  if (m == null) return raw;
+  final nextMark = m.group(2)!.toLowerCase() == 'x' ? ' ' : 'x';
+  lines[lineIndex] = '${m.group(1)}[$nextMark]${m.group(3)}';
+  return lines.join('\n');
+}
 
 List<_RichSegment> _splitRichSegments(
   String raw, {
@@ -212,16 +230,28 @@ List<_RichSegment> _splitRichSegments(
   var i = 0;
   while (i < lines.length) {
     final line = lines[i];
-    final fenceMatch = _kRichFenceRe.firstMatch(line);
-    if (fenceMatch != null) {
-      final token = fenceMatch.group(1)!;
-      final ch = token[0];
-      if (activeFenceChar == null) {
-        activeFenceChar = ch;
-        activeFenceLen = token.length;
-      } else if (activeFenceChar == ch && token.length >= activeFenceLen) {
-        activeFenceChar = null;
-        activeFenceLen = 0;
+    if (activeFenceChar == null) {
+      final openMatch = _kRichFenceOpenRe.firstMatch(line);
+      if (openMatch != null) {
+        final token = openMatch.group(1)!;
+        final rest = line.substring(openMatch.end);
+        // Backtick info strings may not contain backticks (CommonMark spec).
+        if (token[0] != '`' || !rest.contains('`')) {
+          activeFenceChar = token[0];
+          activeFenceLen = token.length;
+          mdBuf.add(line);
+          i++;
+          continue;
+        }
+      }
+    } else {
+      final closeMatch = _kRichFenceCloseRe.firstMatch(line);
+      if (closeMatch != null) {
+        final token = closeMatch.group(1)!;
+        if (token[0] == activeFenceChar && token.length >= activeFenceLen) {
+          activeFenceChar = null;
+          activeFenceLen = 0;
+        }
       }
       mdBuf.add(line);
       i++;
@@ -268,10 +298,11 @@ List<_RichSegment> _splitRichSegments(
         if (tm != null) {
           flushMd();
           final checked = tm.group(2)!.toLowerCase() == 'x';
-          final label = tm.group(3) ?? '';
+          final label = (tm.group(3) ?? '').trimLeft();
           segments.add(
             _TaskLineSegment(
               taskIndex: taskIndex++,
+              lineIndex: i,
               checked: checked,
               label: label,
             ),
@@ -298,21 +329,31 @@ String _replaceInlineMathOutsideCode(String input) {
   int activeFenceLen = 0;
   final out = <String>[];
   for (final line in lines) {
-    final fm = _kRichFenceRe.firstMatch(line);
-    if (fm != null) {
-      final token = fm.group(1)!;
-      final ch = token[0];
-      if (activeFenceChar == null) {
-        activeFenceChar = ch;
-        activeFenceLen = token.length;
-      } else if (activeFenceChar == ch && token.length >= activeFenceLen) {
-        activeFenceChar = null;
-        activeFenceLen = 0;
+    if (activeFenceChar == null) {
+      final fm = _kRichFenceOpenRe.firstMatch(line);
+      if (fm != null) {
+        final token = fm.group(1)!;
+        final rest = line.substring(fm.end);
+        if (token[0] != '`' || !rest.contains('`')) {
+          activeFenceChar = token[0];
+          activeFenceLen = token.length;
+          out.add(line);
+          continue;
+        }
+      }
+    } else {
+      final cm = _kRichFenceCloseRe.firstMatch(line);
+      if (cm != null) {
+        final token = cm.group(1)!;
+        if (token[0] == activeFenceChar && token.length >= activeFenceLen) {
+          activeFenceChar = null;
+          activeFenceLen = 0;
+        }
       }
       out.add(line);
       continue;
     }
-    if (activeFenceChar != null || !line.contains(r'$')) {
+    if (!line.contains(r'$')) {
       out.add(line);
       continue;
     }
@@ -324,16 +365,24 @@ String _replaceInlineMathOutsideCode(String input) {
 String _replaceInlineMathInLine(String line) {
   final sb = StringBuffer();
   var i = 0;
-  var inCode = false;
+  var codeBacktickLen = 0;
   while (i < line.length) {
     final ch = line[i];
     if (ch == '`') {
-      inCode = !inCode;
-      sb.write(ch);
-      i++;
+      var run = 0;
+      while (i + run < line.length && line[i + run] == '`') {
+        run++;
+      }
+      if (codeBacktickLen == 0) {
+        codeBacktickLen = run;
+      } else if (codeBacktickLen == run) {
+        codeBacktickLen = 0;
+      }
+      sb.write(line.substring(i, i + run));
+      i += run;
       continue;
     }
-    if (!inCode && ch == r'$') {
+    if (codeBacktickLen == 0 && ch == r'$') {
       // Ignore escaped \$ or double $$
       if (i > 0 && line[i - 1] == r'\') {
         sb.write(ch);
@@ -345,7 +394,21 @@ String _replaceInlineMathInLine(String line) {
         i += 2;
         continue;
       }
-      final close = line.indexOf(r'$', i + 1);
+      // Scan forward for closing unescaped $ without crossing backticks.
+      var j = i + 1;
+      var close = -1;
+      while (j < line.length) {
+        if (line[j] == '`') break;
+        if (line[j] == r'\' && j + 1 < line.length) {
+          j += 2;
+          continue;
+        }
+        if (line[j] == r'$') {
+          close = j;
+          break;
+        }
+        j++;
+      }
       if (close > i + 1) {
         final expr = line.substring(i + 1, close);
         if (!expr.startsWith(' ') && !expr.endsWith(' ')) {

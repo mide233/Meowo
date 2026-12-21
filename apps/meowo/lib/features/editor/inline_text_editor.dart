@@ -77,7 +77,16 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.element.id != widget.element.id ||
         oldWidget.controller != widget.controller) {
-      oldWidget.controller.registerInlineCommitHook(null);
+      if (!_committed && !oldWidget.controller.isDisposed) {
+        oldWidget.controller.registerInlineCommitHook(null);
+        oldWidget.controller.commitInlineEditText(
+          oldWidget.element.id,
+          _text.text,
+          height: _estimatedWorldHeightFor(oldWidget.element),
+        );
+      } else {
+        oldWidget.controller.registerInlineCommitHook(null);
+      }
       _committed = false;
       _text.text = widget.element.markdown;
       widget.controller.registerInlineCommitHook(_commit);
@@ -94,21 +103,23 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     super.dispose();
   }
 
-  double _estimatedWorldHeight() {
+  double _estimatedWorldHeightFor(TextElement el) {
     final tp = TextPainter(
       text: TextSpan(
         text: _text.text.isEmpty ? ' ' : _text.text,
         style: TextStyle(
-          fontSize: widget.element.fontSize,
-          height: widget.element.lineHeight,
+          fontSize: el.fontSize,
+          height: el.lineHeight,
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: math.max(40.0, widget.element.w - 8.0));
+    )..layout(maxWidth: math.max(40.0, el.w - 8.0));
     final h = tp.height + 20.0;
     tp.dispose();
-    return math.max(widget.element.h, h);
+    return math.max(el.h, h);
   }
+
+  double _estimatedWorldHeight() => _estimatedWorldHeightFor(widget.element);
 
   void _commit() {
     if (_committed || _openingDialog) return;
@@ -175,6 +186,9 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
         _commit();
       } else {
         _openingDialog = false;
+        if (!_committed) {
+          widget.controller.registerInlineCommitHook(_commit);
+        }
         _focus.requestFocus();
       }
     } finally {
@@ -194,22 +208,39 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     final l10n = context.l10n;
     final el = widget.element;
     final scale = math.max(0.25, widget.scale);
-    final left = widget.canvasOffset.dx + el.x * scale;
+    final rawW = el.w * scale;
+    final rawH = el.h * scale;
+    final width = math.max(120.0, rawW);
+    final minHeight = math.max(44.0, rawH);
+    final left = widget.canvasOffset.dx + el.x * scale - (width - rawW) * 0.5;
     final top = widget.canvasOffset.dy + el.y * scale;
-    final width = math.max(120.0, el.w * scale);
-    final minHeight = math.max(44.0, el.h * scale);
     final fontSize = (el.fontSize * scale).clamp(11.0, 72.0);
     final rotRad = normalizeElementRotation(el.rotation) * math.pi / 180.0;
+    final maxBoxHeight = math.max(minHeight, widget.viewport.height * 0.65);
+
+    // Choose a surface fill that preserves high contrast with the element ink
+    // regardless of whether the app shell is in light or dark mode.
+    final inkIsLight = el.color.computeLuminance() > 0.45;
+    final boxFill = (inkIsLight
+            ? const Color(0xFF1F2328)
+            : widget.controller.paperTone.isDark
+                ? const Color(0xFFFAF6EE)
+                : widget.controller.paperTone.fillColor)
+        .withValues(alpha: 0.92);
 
     // Position the compact formatting pill right above the text box (or below
-    // if near the top edge of the viewport).
+    // if near the top edge), always clamped inside the viewport.
     const pillHeight = 40.0;
-    const pillMaxW = 312.0;
-    final pillTop = (top - pillHeight - 8.0) >= 8.0
+    final maxPillW = math.max(140.0, widget.viewport.width - 16.0);
+    final pillEstW = math.min(320.0, maxPillW);
+    final rawPillTop = (top - pillHeight - 8.0) >= 8.0
         ? top - pillHeight - 8.0
-        : math.min(widget.viewport.height - pillHeight - 8.0, top + minHeight + 8.0);
-    final pillLeft = (left + width * 0.5 - pillMaxW * 0.5)
-        .clamp(8.0, math.max(8.0, widget.viewport.width - pillMaxW - 8.0))
+        : top + minHeight + 8.0;
+    final pillTop = rawPillTop
+        .clamp(8.0, math.max(8.0, widget.viewport.height - pillHeight - 8.0))
+        .toDouble();
+    final pillLeft = (left + width * 0.5 - pillEstW * 0.5)
+        .clamp(8.0, math.max(8.0, widget.viewport.width - pillEstW - 8.0))
         .toDouble();
 
     Widget fmtBtn(String keyId, String label, VoidCallback onTap) {
@@ -250,10 +281,11 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
           width: width,
           child: Transform.rotate(
             angle: rotRad,
-            alignment: Alignment.center,
+            alignment: Alignment.topCenter,
+            origin: Offset(0, rawH * 0.5),
             child: Material(
               key: const ValueKey('inline-text-editor-box'),
-              color: scheme.surface.withValues(alpha: 0.88),
+              color: boxFill,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(MeowoRadius.sm),
                 side: BorderSide(color: scheme.primary, width: 1.5),
@@ -261,8 +293,11 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
               elevation: 2,
               shadowColor: scheme.shadow.withValues(alpha: 0.16),
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: minHeight),
-                child: Padding(
+                constraints: BoxConstraints(
+                  minHeight: minHeight,
+                  maxHeight: maxBoxHeight,
+                ),
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
                     vertical: 4,
@@ -295,8 +330,10 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
         Positioned(
           left: pillLeft,
           top: pillTop,
-          child: Material(
-            key: const ValueKey('inline-text-format-pill'),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxPillW),
+            child: Material(
+              key: const ValueKey('inline-text-format-pill'),
             color: scheme.surfaceContainerHigh,
             elevation: 3,
             shadowColor: scheme.shadow.withValues(alpha: 0.2),
@@ -355,6 +392,7 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ),

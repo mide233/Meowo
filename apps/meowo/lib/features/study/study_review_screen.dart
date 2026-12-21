@@ -12,6 +12,7 @@ import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
 
 /// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
@@ -114,6 +115,7 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
               autofocus: widget.initialFront.isEmpty,
               minLines: 2,
               maxLines: 5,
+              inputFormatters: const [Utf8ByteLimitTextInputFormatter(32768)],
               decoration: InputDecoration(
                 labelText: l10n.studyCardFront,
                 alignLabelWithHint: true,
@@ -126,6 +128,7 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
               autofocus: widget.initialFront.isNotEmpty && widget.initialBack.isEmpty,
               minLines: 2,
               maxLines: 6,
+              inputFormatters: const [Utf8ByteLimitTextInputFormatter(65536)],
               decoration: InputDecoration(
                 labelText: l10n.studyCardBack,
                 alignLabelWithHint: true,
@@ -135,10 +138,9 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
             TextField(
               key: const ValueKey('flashcard-deck-input'),
               controller: _deck,
-              maxLength: 60,
+              inputFormatters: const [Utf8ByteLimitTextInputFormatter(64)],
               decoration: InputDecoration(
                 labelText: l10n.studyCardDeck,
-                counterText: '',
               ),
             ),
             if (widget.sourceRef != null) ...[
@@ -189,6 +191,7 @@ class StudyReviewScreen extends StatefulWidget {
 class _StudyReviewScreenState extends State<StudyReviewScreen> {
   String? _selectedDeck;
   bool _showAnswer = false;
+  int _readOnlyIndex = 0;
   late FlashcardListResult _list;
   late StudyHeatmapModel _heatmap;
 
@@ -203,6 +206,16 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   void _reload() {
     final repo = widget.workspace.repository;
     _list = repo.listFlashcards(deck: _selectedDeck, dueOnly: true);
+    if (_selectedDeck != null &&
+        !_list.decks.any((d) => d.deck == _selectedDeck)) {
+      _selectedDeck = null;
+      _list = repo.listFlashcards(dueOnly: true);
+    }
+    if (_list.flashcards.isEmpty) {
+      _readOnlyIndex = 0;
+    } else if (_readOnlyIndex >= _list.flashcards.length) {
+      _readOnlyIndex = 0;
+    }
     _heatmap = repo.getStudyHeatmap(days: 84);
   }
 
@@ -210,6 +223,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     setState(() {
       _selectedDeck = deck;
       _showAnswer = false;
+      _readOnlyIndex = 0;
       _reload();
     });
   }
@@ -282,24 +296,39 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final dueCards = _list.flashcards;
-    final currentCard = dueCards.isNotEmpty ? dueCards.first : null;
+    final currentCard = dueCards.isNotEmpty
+        ? dueCards[_readOnly ? (_readOnlyIndex % dueCards.length) : 0]
+        : null;
+    final compactHeader = MediaQuery.sizeOf(context).width < 420 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
 
     return Scaffold(
       backgroundColor: MeowoSurface.pageColor(scheme),
       appBar: AppBar(
         backgroundColor: MeowoSurface.chromeColor(scheme),
         surfaceTintColor: Colors.transparent,
-        title: Text(l10n.studyHubTitle),
+        title: Text(
+          l10n.studyHubTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           if (!_readOnly)
             Padding(
               padding: const EdgeInsets.only(right: 10),
-              child: FilledButton.tonalIcon(
-                key: const ValueKey('study-new-card-btn'),
-                onPressed: _addCard,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(l10n.studyNewCard),
-              ),
+              child: compactHeader
+                  ? IconButton.filledTonal(
+                      key: const ValueKey('study-new-card-btn'),
+                      tooltip: l10n.studyNewCard,
+                      onPressed: _addCard,
+                      icon: const Icon(Icons.add_rounded, size: 20),
+                    )
+                  : FilledButton.tonalIcon(
+                      key: const ValueKey('study-new-card-btn'),
+                      onPressed: _addCard,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(l10n.studyNewCard),
+                    ),
             ),
         ],
       ),
@@ -311,6 +340,12 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
               readOnly: _readOnly,
               onReveal: () => setState(() => _showAnswer = true),
               onRate: (rating) => _rate(currentCard, rating),
+              onReadOnlyNext: dueCards.length > 1
+                  ? () => setState(() {
+                      _showAnswer = false;
+                      _readOnlyIndex = (_readOnlyIndex + 1) % dueCards.length;
+                    })
+                  : null,
             ),
       body: SafeArea(
         child: LayoutBuilder(
@@ -399,13 +434,15 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                                   ?.copyWith(fontWeight: FontWeight.w600),
                               textAlign: TextAlign.center,
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              l10n.studyNoCardsYet,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
-                              textAlign: TextAlign.center,
-                            ),
+                            if (_list.totalCount == 0) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                l10n.studyNoCardsYet,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                             if (!_readOnly) ...[
                               const SizedBox(height: 16),
                               FilledButton.icon(
@@ -612,6 +649,7 @@ class _StudyReviewActionBar extends StatelessWidget {
     required this.readOnly,
     required this.onReveal,
     required this.onRate,
+    this.onReadOnlyNext,
   });
 
   final FlashcardModel card;
@@ -619,6 +657,7 @@ class _StudyReviewActionBar extends StatelessWidget {
   final bool readOnly;
   final VoidCallback onReveal;
   final ValueChanged<int> onRate;
+  final VoidCallback? onReadOnlyNext;
 
   @override
   Widget build(BuildContext context) {
@@ -633,6 +672,7 @@ class _StudyReviewActionBar extends StatelessWidget {
           style: FilledButton.styleFrom(
             backgroundColor: bg,
             foregroundColor: fg,
+            minimumSize: const Size(0, 48),
             padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(MeowoRadius.sm),
@@ -654,6 +694,8 @@ class _StudyReviewActionBar extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 card.previewIntervalLabel(rating),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11,
                   color: fg.withValues(alpha: 0.82),
@@ -690,38 +732,47 @@ class _StudyReviewActionBar extends StatelessWidget {
                   duration: reduced ? Duration.zero : MeowoMotion.enterFast,
                   switchInCurve: MeowoMotion.standard,
                   child: showAnswer
-                      ? Row(
-                          key: const ValueKey('study-rating-row'),
-                          children: [
-                            rateBtn(
-                              1,
-                              l10n.studyRateAgain,
-                              scheme.errorContainer,
-                              scheme.onErrorContainer,
-                            ),
-                            const SizedBox(width: 8),
-                            rateBtn(
-                              2,
-                              l10n.studyRateHard,
-                              scheme.surfaceContainerHighest,
-                              scheme.onSurface,
-                            ),
-                            const SizedBox(width: 8),
-                            rateBtn(
-                              3,
-                              l10n.studyRateGood,
-                              scheme.primaryContainer,
-                              scheme.onPrimaryContainer,
-                            ),
-                            const SizedBox(width: 8),
-                            rateBtn(
-                              4,
-                              l10n.studyRateEasy,
-                              scheme.primary,
-                              scheme.onPrimary,
-                            ),
-                          ],
-                        )
+                      ? (readOnly
+                            ? FilledButton.tonal(
+                                key: const ValueKey('study-readonly-next-btn'),
+                                onPressed: onReadOnlyNext,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(48),
+                                ),
+                                child: Text(l10n.nextPage),
+                              )
+                            : Row(
+                                key: const ValueKey('study-rating-row'),
+                                children: [
+                                  rateBtn(
+                                    1,
+                                    l10n.studyRateAgain,
+                                    scheme.errorContainer,
+                                    scheme.onErrorContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  rateBtn(
+                                    2,
+                                    l10n.studyRateHard,
+                                    scheme.surfaceContainerHighest,
+                                    scheme.onSurface,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  rateBtn(
+                                    3,
+                                    l10n.studyRateGood,
+                                    scheme.primaryContainer,
+                                    scheme.onPrimaryContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  rateBtn(
+                                    4,
+                                    l10n.studyRateEasy,
+                                    scheme.primary,
+                                    scheme.onPrimary,
+                                  ),
+                                ],
+                              ))
                       : FilledButton(
                           key: const ValueKey('study-show-answer-btn'),
                           onPressed: onReveal,
@@ -779,27 +830,36 @@ class _FlashcardReviewCard extends StatelessWidget {
           Row(
             children: [
               if (card.deck.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(MeowoRadius.pill),
-                  ),
-                  child: Text(
-                    card.deck,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSecondaryContainer,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(MeowoRadius.pill),
+                    ),
+                    child: Text(
+                      card.deck,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSecondaryContainer,
+                      ),
                     ),
                   ),
-                ),
-              const Spacer(),
+                )
+              else
+                const Spacer(),
+              if (card.deck.isNotEmpty) const SizedBox(width: 8),
+              if (card.deck.isNotEmpty) const Spacer(),
               Text(
                 l10n.studyDueCount(remainingDue),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
