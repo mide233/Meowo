@@ -220,6 +220,7 @@ class ReaderTopChrome extends StatelessWidget {
     required this.onExitReadingMode,
     this.onSelectText,
     this.onToggleReaderLayout,
+    this.onSelectSpreadLayout,
     this.onToggleEpubReflow,
     this.onScrollAnnotate,
     this.onPickPageMargins,
@@ -234,6 +235,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback onExitReadingMode;
   final VoidCallback? onSelectText;
   final VoidCallback? onToggleReaderLayout;
+  final VoidCallback? onSelectSpreadLayout;
   final VoidCallback? onToggleEpubReflow;
   final VoidCallback? onScrollAnnotate;
   final VoidCallback? onPickPageMargins;
@@ -420,6 +422,8 @@ class ReaderTopChrome extends StatelessWidget {
                       controller.setReadingTheme(ReadingTheme.dark);
                     case 'toggleLayout':
                       onToggleReaderLayout?.call();
+                    case 'spreadLayout':
+                      onSelectSpreadLayout?.call();
                     case 'epubReflow':
                       onToggleEpubReflow?.call();
                     case 'scrollAnnotate':
@@ -468,7 +472,20 @@ class ReaderTopChrome extends StatelessWidget {
                               : l10n.readerLayoutScroll,
                         ),
                       ),
-                    if (controller.meta.isBook && !isScroll && onSmartCrop != null)
+                    if (controller.meta.isBook && onSelectSpreadLayout != null)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-layout-spread'),
+                        value: 'spreadLayout',
+                        child: _ReaderMenuRow(
+                          icon: Icons.menu_book_outlined,
+                          label: l10n.readerLayoutSpread,
+                          selected:
+                              controller.readerLayout == ReaderLayout.spread,
+                        ),
+                      ),
+                    if (controller.meta.isBook &&
+                        controller.readerLayout == ReaderLayout.paged &&
+                        onSmartCrop != null)
                       PopupMenuItem(
                         key: const ValueKey('reader-smart-crop'),
                         value: 'smartCrop',
@@ -1206,28 +1223,54 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                       horizontal: 6,
                                       vertical: 8,
                                     ),
-                                    child: MeowoDirectionalTicker(
-                                      valueKey: '$pageToken-$total',
-                                      numericOrder: displayIndex,
-                                      axis: Axis.horizontal,
-                                      animate: _scrubPageIndex == null,
-                                      child: Text(
-                                        l10n.readingProgressFormat(
-                                          pageToken,
-                                          total,
-                                        ),
-                                        textAlign: TextAlign.center,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelLarge
-                                            ?.copyWith(
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        MeowoDirectionalTicker(
+                                          valueKey: '$pageToken-$total',
+                                          numericOrder: displayIndex,
+                                          axis: Axis.horizontal,
+                                          animate: _scrubPageIndex == null,
+                                          child: Text(
+                                            l10n.readingProgressFormat(
+                                              pageToken,
+                                              total,
                                             ),
-                                      ),
+                                            textAlign: TextAlign.center,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelLarge
+                                                ?.copyWith(
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                          ),
+                                        ),
+                                        if (controller.readingEtaMinutes != null)
+                                          Text(
+                                            key: const ValueKey('reader-eta-label'),
+                                            controller.readingEtaMinutes == 0
+                                                ? l10n.readerEtaLessThanMin
+                                                : l10n.readerEtaMinutes(
+                                                    controller.readingEtaMinutes!,
+                                                  ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  fontSize: 10.5,
+                                                  color: scheme.onSurfaceVariant,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),

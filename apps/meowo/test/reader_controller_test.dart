@@ -515,6 +515,7 @@ class _FakeRepository implements MeowoRepository {
     required String cancelPath,
     bool overwrite = false,
     bool preserveTextLayer = false,
+    StudyTapeExportMode studyTapeMode = StudyTapeExportMode.covered,
     Map<String, dynamic>? region,
   }) async =>
       throw UnimplementedError();

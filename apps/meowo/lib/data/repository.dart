@@ -908,6 +908,7 @@ class MeowoRepository {
     required String cancelPath,
     bool overwrite = false,
     bool preserveTextLayer = false,
+    StudyTapeExportMode studyTapeMode = StudyTapeExportMode.covered,
     Map<String, dynamic>? region,
   }) async {
     final result = await _worker('export_pdf', {
@@ -919,6 +920,7 @@ class MeowoRepository {
       'cancelPath': cancelPath,
       'overwrite': overwrite,
       'preserveTextLayer': preserveTextLayer,
+      'studyTapeMode': studyTapeMode.wire,
       'region': ?region,
     });
     return PdfExportResult.fromJson(result);

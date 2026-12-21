@@ -4183,6 +4183,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Imported {count} flashcards'**
   String studyImportedCount(int count);
+
+  /// No description provided for @exportPdfTapeMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Study tape'**
+  String get exportPdfTapeMode;
+
+  /// No description provided for @exportPdfTapeCovered.
+  ///
+  /// In en, this message translates to:
+  /// **'Quiz (covered)'**
+  String get exportPdfTapeCovered;
+
+  /// No description provided for @exportPdfTapeRevealed.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer key'**
+  String get exportPdfTapeRevealed;
+
+  /// No description provided for @exportPdfTapeHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean print'**
+  String get exportPdfTapeHidden;
+
+  /// No description provided for @readerLayoutSpread.
+  ///
+  /// In en, this message translates to:
+  /// **'2-page spread'**
+  String get readerLayoutSpread;
+
+  /// No description provided for @readerSpreadCoverSolo.
+  ///
+  /// In en, this message translates to:
+  /// **'Single cover page'**
+  String get readerSpreadCoverSolo;
+
+  /// No description provided for @readerEtaMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'~{minutes} min left'**
+  String readerEtaMinutes(int minutes);
+
+  /// No description provided for @readerEtaLessThanMin.
+  ///
+  /// In en, this message translates to:
+  /// **'< 1 min left'**
+  String get readerEtaLessThanMin;
+
+  /// No description provided for @stampsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stamps & diagrams'**
+  String get stampsTitle;
+
+  /// No description provided for @stampsBuiltIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Built-in'**
+  String get stampsBuiltIn;
+
+  /// No description provided for @stampsCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'My stamps'**
+  String get stampsCustom;
+
+  /// No description provided for @stampsEmptyCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Select strokes with Lasso and choose \"Save as stamp\" to build your library.'**
+  String get stampsEmptyCustom;
+
+  /// No description provided for @stampSaveSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Save as stamp'**
+  String get stampSaveSelection;
+
+  /// No description provided for @stampNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Stamp name'**
+  String get stampNameHint;
+
+  /// No description provided for @stampSavedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to My stamps'**
+  String get stampSavedNotice;
+
+  /// No description provided for @stampDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete stamp'**
+  String get stampDelete;
+
+  /// No description provided for @stampLimitReached.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to 12 custom stamps supported'**
+  String get stampLimitReached;
+
+  /// No description provided for @stampStar.
+  ///
+  /// In en, this message translates to:
+  /// **'Star'**
+  String get stampStar;
+
+  /// No description provided for @stampImportant.
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get stampImportant;
+
+  /// No description provided for @stampQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Question'**
+  String get stampQuestion;
+
+  /// No description provided for @stampCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check'**
+  String get stampCheck;
+
+  /// No description provided for @stampCallout.
+  ///
+  /// In en, this message translates to:
+  /// **'Callout'**
+  String get stampCallout;
+
+  /// No description provided for @stampBracket.
+  ///
+  /// In en, this message translates to:
+  /// **'Bracket'**
+  String get stampBracket;
+
+  /// No description provided for @stampAxes.
+  ///
+  /// In en, this message translates to:
+  /// **'2D Axes'**
+  String get stampAxes;
+
+  /// No description provided for @stampVenn.
+  ///
+  /// In en, this message translates to:
+  /// **'Venn'**
+  String get stampVenn;
+
+  /// No description provided for @stampDiamond.
+  ///
+  /// In en, this message translates to:
+  /// **'Flowchart'**
+  String get stampDiamond;
+
+  /// No description provided for @stampRightTriangle.
+  ///
+  /// In en, this message translates to:
+  /// **'Right triangle'**
+  String get stampRightTriangle;
 }
 
 class _AppLocalizationsDelegate

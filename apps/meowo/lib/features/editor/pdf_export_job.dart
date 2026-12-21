@@ -32,6 +32,7 @@ class PdfExportJob {
     required this.overwrite,
     required this.assetCache,
     this.preserveTextLayer = false,
+    this.studyTapeMode = StudyTapeExportMode.covered,
   }) : progress = ValueNotifier(
          PdfExportProgress(phase: 'preparing', completed: 0, total: pageIndexes.length),
        );
@@ -44,6 +45,7 @@ class PdfExportJob {
   final String targetPath;
   final bool overwrite;
   final bool preserveTextLayer;
+  final StudyTapeExportMode studyTapeMode;
   final AssetImageCache assetCache;
   final ValueNotifier<PdfExportProgress> progress;
 
@@ -209,6 +211,7 @@ class PdfExportJob {
         cancelPath: cancelPath,
         overwrite: overwrite,
         preserveTextLayer: preserveTextLayer,
+        studyTapeMode: studyTapeMode,
         region: regionArg,
       );
       if (result.cancelled) {

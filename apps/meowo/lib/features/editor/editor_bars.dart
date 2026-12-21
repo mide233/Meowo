@@ -14,6 +14,7 @@ import '../../ui/theme.dart';
 import '../../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
+import 'stamp_library.dart';
 import 'text_style_dialog.dart';
 import 'tool_nibs.dart';
 
@@ -37,6 +38,7 @@ class EditorScreenActions {
     required this.onInsertImage,
     required this.onInsertAttachment,
     required this.onInsertBody,
+    this.onOpenStamps,
     required this.onPickPageBackground,
     this.onPickPageMargins,
     required this.onOpenPagePicker,
@@ -73,6 +75,7 @@ class EditorScreenActions {
   final VoidCallback onInsertImage;
   final VoidCallback onInsertAttachment;
   final VoidCallback onInsertBody;
+  final VoidCallback? onOpenStamps;
   final VoidCallback onPickPageBackground;
   final VoidCallback? onPickPageMargins;
   final VoidCallback onOpenPagePicker;
@@ -1071,6 +1074,10 @@ class SelectionBar extends StatelessWidget {
                               controller.setSelectedStrokesWidth(8.0);
                             case 'toShape':
                               controller.convertSelectedStrokesToShapes();
+                            case 'saveStamp':
+                              unawaited(
+                                _promptSaveSelectionAsStamp(context, controller),
+                              );
                           }
                         },
                         itemBuilder: (context) => [
@@ -1096,6 +1103,18 @@ class SelectionBar extends StatelessWidget {
                                 const Icon(Icons.auto_fix_high, size: 17),
                                 const SizedBox(width: 8),
                                 Text(l10n.convertToShape),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            key: const ValueKey('selection-save-stamp'),
+                            value: 'saveStamp',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.auto_awesome_outlined, size: 17),
+                                const SizedBox(width: 8),
+                                Text(l10n.stampSaveSelection),
                               ],
                             ),
                           ),
@@ -1688,6 +1707,22 @@ class EditorBottomBar extends StatelessWidget {
                         ),
                       const SizedBox(height: 22, child: VerticalDivider(width: 18)),
                     if (controller.tool == EditorTool.shape) ...[
+                      IconButton(
+                        key: const ValueKey('shape-stamps-button'),
+                        tooltip: l10n.stampsTitle,
+                        onPressed: controller.readOnly
+                            ? null
+                            : () {
+                                if (actions.onOpenStamps != null) {
+                                  actions.onOpenStamps!();
+                                } else {
+                                  unawaited(
+                                    showVectorStampTray(context, controller),
+                                  );
+                                }
+                              },
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 20),
+                      ),
                       PopupMenuButton<String>(
                         key: const ValueKey('shape-kind-menu'),
                         tooltip: l10n.shapeKind,
@@ -2102,6 +2137,12 @@ class EditorBottomBar extends StatelessWidget {
                             actions.onInsertImage();
                           case 'attachment':
                             actions.onInsertAttachment();
+                          case 'stamps':
+                            if (actions.onOpenStamps != null) {
+                              actions.onOpenStamps!();
+                            } else {
+                              unawaited(showVectorStampTray(context, controller));
+                            }
                           case 'body':
                             actions.onInsertBody();
                           case 'bodyStyle':
@@ -2137,6 +2178,20 @@ class EditorBottomBar extends StatelessWidget {
                             dense: true,
                             leading: const Icon(Icons.attach_file, size: 20),
                             title: Text(l10n.insertAttachment),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          key: const ValueKey('insert-stamps'),
+                          value: 'stamps',
+                          enabled: !controller.readOnly,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 20,
+                            ),
+                            title: Text(l10n.stampsTitle),
                           ),
                         ),
                         PopupMenuItem(
@@ -3226,6 +3281,346 @@ class _ZoomLabel extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+String _localizedBuiltInStampName(AppLocalizations l10n, String key) =>
+    switch (key) {
+      'star' => l10n.stampStar,
+      'important' => l10n.stampImportant,
+      'question' => l10n.stampQuestion,
+      'check' => l10n.stampCheck,
+      'callout' => l10n.stampCallout,
+      'bracket' => l10n.stampBracket,
+      'axes' => l10n.stampAxes,
+      'venn' => l10n.stampVenn,
+      'diamond' => l10n.stampDiamond,
+      'rightTriangle' => l10n.stampRightTriangle,
+      _ => key,
+    };
+
+/// Opens Meowo's reusable Vector Stamps & Academic Diagrams tray.
+Future<void> showVectorStampTray(
+  BuildContext context,
+  EditorController controller, {
+  Offset? insertCenter,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => _VectorStampTraySheet(
+      controller: controller,
+      insertCenter: insertCenter,
+    ),
+  );
+}
+
+class _VectorStampTraySheet extends StatefulWidget {
+  const _VectorStampTraySheet({
+    required this.controller,
+    this.insertCenter,
+  });
+  final EditorController controller;
+  final Offset? insertCenter;
+
+  @override
+  State<_VectorStampTraySheet> createState() => _VectorStampTraySheetState();
+}
+
+class _VectorStampTraySheetState extends State<_VectorStampTraySheet> {
+  int _tab = 0;
+
+  Future<void> _confirmDeleteStamp(VectorStamp stamp) async {
+    final l10n = context.l10n;
+    final confirmed = await showMeowoDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.stampDelete),
+        content: Text(stamp.name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      widget.controller.deleteCustomStamp(stamp.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final controller = widget.controller;
+
+    return SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final stamps = _tab == 0 ? builtInVectorStamps : controller.customStamps;
+          final canWrite = !controller.readOnly;
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 440),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.auto_awesome_outlined,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.stampsTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: 0,
+                        label: Text(
+                          l10n.stampsBuiltIn,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: 1,
+                        label: Text(
+                          l10n.stampsCustom,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    selected: {_tab},
+                    onSelectionChanged: (sel) {
+                      if (sel.isNotEmpty) setState(() => _tab = sel.first);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: stamps.isEmpty
+                        ? SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 24,
+                              horizontal: 12,
+                            ),
+                            child: Text(
+                              l10n.stampsEmptyCustom,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: scheme.onSurfaceVariant),
+                            ),
+                          )
+                        : GridView.builder(
+                            shrinkWrap: true,
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 112,
+                                  mainAxisSpacing: 10,
+                                  crossAxisSpacing: 10,
+                                  childAspectRatio: 0.90,
+                                ),
+                            itemCount: stamps.length,
+                            itemBuilder: (context, index) {
+                              final stamp = stamps[index];
+                              final label = stamp.builtIn
+                                  ? _localizedBuiltInStampName(l10n, stamp.name)
+                                  : stamp.name;
+                              return InkWell(
+                                key: ValueKey('stamp-tile-${stamp.id}'),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: canWrite
+                                    ? () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        controller.insertStamp(
+                                          stamp,
+                                          center: widget.insertCenter,
+                                        );
+                                        Navigator.of(context).pop();
+                                      }
+                                    : null,
+                                onLongPress: !stamp.builtIn && canWrite
+                                    ? () => unawaited(_confirmDeleteStamp(stamp))
+                                    : null,
+                                child: Stack(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(8),
+                                      decoration: BoxDecoration(
+                                        color: scheme.surfaceContainerHigh,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: MeowoSurface.dividerColor(
+                                            scheme,
+                                          ),
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          Expanded(
+                                            child: CustomPaint(
+                                              painter: StampPreviewPainter(
+                                                stamp: stamp,
+                                                color: controller.penColor,
+                                                darkSurface: isDark,
+                                              ),
+                                              child: const SizedBox.expand(),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (!stamp.builtIn && canWrite)
+                                      Positioned(
+                                        top: 0,
+                                        right: 0,
+                                        child: IconButton(
+                                          key: ValueKey(
+                                            'stamp-delete-${stamp.id}',
+                                          ),
+                                          tooltip: l10n.stampDelete,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 32,
+                                            minHeight: 32,
+                                          ),
+                                          iconSize: 16,
+                                          icon: Icon(
+                                            Icons.close_rounded,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                          onPressed: () => unawaited(
+                                            _confirmDeleteStamp(stamp),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+Future<void> _promptSaveSelectionAsStamp(
+  BuildContext context,
+  EditorController controller,
+) async {
+  final l10n = context.l10n;
+  if (controller.customStamps.length >= maxCustomStamps) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(l10n.stampLimitReached)));
+    return;
+  }
+  final name = await showMeowoDialog<String>(
+    context: context,
+    builder: (_) => const _SaveStampNameDialog(),
+  );
+  if (name == null || name.trim().isEmpty || !context.mounted) return;
+  final ok = controller.saveSelectionAsStamp(name.trim());
+  if (!ok || !context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(l10n.stampSavedNotice)));
+}
+
+class _SaveStampNameDialog extends StatefulWidget {
+  const _SaveStampNameDialog();
+
+  @override
+  State<_SaveStampNameDialog> createState() => _SaveStampNameDialogState();
+}
+
+class _SaveStampNameDialogState extends State<_SaveStampNameDialog> {
+  final TextEditingController _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(l10n.stampSaveSelection),
+      content: TextField(
+        key: const ValueKey('save-stamp-name-input'),
+        controller: _name,
+        autofocus: true,
+        maxLength: 32,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (v) {
+          if (v.trim().isNotEmpty) Navigator.of(context).pop(v.trim());
+        },
+        decoration: InputDecoration(hintText: l10n.stampNameHint),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('save-stamp-confirm'),
+          onPressed: () {
+            final v = _name.text.trim();
+            if (v.isNotEmpty) Navigator.of(context).pop(v);
+          },
+          child: Text(l10n.save),
+        ),
+      ],
     );
   }
 }

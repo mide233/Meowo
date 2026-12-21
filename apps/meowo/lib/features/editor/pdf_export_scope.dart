@@ -22,11 +22,16 @@ const ValueKey<String> kPdfExportCancelKey = ValueKey<String>(
 const ValueKey<String> kPdfExportPreserveTextKey = ValueKey<String>(
   'pdf-export-preserve-text',
 );
+const ValueKey<String> kPdfExportTapeModeKey = ValueKey<String>(
+  'pdf-export-tape-mode',
+);
 
-/// Result of [showPdfExportOptionsDialog] including page scope and text-layer mode.
+/// Result of [showPdfExportOptionsDialog] including page scope, text-layer and
+/// Study Tape quiz/answer-key mode.
 typedef PdfExportOptionsResult = ({
   List<int> pageIndexes,
   bool preserveTextLayer,
+  StudyTapeExportMode studyTapeMode,
 });
 
 /// Opens the PDF export scope chooser with snapshots of the document pages and
@@ -57,8 +62,11 @@ Future<PdfExportOptionsResult?> showPdfExportOptionsDialog(
   required List<PdfExportPageSnapshot> pages,
   Set<String> bookmarkedPageIds = const <String>{},
   required int currentIndex,
+  bool showScopeSelector = true,
   bool showPreserveTextOption = true,
   bool initialPreserveTextLayer = true,
+  bool showStudyTapeOption = false,
+  StudyTapeExportMode initialStudyTapeMode = StudyTapeExportMode.covered,
 }) {
   final pageSnapshot = List<PdfExportPageSnapshot>.unmodifiable(pages);
   final bookmarkSnapshot = Set<String>.unmodifiable(bookmarkedPageIds);
@@ -68,8 +76,11 @@ Future<PdfExportOptionsResult?> showPdfExportOptionsDialog(
       pages: pageSnapshot,
       bookmarkedPageIds: bookmarkSnapshot,
       currentIndex: currentIndex,
+      showScopeSelector: showScopeSelector,
       showPreserveTextOption: showPreserveTextOption,
       initialPreserveTextLayer: initialPreserveTextLayer,
+      showStudyTapeOption: showStudyTapeOption,
+      initialStudyTapeMode: initialStudyTapeMode,
     ),
   );
 }
@@ -81,15 +92,21 @@ class PdfExportScopeDialog extends StatefulWidget {
     required this.pages,
     this.bookmarkedPageIds = const <String>{},
     required this.currentIndex,
+    this.showScopeSelector = true,
     this.showPreserveTextOption = false,
     this.initialPreserveTextLayer = true,
+    this.showStudyTapeOption = false,
+    this.initialStudyTapeMode = StudyTapeExportMode.covered,
   });
 
   final List<PdfExportPageSnapshot> pages;
   final Set<String> bookmarkedPageIds;
   final int currentIndex;
+  final bool showScopeSelector;
   final bool showPreserveTextOption;
   final bool initialPreserveTextLayer;
+  final bool showStudyTapeOption;
+  final StudyTapeExportMode initialStudyTapeMode;
 
   @override
   State<PdfExportScopeDialog> createState() => _PdfExportScopeDialogState();
@@ -101,6 +118,7 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
   late final Set<String> _bookmarkedPageIds;
   PdfExportScope _scope = PdfExportScope.all;
   late bool _preserveTextLayer;
+  late StudyTapeExportMode _studyTapeMode;
   PageRangeFormatException? _error;
 
   @override
@@ -109,6 +127,7 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
     _pages = List<PdfExportPageSnapshot>.unmodifiable(widget.pages);
     _bookmarkedPageIds = Set<String>.unmodifiable(widget.bookmarkedPageIds);
     _preserveTextLayer = widget.initialPreserveTextLayer;
+    _studyTapeMode = widget.initialStudyTapeMode;
   }
 
   @override
@@ -189,6 +208,7 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
       Navigator.pop<PdfExportOptionsResult>(context, (
         pageIndexes: indexes,
         preserveTextLayer: _preserveTextLayer,
+        studyTapeMode: _studyTapeMode,
       ));
     } on PageRangeFormatException catch (caught) {
       setState(() => _error = caught);
@@ -218,66 +238,104 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.exportPdfRangeBody),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _scopeChip(
-                  scope: PdfExportScope.all,
-                  label: l10n.exportAllPages(_pages.length),
-                  enabled: allCount > 0,
-                ),
-                _scopeChip(
-                  scope: PdfExportScope.current,
-                  label: l10n.exportCurrentPage(widget.currentIndex + 1),
-                  enabled: currentCount > 0,
-                ),
-                _scopeChip(
-                  scope: PdfExportScope.custom,
-                  label: l10n.exportCustomRange,
-                  enabled: true,
-                ),
-                _scopeChip(
-                  scope: PdfExportScope.annotated,
-                  label: l10n.exportAnnotatedPages(annotatedCount),
-                  enabled: annotatedCount > 0,
-                ),
-                _scopeChip(
-                  scope: PdfExportScope.notes,
-                  label: l10n.exportNotePages(noteCount),
-                  enabled: noteCount > 0,
-                ),
-                _scopeChip(
-                  scope: PdfExportScope.bookmarked,
-                  label: l10n.exportBookmarkedPages(bookmarkedCount),
-                  enabled: bookmarkedCount > 0,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_scope == PdfExportScope.custom)
-              TextField(
-                key: kPdfExportRangeFieldKey,
-                controller: _rangeController,
-                decoration: InputDecoration(
-                  hintText: l10n.exportRangeHint,
-                  errorText: error == null ? null : _rangeError(l10n, error),
-                ),
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
+            if (widget.showScopeSelector) ...[
+              Text(l10n.exportPdfRangeBody),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _scopeChip(
+                    scope: PdfExportScope.all,
+                    label: l10n.exportAllPages(_pages.length),
+                    enabled: allCount > 0,
+                  ),
+                  _scopeChip(
+                    scope: PdfExportScope.current,
+                    label: l10n.exportCurrentPage(widget.currentIndex + 1),
+                    enabled: currentCount > 0,
+                  ),
+                  _scopeChip(
+                    scope: PdfExportScope.custom,
+                    label: l10n.exportCustomRange,
+                    enabled: true,
+                  ),
+                  _scopeChip(
+                    scope: PdfExportScope.annotated,
+                    label: l10n.exportAnnotatedPages(annotatedCount),
+                    enabled: annotatedCount > 0,
+                  ),
+                  _scopeChip(
+                    scope: PdfExportScope.notes,
+                    label: l10n.exportNotePages(noteCount),
+                    enabled: noteCount > 0,
+                  ),
+                  _scopeChip(
+                    scope: PdfExportScope.bookmarked,
+                    label: l10n.exportBookmarkedPages(bookmarkedCount),
+                    enabled: bookmarkedCount > 0,
+                  ),
+                ],
               ),
-            if (_scope != PdfExportScope.custom && error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  _rangeError(l10n, error),
-                  key: kPdfExportRangeErrorKey,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+              const SizedBox(height: 10),
+              if (_scope == PdfExportScope.custom)
+                TextField(
+                  key: kPdfExportRangeFieldKey,
+                  controller: _rangeController,
+                  decoration: InputDecoration(
+                    hintText: l10n.exportRangeHint,
+                    errorText: error == null ? null : _rangeError(l10n, error),
+                  ),
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
                 ),
+              if (_scope != PdfExportScope.custom && error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    _rangeError(l10n, error),
+                    key: kPdfExportRangeErrorKey,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+            ],
+            if (widget.showStudyTapeOption) ...[
+              if (widget.showScopeSelector) const SizedBox(height: 12),
+              Text(
+                l10n.exportPdfTapeMode,
+                style: Theme.of(context).textTheme.labelLarge,
               ),
+              const SizedBox(height: 6),
+              Wrap(
+                key: kPdfExportTapeModeKey,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text(l10n.exportPdfTapeCovered),
+                    selected: _studyTapeMode == StudyTapeExportMode.covered,
+                    onSelected: (_) => setState(
+                      () => _studyTapeMode = StudyTapeExportMode.covered,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: Text(l10n.exportPdfTapeRevealed),
+                    selected: _studyTapeMode == StudyTapeExportMode.revealed,
+                    onSelected: (_) => setState(
+                      () => _studyTapeMode = StudyTapeExportMode.revealed,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: Text(l10n.exportPdfTapeHidden),
+                    selected: _studyTapeMode == StudyTapeExportMode.hidden,
+                    onSelected: (_) => setState(
+                      () => _studyTapeMode = StudyTapeExportMode.hidden,
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (widget.showPreserveTextOption) ...[
               const SizedBox(height: 8),
               SwitchListTile(

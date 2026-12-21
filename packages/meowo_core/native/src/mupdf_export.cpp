@@ -542,9 +542,30 @@ struct ExtGStateDef {
   std::string name;
 };
 
+struct RibbonPt {
+  double x = 0.0;
+  double y = 0.0;
+};
+
+enum class PlannedStrokeKind {
+  Tape,
+  SingleDot,
+  UniformSmooth,
+  FilledRibbon,
+};
+
 struct PlannedStroke {
   size_t stroke_index = 0;
   size_t state_index = 0;
+  size_t aux_state_1 = static_cast<size_t>(-1);
+  size_t aux_state_2 = static_cast<size_t>(-1);
+  PlannedStrokeKind kind = PlannedStrokeKind::UniformSmooth;
+  double uniform_width = 2.0;
+  double dot_radius = 1.0;
+  RibbonPt dot_center{};
+  // Precomputed finite points for UniformSmooth / Tape or closed contour
+  // vertices for FilledRibbon — zero C++ heap allocations inside fz_try.
+  std::vector<RibbonPt> vertices;
 };
 
 // All C++ containers/strings needed while writing strokes are prepared before
@@ -553,11 +574,174 @@ struct PlannedStroke {
 struct StrokeRenderPlan {
   std::vector<ExtGStateDef> states;
   std::vector<PlannedStroke> strokes;
-  size_t tape_sheen_state_index = static_cast<size_t>(-1);
+  StudyTapeExportMode tape_mode = StudyTapeExportMode::Covered;
 };
 
-StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
+double brush_radius_for(double base_width, double pressure,
+                        const std::string& brush, size_t index, size_t count) {
+  const double p = std::clamp(pressure, 0.05, 1.0);
+  double taper = 1.0;
+  const bool is_fountain = brush == "fountain";
+  const bool is_brush = brush == "brush";
+  if (count >= 6 && (is_fountain || is_brush)) {
+    const double edge = static_cast<double>(std::min(index, count - 1 - index));
+    if (edge < 3.0) {
+      const double min_taper = is_brush ? 0.30 : 0.42;
+      taper = min_taper + (1.0 - min_taper) * (edge / 3.0);
+    }
+  }
+  double w = base_width * (0.45 + p * 0.85);
+  if (is_fountain) {
+    w = base_width * (0.40 + p * 0.95) * taper;
+  } else if (is_brush) {
+    w = base_width * (0.22 + p * 1.48) * taper;
+  } else if (brush == "marker") {
+    w = base_width * (0.95 + p * 0.45);
+  } else if (brush == "pencil") {
+    w = base_width * (0.45 + p * 0.80);
+  }
+  return std::max(0.30, w * 0.5);
+}
+
+void append_semicircle_cap(std::vector<RibbonPt>& out, RibbonPt center,
+                           RibbonPt from, RibbonPt to, double radius) {
+  const double a0 = std::atan2(from.y - center.y, from.x - center.x);
+  const double a1 = std::atan2(to.y - center.y, to.x - center.x);
+  constexpr double kPi = 3.14159265358979323846;
+  double delta = a1 - a0;
+  // Always sweep around the exterior clockwise arc (-pi) so neither start nor
+  // end cap ever bites back into the ribbon interior.
+  while (delta > 0.0) delta -= 2.0 * kPi;
+  while (delta < -2.0 * kPi) delta += 2.0 * kPi;
+  if (std::abs(delta) < 1e-4 || std::abs(delta + 2.0 * kPi) < 1e-4) {
+    delta = -kPi;
+  }
+  constexpr int kSteps = 5;
+  for (int s = 1; s < kSteps; ++s) {
+    const double a = a0 + delta * (static_cast<double>(s) / kSteps);
+    out.push_back(RibbonPt{center.x + std::cos(a) * radius,
+                           center.y + std::sin(a) * radius});
+  }
+}
+
+std::vector<RibbonPt> build_ribbon_polygon(
+    const std::vector<ExportStrokePoint>& finite_pts,
+    const std::vector<double>& pressures, double base_width,
+    const std::string& brush) {
+  std::vector<RibbonPt> pts;
+  std::vector<double> prs;
+  pts.reserve(finite_pts.size());
+  prs.reserve(finite_pts.size());
+  pts.push_back(RibbonPt{finite_pts.front().x, finite_pts.front().y});
+  prs.push_back(pressures.front());
+  for (size_t i = 1; i + 1 < finite_pts.size(); ++i) {
+    const double dx = finite_pts[i].x - pts.back().x;
+    const double dy = finite_pts[i].y - pts.back().y;
+    if (dx * dx + dy * dy >= 0.0225) {
+      pts.push_back(RibbonPt{finite_pts[i].x, finite_pts[i].y});
+      prs.push_back(pressures[i]);
+    }
+  }
+  const double ldx = finite_pts.back().x - pts.back().x;
+  const double ldy = finite_pts.back().y - pts.back().y;
+  if (ldx * ldx + ldy * ldy >= 0.0025) {
+    pts.push_back(RibbonPt{finite_pts.back().x, finite_pts.back().y});
+    prs.push_back(pressures.back());
+  } else {
+    prs.back() = pressures.back();
+  }
+  if (pts.size() < 2 ||
+      (pts.size() == 2 &&
+       std::hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) < 0.05)) {
+    return {};
+  }
+
+  // Smooth via quadratic midpoint subdivision (matches ink_ribbon.dart 1:1).
+  std::vector<RibbonPt> spine;
+  std::vector<double> spine_p;
+  spine.reserve(pts.size() * 2);
+  spine_p.reserve(pts.size() * 2);
+  spine.push_back(pts.front());
+  spine_p.push_back(prs.front());
+  auto quad_at = [](RibbonPt p0, RibbonPt p1, RibbonPt p2, double t) -> RibbonPt {
+    const double mt = 1.0 - t;
+    return RibbonPt{mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x,
+                    mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y};
+  };
+  for (size_t i = 1; i + 1 < pts.size(); ++i) {
+    const RibbonPt m0{(pts[i - 1].x + pts[i].x) * 0.5,
+                      (pts[i - 1].y + pts[i].y) * 0.5};
+    const RibbonPt m1{(pts[i].x + pts[i + 1].x) * 0.5,
+                      (pts[i].y + pts[i + 1].y) * 0.5};
+    const double p0 = (prs[i - 1] + prs[i]) * 0.5;
+    const double p1 = (prs[i] + prs[i + 1]) * 0.5;
+    spine.push_back(quad_at(m0, pts[i], m1, 0.33));
+    spine_p.push_back(p0 + (p1 - p0) * 0.33);
+    spine.push_back(quad_at(m0, pts[i], m1, 0.72));
+    spine_p.push_back(p0 + (p1 - p0) * 0.72);
+  }
+  spine.push_back(pts.back());
+  spine_p.push_back(prs.back());
+
+  const size_t n = spine.size();
+  std::vector<RibbonPt> left(n);
+  std::vector<RibbonPt> right(n);
+  std::vector<double> radii(n, 1.0);
+  constexpr double kChiselCos = 0.8191520442889918;
+  constexpr double kChiselSin = 0.573576436351046;
+  const bool is_marker = brush == "marker";
+  double prev_tx = 1.0;
+  double prev_ty = 0.0;
+  for (size_t i = 0; i < n; ++i) {
+    double dx = 0.0;
+    double dy = 0.0;
+    if (i == 0) {
+      dx = spine[1].x - spine[0].x;
+      dy = spine[1].y - spine[0].y;
+    } else if (i + 1 == n) {
+      dx = spine[n - 1].x - spine[n - 2].x;
+      dy = spine[n - 1].y - spine[n - 2].y;
+    } else {
+      dx = spine[i + 1].x - spine[i - 1].x;
+      dy = spine[i + 1].y - spine[i - 1].y;
+    }
+    const double len = std::hypot(dx, dy);
+    double tx = prev_tx;
+    double ty = prev_ty;
+    if (len > 1e-5) {
+      tx = dx / len;
+      ty = dy / len;
+      prev_tx = tx;
+      prev_ty = ty;
+    }
+    const double nx = -ty;
+    const double ny = tx;
+    double r = brush_radius_for(base_width, spine_p[i], brush, i, n);
+    if (is_marker) {
+      const double cross = std::abs(tx * kChiselSin - ty * kChiselCos);
+      r *= (0.36 + 0.92 * cross);
+    }
+    r = std::max(0.30, r);
+    radii[i] = r;
+    left[i] = RibbonPt{spine[i].x + nx * r, spine[i].y + ny * r};
+    right[i] = RibbonPt{spine[i].x - nx * r, spine[i].y - ny * r};
+  }
+
+  std::vector<RibbonPt> poly;
+  poly.reserve(n * 2 + 12);
+  for (size_t i = 0; i < n; ++i) poly.push_back(left[i]);
+  append_semicircle_cap(poly, spine.back(), left.back(), right.back(),
+                        radii.back());
+  for (size_t i = n; i-- > 0;) poly.push_back(right[i]);
+  append_semicircle_cap(poly, spine.front(), right.front(), left.front(),
+                        radii.front());
+  return poly;
+}
+
+StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes,
+                              StudyTapeExportMode tape_mode) {
   StrokeRenderPlan plan;
+  plan.tape_mode = tape_mode;
   std::unordered_map<std::string, size_t> states_by_key;
   auto intern_state = [&](double alpha, bool multiply) -> size_t {
     char key[64];
@@ -578,27 +762,146 @@ StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
         !std::isfinite(stroke.width)) {
       continue;
     }
-    bool has_finite_point = false;
+    const bool is_tape = !stroke.highlighter && stroke.brush == "tape";
+    if (is_tape && tape_mode == StudyTapeExportMode::Hidden) continue;
+
+    std::vector<ExportStrokePoint> finite;
+    std::vector<double> pressures;
+    finite.reserve(stroke.points.size());
+    pressures.reserve(stroke.points.size());
     for (const auto& pt : stroke.points) {
       if (std::isfinite(pt.x) && std::isfinite(pt.y)) {
-        has_finite_point = true;
-        break;
+        finite.push_back(pt);
+        pressures.push_back(
+            apply_pressure_curve(pt.pressure, stroke.pressureCurve));
       }
     }
-    if (!has_finite_point) continue;
+    if (finite.empty()) continue;
+
     const double raw_alpha =
         stroke.highlighter ? 0.32 * stroke.opacity : stroke.opacity;
     if (!(raw_alpha > 0.0) || !std::isfinite(raw_alpha)) continue;
     const double alpha = std::clamp(raw_alpha, 0.0, 1.0);
     if (alpha <= 0.0) continue;
     const size_t state_index = intern_state(alpha, stroke.highlighter);
-    if (!stroke.highlighter && stroke.brush == "tape" &&
-        plan.tape_sheen_state_index == static_cast<size_t>(-1)) {
-      plan.tape_sheen_state_index = intern_state(0.18, false);
+
+    PlannedStroke planned;
+    planned.stroke_index = i;
+    planned.state_index = state_index;
+
+    if (is_tape) {
+      planned.kind = PlannedStrokeKind::Tape;
+      planned.uniform_width = std::max(12.0, stroke.width * 2.6);
+      planned.vertices.reserve(finite.size());
+      for (const auto& pt : finite) {
+        planned.vertices.push_back(RibbonPt{pt.x, pt.y});
+      }
+      if (tape_mode == StudyTapeExportMode::Covered) {
+        planned.aux_state_1 = intern_state(alpha * 0.18, false);
+      } else if (tape_mode == StudyTapeExportMode::Revealed) {
+        planned.aux_state_1 = intern_state(alpha * 0.16, false);
+        planned.aux_state_2 = intern_state(alpha * 0.65, false);
+      }
+      plan.strokes.push_back(std::move(planned));
+      continue;
     }
-    plan.strokes.push_back(PlannedStroke{i, state_index});
+
+    if (finite.size() == 1 ||
+        (finite.size() == 2 &&
+         std::hypot(finite[1].x - finite[0].x, finite[1].y - finite[0].y) <
+             0.05)) {
+      planned.kind = PlannedStrokeKind::SingleDot;
+      planned.dot_center = RibbonPt{finite.front().x, finite.front().y};
+      planned.dot_radius =
+          brush_radius_for(stroke.width, pressures.front(), stroke.brush, 0, 1);
+      plan.strokes.push_back(std::move(planned));
+      continue;
+    }
+
+    const bool is_dashed = !stroke.highlighter && stroke.brush == "dashed";
+    const bool is_fountain = !stroke.highlighter && stroke.brush == "fountain";
+    const bool is_brush = !stroke.highlighter && stroke.brush == "brush";
+    const bool is_marker = !stroke.highlighter && stroke.brush == "marker";
+    double min_r = 1e9;
+    double max_r = -1e9;
+    if (!stroke.highlighter && !is_dashed && !is_fountain && !is_brush &&
+        !is_marker) {
+      for (size_t k = 0; k < finite.size(); ++k) {
+        const double r = brush_radius_for(stroke.width, pressures[k],
+                                          stroke.brush, k, finite.size());
+        if (r < min_r) min_r = r;
+        if (r > max_r) max_r = r;
+        if ((max_r - min_r) * 2.0 > 0.2) break;
+      }
+    }
+    const bool use_uniform =
+        stroke.highlighter || is_dashed ||
+        (!is_fountain && !is_brush && !is_marker && (max_r - min_r) * 2.0 <= 0.2);
+    if (use_uniform) {
+      planned.kind = PlannedStrokeKind::UniformSmooth;
+      planned.uniform_width =
+          stroke.highlighter || is_dashed
+              ? brush_radius_for(stroke.width, pressures.front(), stroke.brush,
+                                 0, finite.size()) *
+                    2.0
+              : (min_r + max_r);
+      planned.vertices.reserve(finite.size());
+      for (const auto& pt : finite) {
+        planned.vertices.push_back(RibbonPt{pt.x, pt.y});
+      }
+    } else {
+      planned.vertices =
+          build_ribbon_polygon(finite, pressures, stroke.width, stroke.brush);
+      if (planned.vertices.size() >= 3) {
+        planned.kind = PlannedStrokeKind::FilledRibbon;
+      } else {
+        planned.kind = PlannedStrokeKind::SingleDot;
+        planned.dot_center = RibbonPt{finite.front().x, finite.front().y};
+        planned.dot_radius = brush_radius_for(stroke.width, pressures.front(),
+                                              stroke.brush, 0, 1);
+      }
+    }
+    plan.strokes.push_back(std::move(planned));
   }
   return plan;
+}
+
+// Emits a smooth quadratic-to-cubic PDF Bezier spine when count > 5, or sharp
+// polyline edges for synthetic shapes (count <= 5). Zero C++ allocations.
+void append_smooth_spine(fz_context* ctx, fz_buffer* content,
+                         const std::vector<RibbonPt>& pts,
+                         CancelState* cancel) {
+  const size_t n = pts.size();
+  if (n == 0) return;
+  fz_append_printf(ctx, content, "%g %g m\n", pts[0].x, pts[0].y);
+  if (n <= 5) {
+    for (size_t i = 1; i < n; ++i) {
+      fz_append_printf(ctx, content, "%g %g l\n", pts[i].x, pts[i].y);
+    }
+    return;
+  }
+  // Start segment to first midpoint.
+  double prev_x = (pts[0].x + pts[1].x) * 0.5;
+  double prev_y = (pts[0].y + pts[1].y) * 0.5;
+  fz_append_printf(ctx, content, "%g %g l\n", prev_x, prev_y);
+  for (size_t i = 1; i + 1 < n; ++i) {
+    if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+      fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+    }
+    const double qx = pts[i].x;
+    const double qy = pts[i].y;
+    const double next_x = (pts[i].x + pts[i + 1].x) * 0.5;
+    const double next_y = (pts[i].y + pts[i + 1].y) * 0.5;
+    const double c1x = prev_x + (2.0 / 3.0) * (qx - prev_x);
+    const double c1y = prev_y + (2.0 / 3.0) * (qy - prev_y);
+    const double c2x = next_x + (2.0 / 3.0) * (qx - next_x);
+    const double c2y = next_y + (2.0 / 3.0) * (qy - next_y);
+    fz_append_printf(ctx, content, "%g %g %g %g %g %g c\n", c1x, c1y, c2x, c2y,
+                     next_x, next_y);
+    prev_x = next_x;
+    prev_y = next_y;
+  }
+  fz_append_printf(ctx, content, "%g %g l\n", pts.back().x, pts.back().y);
 }
 
 void add_extgstate(fz_context* ctx, pdf_document* doc, pdf_obj* gstates,
@@ -659,186 +962,102 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
                      r, g, b, r, g, b);
     const bool is_dashed =
         !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "dashed") == 0;
-    const bool is_tape =
-        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "tape") == 0;
-    const bool is_fountain =
-        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "fountain") == 0;
-    const bool is_brush =
-        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "brush") == 0;
-    const bool is_marker =
-        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "marker") == 0;
-    const bool is_pencil =
-        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "pencil") == 0;
-    if (is_tape) {
-      const double tape_w = std::max(12.0, stroke.width * 2.6);
-      size_t first_idx = stroke.points.size();
-      size_t finite_count = 0;
-      for (size_t i = 0; i < stroke.points.size(); ++i) {
-        if (std::isfinite(stroke.points[i].x) &&
-            std::isfinite(stroke.points[i].y)) {
-          if (first_idx == stroke.points.size()) first_idx = i;
-          ++finite_count;
-        }
-      }
-      if (finite_count == 0) {
+    if (planned.kind == PlannedStrokeKind::Tape) {
+      const double tape_w = planned.uniform_width;
+      if (planned.vertices.empty()) {
         fz_append_string(ctx, content, "Q\n");
         continue;
       }
-      if (finite_count == 1) {
-        const auto& pt = stroke.points[first_idx];
-        append_circle(ctx, content, pt.x, pt.y, tape_w * 0.5);
+      if (plan.tape_mode == StudyTapeExportMode::Revealed) {
+        if (planned.aux_state_1 < plan.states.size()) {
+          const char* rev_fill = plan.states[planned.aux_state_1].name.c_str();
+          fz_append_printf(ctx, content, "/%s gs ", rev_fill);
+          if (planned.vertices.size() == 1) {
+            append_circle(ctx, content, planned.vertices[0].x,
+                          planned.vertices[0].y, tape_w * 0.5);
+          } else {
+            fz_append_printf(ctx, content, "%g w\n", tape_w);
+            append_smooth_spine(ctx, content, planned.vertices, cancel);
+            fz_append_string(ctx, content, "S\n");
+          }
+        }
+        if (planned.aux_state_2 < plan.states.size()) {
+          const char* rev_dash = plan.states[planned.aux_state_2].name.c_str();
+          fz_append_printf(ctx, content, "/%s gs [5 4] 0 d %g w\n", rev_dash,
+                           1.4);
+          if (planned.vertices.size() == 1) {
+            const double cx = planned.vertices[0].x;
+            const double cy = planned.vertices[0].y;
+            const double rad = tape_w * 0.5;
+            const double k = 0.5522847498307936 * rad;
+            fz_append_printf(
+                ctx, content,
+                "%g %g m %g %g %g %g %g %g c %g %g %g %g %g %g c "
+                "%g %g %g %g %g %g c %g %g %g %g %g %g c S\n",
+                cx + rad, cy, cx + rad, cy + k, cx + k, cy + rad, cx, cy + rad,
+                cx - k, cy + rad, cx - rad, cy + k, cx - rad, cy, cx - rad,
+                cy - k, cx - k, cy - rad, cx, cy - rad, cx + k, cy - rad,
+                cx + rad, cy - k, cx + rad, cy);
+          } else {
+            append_smooth_spine(ctx, content, planned.vertices, cancel);
+            fz_append_string(ctx, content, "S\n");
+          }
+        }
         fz_append_string(ctx, content, "Q\n");
         continue;
       }
-      fz_append_printf(ctx, content, "%g w\n%g %g m\n", tape_w,
-                       stroke.points[first_idx].x, stroke.points[first_idx].y);
-      for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
-        if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
-          fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
-        }
-        if (!std::isfinite(stroke.points[i].x) ||
-            !std::isfinite(stroke.points[i].y)) {
-          continue;
-        }
-        fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
-                         stroke.points[i].y);
+      if (planned.vertices.size() == 1) {
+        append_circle(ctx, content, planned.vertices[0].x,
+                      planned.vertices[0].y, tape_w * 0.5);
+        fz_append_string(ctx, content, "Q\n");
+        continue;
       }
+      fz_append_printf(ctx, content, "%g w\n", tape_w);
+      append_smooth_spine(ctx, content, planned.vertices, cancel);
       fz_append_string(ctx, content, "S\n");
-      // Subtle translucent hatch sheen along the masking tape strip.
-      if (plan.tape_sheen_state_index < plan.states.size()) {
-        const char* sheen_gs =
-            plan.states[plan.tape_sheen_state_index].name.c_str();
+      if (planned.aux_state_1 < plan.states.size()) {
+        const char* sheen_gs = plan.states[planned.aux_state_1].name.c_str();
         const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         const double sr = lum > 0.55 ? 0.0 : 1.0;
         const double dash = std::max(3.0, tape_w * 0.25);
         fz_append_printf(ctx, content,
                          "/%s gs 0 J [%g %g] 0 d %g %g %g RG %g w\n", sheen_gs,
                          dash, dash * 1.15, sr, sr, sr, tape_w * 0.16);
-        fz_append_printf(ctx, content, "%g %g m\n", stroke.points[first_idx].x,
-                         stroke.points[first_idx].y);
-        for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
-          if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
-            fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
-          }
-          if (!std::isfinite(stroke.points[i].x) ||
-              !std::isfinite(stroke.points[i].y)) {
-            continue;
-          }
-          fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
-                           stroke.points[i].y);
-        }
+        append_smooth_spine(ctx, content, planned.vertices, cancel);
         fz_append_string(ctx, content, "S\n");
       }
       fz_append_string(ctx, content, "Q\n");
       continue;
     }
-    auto width_for_brush = [&](double pressure) -> double {
-      const double p = std::clamp(pressure, 0.05, 1.0);
-      if (is_fountain) return stroke.width * (0.40 + p * 0.95);
-      if (is_brush) return stroke.width * (0.25 + p * 1.45);
-      if (is_marker) return stroke.width * (0.95 + p * 0.45);
-      if (is_pencil) return stroke.width * (0.45 + p * 0.80);
-      return stroke.width * (0.45 + p * 0.85);
-    };
-    size_t first_idx = stroke.points.size();
-    size_t finite_count = 0;
-    for (size_t i = 0; i < stroke.points.size(); ++i) {
-      if (std::isfinite(stroke.points[i].x) &&
-          std::isfinite(stroke.points[i].y)) {
-        if (first_idx == stroke.points.size()) first_idx = i;
-        ++finite_count;
-      }
-    }
-    if (finite_count == 0) {
+    if (planned.kind == PlannedStrokeKind::SingleDot) {
+      append_circle(ctx, content, planned.dot_center.x, planned.dot_center.y,
+                    planned.dot_radius);
       fz_append_string(ctx, content, "Q\n");
       continue;
     }
-    if (finite_count == 1) {
-      const auto& point = stroke.points[first_idx];
-      const double pressure =
-          apply_pressure_curve(point.pressure, stroke.pressureCurve);
-      const double radius = width_for_brush(pressure) * 0.5;
-      append_circle(ctx, content, point.x, point.y, radius);
+    if (planned.kind == PlannedStrokeKind::FilledRibbon) {
+      const auto& poly = planned.vertices;
+      if (poly.size() >= 3) {
+        fz_append_printf(ctx, content, "%g %g m\n", poly[0].x, poly[0].y);
+        for (size_t i = 1; i < poly.size(); ++i) {
+          if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+          }
+          fz_append_printf(ctx, content, "%g %g l\n", poly[i].x, poly[i].y);
+        }
+        fz_append_string(ctx, content, "h f\n");
+      }
       fz_append_string(ctx, content, "Q\n");
       continue;
     }
-    double min_w = 1e9;
-    double max_w = -1e9;
-    if (!stroke.highlighter && !is_dashed && !is_fountain && !is_brush) {
-      for (const auto& pt : stroke.points) {
-        if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) continue;
-        const double p =
-            apply_pressure_curve(pt.pressure, stroke.pressureCurve);
-        const double w = width_for_brush(p);
-        if (w < min_w) min_w = w;
-        if (w > max_w) max_w = w;
-        if (max_w - min_w > 0.2) break;
-      }
+    if (is_dashed) {
+      const double dash = std::max(4.0, planned.uniform_width * 2.8);
+      const double gap = std::max(3.5, planned.uniform_width * 2.0);
+      fz_append_printf(ctx, content, "[%g %g] 0 d\n", dash, gap);
     }
-    const bool uniform =
-        stroke.highlighter || is_dashed ||
-        (!is_fountain && !is_brush && (max_w - min_w) <= 0.2);
-    if (uniform) {
-      const double p0 = apply_pressure_curve(
-          stroke.points[first_idx].pressure, stroke.pressureCurve);
-      const double width = stroke.highlighter || is_dashed
-                               ? width_for_brush(p0)
-                               : (min_w + max_w) * 0.5;
-      if (is_dashed) {
-        const double dash = std::max(4.0, width * 2.8);
-        const double gap = std::max(3.5, width * 2.0);
-        fz_append_printf(ctx, content, "[%g %g] 0 d\n", dash, gap);
-      }
-      fz_append_printf(ctx, content, "%g w\n%g %g m\n", width,
-                       stroke.points[first_idx].x, stroke.points[first_idx].y);
-      for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
-        if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
-          fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
-        }
-        if (!std::isfinite(stroke.points[i].x) ||
-            !std::isfinite(stroke.points[i].y)) {
-          continue;
-        }
-        fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
-                         stroke.points[i].y);
-      }
-      fz_append_string(ctx, content, "S\nQ\n");
-      continue;
-    }
-    const size_t n = stroke.points.size();
-    size_t prev_idx = first_idx;
-    for (size_t i = first_idx + 1; i < n; ++i) {
-      if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
-        fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
-      }
-      const auto& end = stroke.points[i];
-      if (!std::isfinite(end.x) || !std::isfinite(end.y)) continue;
-      const auto& start = stroke.points[prev_idx];
-      prev_idx = i;
-      const double p = apply_pressure_curve(end.pressure, stroke.pressureCurve);
-      const double p0 =
-          apply_pressure_curve(start.pressure, stroke.pressureCurve);
-      const double pressure = std::clamp((p + p0) / 2.0, 0.05, 1.0);
-      double width = width_for_brush(pressure);
-      if (is_fountain) {
-        double taper = 1.0;
-        if (n >= 6) {
-          const double edge = static_cast<double>(std::min(i, n - i));
-          if (edge < 3.0) taper = 0.45 + 0.55 * (edge / 3.0);
-        }
-        width *= taper;
-      } else if (is_brush) {
-        double taper = 1.0;
-        if (n >= 6) {
-          const double edge = static_cast<double>(std::min(i, n - i));
-          if (edge < 3.0) taper = 0.35 + 0.65 * (edge / 3.0);
-        }
-        width *= taper;
-      }
-      fz_append_printf(ctx, content, "%g w\n%g %g m\n%g %g l\nS\n", width,
-                       start.x, start.y, end.x, end.y);
-    }
-    fz_append_string(ctx, content, "Q\n");
+    fz_append_printf(ctx, content, "%g w\n", planned.uniform_width);
+    append_smooth_spine(ctx, content, planned.vertices, cancel);
+    fz_append_string(ctx, content, "S\nQ\n");
   }
   fz_append_string(ctx, content, "Q\n");
 }
@@ -1203,7 +1422,8 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
     if (!overlay_warning.empty()) {
       result.warnings.push_back(overlay_warning);
     }
-    const StrokeRenderPlan stroke_plan = plan_strokes(page.strokes);
+    const StrokeRenderPlan stroke_plan =
+        plan_strokes(page.strokes, request.studyTapeMode);
 
     bool overlay_failed = false;
     char overlay_error[512] = {};

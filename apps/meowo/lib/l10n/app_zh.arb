@@ -746,6 +746,40 @@
       }
     }
   },
+  "exportPdfTapeMode": "记忆遮挡胶带",
+  "exportPdfTapeCovered": "测验（遮挡）",
+  "exportPdfTapeRevealed": "答案（半透）",
+  "exportPdfTapeHidden": "隐藏胶带",
+  "readerLayoutSpread": "双页对开",
+  "readerSpreadCoverSolo": "封面单页显示",
+  "readerEtaMinutes": "约剩 {minutes} 分钟",
+  "@readerEtaMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEtaLessThanMin": "不足 1 分钟",
+  "stampsTitle": "印章与图示",
+  "stampsBuiltIn": "内置图示",
+  "stampsCustom": "我的印章",
+  "stampsEmptyCustom": "用套索选中笔迹并选择“保存为印章”，即可创建个人常用图示库。",
+  "stampSaveSelection": "保存为印章",
+  "stampNameHint": "印章名称",
+  "stampSavedNotice": "已保存到我的印章",
+  "stampDelete": "删除印章",
+  "stampLimitReached": "最多支持保存 12 个自定义印章",
+  "stampStar": "星标",
+  "stampImportant": "重点",
+  "stampQuestion": "疑问",
+  "stampCheck": "完成",
+  "stampCallout": "批注框",
+  "stampBracket": "括号强调",
+  "stampAxes": "平面坐标系",
+  "stampVenn": "维恩图",
+  "stampDiamond": "流程菱形",
+  "stampRightTriangle": "直角三角形",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

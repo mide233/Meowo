@@ -26,6 +26,8 @@ import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
 import 'reader_page_labels.dart';
 import 'reader_text_selection.dart';
+import 'reading_pace.dart';
+import 'stamp_library.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape, laser }
 
@@ -119,6 +121,41 @@ class EditorController extends ChangeNotifier {
   ui.Color _highlighterColor = AppColors.highlighterPalette.first;
   double _highlighterWidth = 14;
   final List<ui.Color> _recentColors = [];
+  final ReadingPaceTracker _readingPace = ReadingPaceTracker();
+  final List<VectorStamp> _customStamps = [];
+  List<VectorStamp> get customStamps => List.unmodifiable(_customStamps);
+
+  /// True when the active page has Study Tape or any page in a multi-page
+  /// document has annotations (allowing Quiz/Answer-key PDF export from any page).
+  bool get documentMayHaveStudyTape {
+    if (pageHasTapeStrokes) return true;
+    for (final cached in _pageCache.values) {
+      for (final layer in cached.layers) {
+        if (!layer.visible) continue;
+        for (final el in layer.elements) {
+          if (el is StrokeElement &&
+              !el.highlighter &&
+              el.brush == BrushKind.tape) {
+            return true;
+          }
+        }
+      }
+    }
+    return _pages.length > 1 && _pages.any((p) => p.annotationCount > 0);
+  }
+
+  int? get readingEtaMinutes {
+    if (!_meta.isBook) return null;
+    var furthestVisible = _pageIndex;
+    if (_readerLayout == ReaderLayout.spread && _pages.length > 1) {
+      if (_pageIndex > 0 && _pageIndex.isOdd && _pageIndex + 1 < _pages.length) {
+        furthestVisible = _pageIndex + 1;
+      }
+    }
+    return _readingPace.estimatedMinutesRemaining(
+      _pages.length - 1 - furthestVisible,
+    );
+  }
   EraserMode _eraserMode = EraserMode.pixel;
   bool _eraseAllLayers = false;
   bool _eraserHighlighterOnly = false;
@@ -805,6 +842,7 @@ class EditorController extends ChangeNotifier {
     _loadPaperToneFromStorage();
     _loadBookmarksFromStorage();
     _loadRecentColorsFromStorage();
+    _loadCustomStampsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
       _setPageModelFromSource(startIndex);
@@ -857,6 +895,9 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     _pageIndex = index;
     _page = model;
+    if (_meta.isBook && _readerMode) {
+      _readingPace.onPageVisible(index);
+    }
     final previousActive = _activeLayerId;
     if (previousActive == null || model.layerById(previousActive) == null) {
       _activeLayerId = model.layers.isEmpty ? null : model.layers.first.id;
@@ -2191,6 +2232,79 @@ class EditorController extends ChangeNotifier {
     return _vectors[pageId];
   }
 
+  /// Retains embedded assets and book raster/vector media across all visible
+  /// pages of a 2-page spread inside `_scrollRasters`/`_scrollVectors` so
+  /// sibling spread pages never evict each other or drop right-page images.
+  void retainSpreadPages(List<PageModel> visiblePages) {
+    if (_disposed || visiblePages.isEmpty) return;
+    final visibleIds = <String>{for (final p in visiblePages) p.id};
+    final assetIds = <String>{};
+    for (final p in visiblePages) {
+      assetIds.addAll(_assetIdsFor(p));
+    }
+    if (assetIds.isNotEmpty) {
+      assetCache.retain(assetIds);
+      unawaited(assetCache.loadMany(assetIds));
+    }
+    if (!_meta.isBook) return;
+    _scrollRasters.retain(visibleIds);
+    _scrollVectors.retain(visibleIds);
+    final book = _meta.book;
+    final canNativeRgba =
+        repository.supportsNativeRgbaRender && !(book?.encrypted ?? false);
+    for (final page in visiblePages) {
+      if (page.isNotePage) continue;
+      final sourceIndex = page.sourceIndex;
+      if (sourceIndex == null) continue;
+      if (canNativeRgba) {
+        if (_scrollRasters[page.id] != null || _rasters[page.id] != null) {
+          continue;
+        }
+        final scale = _baseRasterScaleFor(page.width, page.height);
+        unawaited(
+          _scrollRasters
+              .load(page.id, () async {
+                final rendered = await repository.renderBookPageRgba(
+                  documentId,
+                  sourceIndex,
+                  scale: scale,
+                );
+                if (rendered == null) return null;
+                final image = await decodeRgbaImage(
+                  rendered.pixels,
+                  rendered.width,
+                  rendered.height,
+                );
+                return BookRasterCache.wrap(
+                  image,
+                  ui.Size(page.width, page.height),
+                  scale,
+                );
+              })
+              .then((loaded) {
+                if (!_disposed && loaded != null) _notify();
+              })
+              .catchError((_) {}),
+        );
+      } else if (book?.supportsVector ?? false) {
+        if (_scrollVectors[page.id] != null || _vectors[page.id] != null) {
+          continue;
+        }
+        unawaited(
+          repository
+              .renderBookPagesSvg(documentId, [sourceIndex])
+              .then((result) async {
+                final svg = result[sourceIndex];
+                if (_disposed || svg == null || svg.isEmpty) return;
+                final loaded = await _scrollVectors.load(page.id, svg);
+                if (!_disposed && loaded != null) _notify();
+              })
+              .catchError((_) {}),
+        );
+      }
+    }
+  }
+
   List<BookLink> readerLinksForDocumentPage(int index) {
     if (_disposed || index < 0 || index >= _pages.length) return const [];
     final summary = _pages[index];
@@ -3148,6 +3262,7 @@ class EditorController extends ChangeNotifier {
     final wasScroll = _meta.isBook && _readerLayout == ReaderLayout.scroll;
     _readerMode = enabled;
     if (!enabled) {
+      _readingPace.pause();
       _clearTextSelectionState();
       if (wasScroll) {
         _scrollVectorGeneration++;
@@ -3366,6 +3481,7 @@ class EditorController extends ChangeNotifier {
   /// edits, undo history, and the current page model.
   void releaseBackgroundResources() {
     if (_disposed) return;
+    _readingPace.pause();
     _rasters.clear();
     _scrollRasters.clear();
     _vectors.retain(const {});
@@ -3823,6 +3939,100 @@ class EditorController extends ChangeNotifier {
     } catch (_) {
       _recentColors.clear();
     }
+  }
+
+  void _loadCustomStampsFromStorage() {
+    _customStamps.clear();
+    try {
+      final raw = repository.getSetting(customStampsSettingKey);
+      _customStamps.addAll(decodeCustomStamps(raw));
+    } catch (_) {
+      _customStamps.clear();
+    }
+  }
+
+  void _saveCustomStampsToStorage() {
+    if (readOnly) return;
+    try {
+      repository.setSetting(
+        customStampsSettingKey,
+        encodeCustomStamps(_customStamps),
+      );
+    } catch (_) {}
+  }
+
+  /// Inserts a reusable [VectorStamp] as an atomic undoable multi-stroke group
+  /// and auto-selects it so the user can immediately reposition/scale/rotate it.
+  bool insertStamp(
+    VectorStamp stamp, {
+    ui.Offset? center,
+    double size = 92.0,
+  }) {
+    if (!_requireWritable()) return false;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final layer = _editableLayer();
+    if (layer == null) return false;
+    final targetCenter =
+        center ?? ui.Offset(page.width * 0.5, page.height * 0.42);
+    final elements = materializeStampStrokes(
+      stamp,
+      center: targetCenter,
+      size: size,
+      defaultColor: penColor,
+      defaultWidth: penWidth.clamp(1.6, 5.0),
+      nextId: IdGenerator.next,
+    );
+    if (elements.isEmpty) return false;
+    final newLayer = layer.copyWith(elements: [...layer.elements, ...elements]);
+    _applyPageChange(
+      page.copyWith(
+        layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
+      ),
+      label: 'stamp',
+    );
+    _tool = EditorTool.select;
+    _selectedIds
+      ..clear()
+      ..addAll(elements.map((e) => e.id));
+    _notify();
+    return true;
+  }
+
+  /// Captures the currently selected strokes into [customStamps] (`editor.customStamps`).
+  bool saveSelectionAsStamp(String name) {
+    if (!_requireWritable()) return false;
+    if (_customStamps.length >= maxCustomStamps) return false;
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return false;
+    final strokes = <StrokeElement>[];
+    for (final id in _selectedIds) {
+      final el = page.elementById(id);
+      if (el is StrokeElement) strokes.add(el);
+    }
+    if (strokes.isEmpty) return false;
+    final stamp = stampFromSelectedStrokes(
+      id: IdGenerator.next(),
+      name: name,
+      strokes: strokes,
+    );
+    if (stamp == null) return false;
+    _customStamps.insert(0, stamp);
+    _saveCustomStampsToStorage();
+    _notify();
+    return true;
+  }
+
+  /// Removes a saved custom stamp by [stampId].
+  bool deleteCustomStamp(String stampId) {
+    if (!_requireWritable()) return false;
+    final before = _customStamps.length;
+    _customStamps.removeWhere((s) => s.id == stampId);
+    if (_customStamps.length == before) return false;
+    _saveCustomStampsToStorage();
+    _notify();
+    return true;
   }
 
   void _recordRecentColor(ui.Color color) {

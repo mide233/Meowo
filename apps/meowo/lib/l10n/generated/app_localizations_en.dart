@@ -2215,4 +2215,88 @@ class AppLocalizationsEn extends AppLocalizations {
   String studyImportedCount(int count) {
     return 'Imported $count flashcards';
   }
+
+  @override
+  String get exportPdfTapeMode => 'Study tape';
+
+  @override
+  String get exportPdfTapeCovered => 'Quiz (covered)';
+
+  @override
+  String get exportPdfTapeRevealed => 'Answer key';
+
+  @override
+  String get exportPdfTapeHidden => 'Clean print';
+
+  @override
+  String get readerLayoutSpread => '2-page spread';
+
+  @override
+  String get readerSpreadCoverSolo => 'Single cover page';
+
+  @override
+  String readerEtaMinutes(int minutes) {
+    return '~$minutes min left';
+  }
+
+  @override
+  String get readerEtaLessThanMin => '< 1 min left';
+
+  @override
+  String get stampsTitle => 'Stamps & diagrams';
+
+  @override
+  String get stampsBuiltIn => 'Built-in';
+
+  @override
+  String get stampsCustom => 'My stamps';
+
+  @override
+  String get stampsEmptyCustom =>
+      'Select strokes with Lasso and choose \"Save as stamp\" to build your library.';
+
+  @override
+  String get stampSaveSelection => 'Save as stamp';
+
+  @override
+  String get stampNameHint => 'Stamp name';
+
+  @override
+  String get stampSavedNotice => 'Saved to My stamps';
+
+  @override
+  String get stampDelete => 'Delete stamp';
+
+  @override
+  String get stampLimitReached => 'Up to 12 custom stamps supported';
+
+  @override
+  String get stampStar => 'Star';
+
+  @override
+  String get stampImportant => 'Important';
+
+  @override
+  String get stampQuestion => 'Question';
+
+  @override
+  String get stampCheck => 'Check';
+
+  @override
+  String get stampCallout => 'Callout';
+
+  @override
+  String get stampBracket => 'Bracket';
+
+  @override
+  String get stampAxes => '2D Axes';
+
+  @override
+  String get stampVenn => 'Venn';
+
+  @override
+  String get stampDiamond => 'Flowchart';
+
+  @override
+  String get stampRightTriangle => 'Right triangle';
 }

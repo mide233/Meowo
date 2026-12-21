@@ -2,6 +2,16 @@ import 'dart:math' as math;
 
 import '../core/models.dart';
 
+/// How Study Tape occlusion masks are rendered into exported PDFs.
+enum StudyTapeExportMode {
+  covered('covered'),
+  revealed('revealed'),
+  hidden('hidden');
+
+  const StudyTapeExportMode(this.wire);
+  final String wire;
+}
+
 class PdfExportFallback {
   const PdfExportFallback({required this.pageNumber, required this.reason, required this.detail});
   final int pageNumber;

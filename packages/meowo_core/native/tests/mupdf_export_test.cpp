@@ -370,4 +370,137 @@ TEST(MupdfExport, RepeatedVectorExportReleasesPdfDeviceBuffers) {
 }
 #endif
 
+TEST(MupdfExport, VectorRibbonAndBezierSanitizesNaNPoints) {
+  TempDir temp;
+  const fs::path target = temp / "ribbon-bezier.pdf";
+  meowo::BookExportRequest request;
+  request.targetPath = target.string();
+  meowo::BookExportPage page;
+  page.pageNumber = 1;
+  page.documentPageIndex = 0;
+  page.notePage = true;
+  page.width = 400.0;
+  page.height = 500.0;
+
+  // Fountain pen ribbon with injected NaN point & NaN pressure.
+  meowo::ExportStroke fountain;
+  fountain.brush = "fountain";
+  fountain.rgb = 0x1A2B3C;
+  fountain.width = 4.0;
+  fountain.points = {
+      {40.0, 50.0, 0.3},
+      {std::numeric_limits<double>::quiet_NaN(), 60.0, 0.5},
+      {80.0, 75.0, std::numeric_limits<double>::quiet_NaN()},
+      {130.0, 95.0, 0.85},
+      {190.0, 120.0, 0.6},
+      {250.0, 140.0, 0.4},
+  };
+  page.strokes.push_back(fountain);
+
+  // Freehand ballpoint (>5 points, constant pressure) -> smooth Bezier `c`.
+  meowo::ExportStroke ballpoint;
+  ballpoint.brush = "ballpoint";
+  ballpoint.rgb = 0xCC2200;
+  ballpoint.width = 2.5;
+  for (int i = 0; i < 8; ++i) {
+    ballpoint.points.push_back(
+        {50.0 + i * 25.0, 220.0 + (i % 2 == 0 ? 0.0 : 18.0), 0.7});
+  }
+  page.strokes.push_back(ballpoint);
+
+  // Chisel marker -> filled ribbon contour.
+  meowo::ExportStroke marker;
+  marker.brush = "marker";
+  marker.rgb = 0x2277CC;
+  marker.width = 6.0;
+  marker.points = {{60.0, 320.0, 0.8}, {140.0, 340.0, 0.8}, {220.0, 310.0, 0.8}};
+  page.strokes.push_back(marker);
+
+  request.pages.push_back(page);
+  const meowo::BookExportResult result = meowo::build_book_pdf(request);
+  ASSERT_TRUE(result.ok) << result.error;
+  ASSERT_TRUE(fs::exists(target));
+  const std::string stream = pdf_page_content(target, 0);
+  EXPECT_NE(stream.find("h f"), std::string::npos);
+  EXPECT_NE(stream.find(" c\n"), std::string::npos);
+  EXPECT_EQ(stream.find("nan"), std::string::npos);
+  EXPECT_EQ(stream.find("inf"), std::string::npos);
+  const RgbImage rendered = render_pdf_page(target, 0);
+  EXPECT_EQ(rendered.width, 400);
+  EXPECT_EQ(rendered.height, 500);
+  bool found_ink = false;
+  for (size_t i = 0; i + 2 < rendered.rgb.size(); i += 3) {
+    if (rendered.rgb[i] < 240 || rendered.rgb[i + 1] < 240 ||
+        rendered.rgb[i + 2] < 240) {
+      found_ink = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(found_ink);
+}
+
+TEST(MupdfExport, StudyTapeExportModesCoveredRevealedHidden) {
+  TempDir temp;
+  auto make_tape_request = [&](const fs::path& out_path,
+                               meowo::StudyTapeExportMode mode) {
+    meowo::BookExportRequest req;
+    req.targetPath = out_path.string();
+    req.studyTapeMode = mode;
+    meowo::BookExportPage page;
+    page.pageNumber = 1;
+    page.documentPageIndex = 0;
+    page.notePage = true;
+    page.width = 300.0;
+    page.height = 200.0;
+    meowo::ExportStroke tape;
+    tape.brush = "tape";
+    tape.rgb = 0xE6A100;
+    tape.width = 8.0;
+    tape.points = {{40.0, 100.0, 1.0}, {100.0, 100.0, 1.0},
+                   {160.0, 100.0, 1.0}, {220.0, 100.0, 1.0},
+                   {250.0, 100.0, 1.0}, {270.0, 100.0, 1.0}};
+    page.strokes.push_back(tape);
+    req.pages.push_back(page);
+    return req;
+  };
+
+  auto count_non_white = [](const RgbImage& img) -> int {
+    int count = 0;
+    for (size_t i = 0; i + 2 < img.rgb.size(); i += 3) {
+      if (img.rgb[i] < 245 || img.rgb[i + 1] < 245 ||
+          img.rgb[i + 2] < 245) {
+        ++count;
+      }
+    }
+    return count;
+  };
+
+  const fs::path covered_pdf = temp / "tape-covered.pdf";
+  const fs::path revealed_pdf = temp / "tape-revealed.pdf";
+  const fs::path hidden_pdf = temp / "tape-hidden.pdf";
+  ASSERT_TRUE(meowo::build_book_pdf(
+                  make_tape_request(covered_pdf,
+                                    meowo::StudyTapeExportMode::Covered))
+                  .ok);
+  ASSERT_TRUE(meowo::build_book_pdf(
+                  make_tape_request(revealed_pdf,
+                                    meowo::StudyTapeExportMode::Revealed))
+                  .ok);
+  ASSERT_TRUE(meowo::build_book_pdf(
+                  make_tape_request(hidden_pdf,
+                                    meowo::StudyTapeExportMode::Hidden))
+                  .ok);
+
+  const RgbImage cov_img = render_pdf_page(covered_pdf, 0);
+  const RgbImage rev_img = render_pdf_page(revealed_pdf, 0);
+  const RgbImage hid_img = render_pdf_page(hidden_pdf, 0);
+  EXPECT_GT(count_non_white(cov_img), 1000);
+  EXPECT_GT(count_non_white(rev_img), 500);
+  EXPECT_EQ(count_non_white(hid_img), 0);
+  // Covered tape is opaque (low blue channel inside strip body), whereas
+  // Revealed tape is translucent (much lighter blue channel off the thin dash).
+  EXPECT_LT(cov_img.pixel(150, 105)[2], 60);
+  EXPECT_GT(rev_img.pixel(150, 105)[2], 180);
+}
+
 #endif

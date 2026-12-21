@@ -28,6 +28,7 @@ import 'pdf_export_scope.dart';
 import 'pressure_curve_dialog.dart';
 import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
+import 'reader_spread_view.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
 import '../study/study_review_screen.dart';
@@ -68,6 +69,7 @@ class EditorScreenState extends State<EditorScreen>
   final _canvasKey = GlobalKey<CanvasViewState>();
   final _canvasFocusNode = FocusNode(debugLabel: 'meowo-canvas-focus');
   final _readerScrollKey = GlobalKey<ReaderScrollViewState>();
+  final _readerSpreadKey = GlobalKey<ReaderSpreadViewState>();
   final _readerScrollFocusNode = FocusNode(
     debugLabel: 'meowo-reader-scroll-focus',
   );
@@ -396,6 +398,13 @@ class EditorScreenState extends State<EditorScreen>
         unawaited(_insertAttachment());
       },
       onInsertBody: _insertBody,
+      onOpenStamps: () => unawaited(
+        showVectorStampTray(
+          context,
+          controller,
+          insertCenter: _insertionCenter,
+        ),
+      ),
       onPickPageBackground: _pickPageBackground,
       onPickPageMargins: _pickPageMargins,
       onOpenPagePicker: _openPagePicker,
@@ -816,6 +825,13 @@ class EditorScreenState extends State<EditorScreen>
                     : scheme.surfaceContainerLow),
       };
 
+      final screenWidth = MediaQuery.sizeOf(context).width;
+      final useSpread =
+          isReader &&
+          controller.meta.isBook &&
+          controller.readerLayout == ReaderLayout.spread &&
+          screenWidth >= kReaderSpreadMinWidth;
+
       final Widget activeSurfaceWidget = useScroll
           ? Focus(
               key: const ValueKey('surface-reader-scroll'),
@@ -829,6 +845,19 @@ class EditorScreenState extends State<EditorScreen>
                 bottomOverlayInset: scrollOverlayBottom,
                 onReaderChromeToggle: _toggleReaderChrome,
                 onExternalLinkTap: _openExternalLink,
+                onSaveFailure: _notifySaveFailure,
+              ),
+            )
+          : useSpread
+          ? Focus(
+              key: const ValueKey('surface-reader-spread'),
+              autofocus: true,
+              focusNode: _canvasFocusNode,
+              onKeyEvent: _handleCanvasKeyEvent,
+              child: ReaderSpreadView(
+                key: _readerSpreadKey,
+                controller: controller,
+                onReaderChromeToggle: _toggleReaderChrome,
                 onSaveFailure: _notifySaveFailure,
               ),
             )
@@ -848,14 +877,18 @@ class EditorScreenState extends State<EditorScreen>
             );
 
       // Single-instance surface swap avoids duplicate GlobalKeys/FocusNodes
-      // during rapid Paged <-> Scroll toggling while giving each newly mounted
-      // surface a smooth GPU fade entrance.
+      // during rapid Paged <-> Scroll <-> Spread toggling while giving each
+      // newly mounted surface a smooth GPU fade entrance.
       final documentSurface = AnimatedContainer(
         duration: reduced ? Duration.zero : const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         color: surfaceColor,
         child: MeowoEntranceFadeSlide(
-          key: ValueKey(useScroll ? 'surface-wrap-scroll' : 'surface-wrap-canvas'),
+          key: ValueKey(
+            useScroll
+                ? 'surface-wrap-scroll'
+                : (useSpread ? 'surface-wrap-spread' : 'surface-wrap-canvas'),
+          ),
           enabled: _hasToggledReaderMode,
           offset: Offset.zero,
           duration: const Duration(milliseconds: 180),
@@ -936,6 +969,9 @@ class EditorScreenState extends State<EditorScreen>
               },
               onToggleReaderLayout: () {
                 unawaited(_toggleReaderLayout());
+              },
+              onSelectSpreadLayout: () {
+                unawaited(_selectSpreadLayout());
               },
               onToggleEpubReflow: () {
                 if (controller.meta.book?.format == 'epub') {
@@ -1054,8 +1090,12 @@ class EditorScreenState extends State<EditorScreen>
                         onAnnotate: () {
                           unawaited(_exitReaderMode());
                         },
-                        onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
-                        onNext: () => unawaited(_turnPageWithFeedback(1)),
+                        onPrevious: useSpread
+                            ? () => _readerSpreadKey.currentState?.stepPrev()
+                            : () => unawaited(_turnPageWithFeedback(-1)),
+                        onNext: useSpread
+                            ? () => _readerSpreadKey.currentState?.stepNext()
+                            : () => unawaited(_turnPageWithFeedback(1)),
                         onJumpToPage: (index) =>
                             unawaited(_navigateToPage(index, recordJump: true)),
                         onJumpBack: () => unawaited(_jumpBackWithFeedback()),
@@ -1361,7 +1401,7 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _toggleReaderLayout() async {
     if (controller.isDisposed || !controller.meta.isBook) return;
-    if (controller.readerLayout == ReaderLayout.paged) {
+    if (controller.readerLayout != ReaderLayout.scroll) {
       final saved = await controller.flush();
       if (!mounted || controller.isDisposed) return;
       if (!saved) {
@@ -1382,6 +1422,25 @@ class EditorScreenState extends State<EditorScreen>
       }
       controller.setReaderLayout(ReaderLayout.paged);
     }
+    _requestReaderSurfaceFocus();
+  }
+
+  Future<void> _selectSpreadLayout() async {
+    if (controller.isDisposed || !controller.meta.isBook) return;
+    if (controller.readerLayout == ReaderLayout.spread) {
+      controller.setReaderLayout(ReaderLayout.paged);
+      _requestReaderSurfaceFocus();
+      return;
+    }
+    if (_readerScrollActive) {
+      final committed = await _commitReaderScrollAnchor();
+      if (!mounted || controller.isDisposed) return;
+      if (!committed && controller.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
+    }
+    controller.setReaderLayout(ReaderLayout.spread);
     _requestReaderSurfaceFocus();
   }
 
@@ -1916,22 +1975,34 @@ class EditorScreenState extends State<EditorScreen>
       return KeyEventResult.ignored;
     }
     final scrollView = _readerScrollActive ? _readerScrollKey.currentState : null;
-    final canvas = scrollView == null ? _canvasState : null;
-    if (scrollView == null && canvas == null) {
+    final spreadView = _readerSpreadKey.currentState;
+    final canvas = (scrollView == null && spreadView == null)
+        ? _canvasState
+        : null;
+    if (scrollView == null && spreadView == null && canvas == null) {
       return KeyEventResult.ignored;
     }
     const panStep = 40.0;
     const scrollStep = 120.0;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft:
+        if (spreadView != null) {
+          if (event is KeyDownEvent) spreadView.stepPrev();
+          return KeyEventResult.handled;
+        }
         if (scrollView != null) return KeyEventResult.handled;
         canvas!.panByScreen(const Offset(panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
+        if (spreadView != null) {
+          if (event is KeyDownEvent) spreadView.stepNext();
+          return KeyEventResult.handled;
+        }
         if (scrollView != null) return KeyEventResult.handled;
         canvas!.panByScreen(const Offset(-panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowUp:
+        if (spreadView != null) return KeyEventResult.handled;
         if (scrollView != null) {
           scrollView.scrollBy(-scrollStep);
           return KeyEventResult.handled;
@@ -1939,6 +2010,7 @@ class EditorScreenState extends State<EditorScreen>
         canvas!.panByScreen(const Offset(0, panStep));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
+        if (spreadView != null) return KeyEventResult.handled;
         if (scrollView != null) {
           scrollView.scrollBy(scrollStep);
           return KeyEventResult.handled;
@@ -1947,6 +2019,10 @@ class EditorScreenState extends State<EditorScreen>
         return KeyEventResult.handled;
       case LogicalKeyboardKey.pageDown:
         if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (spreadView != null) {
+          spreadView.stepNext();
+          return KeyEventResult.handled;
+        }
         if (controller.kind != DocumentKind.infinite) {
           unawaited(_turnPageWithFeedback(1));
           return KeyEventResult.handled;
@@ -1954,6 +2030,10 @@ class EditorScreenState extends State<EditorScreen>
         return KeyEventResult.ignored;
       case LogicalKeyboardKey.pageUp:
         if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (spreadView != null) {
+          spreadView.stepPrev();
+          return KeyEventResult.handled;
+        }
         if (controller.kind != DocumentKind.infinite) {
           unawaited(_turnPageWithFeedback(-1));
           return KeyEventResult.handled;
@@ -1965,11 +2045,19 @@ class EditorScreenState extends State<EditorScreen>
         }
         if (event is! KeyDownEvent) return KeyEventResult.handled;
         final backward = HardwareKeyboard.instance.isShiftPressed;
+        if (spreadView != null) {
+          backward ? spreadView.stepPrev() : spreadView.stepNext();
+          return KeyEventResult.handled;
+        }
         unawaited(_turnPageWithFeedback(backward ? -1 : 1));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.equal ||
             LogicalKeyboardKey.add ||
             LogicalKeyboardKey.numpadAdd:
+        if (spreadView != null) {
+          spreadView.zoomBy(1.25);
+          return KeyEventResult.handled;
+        }
         if (scrollView != null) {
           scrollView.zoomBy(1.25);
           return KeyEventResult.handled;
@@ -1977,6 +2065,10 @@ class EditorScreenState extends State<EditorScreen>
         canvas!.zoomBy(1.25);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
+        if (spreadView != null) {
+          spreadView.zoomBy(0.8);
+          return KeyEventResult.handled;
+        }
         if (scrollView != null) {
           scrollView.zoomBy(0.8);
           return KeyEventResult.handled;
@@ -1984,6 +2076,10 @@ class EditorScreenState extends State<EditorScreen>
         canvas!.zoomBy(0.8);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
+        if (spreadView != null) {
+          spreadView.resetZoom();
+          return KeyEventResult.handled;
+        }
         if (scrollView != null) {
           scrollView.resetZoom();
           return KeyEventResult.handled;
@@ -2857,11 +2953,13 @@ class EditorScreenState extends State<EditorScreen>
     }
     final isPdfBook =
         controller.meta.isBook && (controller.meta.book?.isPdf ?? false);
+    final hasStudyTape = controller.documentMayHaveStudyTape;
+    final showScopeSelector =
+        controller.kind != DocumentKind.infinite && pages.length > 1;
     var preserveTextLayer = isPdfBook;
+    var studyTapeMode = StudyTapeExportMode.covered;
     List<int>? indexes;
-    if (controller.kind == DocumentKind.infinite) {
-      indexes = const [0];
-    } else if (pages.length == 1) {
+    if (!showScopeSelector && !hasStudyTape) {
       indexes = const [0];
     } else {
       final pageSnapshots = List<PdfExportPageSnapshot>.unmodifiable(
@@ -2875,12 +2973,18 @@ class EditorScreenState extends State<EditorScreen>
         pages: pageSnapshots,
         bookmarkedPageIds: bookmarkedPageIds,
         currentIndex: controller.pageIndex,
+        showScopeSelector: showScopeSelector,
         showPreserveTextOption: isPdfBook,
         initialPreserveTextLayer: isPdfBook,
+        showStudyTapeOption: hasStudyTape,
+        initialStudyTapeMode: controller.allPageTapeRevealed
+            ? StudyTapeExportMode.revealed
+            : StudyTapeExportMode.covered,
       );
       if (options == null || !mounted) return;
-      indexes = options.pageIndexes;
+      indexes = showScopeSelector ? options.pageIndexes : const [0];
       preserveTextLayer = options.preserveTextLayer;
+      studyTapeMode = options.studyTapeMode;
     }
     final stem = truncateUtf8(
       sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
@@ -2955,6 +3059,7 @@ class EditorScreenState extends State<EditorScreen>
         targetPath: destination.filePath,
         overwrite: exists,
         preserveTextLayer: preserveTextLayer,
+        studyTapeMode: studyTapeMode,
         assetCache: controller.assetCache,
       );
       final contextReady = Completer<BuildContext>();

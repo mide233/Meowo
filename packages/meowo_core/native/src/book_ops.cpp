@@ -1345,6 +1345,22 @@ json Workspace::export_pdf(const json& request) {
   const bool overwrite = optional_bool_field(request, "overwrite", false);
   const bool preserve_text_layer =
       optional_bool_field(request, "preserveTextLayer", false);
+  StudyTapeExportMode study_tape_mode = StudyTapeExportMode::Covered;
+  if (request.contains("studyTapeMode") && !request["studyTapeMode"].is_null()) {
+    if (!request["studyTapeMode"].is_string()) {
+      throw CoreError("bad_request", "studyTapeMode must be a string");
+    }
+    const std::string mode_str = request["studyTapeMode"].get<std::string>();
+    if (mode_str == "covered") {
+      study_tape_mode = StudyTapeExportMode::Covered;
+    } else if (mode_str == "revealed") {
+      study_tape_mode = StudyTapeExportMode::Revealed;
+    } else if (mode_str == "hidden") {
+      study_tape_mode = StudyTapeExportMode::Hidden;
+    } else {
+      throw CoreError("bad_request", "Invalid studyTapeMode");
+    }
+  }
   const std::string overlay_dir =
       optional_path_field(request, "overlayDir").value_or("");
   const std::string progress_path =
@@ -1468,6 +1484,7 @@ json Workspace::export_pdf(const json& request) {
   export_request.sourcePath = use_source ? source_temp.path().string() : "";
   export_request.sourceEncrypted = encrypted;
   export_request.preserveTextLayer = preserve_text_layer;
+  export_request.studyTapeMode = study_tape_mode;
   export_request.progressPath = progress_path;
   export_request.cancelPath = cancel_path;
   std::vector<std::string> pre_warnings;

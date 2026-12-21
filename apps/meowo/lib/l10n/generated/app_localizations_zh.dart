@@ -2170,4 +2170,87 @@ class AppLocalizationsZh extends AppLocalizations {
   String studyImportedCount(int count) {
     return '已导入 $count 张卡片';
   }
+
+  @override
+  String get exportPdfTapeMode => '记忆遮挡胶带';
+
+  @override
+  String get exportPdfTapeCovered => '测验（遮挡）';
+
+  @override
+  String get exportPdfTapeRevealed => '答案（半透）';
+
+  @override
+  String get exportPdfTapeHidden => '隐藏胶带';
+
+  @override
+  String get readerLayoutSpread => '双页对开';
+
+  @override
+  String get readerSpreadCoverSolo => '封面单页显示';
+
+  @override
+  String readerEtaMinutes(int minutes) {
+    return '约剩 $minutes 分钟';
+  }
+
+  @override
+  String get readerEtaLessThanMin => '不足 1 分钟';
+
+  @override
+  String get stampsTitle => '印章与图示';
+
+  @override
+  String get stampsBuiltIn => '内置图示';
+
+  @override
+  String get stampsCustom => '我的印章';
+
+  @override
+  String get stampsEmptyCustom => '用套索选中笔迹并选择“保存为印章”，即可创建个人常用图示库。';
+
+  @override
+  String get stampSaveSelection => '保存为印章';
+
+  @override
+  String get stampNameHint => '印章名称';
+
+  @override
+  String get stampSavedNotice => '已保存到我的印章';
+
+  @override
+  String get stampDelete => '删除印章';
+
+  @override
+  String get stampLimitReached => '最多支持保存 12 个自定义印章';
+
+  @override
+  String get stampStar => '星标';
+
+  @override
+  String get stampImportant => '重点';
+
+  @override
+  String get stampQuestion => '疑问';
+
+  @override
+  String get stampCheck => '完成';
+
+  @override
+  String get stampCallout => '批注框';
+
+  @override
+  String get stampBracket => '括号强调';
+
+  @override
+  String get stampAxes => '平面坐标系';
+
+  @override
+  String get stampVenn => '维恩图';
+
+  @override
+  String get stampDiamond => '流程菱形';
+
+  @override
+  String get stampRightTriangle => '直角三角形';
 }

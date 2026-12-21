@@ -51,6 +51,12 @@ struct BookExportPage {
   std::vector<ExportStroke> strokes;
 };
 
+enum class StudyTapeExportMode {
+  Covered,
+  Revealed,
+  Hidden,
+};
+
 struct BookExportRequest {
   std::string targetPath;   // caller supplies a temporary path
   // Original book_source extracted to a temporary file, empty when absent.
@@ -62,6 +68,7 @@ struct BookExportRequest {
   // operators instead of outlining glyphs into paths. Default false keeps
   // legacy flattened-archive semantics unless explicitly requested.
   bool preserveTextLayer = false;
+  StudyTapeExportMode studyTapeMode = StudyTapeExportMode::Covered;
   std::vector<BookExportPage> pages;
   std::string progressPath;
   std::string cancelPath;

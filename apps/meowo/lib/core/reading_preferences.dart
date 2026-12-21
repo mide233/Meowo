@@ -8,19 +8,23 @@ const String bookmarksKeyPrefix = 'bookmarks.';
 
 /// Reader presentation layout preference (workspace-global setting, never
 /// stored inside `.meowo` snapshots and never purged with a document).
-enum ReaderLayout { paged, scroll }
+enum ReaderLayout { paged, scroll, spread }
 
 const String readerLayoutSettingKey = 'reader.layout';
 
 /// Decodes the layout setting defensively. Missing, unknown or corrupt values
 /// fall back to the default [ReaderLayout.paged].
-ReaderLayout decodeReaderLayout(String? raw) =>
-    raw == 'scroll' ? ReaderLayout.scroll : ReaderLayout.paged;
+ReaderLayout decodeReaderLayout(String? raw) => switch (raw) {
+  'scroll' => ReaderLayout.scroll,
+  'spread' => ReaderLayout.spread,
+  _ => ReaderLayout.paged,
+};
 
 /// Canonical wire value for [readerLayoutSettingKey].
 String encodeReaderLayout(ReaderLayout layout) => switch (layout) {
   ReaderLayout.paged => 'paged',
   ReaderLayout.scroll => 'scroll',
+  ReaderLayout.spread => 'spread',
 };
 
 /// Zero-FBO reading color theme for PDF & EPUB pages (workspace-global setting,

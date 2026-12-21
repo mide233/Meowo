@@ -746,6 +746,40 @@
       }
     }
   },
+  "exportPdfTapeMode": "Study tape",
+  "exportPdfTapeCovered": "Quiz (covered)",
+  "exportPdfTapeRevealed": "Answer key",
+  "exportPdfTapeHidden": "Clean print",
+  "readerLayoutSpread": "2-page spread",
+  "readerSpreadCoverSolo": "Single cover page",
+  "readerEtaMinutes": "~{minutes} min left",
+  "@readerEtaMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEtaLessThanMin": "< 1 min left",
+  "stampsTitle": "Stamps & diagrams",
+  "stampsBuiltIn": "Built-in",
+  "stampsCustom": "My stamps",
+  "stampsEmptyCustom": "Select strokes with Lasso and choose \"Save as stamp\" to build your library.",
+  "stampSaveSelection": "Save as stamp",
+  "stampNameHint": "Stamp name",
+  "stampSavedNotice": "Saved to My stamps",
+  "stampDelete": "Delete stamp",
+  "stampLimitReached": "Up to 12 custom stamps supported",
+  "stampStar": "Star",
+  "stampImportant": "Important",
+  "stampQuestion": "Question",
+  "stampCheck": "Check",
+  "stampCallout": "Callout",
+  "stampBracket": "Bracket",
+  "stampAxes": "2D Axes",
+  "stampVenn": "Venn",
+  "stampDiamond": "Flowchart",
+  "stampRightTriangle": "Right triangle",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
