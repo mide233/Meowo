@@ -232,6 +232,7 @@ class WorkspaceController extends ChangeNotifier {
     bool reloadFolders = true,
     bool reloadReadingProgress = true,
     bool awaitReadingProgress = true,
+    bool silent = false,
     Iterable<String> syncReadingDocumentIds = const [],
   }) async {
     if (_disposed) return;
@@ -248,10 +249,13 @@ class WorkspaceController extends ChangeNotifier {
     };
     final wasLoading = loading;
     final previousError = error;
-    loading = true;
-    error = null;
-    errorObject = null;
-    if (!wasLoading || previousError != null) _notify();
+    final quietRefresh = silent && _documents.isNotEmpty && previousError == null;
+    if (!quietRefresh) {
+      loading = true;
+      error = null;
+      errorObject = null;
+      if (!wasLoading || previousError != null) _notify();
+    }
 
     // Fetch documents and folders in short-lived read-only worker isolates and
     // apply them together only if this is still the latest catalog request.
@@ -281,16 +285,27 @@ class WorkspaceController extends ChangeNotifier {
       failure = caught;
     }
     if (_disposed || catalogGeneration != _catalogGeneration) return;
+    var catalogChanged = !quietRefresh;
     if (failure != null) {
       errorObject = failure;
       error = failure.toString();
+      catalogChanged = true;
       // Keep previous documents/folders visible; the error banner reports the
       // failure and a later refresh can recover without clearing the view.
     } else {
+      final merged = _mergeOpenDocumentMeta(documents!);
+      final trimmedQuery = requestQuery.trim();
+      final docsChanged =
+          !_sameDocuments(_documents, merged, checkLastOpened: sort == LibrarySort.opened);
+      final foldersChanged = folders != null && !_sameFolders(_folders, folders);
+      final queryChanged = _catalogQuery != trimmedQuery;
+      if (docsChanged || foldersChanged || queryChanged) {
+        catalogChanged = true;
+      }
       _documents
         ..clear()
-        ..addAll(_mergeOpenDocumentMeta(documents!));
-      _catalogQuery = requestQuery.trim();
+        ..addAll(merged);
+      _catalogQuery = trimmedQuery;
       if (folders != null) {
         _folders
           ..clear()
@@ -303,8 +318,9 @@ class WorkspaceController extends ChangeNotifier {
       );
     }
     if (!reloadReadingProgress) {
+      final wasBusy = loading;
       loading = false;
-      _notify();
+      if (catalogChanged || wasBusy) _notify();
       return;
     }
 
@@ -324,24 +340,30 @@ class WorkspaceController extends ChangeNotifier {
         }
       }
       if (_disposed) return;
-      if (decoded != null) {
+      var readingChanged = false;
+      if (decoded != null && !_sameReadingPositions(_readingPositions, decoded)) {
         _readingPositions
           ..clear()
           ..addAll(decoded);
+        readingChanged = true;
       }
+      final wasBusy = loading;
       if (catalogGeneration == _catalogGeneration) {
         loading = false;
       }
-      _notify();
+      if (catalogChanged || readingChanged || wasBusy) _notify();
       return;
     }
 
     // Immediate path: refresh known documents synchronously before the
     // transition notify so the first library frame cannot show stale
     // progress, then reconcile the rest from the worker without flicker.
-    _syncReadingPositions(syncReadingDocumentIds);
+    final readingSynced = _syncReadingPositions(syncReadingDocumentIds);
+    final wasBusy = loading;
     loading = false;
-    _notify();
+    if (catalogChanged || readingSynced || wasBusy) {
+      _notify();
+    }
     final generation = ++_readingProgressGeneration;
     try {
       final raw = await repository.listSettings(prefix: readingKeyPrefix);
@@ -359,6 +381,41 @@ class WorkspaceController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  bool _sameDocuments(
+    List<DocumentSummary> a,
+    List<DocumentSummary> b, {
+    required bool checkLastOpened,
+  }) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i];
+      final y = b[i];
+      if (x.id != y.id ||
+          x.title != y.title ||
+          x.kind != y.kind ||
+          x.updatedAt != y.updatedAt ||
+          x.folderId != y.folderId ||
+          x.favorite != y.favorite ||
+          x.deletedAt != y.deletedAt ||
+          x.pageCount != y.pageCount ||
+          x.bookFormat != y.bookFormat ||
+          x.author != y.author ||
+          x.snippets.length != y.snippets.length ||
+          (checkLastOpened && x.lastOpened != y.lastOpened)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _sameFolders(List<FolderInfo> a, List<FolderInfo> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].name != b[i].name) return false;
+    }
+    return true;
   }
 
   void _recomputeActiveCountsFromCache() {
@@ -407,7 +464,8 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
-  void _syncReadingPositions(Iterable<String> ids) {
+  bool _syncReadingPositions(Iterable<String> ids) {
+    var changed = false;
     for (final id in ids) {
       if (id.isEmpty || _purgedDocumentIds.contains(id)) continue;
       ReadingPosition? next;
@@ -416,12 +474,17 @@ class WorkspaceController extends ChangeNotifier {
       } catch (_) {
         next = null;
       }
+      final prev = _readingPositions[id];
       if (next == null) {
-        _readingPositions.remove(id);
-      } else {
+        if (_readingPositions.remove(id) != null) changed = true;
+      } else if (prev == null ||
+          prev.pageId != next.pageId ||
+          prev.pageIndex != next.pageIndex) {
         _readingPositions[id] = next;
+        changed = true;
       }
     }
+    return changed;
   }
 
   bool _sameReadingPositions(
@@ -709,9 +772,12 @@ class WorkspaceController extends ChangeNotifier {
     };
     activeTab = null;
     secondaryTab = null;
+    _syncReadingPositions(syncIds);
+    _notify();
     await refresh(
       awaitReadingProgress: false,
       syncReadingDocumentIds: syncIds,
+      silent: true,
     );
   }
 
