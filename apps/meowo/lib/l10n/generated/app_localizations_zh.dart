@@ -2426,4 +2426,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get vaultBackupInvalid => '备份文件无效或已损坏';
+
+  @override
+  String get knowledgeGraphTitle => '知识图谱';
+
+  @override
+  String get knowledgeGraphEmpty => '在笔记或便签中使用 [[标题]]、摘录或 #标签，即可生成知识图谱';
+
+  @override
+  String get knowledgeGraphFilterAll => '全部';
+
+  @override
+  String get knowledgeGraphFilterTags => '标签';
+
+  @override
+  String get knowledgeGraphFilterDecks => '卡组';
+
+  @override
+  String knowledgeGraphConnections(int count) {
+    return '$count 条关联';
+  }
+
+  @override
+  String get knowledgeGraphOpenNode => '打开';
+
+  @override
+  String get knowledgeGraphRecenter => '重置视角';
+
+  @override
+  String get knowledgeGraphSearchHint => '筛选图谱节点…';
 }

@@ -23,6 +23,7 @@ import '../../ui/tokens.dart';
 import '../editor/page_painter.dart';
 import '../editor/study_dialogs.dart';
 import '../study/focus_timer.dart';
+import '../study/knowledge_graph_screen.dart';
 import '../study/study_review_screen.dart';
 import 'document_cover_cache.dart';
 import 'cover_studio.dart';
@@ -314,6 +315,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     trailing: FocusTimerPill(timer: workspace.focusTimer),
                     dense: true,
                     onTap: _openStudyHub,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
+                  child: ListTile(
+                    key: const ValueKey('library-graph-sidebar-btn'),
+                    shape: MeowoSurface.superellipse(12),
+                    leading: const Icon(Icons.hub_outlined),
+                    title: Text(context.l10n.knowledgeGraphTitle),
+                    dense: true,
+                    onTap: _openKnowledgeGraph,
                   ),
                 ),
                 Padding(
@@ -976,8 +988,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
             workspace: workspace,
             trailingActions: [
               IconButton(
+                key: const ValueKey('library-graph-btn'),
+                tooltip: l10n.knowledgeGraphTitle,
+                visualDensity: VisualDensity.compact,
+                constraints: MeowoControl.toolbarIconConstraints,
+                padding: EdgeInsets.zero,
+                onPressed: _openKnowledgeGraph,
+                icon: const Icon(
+                  Icons.hub_outlined,
+                  size: MeowoIconSize.md,
+                ),
+              ),
+              IconButton(
                 key: const ValueKey('library-locations-sheet-btn'),
                 tooltip: l10n.folders,
+                visualDensity: VisualDensity.compact,
+                constraints: MeowoControl.toolbarIconConstraints,
+                padding: EdgeInsets.zero,
                 onPressed: _openLocationsSheet,
                 icon: const Icon(
                   Icons.folder_outlined,
@@ -1666,6 +1693,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => StudyReviewScreen(workspace: workspace),
+      ),
+    );
+  }
+
+  Future<void> _openKnowledgeGraph() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => KnowledgeGraphScreen(workspace: workspace),
       ),
     );
   }

@@ -11,6 +11,7 @@ import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/memo/memo_screen.dart';
+import '../features/study/knowledge_graph_screen.dart';
 import '../features/todo/todo_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
@@ -2222,11 +2223,31 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             key: const ValueKey('home-shared-top-bar'),
             workspace: widget.workspace,
             trailingActions: [
+              IconButton(
+                key: const ValueKey('home-knowledge-graph-btn'),
+                tooltip: l10n.knowledgeGraphTitle,
+                visualDensity: VisualDensity.compact,
+                constraints: MeowoControl.toolbarIconConstraints,
+                padding: EdgeInsets.zero,
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          KnowledgeGraphScreen(workspace: widget.workspace),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.hub_outlined, size: MeowoIconSize.md),
+              ),
               MeowoIconSwap(
                 child: switch (section) {
                   HomeSection.library => IconButton(
                     key: const ValueKey('library-locations-sheet-btn'),
                     tooltip: l10n.folders,
+                    visualDensity: VisualDensity.compact,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    padding: EdgeInsets.zero,
                     onPressed: () => _libraryLocationsSignal.value++,
                     icon: const Icon(
                       Icons.folder_outlined,

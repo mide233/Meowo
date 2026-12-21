@@ -1411,4 +1411,16 @@ class MeowoRepository {
       WorkspaceBackupRestoreResult.fromJson(
         _call('restore_workspace_backup', {'sourcePath': sourcePath}),
       );
+
+  /// Read-only local Knowledge Graph snapshot (documents, memos, #tags, decks,
+  /// sourceRef & [[Wiki-Link]] edges) executed in a background worker isolate.
+  Future<KnowledgeGraphModel> getKnowledgeGraphAsync({
+    int maxNodes = 160,
+    int maxEdges = 400,
+  }) async => KnowledgeGraphModel.fromJson(
+    await _worker('get_knowledge_graph', {
+      'maxNodes': maxNodes,
+      'maxEdges': maxEdges,
+    }),
+  );
 }

@@ -892,6 +892,20 @@
     }
   },
   "vaultBackupInvalid": "备份文件无效或已损坏",
+  "knowledgeGraphTitle": "知识图谱",
+  "knowledgeGraphEmpty": "在笔记或便签中使用 [[标题]]、摘录或 #标签，即可生成知识图谱",
+  "knowledgeGraphFilterAll": "全部",
+  "knowledgeGraphFilterTags": "标签",
+  "knowledgeGraphFilterDecks": "卡组",
+  "knowledgeGraphConnections": "{count} 条关联",
+  "@knowledgeGraphConnections": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "knowledgeGraphOpenNode": "打开",
+  "knowledgeGraphRecenter": "重置视角",
+  "knowledgeGraphSearchHint": "筛选图谱节点…",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

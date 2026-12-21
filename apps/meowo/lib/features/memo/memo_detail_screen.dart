@@ -20,6 +20,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import '../editor/markdown_stats.dart';
 import '../editor/math_composer_bar.dart';
+import '../editor/wiki_link_helper.dart';
 import '../study/study_review_screen.dart';
 import 'memo_controller.dart';
 import 'memo_screen.dart';
@@ -1210,6 +1211,20 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+                      child: WikiLinkSuggestionBar(
+                        controller: _activeEditor,
+                        documents: widget.workspace.allActiveDocuments,
+                        onInserted: () {
+                          _scheduleSave();
+                          (_activeEditor == _basic
+                                  ? _basicFocus
+                                  : _detailFocus)
+                              .requestFocus();
+                        },
+                      ),
+                    ),
                     if (_showMathBar)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),

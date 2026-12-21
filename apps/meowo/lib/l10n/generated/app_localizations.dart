@@ -4651,6 +4651,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invalid or corrupted backup file'**
   String get vaultBackupInvalid;
+
+  /// No description provided for @knowledgeGraphTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Knowledge graph'**
+  String get knowledgeGraphTitle;
+
+  /// No description provided for @knowledgeGraphEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Link notes with [[Title]], memos, or #tags to grow your graph'**
+  String get knowledgeGraphEmpty;
+
+  /// No description provided for @knowledgeGraphFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get knowledgeGraphFilterAll;
+
+  /// No description provided for @knowledgeGraphFilterTags.
+  ///
+  /// In en, this message translates to:
+  /// **'Tags'**
+  String get knowledgeGraphFilterTags;
+
+  /// No description provided for @knowledgeGraphFilterDecks.
+  ///
+  /// In en, this message translates to:
+  /// **'Decks'**
+  String get knowledgeGraphFilterDecks;
+
+  /// No description provided for @knowledgeGraphConnections.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} links'**
+  String knowledgeGraphConnections(int count);
+
+  /// No description provided for @knowledgeGraphOpenNode.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get knowledgeGraphOpenNode;
+
+  /// No description provided for @knowledgeGraphRecenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Recenter view'**
+  String get knowledgeGraphRecenter;
+
+  /// No description provided for @knowledgeGraphSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter graph nodes…'**
+  String get knowledgeGraphSearchHint;
 }
 
 class _AppLocalizationsDelegate

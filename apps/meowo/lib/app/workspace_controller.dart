@@ -44,6 +44,24 @@ class WorkspaceController extends ChangeNotifier {
   /// Incremented whenever the underlying workspace database is swapped (e.g.
   /// after an atomic backup restore) so UI caches invalidate cleanly.
   int get workspaceEpoch => _workspaceEpoch;
+
+  /// Unfiltered list of all non-trashed documents (Books & Notes) for global
+  /// `[[Wiki-Link]]` autocomplete, unaffected by active Library filters.
+  List<DocumentSummary> get allActiveDocuments {
+    if (_knownActiveDocs.isEmpty && !_disposed) {
+      try {
+        for (final doc in repository.listDocuments(trash: false)) {
+          if (!doc.isDeleted) _knownActiveDocs[doc.id] = doc;
+        }
+      } catch (_) {
+        // Best-effort fallback to currently loaded documents.
+      }
+    }
+    if (_knownActiveDocs.isNotEmpty) {
+      return List<DocumentSummary>.unmodifiable(_knownActiveDocs.values);
+    }
+    return _documents.where((d) => !d.isDeleted).toList(growable: false);
+  }
   int _allDocumentCount = 0;
   int _favoriteDocumentCount = 0;
   int _trashDocumentCount = 0;

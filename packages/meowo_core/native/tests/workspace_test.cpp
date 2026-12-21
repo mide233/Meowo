@@ -1885,3 +1885,49 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
   EXPECT_EQ(core.call({{"op", "list_flashcards"}})["flashcards"].size(), 1u);
   EXPECT_EQ(core.call({{"op", "list_memos"}})["memos"].size(), 1u);
 }
+
+TEST(Workspace, KnowledgeGraphBuildsDocumentMemoTagDeckAndWikiLinkEdges) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const json book = core.call(
+      {{"op", "create_document"}, {"title", "Linear Algebra"}, {"kind", "paged"}});
+  const std::string doc_id = book["document"]["id"];
+  const json note = core.call(
+      {{"op", "create_document"}, {"title", "Eigenvalues"}, {"kind", "paged"}});
+  const std::string note_id = note["document"]["id"];
+
+  // Create a memo that references Linear Algebra via sourceRef, links nested [[bad [[Eigenvalues|eigen]], and carries #math tag.
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "See [[bad [[Eigenvalues|eigen]] for proof #math"},
+             {"sourceRef", json{{"documentId", doc_id}, {"documentTitle", "Linear Algebra"}}}});
+
+  // Create a flashcard deck linked to Linear Algebra.
+  core.call({{"op", "create_flashcard"},
+             {"frontMarkdown", "det(A - λI) = 0"},
+             {"backMarkdown", "Characteristic polynomial"},
+             {"deck", "LA-Deck"},
+             {"sourceRef", json{{"documentId", doc_id}}}});
+
+  const json graph = core.call({{"op", "get_knowledge_graph"}});
+  EXPECT_EQ(graph["truncated"], false);
+  ASSERT_GE(graph["nodes"].size(), 5u);  // 2 docs + 1 memo + 1 #math tag + 1 deck
+
+  bool found_wikilink = false;
+  bool found_source_ref = false;
+  bool found_tag = false;
+  bool found_flashcard = false;
+  for (const auto& e : graph["edges"]) {
+    const std::string kind = e["kind"];
+    if (kind == "wikilink" && e["target"] == "doc:" + note_id) found_wikilink = true;
+    if (kind == "sourceRef" && e["target"] == "doc:" + doc_id) found_source_ref = true;
+    if (kind == "tag" && e["target"] == "tag:math") found_tag = true;
+    if (kind == "flashcard" && e["source"] == "deck:LA-Deck" && e["target"] == "doc:" + doc_id) {
+      found_flashcard = true;
+    }
+  }
+  EXPECT_TRUE(found_wikilink);
+  EXPECT_TRUE(found_source_ref);
+  EXPECT_TRUE(found_tag);
+  EXPECT_TRUE(found_flashcard);
+}

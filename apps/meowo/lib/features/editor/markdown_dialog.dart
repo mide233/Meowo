@@ -1,29 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
+import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import 'markdown_stats.dart';
 import 'math_composer_bar.dart';
+import 'wiki_link_helper.dart';
 
 Future<String?> showMarkdownEditor(
   BuildContext context, {
   required String initial,
   required String title,
+  List<DocumentSummary> linkableDocuments = const [],
 }) {
   return showMeowoDialog<String>(
     context: context,
-    builder: (context) => _MarkdownEditorDialog(initial: initial, title: title),
+    builder: (context) => _MarkdownEditorDialog(
+      initial: initial,
+      title: title,
+      linkableDocuments: linkableDocuments,
+    ),
   );
 }
 
 class _MarkdownEditorDialog extends StatefulWidget {
-  const _MarkdownEditorDialog({required this.initial, required this.title});
+  const _MarkdownEditorDialog({
+    required this.initial,
+    required this.title,
+    this.linkableDocuments = const [],
+  });
 
   final String initial;
   final String title;
+  final List<DocumentSummary> linkableDocuments;
 
   @override
   State<_MarkdownEditorDialog> createState() => _MarkdownEditorDialogState();
@@ -155,6 +167,15 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildFormatBar(context),
+        if (widget.linkableDocuments.isNotEmpty)
+          WikiLinkSuggestionBar(
+            controller: _controller,
+            documents: widget.linkableDocuments,
+            onInserted: () {
+              setState(() {});
+              _editorFocus.requestFocus();
+            },
+          ),
         if (_showMathBar)
           MathComposerBar(
             controller: _controller,

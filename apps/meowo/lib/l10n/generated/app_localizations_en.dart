@@ -2474,4 +2474,34 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get vaultBackupInvalid => 'Invalid or corrupted backup file';
+
+  @override
+  String get knowledgeGraphTitle => 'Knowledge graph';
+
+  @override
+  String get knowledgeGraphEmpty =>
+      'Link notes with [[Title]], memos, or #tags to grow your graph';
+
+  @override
+  String get knowledgeGraphFilterAll => 'All';
+
+  @override
+  String get knowledgeGraphFilterTags => 'Tags';
+
+  @override
+  String get knowledgeGraphFilterDecks => 'Decks';
+
+  @override
+  String knowledgeGraphConnections(int count) {
+    return '$count links';
+  }
+
+  @override
+  String get knowledgeGraphOpenNode => 'Open';
+
+  @override
+  String get knowledgeGraphRecenter => 'Recenter view';
+
+  @override
+  String get knowledgeGraphSearchHint => 'Filter graph nodes…';
 }

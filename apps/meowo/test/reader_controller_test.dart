@@ -810,6 +810,12 @@ class _FakeRepository implements MeowoRepository {
         schemaVersion: 3,
         archivePath: '',
       );
+
+  @override
+  Future<KnowledgeGraphModel> getKnowledgeGraphAsync({
+    int maxNodes = 160,
+    int maxEdges = 400,
+  }) async => KnowledgeGraphModel.empty;
 }
 
 ({

@@ -20,6 +20,7 @@ import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../editor/wiki_link_helper.dart';
 import 'memo_controller.dart';
 import 'memo_detail_screen.dart';
 import 'memo_sketch_sheet.dart';
@@ -577,6 +578,11 @@ class _MemoScreenState extends State<MemoScreen> {
                   ],
                 ),
               ),
+            ),
+            WikiLinkSuggestionBar(
+              controller: _composer,
+              documents: widget.workspace.allActiveDocuments,
+              onInserted: () => _composerFocus.requestFocus(),
             ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,

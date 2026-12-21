@@ -892,6 +892,20 @@
     }
   },
   "vaultBackupInvalid": "Invalid or corrupted backup file",
+  "knowledgeGraphTitle": "Knowledge graph",
+  "knowledgeGraphEmpty": "Link notes with [[Title]], memos, or #tags to grow your graph",
+  "knowledgeGraphFilterAll": "All",
+  "knowledgeGraphFilterTags": "Tags",
+  "knowledgeGraphFilterDecks": "Decks",
+  "knowledgeGraphConnections": "{count} links",
+  "@knowledgeGraphConnections": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "knowledgeGraphOpenNode": "Open",
+  "knowledgeGraphRecenter": "Recenter view",
+  "knowledgeGraphSearchHint": "Filter graph nodes…",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

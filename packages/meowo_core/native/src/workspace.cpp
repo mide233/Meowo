@@ -1217,7 +1217,7 @@ json Workspace::invoke(const json& request) {
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
       "get_memo", "list_flashcards", "get_study_heatmap",
-      "list_document_backlinks", "get_workspace_health",
+      "list_document_backlinks", "get_knowledge_graph", "get_workspace_health",
       "export_workspace_backup", "inspect_workspace_backup",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
@@ -1290,6 +1290,7 @@ json Workspace::invoke(const json& request) {
   if (op == "review_flashcard") return review_flashcard(request);
   if (op == "get_study_heatmap") return get_study_heatmap(request);
   if (op == "list_document_backlinks") return list_document_backlinks(request);
+  if (op == "get_knowledge_graph") return get_knowledge_graph(request);
   if (op == "get_workspace_health") return get_workspace_health();
   if (op == "optimize_workspace") return optimize_workspace();
   if (op == "export_workspace_backup") return export_workspace_backup(request);

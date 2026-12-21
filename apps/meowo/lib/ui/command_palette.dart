@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../app/workspace_controller.dart';
 import '../core/models.dart';
+import '../features/study/knowledge_graph_screen.dart';
 import '../features/study/study_review_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
@@ -229,6 +230,21 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
           await Navigator.of(ctx).push<void>(
             MaterialPageRoute<void>(
               builder: (_) => StudyReviewScreen(workspace: ws),
+            ),
+          );
+        },
+      ),
+    );
+
+    addCmd(
+      _PaletteAction(
+        id: 'cmd-knowledge-graph',
+        title: l10n.knowledgeGraphTitle,
+        icon: Icons.hub_outlined,
+        onRun: (ctx) async {
+          await Navigator.of(ctx).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => KnowledgeGraphScreen(workspace: ws),
             ),
           );
         },

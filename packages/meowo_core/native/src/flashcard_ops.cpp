@@ -10,6 +10,7 @@
 #include <ctime>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace meowo {
@@ -848,6 +849,412 @@ json Workspace::list_document_backlinks(const json& request) {
         {"dueFlashcards", due_flashcards},
         {"memos", total_memos},
         {"todos", total_todos}}},
+  };
+}
+
+json Workspace::get_knowledge_graph(const json& request) {
+  for (const auto& [key, _] : request.items()) {
+    if (key != "op" && key != "maxNodes" && key != "maxEdges") {
+      throw CoreError("bad_request", "Unexpected request field: " + key);
+    }
+  }
+  const int64_t max_nodes =
+      int64_field(request, "maxNodes", 160, 10, 240);
+  const int64_t max_edges =
+      int64_field(request, "maxEdges", 400, 10, 600);
+
+  auto ascii_lower = [](std::string s) {
+    s = trim(std::move(s));
+    for (char& ch : s) {
+      if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return s;
+  };
+
+  auto extract_wikilink_titles = [&](const std::string& text) {
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    size_t pos = 0;
+    while (pos < text.size() && out.size() < 64) {
+      const size_t open = text.find("[[", pos);
+      if (open == std::string::npos) break;
+      const size_t close = text.find("]]", open + 2);
+      if (close == std::string::npos) break;
+      // If another `[[` starts before `]]`, jump to the inner `[[` so an
+      // unclosed outer bracket never swallows a valid link like `[[foo [[bar]]`.
+      const size_t next_open = text.find("[[", open + 2);
+      if (next_open != std::string::npos && next_open < close) {
+        pos = next_open;
+        continue;
+      }
+      const size_t len = close - (open + 2);
+      if (len > 0 && len <= 180) {
+        std::string raw = text.substr(open + 2, len);
+        if (raw.find('\n') == std::string::npos &&
+            raw.find('\r') == std::string::npos &&
+            raw.find('[') == std::string::npos &&
+            raw.find(']') == std::string::npos) {
+          // Support Obsidian-style [[Target|Alias]] by stripping |Alias.
+          const size_t bar = raw.find('|');
+          if (bar != std::string::npos) raw.resize(bar);
+          raw = trim(std::move(raw));
+          if (!raw.empty() && seen.insert(ascii_lower(raw)).second) {
+            out.push_back(std::move(raw));
+          }
+          pos = close + 2;
+          continue;
+        }
+      }
+      // Invalid span: advance past opening `[[` rather than jumping over `]]`.
+      pos = open + 2;
+    }
+    return out;
+  };
+
+  auto first_line_preview = [](const std::string& primary,
+                               const std::string& fallback) {
+    auto pick = [](const std::string& md) -> std::string {
+      size_t start = 0;
+      while (start < md.size()) {
+        size_t end = md.find('\n', start);
+        if (end == std::string::npos) end = md.size();
+        std::string line = trim(md.substr(start, end - start));
+        if (!line.empty()) {
+          return truncate_utf8(sanitize_utf8(line), 48);
+        }
+        start = end + 1;
+      }
+      return {};
+    };
+    std::string res = pick(primary);
+    if (!res.empty()) return res;
+    res = pick(fallback);
+    return res.empty() ? std::string("Memo") : res;
+  };
+
+  struct GraphNode {
+    std::string id;
+    std::string entity_id;
+    std::string kind;
+    std::string label;
+    int64_t weight = 1;
+    int64_t degree = 0;
+  };
+  struct GraphEdge {
+    std::string source;
+    std::string target;
+    std::string kind;
+  };
+
+  std::vector<GraphNode> nodes;
+  std::unordered_map<std::string, size_t> node_index;
+  std::unordered_map<std::string, std::string> title_to_doc_node;
+  std::vector<GraphEdge> edges;
+  std::unordered_set<std::string> seen_edges;
+  bool truncated = false;
+
+  auto add_node = [&](const std::string& id, const std::string& entity_id,
+                      const std::string& kind, const std::string& label,
+                      int64_t weight = 1) -> bool {
+    auto it = node_index.find(id);
+    if (it != node_index.end()) {
+      nodes[it->second].weight = std::max(nodes[it->second].weight, weight);
+      return true;
+    }
+    if (static_cast<int64_t>(nodes.size()) >= max_nodes) {
+      truncated = true;
+      return false;
+    }
+    node_index[id] = nodes.size();
+    nodes.push_back(GraphNode{id, entity_id, kind, label, weight, 0});
+    return true;
+  };
+
+  auto add_edge = [&](const std::string& src, const std::string& dst,
+                      const std::string& kind) {
+    if (src.empty() || dst.empty() || src == dst) return;
+    if (node_index.find(src) == node_index.end() ||
+        node_index.find(dst) == node_index.end()) {
+      return;
+    }
+    const std::string key = src + "\x1f" + dst + "\x1f" + kind;
+    if (!seen_edges.insert(key).second) return;
+    if (static_cast<int64_t>(edges.size()) >= max_edges) {
+      truncated = true;
+      return;
+    }
+    edges.push_back(GraphEdge{src, dst, kind});
+    nodes[node_index[src]].degree++;
+    nodes[node_index[dst]].degree++;
+  };
+
+  struct DeferredReadTx {
+    Database* db;
+    bool active = false;
+    explicit DeferredReadTx(Database* d) : db(d) {
+      db->exec("BEGIN DEFERRED;");
+      active = true;
+    }
+    void commit() {
+      if (active) {
+        active = false;
+        db->exec("COMMIT;");
+      }
+    }
+    ~DeferredReadTx() {
+      if (active) {
+        sqlite3_exec(db->get(), "ROLLBACK;", nullptr, nullptr, nullptr);
+      }
+    }
+  } read_tx(db_.get());
+
+  // Fair per-category node budgets (with unused-slot rollover so large libraries
+  // never starve memos, tags, or flashcard decks).
+  const int64_t doc_budget = std::max<int64_t>(4, (max_nodes * 50) / 100);
+  const int64_t memo_reserve =
+      has_todo_memo_tables_ ? std::max<int64_t>(2, (max_nodes * 28) / 100) : 0;
+  const int64_t tag_reserve =
+      has_memo_tags_table_ ? std::max<int64_t>(1, (max_nodes * 12) / 100) : 0;
+  const int64_t deck_reserve =
+      has_flashcards_table_ ? std::max<int64_t>(1, (max_nodes * 10) / 100) : 0;
+  const int64_t doc_cap = std::max(
+      doc_budget, max_nodes - memo_reserve - tag_reserve - deck_reserve);
+
+  // 1. Load non-trashed books & notes (bounded search_text scan per row -> tiny RAM).
+  std::vector<std::pair<std::string, std::vector<std::string>>> doc_wikilinks;
+  {
+    const char* sql =
+        has_todo_memo_tables_
+            ? "SELECT id, title, kind, page_count, "
+              "CASE WHEN instr(search_text, '[[') > 0 "
+              "THEN substr(search_text, 1, 524288) ELSE NULL END "
+              "FROM documents WHERE deleted_at IS NULL "
+              "AND id NOT IN (SELECT document_id FROM memos) "
+              "ORDER BY updated_at DESC LIMIT ?;"
+            : "SELECT id, title, kind, page_count, "
+              "CASE WHEN instr(search_text, '[[') > 0 "
+              "THEN substr(search_text, 1, 524288) ELSE NULL END "
+              "FROM documents WHERE deleted_at IS NULL "
+              "ORDER BY updated_at DESC LIMIT ?;";
+    Statement stmt(db_->get(), sql);
+    stmt.bind_int64(1, doc_cap + 1);
+    int64_t loaded_docs = 0;
+    while (stmt.step_row()) {
+      if (loaded_docs >= doc_cap) {
+        truncated = true;
+        break;
+      }
+      const std::string id = stmt.column_text(0);
+      const std::string title =
+          truncate_utf8(sanitize_utf8(stmt.column_text(1)), 120);
+      const std::string kind = stmt.column_text(2);
+      const int64_t pages = std::max<int64_t>(1, stmt.column_int64(3));
+      const std::string nid = "doc:" + id;
+      const std::string nkind = (kind == "book") ? "book" : "note";
+      if (!add_node(nid, id, nkind,
+                    title.empty() ? std::string("Untitled") : title, pages)) {
+        break;
+      }
+      loaded_docs++;
+      const std::string norm = ascii_lower(title);
+      if (!norm.empty() &&
+          title_to_doc_node.find(norm) == title_to_doc_node.end()) {
+        title_to_doc_node[norm] = nid;
+      }
+      if (!stmt.is_null(4)) {
+        auto links = extract_wikilink_titles(stmt.column_text(4));
+        if (!links.empty()) {
+          doc_wikilinks.emplace_back(nid, std::move(links));
+        }
+      }
+    }
+  }
+
+  // Document -> Document [[Wiki-Link]] edges.
+  for (const auto& [src_nid, links] : doc_wikilinks) {
+    for (const auto& target_title : links) {
+      const auto it = title_to_doc_node.find(ascii_lower(target_title));
+      if (it != title_to_doc_node.end()) {
+        add_edge(src_nid, it->second, "wikilink");
+      }
+    }
+  }
+
+  // 2. Load active memos + sourceRef + [[Wiki-Link]] edges + filtered #tag nodes/edges.
+  if (has_todo_memo_tables_) {
+    const int64_t remaining_after_docs =
+        std::max<int64_t>(0, max_nodes - static_cast<int64_t>(nodes.size()));
+    const int64_t memo_cap = std::max<int64_t>(
+        0, std::min<int64_t>(80, remaining_after_docs - tag_reserve - deck_reserve));
+    std::vector<std::string> loaded_memo_ids;
+    if (memo_cap > 0) {
+      const std::string sql =
+          std::string("SELECT id, basic_markdown, detail_markdown") +
+          (has_memo_source_ref_column_ ? ", source_ref_json" : ", NULL") +
+          " FROM memos ORDER BY pinned DESC, updated_at DESC LIMIT ?;";
+      Statement stmt(db_->get(), sql.c_str());
+      stmt.bind_int64(1, memo_cap + 1);
+      int64_t loaded_memos = 0;
+      while (stmt.step_row()) {
+        if (loaded_memos >= memo_cap) {
+          truncated = true;
+          break;
+        }
+        const std::string id = stmt.column_text(0);
+        const std::string basic = stmt.column_text(1);
+        const std::string detail = stmt.column_text(2);
+        const std::string ref_raw =
+            stmt.is_null(3) ? std::string() : stmt.column_text(3);
+        const std::string nid = "memo:" + id;
+        if (!add_node(nid, id, "memo", first_line_preview(basic, detail), 1)) {
+          break;
+        }
+        loaded_memos++;
+        loaded_memo_ids.push_back(id);
+
+        if (!ref_raw.empty()) {
+          try {
+            const json ref = json::parse(ref_raw);
+            if (ref.is_object() && ref.contains("documentId") &&
+                ref["documentId"].is_string()) {
+              add_edge(nid, "doc:" + ref["documentId"].get<std::string>(),
+                       "sourceRef");
+            }
+          } catch (...) {
+          }
+        }
+        if (basic.find("[[") != std::string::npos) {
+          for (const auto& t : extract_wikilink_titles(basic)) {
+            const auto it = title_to_doc_node.find(ascii_lower(t));
+            if (it != title_to_doc_node.end()) {
+              add_edge(nid, it->second, "wikilink");
+            }
+          }
+        }
+        if (detail.find("[[") != std::string::npos) {
+          for (const auto& t : extract_wikilink_titles(detail)) {
+            const auto it = title_to_doc_node.find(ascii_lower(t));
+            if (it != title_to_doc_node.end()) {
+              add_edge(nid, it->second, "wikilink");
+            }
+          }
+        }
+      }
+    }
+
+    if (has_memo_tags_table_ && !loaded_memo_ids.empty()) {
+      std::string in_clause;
+      in_clause.reserve(loaded_memo_ids.size() * 2);
+      for (size_t i = 0; i < loaded_memo_ids.size(); ++i) {
+        if (i > 0) in_clause.push_back(',');
+        in_clause.push_back('?');
+      }
+      const std::string sql =
+          "SELECT memo_id, tag FROM memo_tags WHERE memo_id IN (" + in_clause +
+          ") ORDER BY tag ASC;";
+      Statement tag_stmt(db_->get(), sql.c_str());
+      for (size_t i = 0; i < loaded_memo_ids.size(); ++i) {
+        tag_stmt.bind_text(static_cast<int>(i + 1), loaded_memo_ids[i]);
+      }
+      while (tag_stmt.step_row()) {
+        const std::string memo_id = tag_stmt.column_text(0);
+        const std::string tag =
+            truncate_utf8(sanitize_utf8(tag_stmt.column_text(1)), 64);
+        const std::string memo_nid = "memo:" + memo_id;
+        if (node_index.find(memo_nid) == node_index.end() || tag.empty()) {
+          continue;
+        }
+        const std::string tag_nid = "tag:" + tag;
+        if (add_node(tag_nid, tag, "tag", "#" + tag, 1)) {
+          add_edge(memo_nid, tag_nid, "tag");
+        }
+      }
+    }
+  }
+
+  // 3. Load flashcard decks & connect cleanly to sourceRef documents and memos.
+  if (has_flashcards_table_) {
+    const int64_t deck_cap = std::min<int64_t>(
+        40, std::max<int64_t>(0, max_nodes - static_cast<int64_t>(nodes.size())));
+    if (deck_cap > 0) {
+      Statement deck_stmt(
+          db_->get(),
+          "SELECT CASE WHEN TRIM(deck)='' THEN 'General' ELSE TRIM(deck) END AS d, "
+          "COUNT(*) FROM flashcards GROUP BY d ORDER BY COUNT(*) DESC LIMIT ?;");
+      deck_stmt.bind_int64(1, deck_cap + 1);
+      int64_t loaded_decks = 0;
+      while (deck_stmt.step_row()) {
+        if (loaded_decks >= deck_cap) {
+          truncated = true;
+          break;
+        }
+        const std::string deck =
+            truncate_utf8(sanitize_utf8(deck_stmt.column_text(0)), 64);
+        const int64_t cnt = deck_stmt.column_int64(1);
+        if (!add_node("deck:" + deck, deck, "deck", deck, cnt)) break;
+        loaded_decks++;
+      }
+
+      Statement fc_doc_edges(
+          db_->get(),
+          "SELECT DISTINCT "
+          "CASE WHEN TRIM(deck)='' THEN 'General' ELSE TRIM(deck) END AS d, "
+          "json_extract(source_ref_json, '$.documentId') "
+          "FROM flashcards "
+          "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+          "AND json_type(source_ref_json)='object' "
+          "AND json_type(source_ref_json, '$.documentId')='text';");
+      while (fc_doc_edges.step_row()) {
+        const std::string deck =
+            truncate_utf8(sanitize_utf8(fc_doc_edges.column_text(0)), 64);
+        const std::string doc_id = fc_doc_edges.column_text(1);
+        add_edge("deck:" + deck, "doc:" + doc_id, "flashcard");
+      }
+
+      Statement fc_memo_edges(
+          db_->get(),
+          "SELECT DISTINCT "
+          "CASE WHEN TRIM(deck)='' THEN 'General' ELSE TRIM(deck) END AS d, "
+          "json_extract(source_ref_json, '$.memoId') "
+          "FROM flashcards "
+          "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+          "AND json_type(source_ref_json)='object' "
+          "AND json_type(source_ref_json, '$.memoId')='text';");
+      while (fc_memo_edges.step_row()) {
+        const std::string deck =
+            truncate_utf8(sanitize_utf8(fc_memo_edges.column_text(0)), 64);
+        const std::string memo_id = fc_memo_edges.column_text(1);
+        add_edge("deck:" + deck, "memo:" + memo_id, "flashcard");
+      }
+    }
+  }
+
+  read_tx.commit();
+
+  json nodes_json = json::array();
+  for (const auto& n : nodes) {
+    nodes_json.push_back(json{
+        {"id", n.id},
+        {"entityId", n.entity_id},
+        {"kind", n.kind},
+        {"label", n.label},
+        {"weight", n.weight},
+        {"degree", n.degree},
+    });
+  }
+  json edges_json = json::array();
+  for (const auto& e : edges) {
+    edges_json.push_back(json{
+        {"source", e.source},
+        {"target", e.target},
+        {"kind", e.kind},
+    });
+  }
+
+  return json{
+      {"nodes", std::move(nodes_json)},
+      {"edges", std::move(edges_json)},
+      {"truncated", truncated},
   };
 }
 

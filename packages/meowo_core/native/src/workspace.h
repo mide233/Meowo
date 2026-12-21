@@ -170,6 +170,7 @@ class Workspace {
   json review_flashcard(const json& request);
   json get_study_heatmap(const json& request);
   json list_document_backlinks(const json& request);
+  json get_knowledge_graph(const json& request);
   json get_workspace_health();
   json optimize_workspace();
   json export_workspace_backup(const json& request);

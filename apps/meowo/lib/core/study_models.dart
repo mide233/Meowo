@@ -395,3 +395,105 @@ class WorkspaceBackupRestoreResult {
         archivePath: readString(json['archivePath']),
       );
 }
+
+enum KnowledgeGraphNodeKind { book, note, memo, tag, deck }
+
+enum KnowledgeGraphEdgeKind { wikilink, sourceRef, tag, flashcard }
+
+class KnowledgeGraphNode {
+  const KnowledgeGraphNode({
+    required this.id,
+    required this.entityId,
+    required this.kind,
+    required this.label,
+    required this.weight,
+    required this.degree,
+  });
+
+  final String id;
+  final String entityId;
+  final KnowledgeGraphNodeKind kind;
+  final String label;
+  final int weight;
+  final int degree;
+
+  static KnowledgeGraphNodeKind _parseKind(Object? raw) => switch (raw) {
+    'book' => KnowledgeGraphNodeKind.book,
+    'note' => KnowledgeGraphNodeKind.note,
+    'memo' => KnowledgeGraphNodeKind.memo,
+    'tag' => KnowledgeGraphNodeKind.tag,
+    'deck' => KnowledgeGraphNodeKind.deck,
+    _ => KnowledgeGraphNodeKind.note,
+  };
+
+  factory KnowledgeGraphNode.fromJson(Map<String, dynamic> json) =>
+      KnowledgeGraphNode(
+        id: readString(json['id']),
+        entityId: readString(json['entityId']),
+        kind: _parseKind(json['kind']),
+        label: readString(json['label']),
+        weight: readInt(json['weight'], 1),
+        degree: readInt(json['degree']),
+      );
+}
+
+class KnowledgeGraphEdge {
+  const KnowledgeGraphEdge({
+    required this.source,
+    required this.target,
+    required this.kind,
+  });
+
+  final String source;
+  final String target;
+  final KnowledgeGraphEdgeKind kind;
+
+  static KnowledgeGraphEdgeKind _parseKind(Object? raw) => switch (raw) {
+    'wikilink' => KnowledgeGraphEdgeKind.wikilink,
+    'sourceRef' => KnowledgeGraphEdgeKind.sourceRef,
+    'tag' => KnowledgeGraphEdgeKind.tag,
+    'flashcard' => KnowledgeGraphEdgeKind.flashcard,
+    _ => KnowledgeGraphEdgeKind.sourceRef,
+  };
+
+  factory KnowledgeGraphEdge.fromJson(Map<String, dynamic> json) =>
+      KnowledgeGraphEdge(
+        source: readString(json['source']),
+        target: readString(json['target']),
+        kind: _parseKind(json['kind']),
+      );
+}
+
+class KnowledgeGraphModel {
+  const KnowledgeGraphModel({
+    required this.nodes,
+    required this.edges,
+    required this.truncated,
+  });
+
+  static const KnowledgeGraphModel empty = KnowledgeGraphModel(
+    nodes: [],
+    edges: [],
+    truncated: false,
+  );
+
+  final List<KnowledgeGraphNode> nodes;
+  final List<KnowledgeGraphEdge> edges;
+  final bool truncated;
+
+  factory KnowledgeGraphModel.fromJson(Map<String, dynamic> json) {
+    final nodes = [
+      for (final raw in asList(json['nodes']))
+        KnowledgeGraphNode.fromJson(asMap(raw)),
+    ];
+    final edges = [
+      for (final raw in asList(json['edges']))
+        KnowledgeGraphEdge.fromJson(asMap(raw)),
+    ];
+    return KnowledgeGraphModel(
+      nodes: List<KnowledgeGraphNode>.unmodifiable(nodes),
+      edges: List<KnowledgeGraphEdge>.unmodifiable(edges),
+      truncated: readBool(json['truncated'], false),
+    );
+  }
+}

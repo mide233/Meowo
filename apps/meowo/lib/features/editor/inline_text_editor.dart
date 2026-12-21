@@ -174,10 +174,15 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     final draft = _text.text;
     final l10n = context.l10n;
     try {
+      List<DocumentSummary> linkable = const [];
+      try {
+        linkable = widget.controller.repository.listDocuments(trash: false);
+      } catch (_) {}
       final result = await showMarkdownEditor(
         context,
         initial: draft,
         title: l10n.textEditorEditTitle,
+        linkableDocuments: linkable,
       );
       if (!mounted || widget.controller.isDisposed) return;
       if (result != null) {

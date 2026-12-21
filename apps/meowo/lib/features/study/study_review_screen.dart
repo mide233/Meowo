@@ -17,6 +17,7 @@ import '../../ui/tokens.dart';
 import '../editor/math_composer_bar.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
+import 'knowledge_graph_screen.dart';
 
 /// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
 /// optionally linked to a book page or memo via [sourceRef].
@@ -239,16 +240,21 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
 /// Renders native 2D LaTeX formulas on both card faces via [MeowoRichMarkdownView]
 /// and jumps straight back to any linked PDF/EPUB page via [SourceRefChip].
 class StudyReviewScreen extends StatefulWidget {
-  const StudyReviewScreen({super.key, required this.workspace});
+  const StudyReviewScreen({
+    super.key,
+    required this.workspace,
+    this.initialDeck,
+  });
 
   final WorkspaceController workspace;
+  final String? initialDeck;
 
   @override
   State<StudyReviewScreen> createState() => _StudyReviewScreenState();
 }
 
 class _StudyReviewScreenState extends State<StudyReviewScreen> {
-  String? _selectedDeck;
+  late String? _selectedDeck = widget.initialDeck;
   bool _showAnswer = false;
   int _readOnlyIndex = 0;
   late FlashcardListResult _list;
@@ -448,14 +454,41 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         ),
         actions: [
           FocusTimerPill(timer: widget.workspace.focusTimer),
+          if (!compactHeader)
+            IconButton(
+              key: const ValueKey('study-graph-btn'),
+              tooltip: l10n.knowledgeGraphTitle,
+              onPressed: () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        KnowledgeGraphScreen(workspace: widget.workspace),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.hub_outlined, size: 20),
+            ),
           PopupMenuButton<String>(
             key: const ValueKey('study-io-menu'),
             tooltip: l10n.more,
             onSelected: (val) {
+              if (val == 'graph') {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        KnowledgeGraphScreen(workspace: widget.workspace),
+                  ),
+                );
+              }
               if (val == 'exportTsv') unawaited(_exportDeckTsv());
               if (val == 'importTsv') unawaited(_importDeckTsv());
             },
             itemBuilder: (context) => [
+              if (compactHeader)
+                PopupMenuItem(
+                  value: 'graph',
+                  child: Text(l10n.knowledgeGraphTitle),
+                ),
               PopupMenuItem(
                 value: 'exportTsv',
                 enabled: _list.totalCount > 0,

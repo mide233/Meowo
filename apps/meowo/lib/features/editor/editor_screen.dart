@@ -2460,7 +2460,12 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _insertText() async {
     final l10n = context.l10n;
-    final markdown = await showMarkdownEditor(context, initial: '', title: l10n.textEditorAddTitle);
+    final markdown = await showMarkdownEditor(
+      context,
+      initial: '',
+      title: l10n.textEditorAddTitle,
+      linkableDocuments: widget.workspace.allActiveDocuments,
+    );
     if (markdown == null || markdown.trim().isEmpty || !mounted || controller.isDisposed) return;
     controller.addTextBox(
       markdown,
@@ -2476,6 +2481,7 @@ class EditorScreenState extends State<EditorScreen>
       context,
       initial: existing?.markdown ?? '',
       title: existing == null ? l10n.bodyEditorAddTitle : l10n.bodyEditorEditTitle,
+      linkableDocuments: widget.workspace.allActiveDocuments,
     );
     if (markdown == null || !mounted || controller.isDisposed) return;
     controller.addBodyText(markdown);
@@ -2569,6 +2575,7 @@ class EditorScreenState extends State<EditorScreen>
         context,
         initial: element.markdown,
         title: l10n.textEditorEditTitle,
+        linkableDocuments: widget.workspace.allActiveDocuments,
       );
       if (markdown == null || !mounted || controller.isDisposed) return;
       controller.editTextElement(element.id, markdown);
