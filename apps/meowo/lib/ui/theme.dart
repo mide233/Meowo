@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../platform/dynamic_color.dart';
+
 /// Warm, restrained Material Design 3 editorial palette shared by painting
 /// and UI chrome.
 ///
@@ -38,7 +40,10 @@ abstract final class AppColors {
 }
 
 abstract final class MeowoTheme {
-  static ThemeData light() {
+  static ThemeData light({DynamicPalette? dynamicPalette}) {
+    if (dynamicPalette != null) {
+      return _dynamicLight(dynamicPalette);
+    }
     final seed = ColorScheme.fromSeed(
       seedColor: AppColors.accent,
       brightness: Brightness.light,
@@ -75,7 +80,10 @@ abstract final class MeowoTheme {
     return _base(scheme, AppColors.lightBackground);
   }
 
-  static ThemeData dark() {
+  static ThemeData dark({DynamicPalette? dynamicPalette}) {
+    if (dynamicPalette != null) {
+      return _dynamicDark(dynamicPalette);
+    }
     final seed = ColorScheme.fromSeed(
       seedColor: AppColors.accent,
       brightness: Brightness.dark,
@@ -110,6 +118,86 @@ abstract final class MeowoTheme {
       inversePrimary: AppColors.accent,
     );
     return _base(scheme, AppColors.darkBackground);
+  }
+
+  /// Material You (Monet) light theme: adopts wallpaper-derived HCT primary,
+  /// secondary, and tertiary palettes while keeping surfaces ultra-clean and
+  /// eye-friendly for long reading and handwriting sessions.
+  static ThemeData _dynamicLight(DynamicPalette palette) {
+    final base = ColorScheme.fromSeed(
+      seedColor: palette.accent1,
+      brightness: Brightness.light,
+      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+    );
+    final secondaryScheme = palette.accent2 != null
+        ? ColorScheme.fromSeed(
+            seedColor: palette.accent2!,
+            brightness: Brightness.light,
+            dynamicSchemeVariant: DynamicSchemeVariant.neutral,
+          )
+        : null;
+    final tertiaryScheme = palette.accent3 != null
+        ? ColorScheme.fromSeed(
+            seedColor: palette.accent3!,
+            brightness: Brightness.light,
+            dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+          )
+        : null;
+    final scheme = base.copyWith(
+      secondary: secondaryScheme?.primary ?? base.secondary,
+      onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
+      secondaryContainer:
+          secondaryScheme?.primaryContainer ?? base.secondaryContainer,
+      onSecondaryContainer:
+          secondaryScheme?.onPrimaryContainer ?? base.onSecondaryContainer,
+      tertiary: tertiaryScheme?.primary ?? base.tertiary,
+      onTertiary: tertiaryScheme?.onPrimary ?? base.onTertiary,
+      tertiaryContainer:
+          tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
+      onTertiaryContainer:
+          tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+    );
+    return _base(scheme, scheme.surface);
+  }
+
+  /// Material You (Monet) dark theme: deep Monet-tinted obsidian surfaces with
+  /// luminous wallpaper-matched accents and crisp contrast.
+  static ThemeData _dynamicDark(DynamicPalette palette) {
+    final base = ColorScheme.fromSeed(
+      seedColor: palette.accent1,
+      brightness: Brightness.dark,
+      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+    );
+    final secondaryScheme = palette.accent2 != null
+        ? ColorScheme.fromSeed(
+            seedColor: palette.accent2!,
+            brightness: Brightness.dark,
+            dynamicSchemeVariant: DynamicSchemeVariant.neutral,
+          )
+        : null;
+    final tertiaryScheme = palette.accent3 != null
+        ? ColorScheme.fromSeed(
+            seedColor: palette.accent3!,
+            brightness: Brightness.dark,
+            dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
+          )
+        : null;
+    final scheme = base.copyWith(
+      secondary: secondaryScheme?.primary ?? base.secondary,
+      onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
+      secondaryContainer:
+          secondaryScheme?.primaryContainer ?? base.secondaryContainer,
+      onSecondaryContainer:
+          secondaryScheme?.onPrimaryContainer ?? base.onSecondaryContainer,
+      tertiary: tertiaryScheme?.primary ?? base.tertiary,
+      onTertiary: tertiaryScheme?.onPrimary ?? base.onTertiary,
+      tertiaryContainer:
+          tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
+      onTertiaryContainer:
+          tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+    );
+    return _base(scheme, scheme.surface);
   }
 
   static ThemeData _base(ColorScheme scheme, Color background) {

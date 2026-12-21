@@ -1586,21 +1586,35 @@ class _LocationTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: ListTile(
-        dense: true,
-        selected: selected,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        tileColor: selected ? scheme.secondaryContainer : null,
-        leading: Icon(icon, size: 20, color: selected ? scheme.onSecondaryContainer : null),
-        title: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? scheme.onSecondaryContainer : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        decoration: ShapeDecoration(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          shape: const StadiumBorder(),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            dense: true,
+            selected: selected,
+            shape: const StadiumBorder(),
+            leading: Icon(
+              icon,
+              size: 20,
+              color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+              ),
+            ),
+            onTap: onTap,
           ),
         ),
-        onTap: onTap,
       ),
     );
   }
@@ -1626,16 +1640,22 @@ class _FolderTile extends StatelessWidget {
     final selected = workspace.selectedFolderId == folder.id;
     final depthOfFolder = depth + 1;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Material(
-        color: selected ? scheme.secondaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            onChanged();
-            unawaited(workspace.setFolder(folder.id));
-          },
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        decoration: ShapeDecoration(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          shape: const StadiumBorder(),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () {
+              onChanged();
+              unawaited(workspace.setFolder(folder.id));
+            },
           child: Padding(
             padding: EdgeInsets.fromLTRB(12.0 + depth * 16, 4, 4, 4),
             child: Row(
@@ -1698,6 +1718,7 @@ class _FolderTile extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -1827,55 +1848,96 @@ class _DocumentCard extends StatelessWidget {
       listenable: coverCache,
       builder: (context, _) {
         final image = coverCache.peek(document);
+        final isBook = document.kind == DocumentKind.book;
+        final radius = BorderRadius.circular(isMiniature ? 6 : 8);
+        final Widget coverWidget;
         if (image != null) {
-          return Container(
+          coverWidget = Container(
+            key: ValueKey('cover-loaded-${document.id}'),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(isMiniature ? 6 : 8),
+              borderRadius: radius,
               border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.75),
+                color: scheme.outlineVariant.withValues(alpha: 0.72),
                 width: 0.6,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: scheme.shadow.withValues(alpha: 0.12),
-                  blurRadius: isMiniature ? 4 : 10,
-                  offset: Offset(0, isMiniature ? 1.5 : 3),
+                  color: scheme.shadow.withValues(alpha: 0.14),
+                  blurRadius: isMiniature ? 4 : 12,
+                  offset: Offset(0, isMiniature ? 1.5 : 4),
                 ),
               ],
             ),
             clipBehavior: Clip.antiAlias,
-            child: RawImage(
-              image: image,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              filterQuality: FilterQuality.medium,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                RawImage(
+                  image: image,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                  filterQuality: FilterQuality.medium,
+                ),
+                if (isBook)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: isMiniature ? 5 : 10,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.14),
+                              Colors.white.withValues(alpha: 0.12),
+                              Colors.black.withValues(alpha: 0.04),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.35, 0.65, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        } else {
+          coverWidget = Container(
+            key: ValueKey('cover-placeholder-${document.id}'),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest,
+              borderRadius: radius,
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.8),
+                width: 0.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.08),
+                  blurRadius: isMiniature ? 3 : 8,
+                  offset: Offset(0, isMiniature ? 1 : 2.5),
+                ),
+              ],
+            ),
+            child: Center(
+              child: Icon(
+                fallbackIcon,
+                size: isMiniature ? 22 : 30,
+                color: scheme.primary.withValues(alpha: 0.72),
+              ),
             ),
           );
         }
-        return Container(
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(isMiniature ? 6 : 8),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.8),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.shadow.withValues(alpha: 0.08),
-                blurRadius: isMiniature ? 3 : 8,
-                offset: Offset(0, isMiniature ? 1 : 2.5),
-              ),
-            ],
-          ),
-          child: Center(
-            child: Icon(
-              fallbackIcon,
-              size: isMiniature ? 22 : 30,
-              color: scheme.primary.withValues(alpha: 0.72),
-            ),
-          ),
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: coverWidget,
         );
       },
     );
@@ -2025,145 +2087,182 @@ class _DocumentCard extends StatelessWidget {
     );
 
     if (compactRow) {
-      return Card(
-        color: selected ? scheme.secondaryContainer : null,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
-            child: Row(
-              children: [
-                if (selectionMode)
-                  Checkbox(
-                    value: selected,
-                    semanticLabel: document.title,
-                    onChanged: (_) => onToggleSelection(),
-                    visualDensity: VisualDensity.compact,
+      return _PressScale(
+        child: Card(
+          color: selected ? scheme.secondaryContainer : null,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+              child: Row(
+                children: [
+                  if (selectionMode)
+                    Checkbox(
+                      value: selected,
+                      semanticLabel: document.title,
+                      onChanged: (_) => onToggleSelection(),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  SizedBox(
+                    width: 54,
+                    height: 70,
+                    child: _buildCoverPreview(
+                      context,
+                      fallbackIcon: icon,
+                      isMiniature: true,
+                    ),
                   ),
-                SizedBox(
-                  width: 54,
-                  height: 70,
-                  child: _buildCoverPreview(
-                    context,
-                    fallbackIcon: icon,
-                    isMiniature: true,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: buildMetaSection()),
-                if (document.favorite && !selectionMode)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: Icon(Icons.star, size: 17, color: scheme.primary),
-                  ),
-                if (!selectionMode && !(deleted && readOnly))
-                  _buildMoreMenu(context, deleted),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(child: buildMetaSection()),
+                  if (document.favorite && !selectionMode)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: Icon(Icons.star, size: 17, color: scheme.primary),
+                    ),
+                  if (!selectionMode && !(deleted && readOnly))
+                    _buildMoreMenu(context, deleted),
+                ],
+              ),
             ),
           ),
         ),
       );
     }
 
-    return Card(
-      color: selected ? scheme.secondaryContainer : null,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: ColoredBox(
-                      color: scheme.surfaceContainerLow,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                        child: Center(
-                          child: AspectRatio(
-                            aspectRatio: 0.75,
-                            child: _buildCoverPreview(
-                              context,
-                              fallbackIcon: icon,
-                              isMiniature: false,
+    return _PressScale(
+      child: Card(
+        color: selected ? scheme.secondaryContainer : null,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: scheme.surfaceContainerLow,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: 0.75,
+                              child: _buildCoverPreview(
+                                context,
+                                fallbackIcon: icon,
+                                isMiniature: false,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  if (selectionMode)
-                    Positioned(
-                      left: 6,
-                      top: 6,
-                      child: Checkbox(
-                        value: selected,
-                        semanticLabel: document.title,
-                        onChanged: (_) => onToggleSelection(),
-                        visualDensity: VisualDensity.compact,
+                    if (selectionMode)
+                      Positioned(
+                        left: 6,
+                        top: 6,
+                        child: Checkbox(
+                          value: selected,
+                          semanticLabel: document.title,
+                          onChanged: (_) => onToggleSelection(),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
-                    ),
-                  if (!selectionMode && (badgeLabel != null || document.favorite))
-                    Positioned(
-                      left: 8,
-                      top: 8,
-                      child: ExcludeSemantics(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerLowest.withValues(
-                              alpha: 0.92,
+                    if (!selectionMode && (badgeLabel != null || document.favorite))
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2.5,
                             ),
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(
-                              color: scheme.outlineVariant.withValues(alpha: 0.8),
-                              width: 0.7,
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerLowest.withValues(
+                                alpha: 0.92,
+                              ),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: scheme.outlineVariant.withValues(alpha: 0.8),
+                                width: 0.7,
+                              ),
                             ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (document.favorite) ...[
-                                Icon(Icons.star, size: 11, color: scheme.primary),
-                                if (badgeLabel != null) const SizedBox(width: 3),
-                              ],
-                              if (badgeLabel != null)
-                                Text(
-                                  badgeLabel,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.3,
-                                    color: scheme.onSurfaceVariant,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (document.favorite) ...[
+                                  Icon(Icons.star, size: 11, color: scheme.primary),
+                                  if (badgeLabel != null) const SizedBox(width: 3),
+                                ],
+                                if (badgeLabel != null)
+                                  Text(
+                                    badgeLabel,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.3,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  if (!selectionMode && !(deleted && readOnly))
-                    Positioned(
-                      right: 2,
-                      top: 2,
-                      child: _buildMoreMenu(context, deleted),
-                    ),
-                ],
+                    if (!selectionMode && !(deleted && readOnly))
+                      Positioned(
+                        right: 2,
+                        top: 2,
+                        child: _buildMoreMenu(context, deleted),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
-              child: buildMetaSection(),
-            ),
-          ],
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
+                child: buildMetaSection(),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _PressScale extends StatefulWidget {
+  const _PressScale({required this.child});
+  final Widget child;
+
+  @override
+  State<_PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<_PressScale> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.975 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
       ),
     );
   }

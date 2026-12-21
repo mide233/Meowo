@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/theme.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
@@ -796,16 +798,17 @@ class EditorBottomBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final infinite = controller.kind == DocumentKind.infinite;
     final activeWidthText = '${controller.activeWidth.toStringAsFixed(1)} pt';
+    final wideDock = MediaQuery.sizeOf(context).width >= 760;
     return Material(
-      color: scheme.surface,
+      color: wideDock && !infinite ? scheme.surfaceContainerLow : scheme.surface,
       child: SafeArea(
         top: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Divider(height: 1),
+            if (!wideDock || infinite) const Divider(height: 1),
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 40),
+              constraints: const BoxConstraints(minHeight: 38),
               child: Builder(
                 builder: (context) {
                   final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
@@ -859,6 +862,7 @@ class EditorBottomBar extends StatelessWidget {
                               : actions.onPickPageBackground,
                         ),
                       ] else ...[
+                        const SizedBox(width: 4),
                         compactIcon(
                           tooltip: l10n.previousPage,
                           icon: Icons.chevron_left,
@@ -866,27 +870,33 @@ class EditorBottomBar extends StatelessWidget {
                               ? () => controller.turnPage(-1)
                               : null,
                         ),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Tooltip(
-                              message: l10n.pageOverview,
-                              child: TextButton(
-                                key: const ValueKey('page-count-button'),
-                                onPressed: actions.onOpenPagePicker,
-                                style: TextButton.styleFrom(
-                                  minimumSize: Size.zero,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        Flexible(
+                          fit: FlexFit.loose,
+                          child: Tooltip(
+                            message: l10n.pageOverview,
+                            child: TextButton(
+                              key: const ValueKey('page-count-button'),
+                              onPressed: actions.onOpenPagePicker,
+                              style: TextButton.styleFrom(
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
                                 ),
-                                child: Text(
-                                  l10n.pageIndicator(
-                                    controller.pageLabelOrNumber(controller.pageIndex),
-                                    controller.pages.length,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                l10n.pageIndicator(
+                                  controller.pageLabelOrNumber(
+                                    controller.pageIndex,
                                   ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  softWrap: false,
+                                  controller.pages.length,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: const TextStyle(
+                                  fontFeatures: [FontFeature.tabularFigures()],
                                 ),
                               ),
                             ),
@@ -899,6 +909,14 @@ class EditorBottomBar extends StatelessWidget {
                               ? () => controller.turnPage(1)
                               : null,
                         ),
+                        if (!narrowPageBar && controller.meta.isBook)
+                          compactIcon(
+                            tooltip: l10n.bookSourceHint,
+                            icon: Icons.info_outline,
+                            onPressed: () =>
+                                showMessageDialog(context, l10n.bookSourceHint),
+                          ),
+                        const Spacer(),
                         PopupMenuButton<String>(
                           tooltip: l10n.more,
                           icon: const Icon(Icons.more_horiz, size: 20),
@@ -952,41 +970,31 @@ class EditorBottomBar extends StatelessWidget {
                             icon: Icons.fit_screen_outlined,
                             onPressed: actions.onFitPage,
                           ),
-                        if (!narrowPageBar && controller.meta.isBook)
-                          Flexible(
-                            child: Text(
-                              l10n.bookSourceHint,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                            ),
-                          ),
                       ],
                       _ZoomLabel(notifier: zoomNotifier),
+                      const SizedBox(width: 4),
                     ],
                   );
                 },
               ),
             ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 58),
-              child: ShaderMask(
-                shaderCallback: (bounds) => const LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [
-                    Colors.white,
-                    Colors.white,
-                    Colors.transparent,
-                  ],
-                  stops: [0.0, 0.94, 1.0],
-                ).createShader(bounds),
-                blendMode: BlendMode.dstIn,
-                child: SingleChildScrollView(
+            Builder(
+              builder: (context) {
+                final toolRow = SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(8, 2, 20, 2),
-                  child: Row(
-                    children: [
+                  padding: EdgeInsets.fromLTRB(
+                    wideDock ? 12 : 8,
+                    2,
+                    wideDock ? 12 : 20,
+                    2,
+                  ),
+                  child: AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                       _ToolButton(
                         icon: Icons.edit_outlined,
                         label: l10n.toolPen,
@@ -1622,7 +1630,50 @@ class EditorBottomBar extends StatelessWidget {
                   ],
                 ),
               ),
-              ),
+            );
+                if (!wideDock) {
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 58),
+                    child: ShaderMask(
+                      shaderCallback: (bounds) => const LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                        stops: [0.0, 0.94, 1.0],
+                      ).createShader(bounds),
+                      blendMode: BlendMode.dstIn,
+                      child: toolRow,
+                    ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Center(
+                    child: Material(
+                      key: const ValueKey('editor-floating-dock'),
+                      color: scheme.surfaceContainerLowest,
+                      elevation: 2,
+                      shadowColor: scheme.shadow.withValues(alpha: 0.14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: BorderSide(
+                          color: scheme.outlineVariant.withValues(alpha: 0.72),
+                          width: 0.9,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
+                        child: toolRow,
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),
@@ -1666,14 +1717,26 @@ class _ToolButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Material(
-            color: selected ? scheme.primaryContainer : Colors.transparent,
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: enabled ? onTap : null,
-              child: SizedBox(
+              onTap: enabled
+                  ? () {
+                      unawaited(HapticFeedback.selectionClick());
+                      onTap();
+                    }
+                  : null,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 width: 44,
                 height: 46,
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primaryContainer : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

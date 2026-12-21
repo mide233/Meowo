@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../features/editor/asset_cache.dart';
@@ -10,16 +11,18 @@ import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
+import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
 import '../ui/theme.dart';
 import 'workspace_controller.dart';
 
-class MeowoApp extends StatelessWidget {
+class MeowoApp extends StatefulWidget {
   const MeowoApp({
     super.key,
     required this.workspace,
     this.openTempSweep,
     this.openTempClock,
+    this.dynamicPaletteOverride,
   });
 
   final WorkspaceController workspace;
@@ -30,28 +33,96 @@ class MeowoApp extends StatelessWidget {
   /// Optional test clock for resume sweep throttling.
   final DateTime Function()? openTempClock;
 
+  /// Optional override for Material You dynamic palette (for tests / preview).
+  final DynamicPalette? dynamicPaletteOverride;
+
   /// Test-only override for the default cleanup callback. Production leaves
   /// this null and runs `sweepOpenTemp`; widget harnesses set a no-op so
   /// existing widget tests never mutate the host temp directory.
   static Future<void> Function()? debugDefaultOpenTempSweep;
 
   @override
+  State<MeowoApp> createState() => _MeowoAppState();
+}
+
+class _MeowoAppState extends State<MeowoApp> {
+  DynamicPalette? _dynamicPalette;
+  late final AppLifecycleListener _paletteLifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _dynamicPalette = widget.dynamicPaletteOverride;
+    if (widget.dynamicPaletteOverride == null) {
+      unawaited(_refreshDynamicPalette());
+    }
+    _paletteLifecycle = AppLifecycleListener(
+      onResume: () {
+        if (widget.dynamicPaletteOverride == null) {
+          unawaited(_refreshDynamicPalette());
+        }
+      },
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant MeowoApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dynamicPaletteOverride != widget.dynamicPaletteOverride) {
+      _dynamicPalette = widget.dynamicPaletteOverride;
+    }
+  }
+
+  @override
+  void dispose() {
+    _paletteLifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshDynamicPalette() async {
+    final palette = await fetchSystemDynamicPalette();
+    if (!mounted || palette == _dynamicPalette) return;
+    setState(() => _dynamicPalette = palette);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final palette = widget.dynamicPaletteOverride ?? _dynamicPalette;
     return ListenableBuilder(
-      listenable: workspace.themeLocaleListenable,
+      listenable: widget.workspace.themeLocaleListenable,
       builder: (context, _) => MaterialApp(
         onGenerateTitle: (context) => context.l10n.appTitle,
         debugShowCheckedModeBanner: false,
-        locale: workspace.locale,
+        locale: widget.workspace.locale,
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
-        theme: MeowoTheme.light(),
-        darkTheme: MeowoTheme.dark(),
-        themeMode: workspace.themeMode,
+        theme: MeowoTheme.light(dynamicPalette: palette),
+        darkTheme: MeowoTheme.dark(dynamicPalette: palette),
+        themeMode: widget.workspace.themeMode,
+        themeAnimationDuration: const Duration(milliseconds: 300),
+        themeAnimationCurve: Curves.easeOutCubic,
+        builder: (context, child) {
+          final brightness = Theme.of(context).brightness;
+          final overlay = brightness == Brightness.dark
+              ? SystemUiOverlayStyle.light.copyWith(
+                  statusBarColor: Colors.transparent,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                )
+              : SystemUiOverlayStyle.dark.copyWith(
+                  statusBarColor: Colors.transparent,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                );
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: overlay,
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         home: MeowoShell(
-          workspace: workspace,
-          openTempSweep: openTempSweep,
-          openTempClock: openTempClock,
+          workspace: widget.workspace,
+          openTempSweep: widget.openTempSweep,
+          openTempClock: widget.openTempClock,
         ),
       ),
     );
@@ -330,7 +401,34 @@ class _MeowoShellState extends State<MeowoShell> {
                         ),
                         onSwapSplit: workspace.swapSplitPanes,
                       ),
-                    Expanded(child: body),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          final scale = Tween<double>(
+                            begin: 0.985,
+                            end: 1.0,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: ScaleTransition(
+                              scale: scale,
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey(
+                            currentTab == null
+                                ? 'shell-library'
+                                : 'shell-workspace',
+                          ),
+                          child: body,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -411,8 +509,17 @@ class _TabsBarState extends State<_TabsBar> {
     }
     return Material(
       color: scheme.surfaceContainerLow,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 46),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+              width: 0.8,
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         child: Row(
           children: [
             Tooltip(
@@ -423,31 +530,60 @@ class _TabsBarState extends State<_TabsBar> {
                 enabled: !importing,
                 selected: workspace.activeTab == null,
                 label: l10n.libraryTab,
-                child: InkWell(
-                  onTap: importing ? null : widget.onShowLibrary,
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                    padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 12),
-                    color: workspace.activeTab == null
-                        ? scheme.secondaryContainer
-                        : Colors.transparent,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.auto_stories_outlined, size: 18),
-                        if (!narrow) ...[
-                          const SizedBox(width: 6),
-                          ExcludeSemantics(
-                            child: Text(l10n.libraryTab, style: const TextStyle(fontSize: 12)),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: importing ? null : widget.onShowLibrary,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 38),
+                      padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 12),
+                      decoration: BoxDecoration(
+                        color: workspace.activeTab == null
+                            ? scheme.primaryContainer
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.auto_stories_outlined,
+                            size: 18,
+                            color: workspace.activeTab == null
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurfaceVariant,
                           ),
+                          if (!narrow) ...[
+                            const SizedBox(width: 6),
+                            ExcludeSemantics(
+                              child: Text(
+                                l10n.libraryTab,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: workspace.activeTab == null
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: workspace.activeTab == null
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 28, child: VerticalDivider(width: 1)),
+            const SizedBox(width: 4),
+            const SizedBox(height: 22, child: VerticalDivider(width: 1)),
+            const SizedBox(width: 4),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -456,24 +592,27 @@ class _TabsBarState extends State<_TabsBar> {
                   final count = workspace.tabs.length;
                   final double tabMaxWidth;
                   if (narrow && count > 0 && count <= 2 && constraints.maxWidth.isFinite) {
-                    tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 210.0);
+                    tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
                   } else {
-                    tabMaxWidth = narrow ? 168.0 : 210.0;
+                    tabMaxWidth = narrow ? 168.0 : 220.0;
                   }
                   return SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
                         for (final tab in workspace.tabs)
-                          _buildTab(
-                            context,
-                            tab,
-                            scheme,
-                            active: tab == workspace.activeTab,
-                            secondary: tab == workspace.secondaryTab,
-                            importing: importing,
-                            l10n: l10n,
-                            maxWidth: tabMaxWidth,
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: _buildTab(
+                              context,
+                              tab,
+                              scheme,
+                              active: tab == workspace.activeTab,
+                              secondary: tab == workspace.secondaryTab,
+                              importing: importing,
+                              l10n: l10n,
+                              maxWidth: tabMaxWidth,
+                            ),
                           ),
                       ],
                     ),
@@ -484,7 +623,7 @@ class _TabsBarState extends State<_TabsBar> {
             if (MediaQuery.sizeOf(context).width >= 680 &&
                 workspace.activeTab != null &&
                 (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
-              const SizedBox(height: 28, child: VerticalDivider(width: 1)),
+              const SizedBox(height: 22, child: VerticalDivider(width: 1)),
               if (workspace.isSplitScreen)
                 IconButton(
                   key: const ValueKey('tabs-split-swap'),
@@ -533,11 +672,9 @@ class _TabsBarState extends State<_TabsBar> {
     };
     return Material(
       key: active ? _activeTabKey : null,
-      color: active
-          ? scheme.surface
-          : (secondary
-                ? scheme.secondaryContainer.withValues(alpha: 0.45)
-                : Colors.transparent),
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
       child: Semantics(
         button: true,
         enabled: !importing,
@@ -545,23 +682,44 @@ class _TabsBarState extends State<_TabsBar> {
         label: tab.meta.title,
         child: InkWell(
           onTap: importing ? null : () => widget.onActivate(tab),
-          child: Container(
-            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 44),
-            padding: const EdgeInsets.only(left: 10, right: 2),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 38),
+            padding: const EdgeInsets.only(left: 11, right: 2),
             decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: active
-                      ? scheme.primary
-                      : (secondary ? scheme.secondary : Colors.transparent),
-                  width: 2,
-                ),
+              color: active
+                  ? scheme.surfaceContainerLowest
+                  : (secondary
+                        ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                        : Colors.transparent),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: active
+                    ? scheme.outlineVariant.withValues(alpha: 0.8)
+                    : (secondary
+                          ? scheme.secondary.withValues(alpha: 0.35)
+                          : Colors.transparent),
+                width: 0.9,
               ),
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: scheme.shadow.withValues(alpha: 0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
+                  : const [],
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(kindIcon, size: 15, color: scheme.onSurfaceVariant),
+                Icon(
+                  kindIcon,
+                  size: 15,
+                  color: active ? scheme.primary : scheme.onSurfaceVariant,
+                ),
                 const SizedBox(width: 6),
                 Flexible(
                   child: ExcludeSemantics(
@@ -572,6 +730,7 @@ class _TabsBarState extends State<_TabsBar> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                        color: active ? scheme.onSurface : scheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -579,8 +738,8 @@ class _TabsBarState extends State<_TabsBar> {
                 IconButton(
                   tooltip: l10n.closeTab,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
-                  iconSize: 16,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 38),
+                  iconSize: 15,
                   onPressed: importing ? null : () => widget.onClose(tab),
                   icon: const Icon(Icons.close),
                 ),

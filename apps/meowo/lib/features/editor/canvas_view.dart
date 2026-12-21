@@ -1006,6 +1006,7 @@ class CanvasViewState extends State<CanvasView> {
                             swipeDx: _swipeDx,
                             staticPicture: picture,
                             selectionBounds: controller.selectionBounds,
+                            accentColor: Theme.of(context).colorScheme.primary,
                             showRotateHandle:
                                 !controller.readOnly && controller.hasSelectedStroke,
                             lassoRectangle: controller.lassoRectangle,
@@ -2565,6 +2566,7 @@ class _CanvasPainter extends CustomPainter {
     required this.swipeDx,
     required this.staticPicture,
     required this.selectionBounds,
+    required this.accentColor,
     this.showRotateHandle = false,
     required this.lassoRectangle,
     required this.brushes,
@@ -2584,6 +2586,7 @@ class _CanvasPainter extends CustomPainter {
   final double swipeDx;
   final ui.Picture staticPicture;
   final Rect? selectionBounds;
+  final Color accentColor;
   final bool showRotateHandle;
   final bool lassoRectangle;
   final BrushSettings brushes;
@@ -2648,7 +2651,7 @@ class _CanvasPainter extends CustomPainter {
     }
     if (liveInk.zoomWindowBox != null) {
       final box = liveInk.zoomWindowBox!;
-      const accent = Color(0xFFB4692A);
+      final accent = accentColor;
       canvas.drawRect(
         box,
         Paint()..color = accent.withValues(alpha: 0.08),
@@ -2708,7 +2711,7 @@ class _CanvasPainter extends CustomPainter {
   }
 
   void _paintSelection(Canvas canvas) {
-    const accent = Color(0xFFB4692A);
+    final accent = accentColor;
     final lassoPoints = liveInk.lasso;
     if (lassoPoints.length >= 2) {
       final path = Path()..moveTo(lassoPoints.first.dx, lassoPoints.first.dy);
@@ -2776,6 +2779,7 @@ class _CanvasPainter extends CustomPainter {
       return true;
     }
     if (selectionBounds != oldDelegate.selectionBounds ||
+        accentColor != oldDelegate.accentColor ||
         showRotateHandle != oldDelegate.showRotateHandle ||
         lassoRectangle != oldDelegate.lassoRectangle) {
       return true;

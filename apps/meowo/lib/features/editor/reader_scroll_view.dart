@@ -2146,105 +2146,205 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
-            if (showOverlayBar)
-              Positioned(
-                right: 14,
-                bottom: 74,
-                child: Material(
-                key: ValueKey(
-                  showInkBar ? 'reader-scroll-ink-bar' : 'reader-scroll-zoom-bar',
-                ),
-                color: scheme.surface.withValues(alpha: 0.94),
-                elevation: 4,
-                borderRadius: BorderRadius.circular(24),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showInkBar) ...[
-                        IconButton(
-                          key: const ValueKey('scroll-tool-hand'),
-                          tooltip: l10n.scrollBrowse,
-                          visualDensity: VisualDensity.compact,
-                          isSelected: controller.tool == EditorTool.hand,
-                          icon: const Icon(Icons.pan_tool_outlined, size: 18),
-                          onPressed: () => controller.setTool(EditorTool.hand),
-                        ),
-                        IconButton(
-                          key: const ValueKey('scroll-tool-pen'),
-                          tooltip: l10n.toolPen,
-                          visualDensity: VisualDensity.compact,
-                          isSelected: controller.tool == EditorTool.pen,
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          onPressed: () => controller.setTool(EditorTool.pen),
-                        ),
-                        IconButton(
-                          key: const ValueKey('scroll-tool-highlighter'),
-                          tooltip: l10n.toolHighlighter,
-                          visualDensity: VisualDensity.compact,
-                          isSelected: controller.tool == EditorTool.highlighter,
-                          icon: const Icon(Icons.border_color_outlined, size: 18),
-                          onPressed: () =>
-                              controller.setTool(EditorTool.highlighter),
-                        ),
-                        IconButton(
-                          key: const ValueKey('scroll-tool-eraser'),
-                          tooltip: l10n.toolEraser,
-                          visualDensity: VisualDensity.compact,
-                          isSelected: controller.tool == EditorTool.eraser,
-                          icon: const Icon(Icons.auto_fix_normal_outlined, size: 18),
-                          onPressed: () => controller.setTool(EditorTool.eraser),
-                        ),
-                        IconButton(
-                          key: const ValueKey('scroll-tool-undo'),
-                          tooltip: l10n.undo,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.undo, size: 18),
-                          onPressed: controller.canUndo ? controller.undo : null,
-                        ),
-                      ],
-                      IconButton(
-                        key: const ValueKey('scroll-zoom-out'),
-                        tooltip: '${l10n.zoom} -',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.remove, size: 18),
-                        onPressed: effectiveZoom > kReaderScrollMinZoom + 0.01
-                            ? () => setScrollZoom(_scrollZoom - zoomStepOut)
-                            : null,
-                      ),
-                      TextButton(
-                        key: const ValueKey('scroll-zoom-reset'),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(48, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          visualDensity: VisualDensity.compact,
-                          foregroundColor: scheme.onSurface,
-                        ),
-                        onPressed: (effectiveZoom - 1.0).abs() > 0.015
-                            ? resetZoom
-                            : null,
-                        child: Text(
-                          zoomPercentLabel,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: [ui.FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        key: const ValueKey('scroll-zoom-in'),
-                        tooltip: '${l10n.zoom} +',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.add, size: 18),
-                        onPressed: effectiveZoom < kReaderScrollMaxZoom - 0.01
-                            ? () => setScrollZoom(_scrollZoom + zoomStepIn)
-                            : null,
-                      ),
-                    ],
+            Positioned(
+              right: 14,
+              bottom: 74,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 190),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.92, end: 1.0).animate(animation),
+                    child: child,
                   ),
                 ),
+                child: showOverlayBar
+                    ? ClipRRect(
+                        key: ValueKey(
+                          showInkBar
+                              ? 'reader-scroll-ink-bar-clip'
+                              : 'reader-scroll-zoom-bar-clip',
+                        ),
+                        borderRadius: BorderRadius.circular(24),
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                          child: Material(
+                            key: ValueKey(
+                              showInkBar
+                                  ? 'reader-scroll-ink-bar'
+                                  : 'reader-scroll-zoom-bar',
+                            ),
+                            color: scheme.surfaceContainerLowest.withValues(
+                              alpha: 0.88,
+                            ),
+                            elevation: 3,
+                            shadowColor: scheme.shadow.withValues(alpha: 0.16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                              side: BorderSide(
+                                color: scheme.outlineVariant.withValues(
+                                  alpha: 0.65,
+                                ),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (showInkBar) ...[
+                                    IconButton(
+                                      key: const ValueKey('scroll-tool-hand'),
+                                      tooltip: l10n.scrollBrowse,
+                                      visualDensity: VisualDensity.compact,
+                                      isSelected:
+                                          controller.tool == EditorTool.hand,
+                                      icon: const Icon(
+                                        Icons.pan_tool_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        controller.setTool(EditorTool.hand);
+                                      },
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey('scroll-tool-pen'),
+                                      tooltip: l10n.toolPen,
+                                      visualDensity: VisualDensity.compact,
+                                      isSelected:
+                                          controller.tool == EditorTool.pen,
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        controller.setTool(EditorTool.pen);
+                                      },
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey(
+                                        'scroll-tool-highlighter',
+                                      ),
+                                      tooltip: l10n.toolHighlighter,
+                                      visualDensity: VisualDensity.compact,
+                                      isSelected:
+                                          controller.tool ==
+                                          EditorTool.highlighter,
+                                      icon: const Icon(
+                                        Icons.border_color_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        controller.setTool(
+                                          EditorTool.highlighter,
+                                        );
+                                      },
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey('scroll-tool-eraser'),
+                                      tooltip: l10n.toolEraser,
+                                      visualDensity: VisualDensity.compact,
+                                      isSelected:
+                                          controller.tool == EditorTool.eraser,
+                                      icon: const Icon(
+                                        Icons.auto_fix_normal_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        controller.setTool(EditorTool.eraser);
+                                      },
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey('scroll-tool-undo'),
+                                      tooltip: l10n.undo,
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(Icons.undo, size: 18),
+                                      onPressed: controller.canUndo
+                                          ? controller.undo
+                                          : null,
+                                    ),
+                                  ],
+                                  IconButton(
+                                    key: const ValueKey('scroll-zoom-out'),
+                                    tooltip: '${l10n.zoom} -',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.remove, size: 18),
+                                    onPressed:
+                                        effectiveZoom >
+                                                kReaderScrollMinZoom + 0.01
+                                            ? () => setScrollZoom(
+                                                _scrollZoom - zoomStepOut,
+                                              )
+                                            : null,
+                                  ),
+                                  TextButton(
+                                    key: const ValueKey('scroll-zoom-reset'),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(48, 32),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      foregroundColor: scheme.onSurface,
+                                    ),
+                                    onPressed:
+                                        (effectiveZoom - 1.0).abs() > 0.015
+                                            ? () {
+                                                unawaited(
+                                                  HapticFeedback.selectionClick(),
+                                                );
+                                                resetZoom();
+                                              }
+                                            : null,
+                                    child: Text(
+                                      zoomPercentLabel,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: [
+                                          ui.FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    key: const ValueKey('scroll-zoom-in'),
+                                    tooltip: '${l10n.zoom} +',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.add, size: 18),
+                                    onPressed:
+                                        effectiveZoom <
+                                                kReaderScrollMaxZoom - 0.01
+                                            ? () => setScrollZoom(
+                                                _scrollZoom + zoomStepIn,
+                                              )
+                                            : null,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
               ),
             ),
           ],

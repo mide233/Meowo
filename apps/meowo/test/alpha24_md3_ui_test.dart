@@ -13,6 +13,7 @@ import 'package:meowo/features/editor/epub_reflow_view.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/l10n.dart';
+import 'package:meowo/platform/dynamic_color.dart';
 import 'package:meowo/ui/theme.dart';
 
 import 'test_helpers.dart';
@@ -526,6 +527,148 @@ void main() {
     final firstColorHex =
         AppColors.penPalette.first.toARGB32().toRadixString(16).padLeft(8, '0');
     expect(find.byKey(ValueKey('quick-color-$firstColorHex')), findsOneWidget);
+  });
+
+  testWidgets('Material You Monet dynamic palette drives light/dark schemes and live MeowoApp theme', (tester) async {
+    const glacialPalette = DynamicPalette(
+      accent1: Color(0xFF2B6CB0),
+      accent2: Color(0xFF4A607A),
+      accent3: Color(0xFF7B5EA7),
+    );
+    final lightScheme = MeowoTheme.light(dynamicPalette: glacialPalette).colorScheme;
+    final darkScheme = MeowoTheme.dark(dynamicPalette: glacialPalette).colorScheme;
+    expect(lightScheme.primary, isNot(AppColors.accent));
+    expect(lightScheme.surfaceContainerLowest, const Color(0xFFFFFFFF));
+    expect(darkScheme.primary, isNot(const Color(0xFFE9B380)));
+    expect(darkScheme.brightness, Brightness.dark);
+
+    _setPhoneSurface(tester, const Size(1100, 760));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() => workspace.initialize());
+
+    await tester.pumpWidget(
+      MeowoApp(
+        workspace: workspace,
+        dynamicPaletteOverride: glacialPalette,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scaffoldContext = tester.element(find.byType(Scaffold).first);
+    final appliedPrimary = Theme.of(scaffoldContext).colorScheme.primary;
+    expect(appliedPrimary, equals(lightScheme.primary));
+  });
+
+  testWidgets('Wide tablet renders centered floating MD3 dock while narrow phone keeps edge-to-edge bar', (tester) async {
+    _setPhoneSurface(tester, const Size(1100, 760));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String docId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      docId = harness.repository
+          .createDocument(title: 'Dock Note', kind: DocumentKind.paged)
+          .document
+          .id;
+      await workspace.refresh();
+      await workspace.openDocument(docId);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-floating-dock')), findsOneWidget);
+
+    // Narrow phone switches cleanly to full-width compact bar without floating dock.
+    tester.view.physicalSize = const Size(412, 860);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-floating-dock')), findsNothing);
+  });
+
+  testWidgets('Locked active layer shows one-tap Unlock SnackBar action that unlocks immediately', (tester) async {
+    _setPhoneSurface(tester, const Size(1000, 760));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final created = harness.repository.createDocument(
+        title: 'Lock Unlock Note',
+        kind: DocumentKind.paged,
+      );
+      await workspace.refresh();
+      await workspace.openDocument(created.document.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final controller = workspace.activeTab!;
+    final activeLayerId = controller.activeLayerId!;
+    controller.setLayerLocked(activeLayerId, true);
+    await tester.pumpAndSettle();
+    expect(controller.activeLayer!.locked, isTrue);
+
+    // Attempting to add a text box on a locked layer emits layer_locked notice.
+    controller.addTextBox('Blocked note', center: Offset.zero, infinite: false);
+    await tester.pumpAndSettle();
+
+    final unlockAction = find.byKey(const ValueKey('notice-unlock-layer'));
+    expect(unlockAction, findsOneWidget);
+    await tester.tap(unlockAction);
+    await tester.pumpAndSettle();
+    expect(controller.activeLayer!.locked, isFalse);
+  });
+
+  testWidgets('Reader progress scrubber shows floating live page preview pill while dragging', (tester) async {
+    _setPhoneSurface(tester, const Size(1000, 760));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final pdfFile = File('${harness.dir.path}/scrub_10p.pdf');
+      _writeManyPageTestPdf(pdfFile, 10);
+      final imported = await harness.repository.importBook(pdfFile.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-scrub-preview-pill')), findsNothing);
+
+    final scrubber = find.byKey(const ValueKey('reader-page-scrubber'));
+    expect(scrubber, findsOneWidget);
+    final rect = tester.getRect(scrubber);
+    final gesture = await tester.startGesture(Offset(rect.left + 16, rect.center.dy));
+    await tester.pump();
+    await gesture.moveTo(Offset(rect.left + rect.width * 0.65, rect.center.dy));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('reader-scrub-preview-pill')), findsOneWidget);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader-scrub-preview-pill')), findsNothing);
+    expect(workspace.activeTab!.pageIndex, greaterThan(3));
   });
 }
 

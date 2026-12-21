@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -96,9 +97,29 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("mime"),
                         result,
                     )
+                    "getDynamicPalette" -> getDynamicPalette(result)
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun getDynamicPalette(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            result.success(null)
+            return
+        }
+        try {
+            val palette = hashMapOf<String, Int>(
+                "accent1" to getColor(android.R.color.system_accent1_500),
+                "accent2" to getColor(android.R.color.system_accent2_500),
+                "accent3" to getColor(android.R.color.system_accent3_500),
+                "lightPrimary" to getColor(android.R.color.system_accent1_600),
+                "darkPrimary" to getColor(android.R.color.system_accent1_200),
+            )
+            result.success(palette)
+        } catch (_: Exception) {
+            result.success(null)
+        }
     }
 
     override fun onDestroy() {

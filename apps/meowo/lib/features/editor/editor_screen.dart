@@ -169,8 +169,28 @@ class EditorScreenState extends State<EditorScreen> {
         return;
       }
       final l10n = context.l10n;
+      if (code == 'layer_locked' && !controller.readOnly) {
+        final activeId = controller.activeLayerId;
+        if (activeId != null) {
+          _showSnack(
+            _noticeText(l10n, code),
+            duration: const Duration(seconds: 4),
+            action: SnackBarAction(
+              key: const ValueKey('notice-unlock-layer'),
+              label: l10n.layerUnlock,
+              onPressed: () {
+                if (!controller.isDisposed) {
+                  controller.setLayerLocked(activeId, false);
+                }
+              },
+            ),
+          );
+          return;
+        }
+      }
       _showSnack(_noticeText(l10n, code), duration: const Duration(seconds: 3));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   String _noticeText(AppLocalizations l10n, String code) {
@@ -467,8 +487,10 @@ class EditorScreenState extends State<EditorScreen> {
                             children: [
                               Expanded(
                                 child: Container(
-                                  color: Theme.of(context).colorScheme.surfaceContainerLowest,
-                              child: Focus(
+                                  color: controller.kind == DocumentKind.infinite
+                                      ? Theme.of(context).colorScheme.surfaceContainerLowest
+                                      : Theme.of(context).colorScheme.surfaceContainerLow,
+                                  child: Focus(
                                 autofocus: true,
                                 focusNode: _canvasFocusNode,
                                 onKeyEvent: _handleCanvasKeyEvent,
@@ -512,16 +534,31 @@ class EditorScreenState extends State<EditorScreen> {
                         ],
                       ),
                     ),
-                        if (wide && _layersPanelOpen) ...[
-                          const VerticalDivider(width: 1),
-                          SizedBox(
-                            width: 268,
-                            child: LayersPanel(
-                              controller: controller,
-                              onClose: () => setState(() => _layersPanelOpen = false),
+                        if (wide)
+                          ClipRect(
+                            child: AnimatedSize(
+                              duration: const Duration(milliseconds: 240),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.centerLeft,
+                              child: _layersPanelOpen
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const VerticalDivider(width: 1),
+                                        SizedBox(
+                                          width: 268,
+                                          child: LayersPanel(
+                                            controller: controller,
+                                            onClose: () => setState(
+                                              () => _layersPanelOpen = false,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : const SizedBox.shrink(),
                             ),
                           ),
-                        ],
                       ],
                     );
                   },
@@ -584,6 +621,7 @@ class EditorScreenState extends State<EditorScreen> {
           right: 0,
           child: _chromeVisibility(
             visible: visible,
+            hiddenOffset: const Offset(0, -0.35),
             child: ReaderTopChrome(
               controller: controller,
               actions: actions,
@@ -631,6 +669,7 @@ class EditorScreenState extends State<EditorScreen> {
                 ),
               _chromeVisibility(
                 visible: visible,
+                hiddenOffset: const Offset(0, 0.35),
                 child: Column(
                   key: _readerBottomStackKey,
                   mainAxisSize: MainAxisSize.min,
@@ -666,17 +705,27 @@ class EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Widget _chromeVisibility({required bool visible, required Widget child}) {
+  Widget _chromeVisibility({
+    required bool visible,
+    required Widget child,
+    Offset hiddenOffset = Offset.zero,
+  }) {
     return ExcludeFocus(
       excluding: !visible,
       child: ExcludeSemantics(
         excluding: !visible,
         child: IgnorePointer(
           ignoring: !visible,
-          child: AnimatedOpacity(
-            opacity: visible ? 1 : 0,
-            duration: const Duration(milliseconds: 160),
-            child: child,
+          child: AnimatedSlide(
+            offset: visible ? Offset.zero : hiddenOffset,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: const Duration(milliseconds: 190),
+              curve: Curves.easeOutCubic,
+              child: child,
+            ),
           ),
         ),
       ),
@@ -811,13 +860,17 @@ class EditorScreenState extends State<EditorScreen> {
     double? bottomMargin,
   }) {
     if (!mounted) return;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final horizontalMargin = viewportWidth > 680
+        ? ((viewportWidth - 520) / 2).clamp(16.0, 480.0)
+        : 16.0;
     final effectiveBottomMargin =
         bottomMargin ??
         (controller.readerMode
             ? 72.0 +
                   (controller.hasTextSelection ? 44.0 : 0.0) +
                   (_readerSearchBarVisible ? 56.0 : 0.0)
-            : (controller.hasTextSelection ? 158.0 : 116.0));
+            : (controller.hasTextSelection ? 158.0 : 120.0));
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -825,7 +878,15 @@ class EditorScreenState extends State<EditorScreen> {
           content: Text(message),
           action: action,
           behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(16, 0, 16, effectiveBottomMargin),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          margin: EdgeInsets.fromLTRB(
+            horizontalMargin,
+            0,
+            horizontalMargin,
+            effectiveBottomMargin,
+          ),
           duration: duration,
         ),
       );

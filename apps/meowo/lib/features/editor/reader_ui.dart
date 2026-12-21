@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -231,23 +232,35 @@ class ReaderTopChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey('reader-top-bar'),
-      color: scheme.surface.withValues(alpha: 0.94),
-      elevation: 2,
-      child: SafeArea(
-        bottom: false,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 56),
-          child: Row(
-            children: [
-              IconButton(
-                key: const ValueKey('reader-back'),
-                tooltip: l10n.backToLibrary,
-                onPressed: actions.onBack,
-                icon: const Icon(Icons.arrow_back),
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Material(
+          key: const ValueKey('reader-top-bar'),
+          color: scheme.surface.withValues(alpha: 0.84),
+          elevation: 0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  width: 0.8,
+                ),
               ),
-              Expanded(
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Row(
+                  children: [
+                    IconButton(
+                      key: const ValueKey('reader-back'),
+                      tooltip: l10n.backToLibrary,
+                      onPressed: actions.onBack,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    Expanded(
                 child: Row(
                   children: [
                     Expanded(
@@ -389,6 +402,9 @@ class ReaderTopChrome extends StatelessWidget {
           ),
         ),
       ),
+    ),
+    ),
+    ),
     );
   }
 }
@@ -491,13 +507,25 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
         backIndex >= 0 &&
         backIndex < total &&
         backIndex != controller.pageIndex;
-    return Material(
-      key: const ValueKey('reader-bottom-bar'),
-      color: scheme.surface.withValues(alpha: 0.94),
-      elevation: 3,
-      child: SafeArea(
-        top: false,
-        child: Column(
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Material(
+          key: const ValueKey('reader-bottom-bar'),
+          color: scheme.surface.withValues(alpha: 0.84),
+          elevation: 0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  width: 0.8,
+                ),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (showJumpBack)
@@ -520,6 +548,36 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                   ),
                 ),
               ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 140),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: _scrubPageIndex != null
+                  ? Padding(
+                      key: const ValueKey('reader-scrub-preview-pill'),
+                      padding: const EdgeInsets.only(top: 6, bottom: 2),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          l10n.readingProgressFormat(pageToken, total),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onPrimaryContainer,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 54),
               child: Row(
@@ -541,6 +599,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                           behavior: HitTestBehavior.translucent,
                           onHorizontalDragStart: total > 1
                               ? (details) {
+                                  unawaited(HapticFeedback.selectionClick());
                                   setState(() {
                                     _scrubPageIndex = _indexForLocalDx(
                                       details.localPosition.dx,
@@ -558,6 +617,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                     total,
                                   );
                                   if (next != _scrubPageIndex) {
+                                    unawaited(HapticFeedback.selectionClick());
                                     setState(() => _scrubPageIndex = next);
                                   }
                                 }
@@ -631,6 +691,9 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
           ],
         ),
       ),
+    ),
+    ),
+    ),
     );
   }
 }

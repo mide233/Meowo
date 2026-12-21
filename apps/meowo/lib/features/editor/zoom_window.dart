@@ -343,7 +343,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
                     border: Border(
-                      top: BorderSide(color: AppColors.accent, width: 2),
+                      top: BorderSide(color: scheme.primary, width: 2),
                       bottom: BorderSide(color: scheme.outlineVariant),
                     ),
                   ),
@@ -498,6 +498,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               vector: controller.currentVector,
                               box: syncedBox,
                               scale: scale,
+                              accentColor: scheme.primary,
                             ),
                           ),
                         ),
@@ -538,6 +539,7 @@ class _ZoomWindowPainter extends CustomPainter {
     required this.vector,
     required this.box,
     required this.scale,
+    required this.accentColor,
   }) : super(repaint: liveInk);
 
   final _ZoomLiveInk liveInk;
@@ -549,6 +551,7 @@ class _ZoomWindowPainter extends CustomPainter {
   final dynamic vector;
   final Rect box;
   final double scale;
+  final Color accentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -604,13 +607,13 @@ class _ZoomWindowPainter extends CustomPainter {
     final zoneLeft = size.width * 0.78;
     canvas.drawRect(
       Rect.fromLTRB(zoneLeft, 0, size.width, size.height),
-      Paint()..color = AppColors.accent.withValues(alpha: 0.09),
+      Paint()..color = accentColor.withValues(alpha: 0.09),
     );
     canvas.drawLine(
       Offset(zoneLeft, 0),
       Offset(zoneLeft, size.height),
       Paint()
-        ..color = AppColors.accent.withValues(alpha: 0.45)
+        ..color = accentColor.withValues(alpha: 0.45)
         ..strokeWidth = 1.2,
     );
   }
@@ -622,5 +625,6 @@ class _ZoomWindowPainter extends CustomPainter {
       !identical(vector, oldDelegate.vector) ||
       box != oldDelegate.box ||
       scale != oldDelegate.scale ||
+      accentColor != oldDelegate.accentColor ||
       images.length != oldDelegate.images.length;
 }
