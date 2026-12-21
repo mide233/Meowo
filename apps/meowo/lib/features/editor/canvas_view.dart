@@ -1310,9 +1310,14 @@ class CanvasViewState extends State<CanvasView> {
     var nextZoom = _isInfinite
         ? (_baseZoom * distance / _baseDistance).clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
         : (_baseZoom * distance / _baseDistance).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
-    final intendedZoomOut = nextZoom < _zoom;
+    final zoomDelta = nextZoom - _zoom;
+    final intendedZoomOut = zoomDelta < -0.008
+        ? true
+        : (zoomDelta > 0.008 ? false : (_pinchZoomingOut ?? false));
     var zoomingOut = intendedZoomOut;
-    if (!_isInfinite && _pinchZoomingOut != null && intendedZoomOut != _pinchZoomingOut) {
+    if (!_isInfinite &&
+        _pinchZoomingOut != null &&
+        intendedZoomOut != _pinchZoomingOut) {
       _baseZoom = _zoom;
       _baseOffset = _offset;
       _baseCenter = center;
@@ -1320,7 +1325,9 @@ class CanvasViewState extends State<CanvasView> {
       nextZoom = _zoom;
       zoomingOut = false;
     }
-    _pinchZoomingOut = intendedZoomOut;
+    if (zoomDelta.abs() > 0.008) {
+      _pinchZoomingOut = intendedZoomOut;
+    }
     final pagePoint = (_baseCenter - _baseOffset) / (_fitScale * _baseZoom);
     setState(() {
       if (!_isInfinite && nextZoom <= 1.0001) {

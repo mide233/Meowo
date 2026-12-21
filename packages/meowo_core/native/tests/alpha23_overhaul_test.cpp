@@ -464,6 +464,85 @@ TEST(Alpha23, DetectsLateMimetypeEpubAndRejectsNonEpubZips) {
       "book_open_failed");
 }
 
+TEST(Alpha23, FixedLayoutSvgEpubClippedTileMatchesFullPageExactly) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const std::string container_xml =
+      "<?xml version=\"1.0\"?>"
+      "<container version=\"1.0\" "
+      "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+      "<rootfiles><rootfile full-path=\"OEBPS/standard.opf\" "
+      "media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+  const std::string opf =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+      "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" "
+      "unique-identifier=\"id\">"
+      "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+      "<dc:title>SVG Tile Exactness</dc:title>"
+      "<dc:language>en</dc:language>"
+      "<dc:identifier id=\"id\">urn:uuid:svg-tile</dc:identifier>"
+      "<meta property=\"rendition:layout\">pre-paginated</meta>"
+      "</metadata>"
+      "<manifest>"
+      "<item id=\"p0\" href=\"p0.xhtml\" media-type=\"application/xhtml+xml\"/>"
+      "</manifest>"
+      "<spine><itemref idref=\"p0\"/></spine></package>";
+  const std::string xhtml =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+      "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head>"
+      "<meta name=\"viewport\" content=\"width=1000, height=1400\"/></head>"
+      "<body><div>"
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\" height=\"100%\" "
+      "viewBox=\"0 0 1000 1400\">"
+      "<rect x=\"0\" y=\"0\" width=\"1000\" height=\"1400\" fill=\"#FFFFFF\"/>"
+      "<rect x=\"100\" y=\"200\" width=\"350\" height=\"300\" fill=\"#B4692A\"/>"
+      "<rect x=\"450\" y=\"500\" width=\"400\" height=\"400\" fill=\"#1E3A8A\"/>"
+      "<circle cx=\"500\" cy=\"700\" r=\"220\" fill=\"#2F6E49\"/>"
+      "</svg></div></body></html>";
+
+  const fs::path epub = temp.path / "svg_fixed.epub";
+  write_stored_zip(epub, {{"mimetype", "application/epub+zip"},
+                          {"META-INF/container.xml", container_xml},
+                          {"OEBPS/standard.opf", opf},
+                          {"OEBPS/p0.xhtml", xhtml}});
+
+  const std::string id =
+      core.call({{"op", "import_book"}, {"sourcePath", epub.string()}})["id"];
+
+  int32_t fw = 0, fh = 0, fstride = 0;
+  char* error = nullptr;
+  uint8_t* full = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 3.0, 0, 0, 0, 0, &fw, &fh, &fstride, &error);
+  ASSERT_NE(full, nullptr) << (error ? error : "");
+
+  constexpr int32_t kClipX = 320;
+  constexpr int32_t kClipY = 480;
+  constexpr int32_t kClipW = 700;
+  constexpr int32_t kClipH = 900;
+  int32_t cw = 0, ch = 0, cstride = 0;
+  uint8_t* clip = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 3.0, kClipX, kClipY, kClipW, kClipH,
+      &cw, &ch, &cstride, &error);
+  ASSERT_NE(clip, nullptr) << (error ? error : "");
+  ASSERT_EQ(cw, kClipW);
+  ASSERT_EQ(ch, kClipH);
+
+  int32_t row_diffs = 0;
+  for (int32_t y = 0; y < ch; ++y) {
+    const uint8_t* full_row =
+        full + static_cast<size_t>(kClipY + y) * fstride + kClipX * 4;
+    const uint8_t* clip_row = clip + static_cast<size_t>(y) * cstride;
+    if (std::memcmp(full_row, clip_row, static_cast<size_t>(cw) * 4) != 0) {
+      ++row_diffs;
+    }
+  }
+  EXPECT_EQ(row_diffs, 0);
+
+  meowo_buffer_free(clip);
+  meowo_buffer_free(full);
+}
+
 #endif  // MEOWO_HAS_MUPDF
 
 TEST(Alpha23, Mpk1BinaryStrokeTransportRoundTripAndCorruptGuards) {

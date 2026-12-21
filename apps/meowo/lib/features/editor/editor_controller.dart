@@ -726,9 +726,20 @@ class EditorController extends ChangeNotifier {
     );
     if (clampedRect.isEmpty) return;
 
-    // Cap tile scale so rendered tile stays within 2048x2048 px (<= 16 MiB RGBA).
+    // Pad slightly around viewport so tiny pans stay inside the sharp tile,
+    // then cap scale against the padded rect so the entire visible viewport
+    // fits within 2048x2048 without clipping the bottom/right edge.
+    final padX = clampedRect.width * 0.12;
+    final padY = clampedRect.height * 0.12;
+    final padded = ui.Rect.fromLTRB(
+      (clampedRect.left - padX).clamp(0.0, page.width),
+      (clampedRect.top - padY).clamp(0.0, page.height),
+      (clampedRect.right + padX).clamp(0.0, page.width),
+      (clampedRect.bottom + padY).clamp(0.0, page.height),
+    );
+
     var targetScale = effectiveScale.clamp(baseScale, 8.0).toDouble();
-    final maxDim = math.max(clampedRect.width, clampedRect.height);
+    final maxDim = math.max(padded.width, padded.height);
     if (maxDim * targetScale > 2048.0) {
       targetScale = (2048.0 / maxDim).clamp(baseScale, 8.0).toDouble();
     }
@@ -744,19 +755,16 @@ class EditorController extends ChangeNotifier {
       return;
     }
 
-    // Pad slightly around viewport so tiny pans stay inside the sharp tile.
-    final padX = clampedRect.width * 0.12;
-    final padY = clampedRect.height * 0.12;
-    final padded = ui.Rect.fromLTRB(
-      (clampedRect.left - padX).clamp(0.0, page.width),
-      (clampedRect.top - padY).clamp(0.0, page.height),
-      (clampedRect.right + padX).clamp(0.0, page.width),
-      (clampedRect.bottom + padY).clamp(0.0, page.height),
-    );
-    final clipX = (padded.left * targetScale).floor();
-    final clipY = (padded.top * targetScale).floor();
-    final clipW = math.max(1, ((padded.right * targetScale).ceil() - clipX).clamp(1, 2048));
-    final clipH = math.max(1, ((padded.bottom * targetScale).ceil() - clipY).clamp(1, 2048));
+    // Match native fz_round_rect bounds so C++ never truncates out_w < clipW
+    // and stretches the returned image into an oversized actualPageRect.
+    final pagePxW = math.max(1, (page.width * targetScale).floor());
+    final pagePxH = math.max(1, (page.height * targetScale).floor());
+    final clipX = (padded.left * targetScale).floor().clamp(0, pagePxW - 1);
+    final clipY = (padded.top * targetScale).floor().clamp(0, pagePxH - 1);
+    final clipRight = (padded.right * targetScale).ceil().clamp(clipX + 1, pagePxW);
+    final clipBottom = (padded.bottom * targetScale).ceil().clamp(clipY + 1, pagePxH);
+    final clipW = (clipRight - clipX).clamp(1, 2048);
+    final clipH = (clipBottom - clipY).clamp(1, 2048);
     final actualPageRect = ui.Rect.fromLTWH(
       clipX / targetScale,
       clipY / targetScale,

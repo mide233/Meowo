@@ -307,7 +307,56 @@ struct CachedDisplayList {
   int32_t page_index = -1;
   fz_display_list* list = nullptr;
   fz_rect bounds = fz_empty_rect;
+  bool has_scalable_image = false;
 };
+
+struct ScalableImageProbeDevice {
+  fz_device super;
+  bool found = false;
+};
+
+void probe_fill_image(fz_context* /*ctx*/, fz_device* dev, fz_image* img,
+                      fz_matrix /*ctm*/, float /*alpha*/,
+                      fz_color_params /*color_params*/) {
+  if (img && img->scalable) {
+    reinterpret_cast<ScalableImageProbeDevice*>(dev)->found = true;
+  }
+}
+
+void probe_fill_image_mask(fz_context* /*ctx*/, fz_device* dev, fz_image* img,
+                           fz_matrix /*ctm*/, fz_colorspace* /*cs*/,
+                           const float* /*color*/, float /*alpha*/,
+                           fz_color_params /*color_params*/) {
+  if (img && img->scalable) {
+    reinterpret_cast<ScalableImageProbeDevice*>(dev)->found = true;
+  }
+}
+
+bool display_list_has_scalable_image(fz_context* ctx, fz_display_list* list) {
+  if (!ctx || !list) return false;
+  ScalableImageProbeDevice* probe = nullptr;
+  bool found = false;
+  fz_var(probe);
+  fz_var(found);
+  fz_try(ctx) {
+    probe = reinterpret_cast<ScalableImageProbeDevice*>(
+        fz_new_device_of_size(ctx, sizeof(ScalableImageProbeDevice)));
+    probe->found = false;
+    probe->super.fill_image = probe_fill_image;
+    probe->super.fill_image_mask = probe_fill_image_mask;
+    fz_run_display_list(ctx, list, &probe->super, fz_identity, fz_infinite_rect,
+                        nullptr);
+    fz_close_device(ctx, &probe->super);
+    found = probe->found;
+  }
+  fz_always(ctx) {
+    if (probe) fz_drop_device(ctx, &probe->super);
+  }
+  fz_catch(ctx) {
+    found = false;
+  }
+  return found;
+}
 
 struct BookSession {
   std::string document_id;
@@ -551,13 +600,14 @@ CachedDisplayList* get_or_build_display_list(BookSession& session,
   }
   if (!ok || !list) return nullptr;
 
+  const bool scalable = display_list_has_scalable_image(session.ctx, list);
   while (session.display_lists.size() >= kMaxDisplayListsPerSession) {
     auto& back = session.display_lists.back();
     if (back.list) fz_drop_display_list(session.ctx, back.list);
     session.display_lists.pop_back();
   }
   session.display_lists.push_front(
-      CachedDisplayList{page_index, list, bounds});
+      CachedDisplayList{page_index, list, bounds, scalable});
   return &session.display_lists.front();
 }
 
@@ -770,45 +820,128 @@ RgbaRenderResult BookSessionCache::render_page_rgba(
   fz_var(stride);
   fz_var(ok);
 
-  fz_try(session->ctx) {
-    // alpha=1 produces tightly packed RGBA8888 (4 bytes/pixel) which Flutter
-    // ui.decodeImageFromPixels accepts natively with zero channel swizzling.
-    pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
-                                  target_bbox, nullptr, 1);
-    fz_clear_pixmap_with_value(session->ctx, pix, 255);
-    dev = fz_new_draw_device(session->ctx, fz_identity, pix);
-    fz_run_display_list(session->ctx, dl->list, dev, ctm,
-                        fz_rect_from_irect(target_bbox), nullptr);
-    fz_close_device(session->ctx, dev);
+  // MuPDF 1.26.3's `fz_get_pixmap_from_image` for `image->scalable` (inline
+  // <svg> in fixed-layout EPUBs) returns a subarea pixmap without updating
+  // `local_ctm`, causing clipped tiles to stretch/misalign. When a clipped tile
+  // is requested on a page containing a scalable image, render the full page at
+  // a bounded high-res scale (never triggering subarea cropping inside MuPDF)
+  // and crop the exact target sub-rectangle in memory.
+  const bool is_clipped = (clip_w > 0 && clip_h > 0) &&
+                          (target_bbox.x0 != page_bbox.x0 ||
+                           target_bbox.y0 != page_bbox.y0 ||
+                           target_bbox.x1 != page_bbox.x1 ||
+                           target_bbox.y1 != page_bbox.y1);
+  const bool use_full_then_crop = is_clipped && dl->has_scalable_image;
 
-    const int32_t w = fz_pixmap_width(session->ctx, pix);
-    const int32_t h = fz_pixmap_height(session->ctx, pix);
-    const int32_t n = fz_pixmap_components(session->ctx, pix);
-    const ptrdiff_t src_stride = fz_pixmap_stride(session->ctx, pix);
-    if (w <= 0 || h <= 0 || n != 4) {
-      fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Unexpected pixmap format");
-    }
-    stride = w * 4;
-    const size_t total_bytes =
-        static_cast<size_t>(stride) * static_cast<size_t>(h);
-    pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
-    if (!pixels) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Out of memory");
-    const unsigned char* src = fz_pixmap_samples(session->ctx, pix);
-    if (src_stride == stride) {
-      std::memcpy(pixels, src, total_bytes);
-    } else {
-      for (int32_t row = 0; row < h; ++row) {
+  fz_try(session->ctx) {
+    if (use_full_then_crop) {
+      constexpr float kMaxFullScalableDim = 3400.0f;
+      const float page_w_pts = std::max(1.0f, dl->bounds.x1 - dl->bounds.x0);
+      const float page_h_pts = std::max(1.0f, dl->bounds.y1 - dl->bounds.y0);
+      const float render_scale =
+          std::min(fscale, kMaxFullScalableDim / std::max(page_w_pts, page_h_pts));
+      const fz_matrix full_ctm =
+          fz_concat(fz_translate(-dl->bounds.x0, -dl->bounds.y0),
+                    fz_scale(render_scale, render_scale));
+      const fz_irect full_bbox =
+          fz_round_rect(fz_transform_rect(dl->bounds, full_ctm));
+      const int32_t full_w = full_bbox.x1 - full_bbox.x0;
+      const int32_t full_h = full_bbox.y1 - full_bbox.y0;
+      if (full_w <= 0 || full_h <= 0) {
+        fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Empty scalable page bounds");
+      }
+
+      pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
+                                    full_bbox, nullptr, 1);
+      fz_clear_pixmap_with_value(session->ctx, pix, 255);
+      dev = fz_new_draw_device(session->ctx, fz_identity, pix);
+      fz_run_display_list(session->ctx, dl->list, dev, full_ctm,
+                          fz_rect_from_irect(full_bbox), nullptr);
+      fz_close_device(session->ctx, dev);
+
+      const double ratio = static_cast<double>(render_scale) /
+                           static_cast<double>(fscale);
+      const int32_t cx0 = std::clamp(
+          static_cast<int32_t>(
+              std::floor((target_bbox.x0 - page_bbox.x0) * ratio)),
+          0, std::max(0, full_w - 1));
+      const int32_t cy0 = std::clamp(
+          static_cast<int32_t>(
+              std::floor((target_bbox.y0 - page_bbox.y0) * ratio)),
+          0, std::max(0, full_h - 1));
+      const int32_t cx1 = std::clamp(
+          static_cast<int32_t>(
+              std::ceil((target_bbox.x1 - page_bbox.x0) * ratio)),
+          cx0 + 1, full_w);
+      const int32_t cy1 = std::clamp(
+          static_cast<int32_t>(
+              std::ceil((target_bbox.y1 - page_bbox.y0) * ratio)),
+          cy0 + 1, full_h);
+      const int32_t crop_w = cx1 - cx0;
+      const int32_t crop_h = cy1 - cy0;
+      const int32_t n = fz_pixmap_components(session->ctx, pix);
+      const ptrdiff_t src_stride = fz_pixmap_stride(session->ctx, pix);
+      if (crop_w <= 0 || crop_h <= 0 || n != 4) {
+        fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Unexpected pixmap format");
+      }
+      stride = crop_w * 4;
+      const size_t total_bytes =
+          static_cast<size_t>(stride) * static_cast<size_t>(crop_h);
+      pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
+      if (!pixels) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Out of memory");
+      const unsigned char* src = fz_pixmap_samples(session->ctx, pix);
+      for (int32_t row = 0; row < crop_h; ++row) {
         std::memcpy(pixels + static_cast<size_t>(row) * stride,
-                    src + static_cast<ptrdiff_t>(row) * src_stride,
+                    src + static_cast<ptrdiff_t>(cy0 + row) * src_stride +
+                        static_cast<ptrdiff_t>(cx0) * 4,
                     static_cast<size_t>(stride));
       }
+      out.width = crop_w;
+      out.height = crop_h;
+      out.stride = stride;
+      out.pixels = pixels;
+      pixels = nullptr;
+      ok = true;
+    } else {
+      // alpha=1 produces tightly packed RGBA8888 (4 bytes/pixel) which Flutter
+      // ui.decodeImageFromPixels accepts natively with zero channel swizzling.
+      pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
+                                    target_bbox, nullptr, 1);
+      fz_clear_pixmap_with_value(session->ctx, pix, 255);
+      dev = fz_new_draw_device(session->ctx, fz_identity, pix);
+      fz_run_display_list(session->ctx, dl->list, dev, ctm,
+                          fz_rect_from_irect(target_bbox), nullptr);
+      fz_close_device(session->ctx, dev);
+
+      const int32_t w = fz_pixmap_width(session->ctx, pix);
+      const int32_t h = fz_pixmap_height(session->ctx, pix);
+      const int32_t n = fz_pixmap_components(session->ctx, pix);
+      const ptrdiff_t src_stride = fz_pixmap_stride(session->ctx, pix);
+      if (w <= 0 || h <= 0 || n != 4) {
+        fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Unexpected pixmap format");
+      }
+      stride = w * 4;
+      const size_t total_bytes =
+          static_cast<size_t>(stride) * static_cast<size_t>(h);
+      pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
+      if (!pixels) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Out of memory");
+      const unsigned char* src = fz_pixmap_samples(session->ctx, pix);
+      if (src_stride == stride) {
+        std::memcpy(pixels, src, total_bytes);
+      } else {
+        for (int32_t row = 0; row < h; ++row) {
+          std::memcpy(pixels + static_cast<size_t>(row) * stride,
+                      src + static_cast<ptrdiff_t>(row) * src_stride,
+                      static_cast<size_t>(stride));
+        }
+      }
+      out.width = w;
+      out.height = h;
+      out.stride = stride;
+      out.pixels = pixels;
+      pixels = nullptr;
+      ok = true;
     }
-    out.width = w;
-    out.height = h;
-    out.stride = stride;
-    out.pixels = pixels;
-    pixels = nullptr;
-    ok = true;
   }
   fz_always(session->ctx) {
     if (dev) fz_drop_device(session->ctx, dev);
