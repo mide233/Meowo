@@ -1788,9 +1788,64 @@ std::optional<std::string> rewrite_wikilinks_in_markdown(
                 std::string_view target_sv =
                     (bar == std::string_view::npos) ? inner
                                                     : inner.substr(0, bar);
-                if (ascii_lower_trim_ws(std::string(target_sv)) == old_norm) {
+                // Trim leading and trailing spaces/tabs before exact-title check.
+                size_t trim_start = 0;
+                while (trim_start < target_sv.size() &&
+                       (target_sv[trim_start] == ' ' ||
+                        target_sv[trim_start] == '\t')) {
+                  trim_start++;
+                }
+                size_t trim_end = target_sv.size();
+                while (trim_end > trim_start &&
+                       (target_sv[trim_end - 1] == ' ' ||
+                        target_sv[trim_end - 1] == '\t')) {
+                  trim_end--;
+                }
+                std::string_view trimmed_target =
+                    target_sv.substr(trim_start, trim_end - trim_start);
+
+                // First check exact match on the unstripped title (supports docs
+                // literally titled e.g. "Sprint #p2"); only strip trailing #pN
+                // anchor when the unstripped title doesn't match directly.
+                bool matched = false;
+                std::string_view anchor_sv;
+                if (ascii_lower_trim_ws(std::string(trimmed_target)) ==
+                    old_norm) {
+                  matched = true;
+                } else {
+                  const size_t hash = trimmed_target.rfind('#');
+                  if (hash != std::string_view::npos && hash > 0 &&
+                      hash + 2 <= trimmed_target.size() &&
+                      (trimmed_target[hash + 1] == 'p' ||
+                       trimmed_target[hash + 1] == 'P')) {
+                    const size_t digits_len = trimmed_target.size() - (hash + 2);
+                    if (digits_len >= 1 && digits_len <= 6 &&
+                        trimmed_target[hash + 2] != '0') {
+                      bool all_digits = true;
+                      for (size_t k = hash + 2; k < trimmed_target.size(); ++k) {
+                        if (trimmed_target[k] < '0' || trimmed_target[k] > '9') {
+                          all_digits = false;
+                          break;
+                        }
+                      }
+                      if (all_digits) {
+                        std::string_view title_sv =
+                            trimmed_target.substr(0, hash);
+                        if (ascii_lower_trim_ws(std::string(title_sv)) ==
+                            old_norm) {
+                          matched = true;
+                          anchor_sv = trimmed_target.substr(hash);
+                        }
+                      }
+                    }
+                  }
+                }
+                if (matched) {
                   out.append("[[");
                   out.append(new_title);
+                  if (!anchor_sv.empty()) {
+                    out.append(anchor_sv.data(), anchor_sv.size());
+                  }
                   if (bar != std::string_view::npos) {
                     out.append(inner.data() + bar, inner.size() - bar);
                   }

@@ -4735,6 +4735,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Wiki-Link Mentions'**
   String get backlinksMentions;
+
+  /// No description provided for @copyPageLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy page link'**
+  String get copyPageLink;
+
+  /// No description provided for @pageLinkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Page link copied'**
+  String get pageLinkCopied;
+
+  /// No description provided for @wikiLinkPeekOpenInSplit.
+  ///
+  /// In en, this message translates to:
+  /// **'Split view'**
+  String get wikiLinkPeekOpenInSplit;
+
+  /// No description provided for @wikiLinkPeekCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create note'**
+  String get wikiLinkPeekCreate;
+
+  /// No description provided for @wikiLinkPeekMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This note does not exist yet.'**
+  String get wikiLinkPeekMissing;
+
+  /// No description provided for @wikiLinkPeekEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No text preview on this page yet.'**
+  String get wikiLinkPeekEmpty;
+
+  /// No description provided for @wikiLinkPeekPageBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} of {total}'**
+  String wikiLinkPeekPageBadge(int page, int total);
 }
 
 class _AppLocalizationsDelegate

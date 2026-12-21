@@ -98,6 +98,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       .clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom)
       .toDouble();
 
+  /// Read-only live anchor page index in continuous scroll mode (avoids
+  /// flushing or mutating state when copying the current page link).
+  int get currentAnchorIndex => _anchorIndex;
+
   bool get _recentlyPinched {
     final ended = _lastPinchEndTime;
     if (ended == null) return false;

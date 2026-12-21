@@ -96,6 +96,32 @@ std::string ascii_lower_trimmed(std::string s) {
   return s;
 }
 
+// Strips a valid trailing page anchor `#p<digits>` (1..6 digits, non-zero)
+// while leaving literal `#` inside document titles like "C# Basics" untouched.
+std::string strip_wikilink_page_anchor(std::string raw) {
+  raw = trim(std::move(raw));
+  const size_t hash = raw.rfind('#');
+  if (hash != std::string::npos && hash > 0 && hash + 2 <= raw.size()) {
+    const char p = raw[hash + 1];
+    if (p == 'p' || p == 'P') {
+      const size_t digits_len = raw.size() - (hash + 2);
+      if (digits_len >= 1 && digits_len <= 6 && raw[hash + 2] != '0') {
+        bool all_digits = true;
+        for (size_t i = hash + 2; i < raw.size(); ++i) {
+          if (raw[i] < '0' || raw[i] > '9') {
+            all_digits = false;
+            break;
+          }
+        }
+        if (all_digits) {
+          return trim(raw.substr(0, hash));
+        }
+      }
+    }
+  }
+  return raw;
+}
+
 std::vector<std::string> extract_wikilink_titles_shared(
     const std::string& text, size_t max_titles = 64) {
   std::vector<std::string> out;
@@ -121,8 +147,15 @@ std::vector<std::string> extract_wikilink_titles_shared(
         const size_t bar = raw.find('|');
         if (bar != std::string::npos) raw.resize(bar);
         raw = trim(std::move(raw));
-        if (!raw.empty() && seen.insert(ascii_lower_trimmed(raw)).second) {
-          out.push_back(std::move(raw));
+        if (!raw.empty()) {
+          const std::string base = strip_wikilink_page_anchor(raw);
+          if (base != raw && seen.insert(ascii_lower_trimmed(raw)).second) {
+            out.push_back(raw);
+          }
+          if (!base.empty() && out.size() < max_titles &&
+              seen.insert(ascii_lower_trimmed(base)).second) {
+            out.push_back(base);
+          }
         }
         pos = close + 2;
         continue;
@@ -133,8 +166,8 @@ std::vector<std::string> extract_wikilink_titles_shared(
   return out;
 }
 
-// Fast targeted scan checking whether |text| contains [[target]] or [[target|...]]
-// without capping out after 64 unrelated links in huge index notes.
+// Fast targeted scan checking whether |text| contains [[target]],
+// [[target#pN]], or [[target#pN|...]] without capping out after 64 links.
 bool text_mentions_wikilink(const std::string& text,
                             const std::string& target_norm) {
   if (target_norm.empty()) return false;
@@ -158,7 +191,12 @@ bool text_mentions_wikilink(const std::string& text,
           raw.find(']') == std::string::npos) {
         const size_t bar = raw.find('|');
         if (bar != std::string::npos) raw.resize(bar);
-        if (ascii_lower_trimmed(std::move(raw)) == target_norm) {
+        raw = trim(std::move(raw));
+        if (ascii_lower_trimmed(raw) == target_norm) {
+          return true;
+        }
+        const std::string base = strip_wikilink_page_anchor(raw);
+        if (base != raw && ascii_lower_trimmed(base) == target_norm) {
           return true;
         }
         pos = close + 2;

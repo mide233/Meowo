@@ -921,6 +921,19 @@
     }
   },
   "backlinksMentions": "Wiki-Link Mentions",
+  "copyPageLink": "Copy page link",
+  "pageLinkCopied": "Page link copied",
+  "wikiLinkPeekOpenInSplit": "Split view",
+  "wikiLinkPeekCreate": "Create note",
+  "wikiLinkPeekMissing": "This note does not exist yet.",
+  "wikiLinkPeekEmpty": "No text preview on this page yet.",
+  "wikiLinkPeekPageBadge": "Page {page} of {total}",
+  "@wikiLinkPeekPageBadge": {
+    "placeholders": {
+      "page": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

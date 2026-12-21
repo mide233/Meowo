@@ -2523,4 +2523,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backlinksMentions => 'Wiki-Link Mentions';
+
+  @override
+  String get copyPageLink => 'Copy page link';
+
+  @override
+  String get pageLinkCopied => 'Page link copied';
+
+  @override
+  String get wikiLinkPeekOpenInSplit => 'Split view';
+
+  @override
+  String get wikiLinkPeekCreate => 'Create note';
+
+  @override
+  String get wikiLinkPeekMissing => 'This note does not exist yet.';
+
+  @override
+  String get wikiLinkPeekEmpty => 'No text preview on this page yet.';
+
+  @override
+  String wikiLinkPeekPageBadge(int page, int total) {
+    return 'Page $page of $total';
+  }
 }

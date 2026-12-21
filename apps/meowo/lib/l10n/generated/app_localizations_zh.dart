@@ -2474,4 +2474,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backlinksMentions => '双链提及';
+
+  @override
+  String get copyPageLink => '复制页面双链';
+
+  @override
+  String get pageLinkCopied => '已复制页面双链';
+
+  @override
+  String get wikiLinkPeekOpenInSplit => '分屏打开';
+
+  @override
+  String get wikiLinkPeekCreate => '创建笔记';
+
+  @override
+  String get wikiLinkPeekMissing => '该笔记尚未创建。';
+
+  @override
+  String get wikiLinkPeekEmpty => '当前页暂无文本预览。';
+
+  @override
+  String wikiLinkPeekPageBadge(int page, int total) {
+    return '第 $page / $total 页';
+  }
 }

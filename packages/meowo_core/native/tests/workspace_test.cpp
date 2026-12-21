@@ -2105,3 +2105,73 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
   EXPECT_EQ(dup_memo_after["sourceRef"]["documentTitle"], "Unique One");
   (void)dup2;
 }
+
+TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const json book_note = core.call(
+      {{"op", "create_document"}, {"title", "Old Algebra"}, {"kind", "paged"}});
+  const std::string book_id = book_note["document"]["id"];
+  const json csharp_note = core.call(
+      {{"op", "create_document"}, {"title", "C# Basics"}, {"kind", "paged"}});
+  const std::string csharp_id = csharp_note["document"]["id"];
+
+  const json memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown",
+        "Check [[Old Algebra#p3]], [[Old Algebra#p3|Fig 1]], and [[C# Basics#p2]]."}});
+
+  // Backlinks resolve anchored links to base document titles (including C# Basics).
+  const json alg_bl =
+      core.call({{"op", "list_document_backlinks"}, {"documentId", book_id}});
+  EXPECT_EQ(alg_bl["counts"]["memos"].get<int64_t>(), 1);
+  const json cs_bl =
+      core.call({{"op", "list_document_backlinks"}, {"documentId", csharp_id}});
+  EXPECT_EQ(cs_bl["counts"]["memos"].get<int64_t>(), 1);
+
+  // Knowledge Graph edges connect memo to both anchored targets.
+  const json graph = core.call({{"op", "get_knowledge_graph"}});
+  bool found_alg_edge = false;
+  bool found_cs_edge = false;
+  for (const auto& edge : graph["edges"]) {
+    const std::string target = edge["target"];
+    if (target == "doc:" + book_id) found_alg_edge = true;
+    if (target == "doc:" + csharp_id) found_cs_edge = true;
+  }
+  EXPECT_TRUE(found_alg_edge);
+  EXPECT_TRUE(found_cs_edge);
+
+  // Renaming preserves `#p3`, `|Fig 1`, and literal `#` in "C# Basics#p2"!
+  const json r1 = core.call({{"op", "rename_document"},
+                             {"id", book_id},
+                             {"title", "Modern Algebra"}});
+  EXPECT_EQ(r1["updatedWikiLinks"].get<int64_t>(), 2);
+  const json r2 = core.call({{"op", "rename_document"},
+                             {"id", csharp_id},
+                             {"title", "C# Advanced"}});
+  EXPECT_EQ(r2["updatedWikiLinks"].get<int64_t>(), 1);
+
+  const json memo_after =
+      core.call({{"op", "get_memo"}, {"id", memo["memo"]["id"]}})["memo"];
+  EXPECT_EQ(
+      memo_after["basicMarkdown"],
+      "Check [[Modern Algebra#p3]], [[Modern Algebra#p3|Fig 1]], and [[C# Advanced#p2]].");
+
+  // Document literally named "Sprint #p2" matches directly for backlinks,
+  // graph edges, and rename refactoring without stripping #p2.
+  const json literal_doc = core.call(
+      {{"op", "create_document"}, {"title", "Sprint #p2"}, {"kind", "paged"}});
+  const std::string lit_id = literal_doc["document"]["id"];
+  const json lit_memo = core.call(
+      {{"op", "create_memo"}, {"basicMarkdown", "Track [[Sprint #p2]] now."}});
+  const json lit_bl =
+      core.call({{"op", "list_document_backlinks"}, {"documentId", lit_id}});
+  EXPECT_EQ(lit_bl["counts"]["memos"].get<int64_t>(), 1);
+  const json lit_renamed = core.call(
+      {{"op", "rename_document"}, {"id", lit_id}, {"title", "Sprint Two"}});
+  EXPECT_EQ(lit_renamed["updatedWikiLinks"].get<int64_t>(), 1);
+  const json lit_memo_after =
+      core.call({{"op", "get_memo"}, {"id", lit_memo["memo"]["id"]}})["memo"];
+  EXPECT_EQ(lit_memo_after["basicMarkdown"], "Track [[Sprint Two]] now.");
+}

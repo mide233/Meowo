@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
@@ -7,6 +10,10 @@ import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import 'markdown_text.dart';
+import 'wiki_link_parser.dart';
+
+export 'wiki_link_parser.dart';
 
 /// Active unclosed `[[query` span at the caret inside a Markdown editor.
 class WikiLinkQuery {
@@ -105,6 +112,7 @@ TextEditingValue applyWikiLinkCompletion(
   final cleanTitle = targetTitle
       .replaceAll(']', '')
       .replaceAll('[', '')
+      .replaceAll('`', '')
       .replaceAll('\r', ' ')
       .replaceAll('\n', ' ')
       .trim();
@@ -124,24 +132,14 @@ TextEditingValue applyWikiLinkCompletion(
 }
 
 bool _wikiLinkOpening = false;
+bool _wikiLinkPeeking = false;
 
-/// Resolves a clicked `[[Target]]` wiki-link against [workspace.allActiveDocuments].
-/// Opens an existing matching Book/Note immediately; if none exists and the
-/// workspace is writable, offers 1-tap creation (classic Obsidian workflow).
-Future<void> openOrCreateWikiLink(
-  BuildContext context,
+DocumentSummary? _resolveWikiLinkDocument(
   WorkspaceController workspace,
-  String rawTarget,
-) async {
-  if (_wikiLinkOpening) return;
-  final target = rawTarget.trim();
-  if (target.isEmpty) return;
-  _wikiLinkOpening = true;
-  final l10n = context.l10n;
-  final nav = Navigator.of(context);
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  final lower = target.toLowerCase();
-
+  String title,
+) {
+  final lower = title.trim().toLowerCase();
+  if (lower.isEmpty) return null;
   DocumentSummary? findMatch(Iterable<DocumentSummary> docs) {
     for (final doc in docs) {
       if (!doc.isDeleted && doc.title.trim().toLowerCase() == lower) {
@@ -151,15 +149,76 @@ Future<void> openOrCreateWikiLink(
     return null;
   }
 
-  try {
-    var match = findMatch(workspace.allActiveDocuments);
-    if (match == null) {
-      try {
-        match = findMatch(workspace.repository.listDocuments(trash: false));
-      } catch (_) {}
+  var match = findMatch(workspace.allActiveDocuments);
+  if (match == null) {
+    try {
+      match = findMatch(workspace.repository.listDocuments(trash: false));
+    } catch (_) {}
+  }
+  return match;
+}
+
+/// Resolves [rawTarget] checking for an exact literal title match FIRST (so
+/// documents literally named e.g. `"Sprint #p2"` resolve cleanly), before
+/// stripping any trailing `#pN` page anchor.
+({DocumentSummary? match, ParsedWikiLink parsed}) _resolveWikiLinkTarget(
+  WorkspaceController workspace,
+  String rawTarget,
+) {
+  final trimmed = rawTarget.trim();
+  if (trimmed.isEmpty) {
+    return (match: null, parsed: const ParsedWikiLink(title: ''));
+  }
+  final parsed = parseWikiLinkTarget(trimmed);
+  if (parsed.hasPageAnchor) {
+    final exactLiteral = _resolveWikiLinkDocument(workspace, trimmed);
+    if (exactLiteral != null) {
+      return (match: exactLiteral, parsed: ParsedWikiLink(title: trimmed));
     }
+  }
+  final match = _resolveWikiLinkDocument(workspace, parsed.title);
+  return (match: match, parsed: parsed);
+}
+
+/// Resolves a clicked `[[Target]]` or `[[Target#pN]]` wiki-link against
+/// [workspace.allActiveDocuments]. Opens an existing matching Book/Note
+/// immediately (jumping to the target page when anchored, or opening side by
+/// side when [openInSplit] is true); if none exists and the workspace is
+/// writable, offers 1-tap creation.
+Future<void> openOrCreateWikiLink(
+  BuildContext context,
+  WorkspaceController workspace,
+  String rawTarget, {
+  bool openInSplit = false,
+  bool skipCreateConfirm = false,
+}) async {
+  if (_wikiLinkOpening) return;
+  final resolved = _resolveWikiLinkTarget(workspace, rawTarget);
+  final parsed = resolved.parsed;
+  final targetTitle = parsed.title;
+  if (targetTitle.isEmpty) return;
+  _wikiLinkOpening = true;
+  final l10n = context.l10n;
+  final nav = Navigator.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final wideEnoughForSplit =
+      MediaQuery.maybeSizeOf(context)?.width != null &&
+      MediaQuery.sizeOf(context).width >= kSplitScreenMinWidth;
+
+  try {
+    final match = resolved.match;
     if (match != null) {
-      await workspace.openDocument(match.id);
+      if (openInSplit && wideEnoughForSplit) {
+        await workspace.openDocumentInSplitAtPage(
+          match.id,
+          pageIndex: parsed.pageIndex,
+        );
+      } else {
+        await workspace.openDocumentAtPage(
+          match.id,
+          pageIndex: parsed.pageIndex,
+        );
+      }
       if (context.mounted) {
         nav.popUntil((r) => r.isFirst);
       }
@@ -168,30 +227,36 @@ Future<void> openOrCreateWikiLink(
     if (workspace.readOnly) {
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l10n.wikiLinkNotFound(target))));
+        ..showSnackBar(
+          SnackBar(content: Text(l10n.wikiLinkNotFound(targetTitle))),
+        );
       return;
     }
-    final create = await showMeowoDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const ValueKey('wikilink-create-dialog'),
-        title: Text(ctx.l10n.wikiLinkCreateTitle),
-        content: Text(ctx.l10n.wikiLinkCreateBody(target)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(ctx.l10n.cancel),
-          ),
-          FilledButton(
-            key: const ValueKey('wikilink-create-confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(ctx.l10n.create),
-          ),
-        ],
-      ),
-    );
-    if (create != true || !context.mounted) return;
-    await workspace.createDocument(title: target, kind: DocumentKind.paged);
+    bool create = skipCreateConfirm;
+    if (!create) {
+      final confirmed = await showMeowoDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const ValueKey('wikilink-create-dialog'),
+          title: Text(ctx.l10n.wikiLinkCreateTitle),
+          content: Text(ctx.l10n.wikiLinkCreateBody(targetTitle)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(ctx.l10n.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('wikilink-create-confirm'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(ctx.l10n.create),
+            ),
+          ],
+        ),
+      );
+      create = confirmed == true;
+    }
+    if (!create || !context.mounted) return;
+    await workspace.createDocument(title: targetTitle, kind: DocumentKind.paged);
     if (context.mounted) {
       nav.popUntil((r) => r.isFirst);
     }
@@ -203,6 +268,296 @@ Future<void> openOrCreateWikiLink(
     }
   } finally {
     _wikiLinkOpening = false;
+  }
+}
+
+String _extractWikiLinkPagePreview(PageModel page) {
+  final chunks = <String>[];
+  final bodyMd = page.body?.markdown.trim() ?? '';
+  if (bodyMd.isNotEmpty) {
+    chunks.add(plainTextForSemantics(bodyMd));
+  }
+  for (final layer in page.layers) {
+    if (!layer.visible) continue;
+    for (final el in layer.elements) {
+      if (el is TextElement && el.markdown.trim().isNotEmpty) {
+        chunks.add(plainTextForSemantics(el.markdown));
+      }
+      if (chunks.length >= 4) break;
+    }
+    if (chunks.length >= 4) break;
+  }
+  if (chunks.isEmpty && page.textContent.trim().isNotEmpty) {
+    chunks.add(page.textContent.trim());
+  }
+  final combined = chunks
+      .join(' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (combined.length <= 240) return combined;
+  return '${combined.substring(0, 239)}…';
+}
+
+enum _WikiLinkPeekAction { open, openSplit, create }
+
+/// Shows an instant, read-only glass peek card for a tapped `[[Wiki-Link]]`
+/// (with optional `#pN` page preview), offering 1-tap **Open**, **Split View**
+/// (on wide screens `>= 680dp`), and **Copy Link** without interrupting the
+/// user's current page until chosen.
+Future<void> showWikiLinkPeekSheet(
+  BuildContext context,
+  WorkspaceController workspace,
+  String rawTarget, {
+  String? currentDocumentId,
+  Future<bool> Function()? beforeNavigate,
+}) async {
+  if (_wikiLinkPeeking || _wikiLinkOpening) return;
+  final resolved = _resolveWikiLinkTarget(workspace, rawTarget);
+  final parsed = resolved.parsed;
+  if (parsed.title.isEmpty) return;
+
+  _wikiLinkPeeking = true;
+  try {
+    final match = resolved.match;
+    String? previewText;
+    int? resolvedPageNumber;
+    int? totalPages;
+    if (match != null) {
+      final openTab = workspace.tabs
+          .where((t) => t.documentId == match.id && !t.isDisposed)
+          .firstOrNull;
+      final liveCount = openTab != null && openTab.pages.isNotEmpty
+          ? openTab.pages.length
+          : (match.pageCount > 0 ? match.pageCount : 1);
+      totalPages = liveCount;
+      final targetIndex = (parsed.pageIndex ?? 0).clamp(0, totalPages - 1);
+      resolvedPageNumber = targetIndex + 1;
+      try {
+        final PageModel? page =
+            (openTab != null && openTab.pageIndex == targetIndex && openTab.page != null)
+                ? openTab.page
+                : workspace.repository.getPage(match.id, pageIndex: targetIndex);
+        if (page != null) {
+          final snippet = _extractWikiLinkPagePreview(page);
+          if (snippet.isNotEmpty) previewText = snippet;
+        }
+      } catch (_) {
+        // Preview is strictly best-effort and read-only.
+      }
+    }
+
+    if (!context.mounted) return;
+    final action = await showModalBottomSheet<_WikiLinkPeekAction>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        final scheme = Theme.of(ctx).colorScheme;
+        final tt = Theme.of(ctx).textTheme;
+        final wideEnough =
+            MediaQuery.sizeOf(ctx).width >= kSplitScreenMinWidth;
+        final canSplit = wideEnough &&
+            match != null &&
+            workspace.activeTab != null &&
+            match.id != workspace.activeTab!.documentId &&
+            match.id != currentDocumentId;
+        final docIcon = match == null
+            ? Icons.note_add_outlined
+            : switch (match.kind) {
+                DocumentKind.book => Icons.menu_book_outlined,
+                DocumentKind.infinite => Icons.all_inclusive_rounded,
+                DocumentKind.paged => Icons.description_outlined,
+              };
+        final showPageBadge = match != null &&
+            match.kind != DocumentKind.infinite &&
+            resolvedPageNumber != null &&
+            totalPages != null;
+        final copyText = '[[${rawTarget.trim()}]]';
+
+        return Padding(
+          key: const ValueKey('wikilink-peek-sheet'),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        docIcon,
+                        size: 20,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            match?.title ?? parsed.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: tt.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (showPageBadge)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                l10n.wikiLinkPeekPageBadge(
+                                  resolvedPageNumber,
+                                  totalPages,
+                                ),
+                                style: tt.labelMedium?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('wikilink-peek-copy'),
+                      tooltip: l10n.copyPageLink,
+                      icon: const Icon(Icons.copy_rounded, size: 19),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.maybeOf(ctx);
+                        try {
+                          await Clipboard.setData(ClipboardData(text: copyText));
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          messenger
+                            ?..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(content: Text(l10n.pageLinkCopied)),
+                            );
+                        } catch (_) {
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          messenger
+                            ?..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(content: Text(l10n.copyFailed)),
+                            );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  child: Text(
+                    match == null
+                        ? l10n.wikiLinkPeekMissing
+                        : (previewText ?? l10n.wikiLinkPeekEmpty),
+                    maxLines: 5,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.bodyMedium?.copyWith(
+                      color: (match == null || previewText == null)
+                          ? scheme.onSurfaceVariant
+                          : scheme.onSurface,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    if (match != null) ...[
+                      FilledButton.icon(
+                        key: const ValueKey('wikilink-peek-open'),
+                        onPressed: () =>
+                            Navigator.of(ctx).pop(_WikiLinkPeekAction.open),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: Text(l10n.knowledgeGraphOpenNode),
+                      ),
+                      if (canSplit)
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('wikilink-peek-split'),
+                          onPressed: () => Navigator.of(ctx).pop(
+                            _WikiLinkPeekAction.openSplit,
+                          ),
+                          icon: const Icon(
+                            Icons.vertical_split_rounded,
+                            size: 18,
+                          ),
+                          label: Text(l10n.wikiLinkPeekOpenInSplit),
+                        ),
+                    ] else if (!workspace.readOnly)
+                      FilledButton.icon(
+                        key: const ValueKey('wikilink-peek-create'),
+                        onPressed: () =>
+                            Navigator.of(ctx).pop(_WikiLinkPeekAction.create),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: Text(l10n.wikiLinkPeekCreate),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (action == null || !context.mounted) return;
+    if (beforeNavigate != null) {
+      try {
+        final ok = await beforeNavigate();
+        if (!ok || !context.mounted) return;
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(content: Text(describeError(context.l10n, e))),
+            );
+        }
+        return;
+      }
+    }
+    switch (action) {
+      case _WikiLinkPeekAction.open:
+        await openOrCreateWikiLink(context, workspace, rawTarget);
+      case _WikiLinkPeekAction.openSplit:
+        await openOrCreateWikiLink(
+          context,
+          workspace,
+          rawTarget,
+          openInSplit: true,
+        );
+      case _WikiLinkPeekAction.create:
+        await openOrCreateWikiLink(
+          context,
+          workspace,
+          parsed.title,
+          skipCreateConfirm: true,
+        );
+    }
+  } finally {
+    _wikiLinkPeeking = false;
   }
 }
 

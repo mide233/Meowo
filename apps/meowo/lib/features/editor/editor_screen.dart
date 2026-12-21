@@ -390,6 +390,7 @@ class EditorScreenState extends State<EditorScreen>
       onExportPng: _exportPng,
       onExportPdf: _exportPdf,
       onExportMarkdown: _exportMarkdown,
+      onCopyPageLink: () => unawaited(_copyPageLink()),
       onOpenAttachments: _openAttachments,
       onPickColor: _pickColor,
       onPickWidth: _pickWidth,
@@ -750,10 +751,57 @@ class EditorScreenState extends State<EditorScreen>
     }
   });
 
+  Future<void> _copyPageLink() async {
+    final liveIndex = _readerScrollActive
+        ? (_readerScrollKey.currentState?.currentAnchorIndex ??
+              controller.pageIndex)
+        : controller.pageIndex;
+    final link = formatPageWikiLink(
+      controller.meta.title,
+      liveIndex,
+      isInfinite: controller.meta.isInfinite,
+    );
+    if (link.isEmpty) return;
+    final bottomMargin = controller.readerMode
+        ? _readerSearchNoticeBottomMargin(
+            searchBarWillBeVisible: _readerSearchBarVisible,
+          )
+        : null;
+    try {
+      await Clipboard.setData(ClipboardData(text: link));
+      if (!mounted) return;
+      if (bottomMargin != null) {
+        showReaderSnack(
+          context,
+          context.l10n.pageLinkCopied,
+          bottomMargin: bottomMargin,
+        );
+      } else {
+        _showSnack(context.l10n.pageLinkCopied);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (bottomMargin != null) {
+        showReaderSnack(
+          context,
+          context.l10n.copyFailed,
+          bottomMargin: bottomMargin,
+        );
+      } else {
+        _showSnack(context.l10n.copyFailed);
+      }
+    }
+  }
+
   Future<void> _openCanvasWikiLink(String target) => _runGuarded(() async {
-    if (!await _ensureSaved()) return;
     if (!mounted) return;
-    await openOrCreateWikiLink(context, widget.workspace, target);
+    await showWikiLinkPeekSheet(
+      context,
+      widget.workspace,
+      target,
+      currentDocumentId: controller.documentId,
+      beforeNavigate: _ensureSaved,
+    );
   });
 
   Widget _buildDockedNavPanel(BuildContext context, {required bool allowShow}) {

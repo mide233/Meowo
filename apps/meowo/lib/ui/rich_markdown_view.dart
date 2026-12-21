@@ -3,6 +3,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../features/editor/math_box_painter.dart';
 import '../features/editor/math_text.dart';
+import '../features/editor/wiki_link_parser.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
 
@@ -334,10 +335,11 @@ String _replaceWikiLinksInLine(String line) {
             final bar = inner.indexOf('|');
             final target =
                 (bar >= 0 ? inner.substring(0, bar) : inner).trim();
-            final alias =
-                (bar >= 0 ? inner.substring(bar + 1) : target).trim();
+            final alias = bar >= 0 ? inner.substring(bar + 1).trim() : null;
             if (target.isNotEmpty) {
-              final label = _escapeMdLinkLabel(alias.isEmpty ? target : alias);
+              final label = _escapeMdLinkLabel(
+                formatWikiLinkDisplayLabel(target, alias: alias),
+              );
               // RFC 3986 leaves '(' and ')' unencoded in Uri.encodeComponent;
               // percent-encode them so Markdown link destination parsing never breaks.
               final encoded = Uri.encodeComponent(target)

@@ -30,6 +30,7 @@ class EditorScreenActions {
     required this.onExportPng,
     required this.onExportPdf,
     required this.onExportMarkdown,
+    this.onCopyPageLink,
     required this.onOpenAttachments,
     required this.onPickColor,
     required this.onPickWidth,
@@ -68,6 +69,7 @@ class EditorScreenActions {
   final VoidCallback onExportPng;
   final VoidCallback onExportPdf;
   final VoidCallback onExportMarkdown;
+  final VoidCallback? onCopyPageLink;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
   final VoidCallback onPickWidth;
@@ -130,6 +132,8 @@ class EditorTopBar extends StatelessWidget {
         actions.onExportMeowo();
       case 'markdown':
         actions.onExportMarkdown();
+      case 'copyPageLink':
+        actions.onCopyPageLink?.call();
       case 'png':
         actions.onExportPng();
       case 'pdf':
@@ -365,6 +369,16 @@ class EditorTopBar extends StatelessWidget {
                             : Icons.fullscreen,
                         label: focusMode ? l10n.exitFocusMode : l10n.focusMode,
                         selected: focusMode,
+                      ),
+                    ),
+                  if (actions.onCopyPageLink != null)
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('editor-copy-page-link'),
+                      value: 'copyPageLink',
+                      child: _EditorMenuRow(
+                        icon: Icons.link_rounded,
+                        label: l10n.copyPageLink,
                       ),
                     ),
                   PopupMenuItem(

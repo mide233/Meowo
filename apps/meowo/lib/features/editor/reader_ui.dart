@@ -434,6 +434,8 @@ class ReaderTopChrome extends StatelessWidget {
                       onSmartCrop?.call();
                     case 'markdown':
                       actions.onExportMarkdown();
+                    case 'copyPageLink':
+                      actions.onCopyPageLink?.call();
                     case 'annotate':
                       onExitReadingMode();
                   }
@@ -562,6 +564,15 @@ class ReaderTopChrome extends StatelessWidget {
                       ),
                     ),
                     const PopupMenuDivider(),
+                    if (actions.onCopyPageLink != null)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-copy-page-link'),
+                        value: 'copyPageLink',
+                        child: _ReaderMenuRow(
+                          icon: Icons.link_rounded,
+                          label: l10n.copyPageLink,
+                        ),
+                      ),
                     PopupMenuItem(
                       value: 'markdown',
                       child: _ReaderMenuRow(

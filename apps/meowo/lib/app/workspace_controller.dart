@@ -27,6 +27,9 @@ class _SignalNotifier extends ChangeNotifier {
 
 /// Application shell state: library view, open document tabs, preferences and
 /// background import progress. Editor-specific state lives in EditorController.
+/// Minimum logical viewport width where side-by-side split view renders.
+const double kSplitScreenMinWidth = 680.0;
+
 class WorkspaceController extends ChangeNotifier {
   WorkspaceController({required this.repository});
 
@@ -779,9 +782,11 @@ class WorkspaceController extends ChangeNotifier {
       repository.openDocument(controller.documentId);
     }
     if (activeTab == controller) {
+      if (identical(secondaryTab, controller)) secondaryTab = null;
       controller.ensureForegroundResources();
       return;
     }
+    if (identical(secondaryTab, controller)) secondaryTab = null;
     activeTab = controller;
     controller.ensureForegroundResources();
     _notify();
@@ -871,6 +876,73 @@ class WorkspaceController extends ChangeNotifier {
         pageIndex != tab.pageIndex) {
       await tab.goToPage(pageIndex);
     }
+  }
+
+  /// Opens [id] in the split-screen companion pane alongside the active tab
+  /// (falling back to normal open when no other primary tab is active or when
+  /// [id] is already the primary tab), flushes any replaced companion tab,
+  /// restores foreground resources, and navigates to [pageIndex] BEFORE
+  /// mounting the pane so there is never a wrong-page flash.
+  Future<void> openDocumentInSplitAtPage(String id, {int? pageIndex}) async {
+    if (_disposed) return;
+    final primary = activeTab;
+    if (primary == null || primary.documentId == id) {
+      await openDocumentAtPage(id, pageIndex: pageIndex);
+      return;
+    }
+    final prevSecondary = secondaryTab;
+    if (prevSecondary != null &&
+        !prevSecondary.isDisposed &&
+        prevSecondary.documentId != id) {
+      final saved = await prevSecondary.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save the split document before switching.',
+        );
+      }
+    }
+    if (_disposed) return;
+    EditorController? target =
+        _tabs.where((t) => t.documentId == id && !t.isDisposed).firstOrNull;
+    if (target == null) {
+      if (!_openingDocumentIds.add(id)) return;
+      try {
+        final opened = repository.openDocument(id);
+        final controller = _makeController(opened);
+        await controller.initialize();
+        if (_disposed) {
+          controller.dispose();
+          return;
+        }
+        _tabs.add(controller);
+        target = controller;
+      } finally {
+        _openingDocumentIds.remove(id);
+      }
+    }
+    if (_disposed || target.isDisposed) return;
+    target.ensureForegroundResources();
+    if (pageIndex != null &&
+        pageIndex >= 0 &&
+        pageIndex < target.pages.length &&
+        pageIndex != target.pageIndex) {
+      final moved = await target.goToPage(pageIndex);
+      if (!moved && target.saveStatus == SaveStatus.failed) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save pending edits before navigating to page.',
+        );
+      }
+    }
+    if (_disposed || target.isDisposed) return;
+    if (activeTab == null || activeTab!.isDisposed) {
+      activeTab = target;
+      secondaryTab = null;
+    } else if (!identical(activeTab, target)) {
+      secondaryTab = target;
+    }
+    _notify();
   }
 
   /// Navigates to any cross-feature [SourceRef]: opens the linked document at

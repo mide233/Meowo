@@ -921,6 +921,19 @@
     }
   },
   "backlinksMentions": "双链提及",
+  "copyPageLink": "复制页面双链",
+  "pageLinkCopied": "已复制页面双链",
+  "wikiLinkPeekOpenInSplit": "分屏打开",
+  "wikiLinkPeekCreate": "创建笔记",
+  "wikiLinkPeekMissing": "该笔记尚未创建。",
+  "wikiLinkPeekEmpty": "当前页暂无文本预览。",
+  "wikiLinkPeekPageBadge": "第 {page} / {total} 页",
+  "@wikiLinkPeekPageBadge": {
+    "placeholders": {
+      "page": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

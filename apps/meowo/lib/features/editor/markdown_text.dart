@@ -9,6 +9,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../../core/models.dart' show TextAlignment;
 import 'math_box_painter.dart';
 import 'math_text.dart';
+import 'wiki_link_parser.dart';
 
 /// Maximum UTF-16 code units rendered through the rich Markdown layout.
 ///
@@ -1101,13 +1102,15 @@ class _MarkdownModelBuilder {
                 final bar = inner.indexOf('|');
                 final target =
                     (bar >= 0 ? inner.substring(0, bar) : inner).trim();
-                final alias =
-                    (bar >= 0 ? inner.substring(bar + 1) : target).trim();
+                final alias = bar >= 0 ? inner.substring(bar + 1).trim() : null;
                 if (target.isNotEmpty) {
                   if (i > plainStart) {
                     add(text.substring(plainStart, i));
                   }
-                  final label = alias.isEmpty ? target : alias;
+                  final label = formatWikiLinkDisplayLabel(
+                    target,
+                    alias: alias,
+                  );
                   add('→ $label', wikiLinkTarget: target);
                   i = close + 2;
                   plainStart = i;
