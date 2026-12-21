@@ -141,7 +141,8 @@ class CanvasViewState extends State<CanvasView>
 
   // Ephemeral 120Hz Laser Pointer fading trail (0% CPU when idle).
   Ticker? _laserTicker;
-  final List<({Offset point, int timeMs})> _laserTrail = [];
+  final List<({Offset point, int timeMs, int strokeId})> _laserTrail = [];
+  int _laserStrokeGen = 0;
   bool _laserDrawing = false;
   static const int _kLaserFadeMs = 1100;
 
@@ -824,6 +825,9 @@ class CanvasViewState extends State<CanvasView>
           curve: controller.meta.brushes.curveFor(appended.highlighter),
           brush: appended.brush,
           darkSurface: isDarkSurface,
+          tapeRevealed:
+              appended.brush == BrushKind.tape &&
+              controller.revealedTapeIds.contains(appended.id),
         );
         canvas.restore();
       } else {
@@ -1182,9 +1186,11 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _clearLaserTrail() {
+    final had = _laserTrail.isNotEmpty || _laserDrawing;
     _laserDrawing = false;
     _laserTrail.clear();
     _laserTicker?.stop();
+    if (had) _notifyLiveInk();
   }
 
   void _notifyLiveInk() {
@@ -1274,6 +1280,12 @@ class CanvasViewState extends State<CanvasView>
     }
     if (controller.tool != EditorTool.shape && _shaping) {
       _clearShapeGesture();
+      _toolPointer = null;
+      _toolKind = null;
+    }
+    if (controller.tool != EditorTool.laser &&
+        (_laserDrawing || _laserTrail.isNotEmpty)) {
+      _clearLaserTrail();
       _toolPointer = null;
       _toolKind = null;
     }
@@ -1524,7 +1536,10 @@ class CanvasViewState extends State<CanvasView>
                                 showLinkOverlays:
                                     controller.meta.isBook &&
                                     controller.readerMode,
-                                darkSurface: controller.paperTone.isDark,
+                                darkSurface:
+                                    (controller.meta.isBook && !page.isNotePage)
+                                    ? controller.readingTheme.isDark
+                                    : controller.paperTone.isDark,
                               ),
                             ),
                           ],
@@ -1724,6 +1739,7 @@ class CanvasViewState extends State<CanvasView>
         paintStrokes: true,
         hiddenElementId: hiddenElementId,
         revealedTapeIds: revealedTapeIds,
+        darkSurface: controller.paperTone.isDark,
       );
     } else {
       paintPagedContent(
@@ -2119,6 +2135,7 @@ class CanvasViewState extends State<CanvasView>
   void _cancelActiveGesture() {
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
+    _clearLaserTrail();
     _snappedShapePoints = null;
     _quickShapeMatch = null;
     _quickShapeLastLocal = null;
@@ -2389,9 +2406,11 @@ class CanvasViewState extends State<CanvasView>
         _toolPointer = event.pointer;
         _toolKind = event.kind;
         _laserDrawing = true;
+        _laserStrokeGen++;
         _laserTrail.add((
           point: point,
           timeMs: DateTime.now().millisecondsSinceEpoch,
+          strokeId: _laserStrokeGen,
         ));
         _ensureLaserTicker();
         _notifyLiveInk();
@@ -2560,6 +2579,7 @@ class CanvasViewState extends State<CanvasView>
               start,
               point,
               minimumExtent: _shapeMinimumExtent,
+              constrain: HardwareKeyboard.instance.isShiftPressed,
             ) ??
             const <Offset>[];
         _notifyLiveInk();
@@ -2568,6 +2588,7 @@ class CanvasViewState extends State<CanvasView>
         _laserTrail.add((
           point: point,
           timeMs: DateTime.now().millisecondsSinceEpoch,
+          strokeId: _laserStrokeGen,
         ));
         if (_laserTrail.length > 180) {
           _laserTrail.removeRange(0, _laserTrail.length - 180);
@@ -2727,6 +2748,7 @@ class CanvasViewState extends State<CanvasView>
             start: start,
             end: point,
             minimumExtent: minimumExtent,
+            constrain: HardwareKeyboard.instance.isShiftPressed,
           );
         }
       case EditorTool.laser:
@@ -3433,7 +3455,7 @@ class _CanvasLiveInk extends ChangeNotifier {
   double hoverRadius = 3.0;
   Color hoverColor = const Color(0xCC2B2A27);
   Rect? zoomWindowBox;
-  List<({Offset point, int timeMs})> laserTrail = const [];
+  List<({Offset point, int timeMs, int strokeId})> laserTrail = const [];
   int laserNowMs = 0;
 
   void bump() => notifyListeners();
@@ -3530,49 +3552,34 @@ class _CanvasPainter extends CustomPainter {
       final invScale = 1.0 / math.max(scale, 0.25);
       final trail = liveInk.laserTrail;
       final nowMs = liveInk.laserNowMs;
+      final glowPaint = Paint()..strokeCap = StrokeCap.round;
+      final corePaint = Paint()..strokeCap = StrokeCap.round;
       for (var i = 1; i < trail.length; i++) {
         final a = trail[i - 1];
         final b = trail[i];
+        if (a.strokeId != b.strokeId) continue;
         final age = (nowMs - b.timeMs).clamp(0, 1100);
         final life = 1.0 - age / 1100.0;
         if (life <= 0.01) continue;
-        // Soft outer crimson glow
-        canvas.drawLine(
-          a.point,
-          b.point,
-          Paint()
-            ..color = const Color(0xFFEF4444).withValues(alpha: 0.36 * life)
-            ..strokeWidth = (10.0 * life + 3.0) * invScale
-            ..strokeCap = StrokeCap.round,
-        );
-        // Bright laser core
-        canvas.drawLine(
-          a.point,
-          b.point,
-          Paint()
-            ..color = const Color(0xFFFFF5F5).withValues(alpha: 0.92 * life)
-            ..strokeWidth = (3.0 * life + 1.0) * invScale
-            ..strokeCap = StrokeCap.round,
-        );
+        glowPaint
+          ..color = const Color(0xFFEF4444).withValues(alpha: 0.36 * life)
+          ..strokeWidth = (10.0 * life + 3.0) * invScale;
+        canvas.drawLine(a.point, b.point, glowPaint);
+        corePaint
+          ..color = const Color(0xFFFFF5F5).withValues(alpha: 0.92 * life)
+          ..strokeWidth = (3.0 * life + 1.0) * invScale;
+        canvas.drawLine(a.point, b.point, corePaint);
       }
       final tip = trail.last;
       final tipLife = 1.0 - (nowMs - tip.timeMs).clamp(0, 1100) / 1100.0;
       if (tipLife > 0.02) {
-        canvas.drawCircle(
-          tip.point,
-          10.0 * invScale,
-          Paint()..color = const Color(0xFFEF4444).withValues(alpha: 0.34 * tipLife),
-        );
-        canvas.drawCircle(
-          tip.point,
-          4.2 * invScale,
-          Paint()..color = const Color(0xFFDC2626).withValues(alpha: 0.95 * tipLife),
-        );
-        canvas.drawCircle(
-          tip.point,
-          1.8 * invScale,
-          Paint()..color = Colors.white.withValues(alpha: tipLife),
-        );
+        final dotPaint = Paint();
+        dotPaint.color = const Color(0xFFEF4444).withValues(alpha: 0.34 * tipLife);
+        canvas.drawCircle(tip.point, 10.0 * invScale, dotPaint);
+        dotPaint.color = const Color(0xFFDC2626).withValues(alpha: 0.95 * tipLife);
+        canvas.drawCircle(tip.point, 4.2 * invScale, dotPaint);
+        dotPaint.color = Colors.white.withValues(alpha: tipLife);
+        canvas.drawCircle(tip.point, 1.8 * invScale, dotPaint);
       }
     }
     if (liveInk.zoomWindowBox != null) {

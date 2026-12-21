@@ -287,10 +287,51 @@ void _paintStrokeData(
   double curvedPressureAt(int index) =>
       _applyNormalizedPressureCurve(rawPressureAt(index), normalizedCurve);
 
+  // Dark-surface auto-ink (display-only, never mutates stored stroke color):
+  // near-black ink adapts to warm ivory on Slate paper / Dark reading theme.
+  final isTape = !highlighter && brush == BrushKind.tape;
+  final displayColor =
+      (darkSurface && !highlighter && !isTape && color.computeLuminance() < 0.08)
+          ? const Color(0xFFECEAE4)
+          : color;
+
   if (count == 1) {
+    if (isTape) {
+      final r = math.max(12.0, width * 2.6) * 0.5;
+      if (tapeRevealed) {
+        canvas.drawCircle(
+          pointAt(0),
+          r,
+          Paint()
+            ..color = displayColor.withValues(
+              alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawCircle(
+          pointAt(0),
+          r,
+          Paint()
+            ..color = displayColor.withValues(
+              alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      } else {
+        canvas.drawCircle(
+          pointAt(0),
+          r,
+          Paint()
+            ..color = displayColor.withValues(alpha: effectiveAlpha)
+            ..style = PaintingStyle.fill,
+        );
+      }
+      return;
+    }
     final pressure = curvedPressureAt(0);
     final paint = Paint()
-      ..color = color.withValues(alpha: effectiveAlpha)
+      ..color = displayColor.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.fill;
     if (highlighter && !darkSurface) {
       paint.blendMode = BlendMode.multiply;
@@ -304,7 +345,6 @@ void _paintStrokeData(
   }
 
   final isDashed = !highlighter && brush == BrushKind.dashed;
-  final isTape = !highlighter && brush == BrushKind.tape;
   if (isTape) {
     final tapeWidth = math.max(12.0, width * 2.6);
     final basePath = _smoothStrokePath(count, pointAt);
@@ -312,7 +352,7 @@ void _paintStrokeData(
       canvas.drawPath(
         basePath,
         Paint()
-          ..color = color.withValues(alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0))
+          ..color = displayColor.withValues(alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0))
           ..style = PaintingStyle.stroke
           ..strokeWidth = tapeWidth
           ..strokeCap = StrokeCap.round
@@ -321,7 +361,7 @@ void _paintStrokeData(
       canvas.drawPath(
         _dashPath(basePath, math.max(2.0, tapeWidth * 0.18)),
         Paint()
-          ..color = color.withValues(alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0))
+          ..color = displayColor.withValues(alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0))
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4
           ..strokeCap = StrokeCap.round,
@@ -331,13 +371,13 @@ void _paintStrokeData(
       canvas.drawPath(
         basePath,
         Paint()
-          ..color = color.withValues(alpha: effectiveAlpha)
+          ..color = displayColor.withValues(alpha: effectiveAlpha)
           ..style = PaintingStyle.stroke
           ..strokeWidth = tapeWidth
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
-      final sheenColor = color.computeLuminance() > 0.55
+      final sheenColor = displayColor.computeLuminance() > 0.55
           ? const Color(0x28000000)
           : const Color(0x30FFFFFF);
       canvas.drawPath(
@@ -385,7 +425,7 @@ void _paintStrokeData(
     final basePath = _smoothStrokePath(count, pointAt);
     final path = isDashed ? _dashPath(basePath, strokeWidth) : basePath;
     final paint = Paint()
-      ..color = color.withValues(alpha: effectiveAlpha)
+      ..color = displayColor.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
@@ -410,20 +450,20 @@ void _paintStrokeData(
     brush: brush,
   );
   final paint = Paint()
-    ..color = color.withValues(alpha: effectiveAlpha)
+    ..color = displayColor.withValues(alpha: effectiveAlpha)
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
   if (brush == BrushKind.pencil) {
-    final grain = PencilGrainCache.shaderFor(color);
+    final grain = PencilGrainCache.shaderFor(displayColor);
     if (grain != null) {
       paint
         ..shader = grain
         ..colorFilter = ColorFilter.mode(
-          color.withValues(alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0)),
+          displayColor.withValues(alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0)),
           BlendMode.srcIn,
         );
     } else {
-      paint.color = color.withValues(
+      paint.color = displayColor.withValues(
         alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
       );
     }
@@ -505,6 +545,7 @@ void paintStrokeElement(
     curve: curve,
     brush: brush,
     darkSurface: darkSurface,
+    tapeRevealed: tapeRevealed,
   );
 }
 

@@ -56,7 +56,7 @@ void main() {
     });
 
     testWidgets('FocusTimerController counts down and FocusTimerPill updates cleanly', (tester) async {
-      final timer = FocusTimerController();
+      final timer = FocusTimerController(clock: tester.binding.clock.now);
       addTearDown(timer.dispose);
 
       await tester.pumpWidget(_wrapApp(Center(child: FocusTimerPill(timer: timer))));

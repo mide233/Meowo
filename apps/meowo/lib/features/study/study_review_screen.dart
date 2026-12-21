@@ -14,6 +14,7 @@ import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
+import 'flashcard_io.dart';
 import 'focus_timer.dart';
 
 /// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
@@ -278,6 +279,81 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     }
   }
 
+  Future<void> _exportDeckTsv() async {
+    try {
+      final batch = widget.workspace.repository.listFlashcards(
+        deck: _selectedDeck,
+        dueOnly: false,
+        limit: 5000,
+      );
+      final tsv = exportFlashcardsToTsv(batch.flashcards);
+      if (tsv.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(context.l10n.studyNoCardsYet)));
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: tsv));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(context.l10n.copied)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
+    }
+  }
+
+  Future<void> _importDeckTsv() async {
+    if (_readOnly) return;
+    final l10n = context.l10n;
+    final raw = await showMeowoDialog<String>(
+      context: context,
+      builder: (_) => const _ImportTsvDialog(),
+    );
+    if (raw == null || !mounted) return;
+    final drafts = parseFlashcardsFromTsv(raw);
+    if (drafts.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l10n.studyImportedCount(0))));
+      return;
+    }
+    var count = 0;
+    Object? lastError;
+    for (final d in drafts) {
+      try {
+        widget.workspace.repository.createFlashcard(
+          frontMarkdown: d.front,
+          backMarkdown: d.back,
+          deck: d.deck.isNotEmpty ? d.deck : (_selectedDeck ?? ''),
+        );
+        count++;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _showAnswer = false;
+      _reload();
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            count == 0 && lastError != null
+                ? describeError(l10n, lastError)
+                : l10n.studyImportedCount(count),
+          ),
+        ),
+      );
+  }
+
   Future<void> _openSource(SourceRef ref) async {
     final ok = await widget.workspace.openSourceRef(ref);
     if (!mounted) return;
@@ -315,6 +391,26 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         ),
         actions: [
           FocusTimerPill(timer: widget.workspace.focusTimer),
+          PopupMenuButton<String>(
+            key: const ValueKey('study-io-menu'),
+            tooltip: l10n.more,
+            onSelected: (val) {
+              if (val == 'exportTsv') unawaited(_exportDeckTsv());
+              if (val == 'importTsv') unawaited(_importDeckTsv());
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'exportTsv',
+                enabled: _list.totalCount > 0,
+                child: Text(l10n.studyExportTsv),
+              ),
+              if (!_readOnly)
+                PopupMenuItem(
+                  value: 'importTsv',
+                  child: Text(l10n.studyImportTsv),
+                ),
+            ],
+          ),
           if (!_readOnly)
             Padding(
               padding: const EdgeInsets.only(right: 10),
@@ -532,7 +628,7 @@ class _StudyHeatmapCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 82,
+            height: 118,
             child: CustomPaint(
               key: const ValueKey('study-heatmap-grid'),
               painter: _HeatmapGridPainter(
@@ -593,9 +689,9 @@ class _HeatmapGridPainter extends CustomPainter {
     if (days.isEmpty) return;
     const rows = 7;
     final cols = (days.length / rows).ceil();
-    const gap = 3.0;
+    const gap = 3.5;
     final cellW = math.min(
-      14.0,
+      22.0,
       (size.width - gap * (cols - 1)) / math.max(1, cols),
     );
     final cellH = math.min(
@@ -946,6 +1042,58 @@ class _FlashcardReviewCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ImportTsvDialog extends StatefulWidget {
+  const _ImportTsvDialog();
+
+  @override
+  State<_ImportTsvDialog> createState() => _ImportTsvDialogState();
+}
+
+class _ImportTsvDialogState extends State<_ImportTsvDialog> {
+  final TextEditingController _input = TextEditingController();
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(l10n.studyImportTsv),
+      content: SizedBox(
+        width: 440,
+        child: TextField(
+          key: const ValueKey('flashcard-tsv-input'),
+          controller: _input,
+          autofocus: true,
+          minLines: 5,
+          maxLines: 10,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+          decoration: InputDecoration(
+            hintText: l10n.studyImportTsvHint,
+            alignLabelWithHint: true,
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('flashcard-tsv-import-confirm'),
+          onPressed: () => Navigator.of(context).pop(_input.text),
+          child: Text(l10n.importFile),
+        ),
+      ],
     );
   }
 }

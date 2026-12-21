@@ -2147,4 +2147,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoRediscoverShuffle => '换一条';
+
+  @override
+  String get commandPaletteTitle => '命令面板';
+
+  @override
+  String get commandPaletteHint => '输入命令或搜索文档、便签、待办…';
+
+  @override
+  String get commandPaletteEmpty => '未找到匹配的命令或内容';
+
+  @override
+  String get studyExportTsv => '复制为 Anki TSV';
+
+  @override
+  String get studyImportTsv => '导入 Anki TSV';
+
+  @override
+  String get studyImportTsvHint => '粘贴制表符分隔文本：正面<TAB>背面<TAB>卡组';
+
+  @override
+  String studyImportedCount(int count) {
+    return '已导入 $count 张卡片';
+  }
 }

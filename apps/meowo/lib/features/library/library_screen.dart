@@ -304,6 +304,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     shape: MeowoSurface.superellipse(12),
                     leading: const Icon(Icons.style_outlined),
                     title: Text(context.l10n.studyHubTitle),
+                    trailing: FocusTimerPill(timer: workspace.focusTimer),
                     dense: true,
                     onTap: _openStudyHub,
                   ),
@@ -3399,7 +3400,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
           children: [
             TextField(
               controller: _title,
-              autofocus: true,
+              autofocus: false,
               maxLength: 200,
               inputFormatters: const [Utf8ByteLimitTextInputFormatter(500)],
               decoration: InputDecoration(labelText: l10n.titleLabel),

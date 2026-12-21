@@ -530,6 +530,27 @@ class EditorScreenState extends State<EditorScreen>
             if (_isTextInputFocused) return;
             controller.setTool(EditorTool.hand);
           },
+          const SingleActivator(LogicalKeyboardKey.keyM): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts) controller.setTool(EditorTool.highlighter);
+          },
+          const SingleActivator(LogicalKeyboardKey.keyS): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts) controller.setTool(EditorTool.shape);
+          },
+          const SingleActivator(LogicalKeyboardKey.keyL): () {
+            if (_isTextInputFocused) return;
+            if (!controller.readerMode) controller.setTool(EditorTool.laser);
+          },
+          const SingleActivator(LogicalKeyboardKey.keyZ): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts && controller.kind != DocumentKind.infinite) {
+              final page = controller.page;
+              controller.brushState.toggleZoomWindow(
+                pageSize: page == null ? null : Size(page.width, page.height),
+              );
+            }
+          },
           const SingleActivator(
             LogicalKeyboardKey.keyF,
             control: true,

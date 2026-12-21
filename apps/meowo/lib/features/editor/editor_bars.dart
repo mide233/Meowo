@@ -1059,6 +1059,8 @@ class SelectionBar extends StatelessWidget {
                               controller.setSelectedStrokesBrush(BrushKind.pencil);
                             case 'dashed':
                               controller.setSelectedStrokesBrush(BrushKind.dashed);
+                            case 'tape':
+                              controller.setSelectedStrokesBrush(BrushKind.tape);
                             case 'w15':
                               controller.setSelectedStrokesWidth(1.5);
                             case 'w25':
@@ -1078,6 +1080,7 @@ class SelectionBar extends StatelessWidget {
                           PopupMenuItem(value: 'marker', child: Text(l10n.brushMarker)),
                           PopupMenuItem(value: 'pencil', child: Text(l10n.brushPencil)),
                           PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
+                          PopupMenuItem(value: 'tape', child: Text(l10n.brushTape)),
                           const PopupMenuDivider(),
                           const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
                           const PopupMenuItem(value: 'w25', child: Text('2.5 pt')),

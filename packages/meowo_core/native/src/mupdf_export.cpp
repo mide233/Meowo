@@ -122,11 +122,16 @@ void append_matrix(fz_context* ctx, fz_buffer* buffer, fz_matrix matrix) {
 
 double apply_pressure_curve(double pressure,
                             const std::vector<std::pair<double, double>>& curve) {
-  const double value = std::clamp(pressure, 0.0, 1.0);
+  const double safe = std::isfinite(pressure) ? pressure : 1.0;
+  const double value = std::clamp(safe, 0.0, 1.0);
   if (curve.size() < 2) return value;
   for (size_t i = 1; i < curve.size(); ++i) {
     const auto [ax, ay] = curve[i - 1];
     const auto [bx, by] = curve[i];
+    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) ||
+        !std::isfinite(by)) {
+      continue;
+    }
     if (value <= bx) {
       const double span = bx - ax;
       if (std::abs(span) < 0.000001) return std::clamp(by, 0.0, 1.0);
@@ -134,7 +139,8 @@ double apply_pressure_curve(double pressure,
       return std::clamp(ay + (by - ay) * t, 0.0, 1.0);
     }
   }
-  return std::clamp(curve.back().second, 0.0, 1.0);
+  const double last = curve.back().second;
+  return std::isfinite(last) ? std::clamp(last, 0.0, 1.0) : value;
 }
 
 void append_circle(fz_context* ctx, fz_buffer* buffer, double x, double y,
@@ -547,11 +553,24 @@ struct PlannedStroke {
 struct StrokeRenderPlan {
   std::vector<ExtGStateDef> states;
   std::vector<PlannedStroke> strokes;
+  size_t tape_sheen_state_index = static_cast<size_t>(-1);
 };
 
 StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
   StrokeRenderPlan plan;
   std::unordered_map<std::string, size_t> states_by_key;
+  auto intern_state = [&](double alpha, bool multiply) -> size_t {
+    char key[64];
+    std::snprintf(key, sizeof(key), "%.4f/%d", alpha, multiply ? 1 : 0);
+    const std::string state_key(key);
+    auto found = states_by_key.find(state_key);
+    if (found != states_by_key.end()) return found->second;
+    const size_t idx = plan.states.size();
+    states_by_key.emplace(state_key, idx);
+    plan.states.push_back(
+        ExtGStateDef{alpha, multiply, "GS" + std::to_string(idx)});
+    return idx;
+  };
   plan.strokes.reserve(strokes.size());
   for (size_t i = 0; i < strokes.size(); ++i) {
     const ExportStroke& stroke = strokes[i];
@@ -559,25 +578,23 @@ StrokeRenderPlan plan_strokes(const std::vector<ExportStroke>& strokes) {
         !std::isfinite(stroke.width)) {
       continue;
     }
+    bool has_finite_point = false;
+    for (const auto& pt : stroke.points) {
+      if (std::isfinite(pt.x) && std::isfinite(pt.y)) {
+        has_finite_point = true;
+        break;
+      }
+    }
+    if (!has_finite_point) continue;
     const double raw_alpha =
         stroke.highlighter ? 0.32 * stroke.opacity : stroke.opacity;
     if (!(raw_alpha > 0.0) || !std::isfinite(raw_alpha)) continue;
     const double alpha = std::clamp(raw_alpha, 0.0, 1.0);
     if (alpha <= 0.0) continue;
-    char key[64];
-    std::snprintf(key, sizeof(key), "%.4f/%d", alpha,
-                  stroke.highlighter ? 1 : 0);
-    const std::string state_key(key);
-    auto found = states_by_key.find(state_key);
-    size_t state_index = 0;
-    if (found == states_by_key.end()) {
-      state_index = plan.states.size();
-      states_by_key.emplace(state_key, state_index);
-      plan.states.push_back(
-          ExtGStateDef{alpha, stroke.highlighter,
-                       "GS" + std::to_string(state_index)});
-    } else {
-      state_index = found->second;
+    const size_t state_index = intern_state(alpha, stroke.highlighter);
+    if (!stroke.highlighter && stroke.brush == "tape" &&
+        plan.tape_sheen_state_index == static_cast<size_t>(-1)) {
+      plan.tape_sheen_state_index = intern_state(0.18, false);
     }
     plan.strokes.push_back(PlannedStroke{i, state_index});
   }
@@ -642,15 +659,105 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
                      r, g, b, r, g, b);
     const bool is_dashed =
         !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "dashed") == 0;
+    const bool is_tape =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "tape") == 0;
     const bool is_fountain =
         !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "fountain") == 0;
     const bool is_brush =
         !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "brush") == 0;
-    if (stroke.points.size() == 1) {
-      const auto& point = stroke.points.front();
+    const bool is_marker =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "marker") == 0;
+    const bool is_pencil =
+        !stroke.highlighter && std::strcmp(stroke.brush.c_str(), "pencil") == 0;
+    if (is_tape) {
+      const double tape_w = std::max(12.0, stroke.width * 2.6);
+      size_t first_idx = stroke.points.size();
+      size_t finite_count = 0;
+      for (size_t i = 0; i < stroke.points.size(); ++i) {
+        if (std::isfinite(stroke.points[i].x) &&
+            std::isfinite(stroke.points[i].y)) {
+          if (first_idx == stroke.points.size()) first_idx = i;
+          ++finite_count;
+        }
+      }
+      if (finite_count == 0) {
+        fz_append_string(ctx, content, "Q\n");
+        continue;
+      }
+      if (finite_count == 1) {
+        const auto& pt = stroke.points[first_idx];
+        append_circle(ctx, content, pt.x, pt.y, tape_w * 0.5);
+        fz_append_string(ctx, content, "Q\n");
+        continue;
+      }
+      fz_append_printf(ctx, content, "%g w\n%g %g m\n", tape_w,
+                       stroke.points[first_idx].x, stroke.points[first_idx].y);
+      for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
+        if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+          fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+        }
+        if (!std::isfinite(stroke.points[i].x) ||
+            !std::isfinite(stroke.points[i].y)) {
+          continue;
+        }
+        fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
+                         stroke.points[i].y);
+      }
+      fz_append_string(ctx, content, "S\n");
+      // Subtle translucent hatch sheen along the masking tape strip.
+      if (plan.tape_sheen_state_index < plan.states.size()) {
+        const char* sheen_gs =
+            plan.states[plan.tape_sheen_state_index].name.c_str();
+        const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const double sr = lum > 0.55 ? 0.0 : 1.0;
+        const double dash = std::max(3.0, tape_w * 0.25);
+        fz_append_printf(ctx, content,
+                         "/%s gs 0 J [%g %g] 0 d %g %g %g RG %g w\n", sheen_gs,
+                         dash, dash * 1.15, sr, sr, sr, tape_w * 0.16);
+        fz_append_printf(ctx, content, "%g %g m\n", stroke.points[first_idx].x,
+                         stroke.points[first_idx].y);
+        for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
+          if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
+            fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+          }
+          if (!std::isfinite(stroke.points[i].x) ||
+              !std::isfinite(stroke.points[i].y)) {
+            continue;
+          }
+          fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
+                           stroke.points[i].y);
+        }
+        fz_append_string(ctx, content, "S\n");
+      }
+      fz_append_string(ctx, content, "Q\n");
+      continue;
+    }
+    auto width_for_brush = [&](double pressure) -> double {
+      const double p = std::clamp(pressure, 0.05, 1.0);
+      if (is_fountain) return stroke.width * (0.40 + p * 0.95);
+      if (is_brush) return stroke.width * (0.25 + p * 1.45);
+      if (is_marker) return stroke.width * (0.95 + p * 0.45);
+      if (is_pencil) return stroke.width * (0.45 + p * 0.80);
+      return stroke.width * (0.45 + p * 0.85);
+    };
+    size_t first_idx = stroke.points.size();
+    size_t finite_count = 0;
+    for (size_t i = 0; i < stroke.points.size(); ++i) {
+      if (std::isfinite(stroke.points[i].x) &&
+          std::isfinite(stroke.points[i].y)) {
+        if (first_idx == stroke.points.size()) first_idx = i;
+        ++finite_count;
+      }
+    }
+    if (finite_count == 0) {
+      fz_append_string(ctx, content, "Q\n");
+      continue;
+    }
+    if (finite_count == 1) {
+      const auto& point = stroke.points[first_idx];
       const double pressure =
           apply_pressure_curve(point.pressure, stroke.pressureCurve);
-      const double radius = stroke.width * (0.45 + pressure * 0.85) * 0.5;
+      const double radius = width_for_brush(pressure) * 0.5;
       append_circle(ctx, content, point.x, point.y, radius);
       fz_append_string(ctx, content, "Q\n");
       continue;
@@ -659,9 +766,10 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
     double max_w = -1e9;
     if (!stroke.highlighter && !is_dashed && !is_fountain && !is_brush) {
       for (const auto& pt : stroke.points) {
-        const double p = std::clamp(
-            apply_pressure_curve(pt.pressure, stroke.pressureCurve), 0.05, 1.0);
-        const double w = stroke.width * (0.45 + p * 0.85);
+        if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) continue;
+        const double p =
+            apply_pressure_curve(pt.pressure, stroke.pressureCurve);
+        const double w = width_for_brush(p);
         if (w < min_w) min_w = w;
         if (w > max_w) max_w = w;
         if (max_w - min_w > 0.2) break;
@@ -671,12 +779,10 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
         stroke.highlighter || is_dashed ||
         (!is_fountain && !is_brush && (max_w - min_w) <= 0.2);
     if (uniform) {
-      const double p0 = std::clamp(
-          apply_pressure_curve(stroke.points.front().pressure,
-                               stroke.pressureCurve),
-          0.05, 1.0);
+      const double p0 = apply_pressure_curve(
+          stroke.points[first_idx].pressure, stroke.pressureCurve);
       const double width = stroke.highlighter || is_dashed
-                               ? stroke.width * (0.45 + p0 * 0.85)
+                               ? width_for_brush(p0)
                                : (min_w + max_w) * 0.5;
       if (is_dashed) {
         const double dash = std::max(4.0, width * 2.8);
@@ -684,10 +790,14 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
         fz_append_printf(ctx, content, "[%g %g] 0 d\n", dash, gap);
       }
       fz_append_printf(ctx, content, "%g w\n%g %g m\n", width,
-                       stroke.points.front().x, stroke.points.front().y);
-      for (size_t i = 1; i < stroke.points.size(); ++i) {
+                       stroke.points[first_idx].x, stroke.points[first_idx].y);
+      for (size_t i = first_idx + 1; i < stroke.points.size(); ++i) {
         if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
           fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
+        }
+        if (!std::isfinite(stroke.points[i].x) ||
+            !std::isfinite(stroke.points[i].y)) {
+          continue;
         }
         fz_append_printf(ctx, content, "%g %g l\n", stroke.points[i].x,
                          stroke.points[i].y);
@@ -696,31 +806,34 @@ void append_strokes(fz_context* ctx, pdf_document* doc, pdf_obj* resources,
       continue;
     }
     const size_t n = stroke.points.size();
-    for (size_t i = 1; i < n; ++i) {
+    size_t prev_idx = first_idx;
+    for (size_t i = first_idx + 1; i < n; ++i) {
       if (cancel && (i & 0x3ffu) == 0 && cancel->check()) {
         fz_throw(ctx, FZ_ERROR_GENERIC, "export cancelled");
       }
-      const auto& start = stroke.points[i - 1];
       const auto& end = stroke.points[i];
+      if (!std::isfinite(end.x) || !std::isfinite(end.y)) continue;
+      const auto& start = stroke.points[prev_idx];
+      prev_idx = i;
       const double p = apply_pressure_curve(end.pressure, stroke.pressureCurve);
       const double p0 =
           apply_pressure_curve(start.pressure, stroke.pressureCurve);
       const double pressure = std::clamp((p + p0) / 2.0, 0.05, 1.0);
-      double width = stroke.width * (0.45 + pressure * 0.85);
+      double width = width_for_brush(pressure);
       if (is_fountain) {
         double taper = 1.0;
         if (n >= 6) {
           const double edge = static_cast<double>(std::min(i, n - i));
           if (edge < 3.0) taper = 0.45 + 0.55 * (edge / 3.0);
         }
-        width = stroke.width * (0.40 + pressure * 0.95) * taper;
+        width *= taper;
       } else if (is_brush) {
         double taper = 1.0;
         if (n >= 6) {
           const double edge = static_cast<double>(std::min(i, n - i));
           if (edge < 3.0) taper = 0.35 + 0.65 * (edge / 3.0);
         }
-        width = stroke.width * (0.25 + pressure * 1.45) * taper;
+        width *= taper;
       }
       fz_append_printf(ctx, content, "%g w\n%g %g m\n%g %g l\nS\n", width,
                        start.x, start.y, end.x, end.y);

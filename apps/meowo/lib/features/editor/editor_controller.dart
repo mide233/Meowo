@@ -304,9 +304,9 @@ class EditorController extends ChangeNotifier {
 
   /// Ephemerally peels or re-covers a tapped Study Tape strip (works even in
   /// read-only and reader modes with zero document writes).
-  bool tryToggleTapeAt(ui.Offset pagePoint) {
+  bool tryToggleTapeAt(ui.Offset pagePoint, {PageModel? targetPage}) {
     if (_disposed) return false;
-    final page = _page;
+    final page = targetPage ?? _page;
     if (page == null) return false;
     for (final layer in page.layers.reversed) {
       if (!layer.visible) continue;
@@ -324,6 +324,28 @@ class EditorController extends ChangeNotifier {
       }
     }
     return false;
+  }
+
+  void _pruneDeletedTapeIds(PageModel before, PageModel after) {
+    if (_revealedTapeIds.isEmpty) return;
+    final remaining = <String>{};
+    for (final layer in after.layers) {
+      for (final el in layer.elements) {
+        if (el is StrokeElement && !el.highlighter && el.brush == BrushKind.tape) {
+          remaining.add(el.id);
+        }
+      }
+    }
+    for (final layer in before.layers) {
+      for (final el in layer.elements) {
+        if (el is StrokeElement &&
+            !el.highlighter &&
+            el.brush == BrushKind.tape &&
+            !remaining.contains(el.id)) {
+          _revealedTapeIds.remove(el.id);
+        }
+      }
+    }
   }
 
   /// Toggles visibility of all Study Tape strips on the active page at once.
@@ -3684,6 +3706,7 @@ class EditorController extends ChangeNotifier {
     );
     _cachePage(normalizedAfter);
     _page = normalizedAfter;
+    _pruneDeletedTapeIds(before, normalizedAfter);
     _updateSummaryForPage(normalizedAfter);
     _pruneSelection();
     _pending.absorb(batch);
@@ -3760,7 +3783,8 @@ class EditorController extends ChangeNotifier {
     if (readOnly &&
         tool != EditorTool.select &&
         tool != EditorTool.textSelect &&
-        tool != EditorTool.hand) {
+        tool != EditorTool.hand &&
+        tool != EditorTool.laser) {
       _notice('workspace_read_only');
       return;
     }
@@ -4005,6 +4029,7 @@ class EditorController extends ChangeNotifier {
     required ui.Offset start,
     required ui.Offset end,
     double minimumExtent = 2.0,
+    bool constrain = false,
   }) {
     if (!_requireWritable()) return false;
     final polyline = shapePolyline(
@@ -4012,6 +4037,7 @@ class EditorController extends ChangeNotifier {
       start,
       end,
       minimumExtent: minimumExtent,
+      constrain: constrain,
     );
     if (polyline == null) return false;
     _commitLiveGestures();

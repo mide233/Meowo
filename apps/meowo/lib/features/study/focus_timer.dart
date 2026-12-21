@@ -9,20 +9,27 @@ import '../../ui/tokens.dart';
 /// Global Focus / Pomodoro study timer owned by [WorkspaceController] so it
 /// keeps ticking seamlessly across Library, Reader, Notes, Memos, and Flashcards.
 class FocusTimerController extends ChangeNotifier {
+  FocusTimerController({DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
   static const List<int> presetsMinutes = [25, 50, 5];
 
+  final DateTime Function() _clock;
   Timer? _ticker;
+  DateTime? _endTime;
   int _totalSeconds = 25 * 60;
   int _remainingSeconds = 25 * 60;
   bool _running = false;
   bool _completed = false;
   bool _disposed = false;
+  VoidCallback? onCompleted;
 
   int get totalSeconds => _totalSeconds;
   int get remainingSeconds => _remainingSeconds;
   bool get running => _running;
   bool get completed => _completed;
-  bool get isActive => _running || _remainingSeconds < _totalSeconds;
+  bool get isActive =>
+      _running || (!_completed && _remainingSeconds < _totalSeconds);
 
   double get progress => _totalSeconds > 0
       ? ((_totalSeconds - _remainingSeconds) / _totalSeconds).clamp(0.0, 1.0)
@@ -39,6 +46,7 @@ class FocusTimerController extends ChangeNotifier {
     final clamped = minutes.clamp(1, 180);
     _ticker?.cancel();
     _ticker = null;
+    _endTime = null;
     _running = false;
     _completed = false;
     _totalSeconds = clamped * 60;
@@ -46,36 +54,52 @@ class FocusTimerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Resynchronizes remaining time against wall-clock [_endTime] so Android
+  /// Doze or OS suspend never causes countdown drift.
+  void syncFromClock() {
+    if (_disposed || !_running || _endTime == null) return;
+    final leftMs = _endTime!.difference(_clock()).inMilliseconds;
+    final nextSec = leftMs <= 0
+        ? 0
+        : (leftMs / 1000.0).ceil().clamp(0, _totalSeconds);
+    if (nextSec <= 0) {
+      _remainingSeconds = 0;
+      _running = false;
+      _completed = true;
+      _endTime = null;
+      _ticker?.cancel();
+      _ticker = null;
+      unawaited(HapticFeedback.heavyImpact());
+      onCompleted?.call();
+      notifyListeners();
+    } else if (nextSec != _remainingSeconds) {
+      _remainingSeconds = nextSec;
+      notifyListeners();
+    }
+  }
+
   void start() {
     if (_disposed || _running) return;
-    if (_remainingSeconds <= 0) {
+    if (_remainingSeconds <= 0 || _completed) {
       _remainingSeconds = _totalSeconds;
     }
     _completed = false;
     _running = true;
+    _endTime = _clock().add(Duration(seconds: _remainingSeconds));
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_disposed) return;
-      if (_remainingSeconds > 1) {
-        _remainingSeconds--;
-        notifyListeners();
-      } else {
-        _remainingSeconds = 0;
-        _running = false;
-        _completed = true;
-        _ticker?.cancel();
-        _ticker = null;
-        unawaited(HapticFeedback.heavyImpact());
-        notifyListeners();
-      }
+    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      syncFromClock();
     });
     notifyListeners();
   }
 
   void pause() {
     if (_disposed || !_running) return;
+    syncFromClock();
+    if (!_running) return;
     _ticker?.cancel();
     _ticker = null;
+    _endTime = null;
     _running = false;
     notifyListeners();
   }
@@ -86,6 +110,7 @@ class FocusTimerController extends ChangeNotifier {
     if (_disposed) return;
     _ticker?.cancel();
     _ticker = null;
+    _endTime = null;
     _running = false;
     _completed = false;
     _remainingSeconds = _totalSeconds;
@@ -186,14 +211,15 @@ class _FocusTimerSheet extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
-      child: ListenableBuilder(
-        listenable: timer,
-        builder: (context, _) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+      child: SingleChildScrollView(
+        child: ListenableBuilder(
+          listenable: timer,
+          builder: (context, _) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                 Text(
                   l10n.focusTimerTitle,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -282,10 +308,11 @@ class _FocusTimerSheet extends StatelessWidget {
                     ),
                   ],
                 ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

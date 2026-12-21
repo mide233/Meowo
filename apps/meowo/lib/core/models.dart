@@ -778,8 +778,11 @@ class StrokeElement extends CanvasElement {
       if (o.dx > maxX) maxX = o.dx;
       if (o.dy > maxY) maxY = o.dy;
     }
-    // Peak pressure width reaches 1.3 * width (radius 0.65 * width).
-    final pad = width * 0.65 + 3;
+    // Peak pressure width reaches 1.3 * width (radius 0.65 * width);
+    // Study Tape renders at max(12.0, width * 2.6) -> half-width max(6.0, width * 1.3).
+    final pad = (!highlighter && brush == BrushKind.tape)
+        ? math.max(6.0, width * 1.3) + 3
+        : width * 0.65 + 3;
     return Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad);
   }
 

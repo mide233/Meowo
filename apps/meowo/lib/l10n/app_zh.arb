@@ -732,6 +732,20 @@
   "focusTimerDone": "本轮专注已完成！",
   "memoRediscoverTitle": "每日回顾",
   "memoRediscoverShuffle": "换一条",
+  "commandPaletteTitle": "命令面板",
+  "commandPaletteHint": "输入命令或搜索文档、便签、待办…",
+  "commandPaletteEmpty": "未找到匹配的命令或内容",
+  "studyExportTsv": "复制为 Anki TSV",
+  "studyImportTsv": "导入 Anki TSV",
+  "studyImportTsvHint": "粘贴制表符分隔文本：正面<TAB>背面<TAB>卡组",
+  "studyImportedCount": "已导入 {count} 张卡片",
+  "@studyImportedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

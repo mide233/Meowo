@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -49,7 +50,8 @@ class _MemoScreenState extends State<MemoScreen> {
   bool _showFormatBar = false;
   bool _didInitialScroll = false;
   bool _rediscoverDismissed = false;
-  int _rediscoverSeed = DateTime.now().day;
+  String? _rediscoverMemoId;
+  final math.Random _rng = math.Random();
 
   MemoController get memoController => widget.workspace.memoController;
 
@@ -579,11 +581,84 @@ class _MemoScreenState extends State<MemoScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (!memoController.readOnly) ...[
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: MeowoSurface.blockColor(scheme),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: TextField(
+                      key: const ValueKey('memo-composer-input'),
+                      controller: _composer,
+                      focusNode: _composerFocus,
+                      enabled: !memoController.readOnly,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.multiline,
+                      style: MeowoType.bodyStyle(scheme.onSurface),
+                      decoration: InputDecoration(
+                        hintText: l10n.memoComposerHint,
+                        hintMaxLines: 1,
+                        hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _composer,
+                  builder: (context, value, _) {
+                    final canSend =
+                        !memoController.readOnly &&
+                        !memoController.sending &&
+                        (value.text.trim().isNotEmpty || _staged.isNotEmpty);
+                    return MeowoPressScale(
+                      enabled: canSend,
+                      child: FilledButton(
+                        key: const ValueKey('memo-composer-send'),
+                        onPressed: canSend ? _send : null,
+                        style: FilledButton.styleFrom(
+                          shape: const CircleBorder(),
+                          minimumSize: const Size(40, 40),
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: memoController.sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: MeowoIconSize.md,
+                              ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            if (!memoController.readOnly) ...[
+              const SizedBox(height: 2),
+              Row(
+                children: [
                   IconButton(
                     key: const ValueKey('memo-composer-image-btn'),
                     tooltip: l10n.memoAddImage,
-                    constraints: MeowoControl.toolbarIconConstraints,
+                    constraints: const BoxConstraints(
+                      minWidth: 38,
+                      minHeight: 34,
+                    ),
+                    padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _pickAttachment(imageOnly: true),
                     icon: const Icon(
@@ -594,7 +669,11 @@ class _MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-sketch-btn'),
                     tooltip: l10n.memoSketchAction,
-                    constraints: MeowoControl.toolbarIconConstraints,
+                    constraints: const BoxConstraints(
+                      minWidth: 38,
+                      minHeight: 34,
+                    ),
+                    padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: _openSketchPad,
                     icon: const Icon(
@@ -605,7 +684,11 @@ class _MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-file-btn'),
                     tooltip: l10n.memoAddAttachment,
-                    constraints: MeowoControl.toolbarIconConstraints,
+                    constraints: const BoxConstraints(
+                      minWidth: 38,
+                      minHeight: 34,
+                    ),
+                    padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _pickAttachment(imageOnly: false),
                     icon: const Icon(
@@ -618,7 +701,10 @@ class _MemoScreenState extends State<MemoScreen> {
                       key: const ValueKey('memo-composer-tag-btn'),
                       tooltip: l10n.memoInsertTag,
                       visualDensity: VisualDensity.compact,
-                      iconConstraints: MeowoControl.toolbarIconConstraints,
+                      iconConstraints: const BoxConstraints(
+                        minWidth: 38,
+                        minHeight: 34,
+                      ),
                       icon: const Icon(
                         Icons.tag_rounded,
                         size: MeowoIconSize.md,
@@ -644,7 +730,11 @@ class _MemoScreenState extends State<MemoScreen> {
                     IconButton(
                       key: const ValueKey('memo-composer-tag-btn'),
                       tooltip: l10n.memoInsertTag,
-                      constraints: MeowoControl.toolbarIconConstraints,
+                      constraints: const BoxConstraints(
+                        minWidth: 38,
+                        minHeight: 34,
+                      ),
+                      padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _insertTagIntoComposer(''),
                       icon: const Icon(
@@ -655,7 +745,11 @@ class _MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-md-toggle'),
                     tooltip: l10n.memoMarkdownBar,
-                    constraints: MeowoControl.toolbarIconConstraints,
+                    constraints: const BoxConstraints(
+                      minWidth: 38,
+                      minHeight: 34,
+                    ),
+                    padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () =>
                         setState(() => _showFormatBar = !_showFormatBar),
@@ -666,72 +760,8 @@ class _MemoScreenState extends State<MemoScreen> {
                     ),
                   ),
                 ],
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: MeowoSurface.blockColor(scheme),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: TextField(
-                      key: const ValueKey('memo-composer-input'),
-                      controller: _composer,
-                      focusNode: _composerFocus,
-                      enabled: !memoController.readOnly,
-                      minLines: 1,
-                      maxLines: 5,
-                      keyboardType: TextInputType.multiline,
-                      style: MeowoType.bodyStyle(scheme.onSurface),
-                      decoration: InputDecoration(
-                        hintText: l10n.memoComposerHint,
-                        hintMaxLines: 1,
-                        hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: _composer,
-                  builder: (context, value, _) {
-                    final canSend =
-                        !memoController.readOnly &&
-                        !memoController.sending &&
-                        (value.text.trim().isNotEmpty || _staged.isNotEmpty);
-                    return MeowoPressScale(
-                      enabled: canSend,
-                      child: FilledButton(
-                        key: const ValueKey('memo-composer-send'),
-                        onPressed: canSend ? _send : null,
-                        style: FilledButton.styleFrom(
-                          shape: const CircleBorder(),
-                          minimumSize: const Size(38, 38),
-                          padding: EdgeInsets.zero,
-                        ),
-                        child: memoController.sending
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.arrow_upward_rounded,
-                                size: MeowoIconSize.md,
-                              ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),
@@ -850,13 +880,36 @@ class _MemoScreenState extends State<MemoScreen> {
                   memoController.selectedTag != null)
                 const SizedBox(height: 4),
               if (!_rediscoverDismissed &&
+                  MediaQuery.viewInsetsOf(context).bottom == 0 &&
                   memos.length >= 3 &&
                   memoController.query.isEmpty &&
                   memoController.selectedTag == null &&
                   !memoController.pinnedOnly)
                 Builder(
                   builder: (context) {
-                    final m = memos[_rediscoverSeed % memos.length];
+                    // Prefer memos with readable text so sketch-only memos don't
+                    // render an empty card; pin selection by stable memo.id.
+                    final textMemos = [
+                      for (final item in memos)
+                        if (item.basicMarkdown.trim().isNotEmpty ||
+                            item.detailMarkdown.trim().isNotEmpty)
+                          item,
+                    ];
+                    if (textMemos.isEmpty) return const SizedBox.shrink();
+                    final current = textMemos
+                        .where((item) => item.id == _rediscoverMemoId)
+                        .firstOrNull;
+                    final m = current ??
+                        textMemos[DateTime.now().day % textMemos.length];
+                    _rediscoverMemoId = m.id;
+                    final rawText = m.basicMarkdown.trim().isNotEmpty
+                        ? m.basicMarkdown.trim()
+                        : m.detailMarkdown.trim();
+                    final previewText = rawText
+                        .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '')
+                        .replaceAll(RegExp(r'[*_`#>-]+'), ' ')
+                        .replaceAll(RegExp(r'\s+'), ' ')
+                        .trim();
                     return Padding(
                       padding: EdgeInsets.fromLTRB(
                         wide ? 28 : 14,
@@ -911,9 +964,17 @@ class _MemoScreenState extends State<MemoScreen> {
                                         minHeight: 32,
                                       ),
                                       padding: EdgeInsets.zero,
-                                      onPressed: () => setState(
-                                        () => _rediscoverSeed++,
-                                      ),
+                                      onPressed: () {
+                                        if (textMemos.length <= 1) return;
+                                        final others = textMemos
+                                            .where((x) => x.id != m.id)
+                                            .toList();
+                                        setState(() {
+                                          _rediscoverMemoId = others[
+                                                  _rng.nextInt(others.length)]
+                                              .id;
+                                        });
+                                      },
                                       icon: const Icon(
                                         Icons.shuffle_rounded,
                                         size: 16,
@@ -941,9 +1002,9 @@ class _MemoScreenState extends State<MemoScreen> {
                                   ],
                                 ),
                                 Text(
-                                  m.basicMarkdown.trim().isNotEmpty
-                                      ? m.basicMarkdown.trim()
-                                      : m.detailMarkdown.trim(),
+                                  previewText.isNotEmpty
+                                      ? previewText
+                                      : rawText,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: MeowoType.bodyStyle(

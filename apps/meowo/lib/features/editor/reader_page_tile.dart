@@ -249,6 +249,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       for (final entry in images.entries)
         '${entry.key}:${identityHashCode(entry.value)}',
     ]..sort();
+    final revealedTapeIds = controller.revealedTapeIds;
+    final revealedList = revealedTapeIds.toList()..sort();
+    final revealedTapeToken = revealedList.join(',');
     final key = _ReaderTileSceneKey(
       kind: document.kind,
       paper: document.paper,
@@ -260,6 +263,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       imageTokens: imageTokens,
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
+      revealedTapeToken: revealedTapeToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -287,6 +291,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       paintStrokes: true,
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
+      revealedTapeIds: revealedTapeIds,
     );
     _staticPicture = recorder.endRecording();
     _staticKey = key;
@@ -343,6 +348,11 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       (localPosition.dx - widget.pageLeft) / scale - page.margins.left,
       localPosition.dy / scale - page.margins.top,
     );
+    if (controller.tryToggleTapeAt(pagePoint, targetPage: page)) {
+      _lastBlankTapAt = null;
+      _lastBlankTapGlobal = null;
+      return;
+    }
     if (controller.meta.isBook && controller.readerMode) {
       final links = controller.readerLinksForDocumentPage(widget.index);
       if (links.isNotEmpty) {
@@ -824,7 +834,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               textSelectionQuads: selectionQuads,
               textSelectionStart: selectionStart,
               textSelectionEnd: selectionEnd,
-              darkSurface: controller.paperTone.isDark,
+              darkSurface: (controller.meta.isBook && !model.isNotePage)
+                  ? controller.readingTheme.isDark
+                  : controller.paperTone.isDark,
             ),
           ),
         ],
@@ -892,6 +904,7 @@ class _ReaderTileSceneKey {
     required this.imageTokens,
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
+    this.revealedTapeToken = '',
   });
 
   final DocumentKind kind;
@@ -904,6 +917,7 @@ class _ReaderTileSceneKey {
   final List<String> imageTokens;
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
+  final String revealedTapeToken;
 
   @override
   bool operator ==(Object other) {
@@ -912,6 +926,7 @@ class _ReaderTileSceneKey {
     if (kind != other.kind ||
         readingTheme != other.readingTheme ||
         paperTone != other.paperTone ||
+        revealedTapeToken != other.revealedTapeToken ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -939,6 +954,7 @@ class _ReaderTileSceneKey {
     Object.hashAll(imageTokens),
     readingTheme,
     paperTone,
+    revealedTapeToken,
   );
 }
 

@@ -101,6 +101,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     final imageSig = Object.hashAll([
       for (final e in images.entries) Object.hash(e.key, identityHashCode(e.value)),
     ]);
+    final revealedTapeIds = controller.revealedTapeIds;
+    final revealedSig = Object.hashAllUnordered(revealedTapeIds);
     final key = Object.hash(
       identityHashCode(document.paper),
       identityHashCode(document.brushes),
@@ -111,6 +113,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       imageSig,
       controller.readingTheme,
       controller.paperTone,
+      revealedSig,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -128,6 +131,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       paintStrokes: true,
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
+      revealedTapeIds: revealedTapeIds,
     );
     _staticPicture = recorder.endRecording();
     _staticKey = key;
@@ -584,7 +588,10 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               box: syncedBox,
                               scale: scale,
                               accentColor: scheme.primary,
-                              darkSurface: controller.paperTone.isDark,
+                              darkSurface:
+                                  (controller.meta.isBook && !page.isNotePage)
+                                  ? controller.readingTheme.isDark
+                                  : controller.paperTone.isDark,
                             ),
                           ),
                         ),

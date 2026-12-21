@@ -2190,4 +2190,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoRediscoverShuffle => 'Another memo';
+
+  @override
+  String get commandPaletteTitle => 'Command palette';
+
+  @override
+  String get commandPaletteHint =>
+      'Type a command or search documents, memos, tasks…';
+
+  @override
+  String get commandPaletteEmpty => 'No matching commands or items';
+
+  @override
+  String get studyExportTsv => 'Copy as Anki TSV';
+
+  @override
+  String get studyImportTsv => 'Import Anki TSV';
+
+  @override
+  String get studyImportTsvHint =>
+      'Paste tab-separated lines: Front<TAB>Back<TAB>Deck';
+
+  @override
+  String studyImportedCount(int count) {
+    return 'Imported $count flashcards';
+  }
 }

@@ -16,6 +16,7 @@ import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
+import '../ui/command_palette.dart';
 import '../ui/controls.dart';
 import '../ui/home_chrome.dart';
 import '../ui/motion.dart';
@@ -67,6 +68,7 @@ class _MeowoAppState extends State<MeowoApp> {
     }
     _paletteLifecycle = AppLifecycleListener(
       onResume: () {
+        widget.workspace.focusTimer.syncFromClock();
         if (widget.dynamicPaletteOverride == null) {
           unawaited(_refreshDynamicPalette());
         }
@@ -341,6 +343,7 @@ class _MeowoShellState extends State<MeowoShell>
       if (!mounted) return;
       _runOpenTempCleanup();
     });
+    workspace.focusTimer.onCompleted = _onFocusTimerCompleted;
     if (workspace.legacyBackupPath != null && !_legacyNoticeScheduled) {
       _legacyNoticeScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -363,8 +366,23 @@ class _MeowoShellState extends State<MeowoShell>
     workspace.releaseBackgroundTabResources();
   }
 
+  void _onFocusTimerCompleted() {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.focusTimerDone),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
   @override
   void dispose() {
+    if (workspace.focusTimer.onCompleted == _onFocusTimerCompleted) {
+      workspace.focusTimer.onCompleted = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _observedReaderModeTab?.removeListener(_onActiveTabChanged);
     _observedReaderModeTab = null;
@@ -502,7 +520,46 @@ class _MeowoShellState extends State<MeowoShell>
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
+    void openPalette() {
+      unawaited(
+        showMeowoCommandPalette(
+          context,
+          workspace: workspace,
+          onOpenSettings: () =>
+              unawaited(showMeowoSettingsDialog(context, workspace)),
+        ),
+      );
+    }
+
+    Future<void> switchSection(HomeSection section) async {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final l10n = context.l10n;
+      try {
+        if (workspace.activeTab != null) await workspace.showLibrary();
+        workspace.setHomeSection(section);
+      } catch (e) {
+        if (!mounted) return;
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(describeError(l10n, e))),
+          );
+      }
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            openPalette,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): openPalette,
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+            unawaited(switchSection(HomeSection.library)),
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+            unawaited(switchSection(HomeSection.todo)),
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+            unawaited(switchSection(HomeSection.memo)),
+      },
+      child: ListenableBuilder(
       listenable: workspace,
       builder: (context, _) {
         final activeTab = workspace.activeTab;
@@ -1182,6 +1239,7 @@ class _MeowoShellState extends State<MeowoShell>
         _syncObservedReaderModeTab(activeTab);
         return buildShell(context, activeTab, secondaryTab);
       },
+      ),
     );
   }
 }

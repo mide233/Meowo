@@ -732,6 +732,20 @@
   "focusTimerDone": "Focus session complete!",
   "memoRediscoverTitle": "Rediscover",
   "memoRediscoverShuffle": "Another memo",
+  "commandPaletteTitle": "Command palette",
+  "commandPaletteHint": "Type a command or search documents, memos, tasks…",
+  "commandPaletteEmpty": "No matching commands or items",
+  "studyExportTsv": "Copy as Anki TSV",
+  "studyImportTsv": "Import Anki TSV",
+  "studyImportTsvHint": "Paste tab-separated lines: Front<TAB>Back<TAB>Deck",
+  "studyImportedCount": "Imported {count} flashcards",
+  "@studyImportedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

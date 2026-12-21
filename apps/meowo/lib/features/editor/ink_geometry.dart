@@ -26,6 +26,7 @@ List<Offset>? shapePolyline(
   double minimumExtent = 2.0,
   double arrowHeadLength = 12.0,
   int ellipseSegments = 64,
+  bool constrain = false,
 }) {
   if (!start.dx.isFinite ||
       !start.dy.isFinite ||
@@ -37,16 +38,38 @@ List<Offset>? shapePolyline(
       arrowHeadLength < 0) {
     return null;
   }
-  final width = (end.dx - start.dx).abs();
-  final height = (end.dy - start.dy).abs();
+  var effectiveEnd = end;
+  if (constrain) {
+    final dx = end.dx - start.dx;
+    final dy = end.dy - start.dy;
+    if (kind == ShapeKind.line || kind == ShapeKind.arrow) {
+      final dist = math.sqrt(dx * dx + dy * dy);
+      if (dist > 1e-6) {
+        const step = math.pi / 12.0; // 15° increments
+        final snapped = (math.atan2(dy, dx) / step).round() * step;
+        effectiveEnd = Offset(
+          start.dx + dist * math.cos(snapped),
+          start.dy + dist * math.sin(snapped),
+        );
+      }
+    } else {
+      final side = math.max(dx.abs(), dy.abs());
+      effectiveEnd = Offset(
+        start.dx + (dx < 0 ? -side : side),
+        start.dy + (dy < 0 ? -side : side),
+      );
+    }
+  }
+  final width = (effectiveEnd.dx - start.dx).abs();
+  final height = (effectiveEnd.dy - start.dy).abs();
   if (!width.isFinite || !height.isFinite) return null;
   if (width < minimumExtent && height < minimumExtent) return null;
 
   switch (kind) {
     case ShapeKind.line:
-      return [start, end];
+      return [start, effectiveEnd];
     case ShapeKind.arrow:
-      final delta = end - start;
+      final delta = effectiveEnd - start;
       final distance = delta.distance;
       if (!distance.isFinite || distance <= 0) return null;
       final headLength = math.min(
@@ -62,19 +85,19 @@ List<Offset>? shapePolyline(
       final alongBack = headLength * math.cos(wingAngle);
       final side = headLength * math.sin(wingAngle);
       final wingA = Offset(
-        end.dx - dirX * alongBack + perpX * side,
-        end.dy - dirY * alongBack + perpY * side,
+        effectiveEnd.dx - dirX * alongBack + perpX * side,
+        effectiveEnd.dy - dirY * alongBack + perpY * side,
       );
       final wingB = Offset(
-        end.dx - dirX * alongBack - perpX * side,
-        end.dy - dirY * alongBack - perpY * side,
+        effectiveEnd.dx - dirX * alongBack - perpX * side,
+        effectiveEnd.dy - dirY * alongBack - perpY * side,
       );
-      return [start, end, wingA, end, wingB];
+      return [start, effectiveEnd, wingA, effectiveEnd, wingB];
     case ShapeKind.rectangle:
-      final left = math.min(start.dx, end.dx);
-      final top = math.min(start.dy, end.dy);
-      final right = math.max(start.dx, end.dx);
-      final bottom = math.max(start.dy, end.dy);
+      final left = math.min(start.dx, effectiveEnd.dx);
+      final top = math.min(start.dy, effectiveEnd.dy);
+      final right = math.max(start.dx, effectiveEnd.dx);
+      final bottom = math.max(start.dy, effectiveEnd.dy);
       final topLeft = Offset(left, top);
       return [
         topLeft,
@@ -85,10 +108,10 @@ List<Offset>? shapePolyline(
       ];
     case ShapeKind.ellipse:
       if (ellipseSegments < 3) return null;
-      final left = math.min(start.dx, end.dx);
-      final top = math.min(start.dy, end.dy);
-      final right = math.max(start.dx, end.dx);
-      final bottom = math.max(start.dy, end.dy);
+      final left = math.min(start.dx, effectiveEnd.dx);
+      final top = math.min(start.dy, effectiveEnd.dy);
+      final right = math.max(start.dx, effectiveEnd.dx);
+      final bottom = math.max(start.dy, effectiveEnd.dy);
       final centerX = left + (right - left) * 0.5;
       final centerY = top + (bottom - top) * 0.5;
       final rx = math.max(0.0, (right - left) * 0.5);

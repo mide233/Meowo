@@ -4141,6 +4141,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Another memo'**
   String get memoRediscoverShuffle;
+
+  /// No description provided for @commandPaletteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Command palette'**
+  String get commandPaletteTitle;
+
+  /// No description provided for @commandPaletteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type a command or search documents, memos, tasks…'**
+  String get commandPaletteHint;
+
+  /// No description provided for @commandPaletteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching commands or items'**
+  String get commandPaletteEmpty;
+
+  /// No description provided for @studyExportTsv.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy as Anki TSV'**
+  String get studyExportTsv;
+
+  /// No description provided for @studyImportTsv.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Anki TSV'**
+  String get studyImportTsv;
+
+  /// No description provided for @studyImportTsvHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste tab-separated lines: Front<TAB>Back<TAB>Deck'**
+  String get studyImportTsvHint;
+
+  /// No description provided for @studyImportedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count} flashcards'**
+  String studyImportedCount(int count);
 }
 
 class _AppLocalizationsDelegate
