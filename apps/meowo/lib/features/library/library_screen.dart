@@ -14,6 +14,7 @@ import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
+import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
@@ -878,36 +879,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
-          child: Row(
-            children: [
-              IconButton(
-                key: const ValueKey('library-drawer-button'),
-                tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                onPressed: () => _narrowScaffoldKey.currentState?.openDrawer(),
-                icon: const Icon(Icons.menu),
-              ),
-              const SizedBox(width: 2),
-              const _Logo(size: 32),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  l10n.appTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-              IconButton(
-                tooltip: l10n.settings,
-                onPressed: _showSettings,
-                icon: const Icon(Icons.settings_outlined),
-              ),
-            ],
-          ),
+        MeowoHomeTopBar(
+          workspace: workspace,
+          drawerButtonKey: const ValueKey('library-drawer-button'),
+          onOpenDrawer: () => _narrowScaffoldKey.currentState?.openDrawer(),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
@@ -1531,107 +1506,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // Navigation and settings
   // ---------------------------------------------------------------------------
 
-  Future<void> _showSettings() async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => ListenableBuilder(
-        listenable: workspace,
-        builder: (dialogContext, _) {
-          final l10n = dialogContext.l10n;
-          final localeCode = workspace.locale?.languageCode ?? 'system';
-          return AlertDialog(
-            title: Text(l10n.settings),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(l10n.settingsLanguage, style: Theme.of(dialogContext).textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: Text(l10n.languageSystem),
-                          selected: localeCode == 'system',
-                          onSelected: (_) => workspace.setLocale(null),
-                        ),
-                        ChoiceChip(
-                          label: Text(l10n.languageChinese),
-                          selected: localeCode == 'zh',
-                          onSelected: (_) => workspace.setLocale('zh'),
-                        ),
-                        ChoiceChip(
-                          label: Text(l10n.languageEnglish),
-                          selected: localeCode == 'en',
-                          onSelected: (_) => workspace.setLocale('en'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Text(l10n.settingsTheme, style: Theme.of(dialogContext).textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: Text(l10n.themeSystem),
-                          selected: workspace.themeMode == ThemeMode.system,
-                          onSelected: (_) => workspace.setThemeMode(ThemeMode.system),
-                        ),
-                        ChoiceChip(
-                          label: Text(l10n.themeLight),
-                          selected: workspace.themeMode == ThemeMode.light,
-                          onSelected: (_) => workspace.setThemeMode(ThemeMode.light),
-                        ),
-                        ChoiceChip(
-                          label: Text(l10n.themeDark),
-                          selected: workspace.themeMode == ThemeMode.dark,
-                          onSelected: (_) => workspace.setThemeMode(ThemeMode.dark),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Text(l10n.settingsStorage, style: Theme.of(dialogContext).textTheme.titleSmall),
-                    const SizedBox(height: 4),
-                    SelectableText(workspace.libraryRoot, style: const TextStyle(fontSize: 12)),
-                    const SizedBox(height: 12),
-                    Text(
-                      '${l10n.settingsVersion} · ${workspace.info.version}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (workspace.readOnly) ...[
-                      const SizedBox(height: 14),
-                      Text(
-                        l10n.readOnlySessionBody,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: Text(l10n.close),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
+  Future<void> _showSettings() => showMeowoSettingsDialog(context, workspace);
 
   // ---------------------------------------------------------------------------
   // Folder helpers

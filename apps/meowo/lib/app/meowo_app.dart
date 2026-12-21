@@ -973,7 +973,8 @@ class _MeowoShellState extends State<MeowoShell>
             canPop:
                 currentTab == null &&
                 !importing &&
-                workspace.homeSection == HomeSection.library,
+                (workspace.homeSection == HomeSection.library ||
+                    workspace.homeDrawerOpen),
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
@@ -1896,19 +1897,55 @@ class _HomeWorkspaceHost extends StatefulWidget {
   State<_HomeWorkspaceHost> createState() => _HomeWorkspaceHostState();
 }
 
-class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
+class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
+    with SingleTickerProviderStateMixin {
   bool _visitedTodo = false;
   bool _visitedMemo = false;
+  late HomeSection _lastSection;
+  int _switchDir = 1;
+  late final AnimationController _switchCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 145),
+    value: 1.0,
+  );
+  late final Animation<double> _switchCurve = CurvedAnimation(
+    parent: _switchCtrl,
+    curve: MeowoMotion.standard,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSection = widget.workspace.homeSection;
+    if (_lastSection == HomeSection.todo) _visitedTodo = true;
+    if (_lastSection == HomeSection.memo) _visitedMemo = true;
+  }
+
+  @override
+  void dispose() {
+    _switchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
     final section = widget.workspace.homeSection;
     if (section == HomeSection.todo) _visitedTodo = true;
     if (section == HomeSection.memo) _visitedMemo = true;
+    if (section != _lastSection) {
+      _switchDir = section.index >= _lastSection.index ? 1 : -1;
+      _lastSection = section;
+      if (reduced) {
+        _switchCtrl.value = 1.0;
+      } else {
+        _switchCtrl.forward(from: 0.0);
+      }
+    }
 
-    final body = IndexedStack(
+    final stacked = IndexedStack(
       index: section.index,
       children: [
         LibraryScreen(workspace: widget.workspace),
@@ -1921,6 +1958,22 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
         else
           const SizedBox.shrink(),
       ],
+    );
+
+    // Subtle 6px directional glide + crisp fade (145ms) when switching top-level
+    // home destinations, zero FBO when resting (value == 1.0).
+    final Widget body = AnimatedBuilder(
+      animation: _switchCurve,
+      child: stacked,
+      builder: (context, child) {
+        final t = _switchCurve.value;
+        if (t >= 0.999) return child!;
+        final dx = (1.0 - t) * 8.0 * _switchDir;
+        return Transform.translate(
+          offset: Offset(dx, 0),
+          child: Opacity(opacity: (0.45 + 0.55 * t).clamp(0.0, 1.0), child: child),
+        );
+      },
     );
 
     if (widget.wide) {
@@ -1938,18 +1991,18 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
             },
             destinations: [
               NavigationRailDestination(
-                icon: const Icon(Icons.auto_stories_outlined),
-                selectedIcon: const Icon(Icons.auto_stories),
+                icon: const Icon(Icons.auto_stories_outlined, size: MeowoIconSize.md),
+                selectedIcon: const Icon(Icons.auto_stories, size: MeowoIconSize.md),
                 label: Text(l10n.navLibrary),
               ),
               NavigationRailDestination(
-                icon: const Icon(Icons.check_circle_outline),
-                selectedIcon: const Icon(Icons.check_circle),
+                icon: const Icon(Icons.check_circle_outline, size: MeowoIconSize.md),
+                selectedIcon: const Icon(Icons.check_circle, size: MeowoIconSize.md),
                 label: Text(l10n.navTodo),
               ),
               NavigationRailDestination(
-                icon: const Icon(Icons.chat_bubble_outline_rounded),
-                selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: MeowoIconSize.md),
+                selectedIcon: const Icon(Icons.chat_bubble_rounded, size: MeowoIconSize.md),
                 label: Text(l10n.navMemo),
               ),
             ],
@@ -2007,18 +2060,18 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
               },
               destinations: [
                 NavigationDestination(
-                  icon: const Icon(Icons.auto_stories_outlined),
-                  selectedIcon: const Icon(Icons.auto_stories),
+                  icon: const Icon(Icons.auto_stories_outlined, size: MeowoIconSize.md),
+                  selectedIcon: const Icon(Icons.auto_stories, size: MeowoIconSize.md),
                   label: l10n.navLibrary,
                 ),
                 NavigationDestination(
-                  icon: const Icon(Icons.check_circle_outline),
-                  selectedIcon: const Icon(Icons.check_circle),
+                  icon: const Icon(Icons.check_circle_outline, size: MeowoIconSize.md),
+                  selectedIcon: const Icon(Icons.check_circle, size: MeowoIconSize.md),
                   label: l10n.navTodo,
                 ),
                 NavigationDestination(
-                  icon: const Icon(Icons.chat_bubble_outline_rounded),
-                  selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: MeowoIconSize.md),
+                  selectedIcon: const Icon(Icons.chat_bubble_rounded, size: MeowoIconSize.md),
                   label: l10n.navMemo,
                 ),
               ],

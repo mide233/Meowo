@@ -78,8 +78,15 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   HomeSection homeSection = HomeSection.library;
+  bool homeDrawerOpen = false;
   TodoController? _todoController;
   MemoController? _memoController;
+
+  void setHomeDrawerOpen(bool open) {
+    if (homeDrawerOpen == open) return;
+    homeDrawerOpen = open;
+    _notify();
+  }
 
   TodoController get todoController {
     final existing = _todoController;
@@ -100,6 +107,7 @@ class WorkspaceController extends ChangeNotifier {
   void setHomeSection(HomeSection next) {
     if (homeSection == next) return;
     homeSection = next;
+    homeDrawerOpen = false;
     if (next == HomeSection.todo && !todoController.initialized) {
       todoController.refresh();
     } else if (next == HomeSection.memo && !memoController.initialized) {
