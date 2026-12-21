@@ -295,12 +295,14 @@ class ReaderTopChrome extends StatelessWidget {
               IconButton(
                 key: const ValueKey('reader-search'),
                 tooltip: l10n.readerSearch,
+                visualDensity: VisualDensity.compact,
                 onPressed: actions.onOpenSearch,
                 icon: const Icon(Icons.search),
               ),
               IconButton(
                 key: const ValueKey('reader-outline'),
                 tooltip: l10n.readerOutline,
+                visualDensity: VisualDensity.compact,
                 onPressed: actions.onOpenOutline,
                 icon: const Icon(Icons.toc),
               ),
@@ -309,6 +311,7 @@ class ReaderTopChrome extends StatelessWidget {
                 tooltip: controller.isCurrentPageBookmarked
                     ? l10n.readerBookmarkRemove
                     : l10n.readerBookmarkAdd,
+                visualDensity: VisualDensity.compact,
                 onPressed: controller.readOnly ? null : actions.onToggleBookmark,
                 icon: MeowoIconSwap(
                   child: Icon(
@@ -330,6 +333,7 @@ class ReaderTopChrome extends StatelessWidget {
                   tooltip: controller.readerLayout == ReaderLayout.scroll
                       ? l10n.readerLayoutPaged
                       : l10n.readerLayoutScroll,
+                  visualDensity: VisualDensity.compact,
                   onPressed: onToggleReaderLayout,
                   icon: MeowoIconSwap(
                     child: Icon(
@@ -340,16 +344,24 @@ class ReaderTopChrome extends StatelessWidget {
                     ),
                   ),
                 ),
+              IconButton(
+                key: const ValueKey('reader-annotate'),
+                tooltip: controller.readOnly
+                    ? l10n.readerTools
+                    : l10n.readerAnnotate,
+                visualDensity: VisualDensity.compact,
+                onPressed: onExitReadingMode,
+                icon: Icon(
+                  controller.readOnly
+                      ? Icons.build_outlined
+                      : Icons.edit_outlined,
+                ),
+              ),
               PopupMenuButton<String>(
                 key: const ValueKey('reader-more'),
                 tooltip: l10n.more,
                 icon: const Icon(Icons.more_vert),
-                popUpAnimationStyle: const AnimationStyle(
-                  duration: Duration(milliseconds: 155),
-                  reverseDuration: Duration(milliseconds: 105),
-                  curve: MeowoMotion.standard,
-                  reverseCurve: MeowoMotion.exit,
-                ),
+                popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
                 onSelected: (value) {
                   switch (value) {
                     case 'pageText':
@@ -1061,6 +1073,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                       valueKey:
                                           '$pageToken-$total-${_scrubPageIndex != null}',
                                       numericOrder: displayIndex,
+                                      axis: Axis.horizontal,
                                       child: Text(
                                         l10n.readingProgressFormat(
                                           pageToken,
@@ -1090,18 +1103,6 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                   ? (onNext ?? () => controller.turnPage(1))
                                   : null,
                               icon: const Icon(Icons.chevron_right),
-                            ),
-                            IconButton(
-                              key: const ValueKey('reader-annotate'),
-                              tooltip: controller.readOnly
-                                  ? l10n.readerTools
-                                  : l10n.readerAnnotate,
-                              onPressed: onAnnotate,
-                              icon: Icon(
-                                controller.readOnly
-                                    ? Icons.build_outlined
-                                    : Icons.edit_outlined,
-                              ),
                             ),
                           ],
                         ),

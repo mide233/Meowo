@@ -13,6 +13,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
+import 'document_nav_sheet.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
@@ -1517,13 +1518,13 @@ class EditorScreenState extends State<EditorScreen>
     if (!controller.meta.isBook) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => OutlineSheet(controller: controller),
+    final selected = await showDocumentNavigationSideSheet(
+      context,
+      controller: controller,
+      initialTab: DocumentNavTab.outline,
     );
+    if (selected == null || !mounted) return;
+    await _navigateToPage(selected);
   }
 
   Future<void> _openPageText() async {
@@ -2164,12 +2165,10 @@ class EditorScreenState extends State<EditorScreen>
     if (controller.kind == DocumentKind.infinite) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => PagePickerSheet(controller: controller),
+    final selected = await showDocumentNavigationSideSheet(
+      context,
+      controller: controller,
+      initialTab: DocumentNavTab.pages,
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);

@@ -1141,12 +1141,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return PopupMenuButton<LibrarySort>(
       tooltip: l10n.sortBy,
       icon: const Icon(Icons.sort, size: 21),
-      popUpAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 155),
-        reverseDuration: Duration(milliseconds: 105),
-        curve: MeowoMotion.standard,
-        reverseCurve: MeowoMotion.exit,
-      ),
+      popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
       onSelected: (value) {
         _clearSelection();
         unawaited(_guard(() => workspace.setSort(value)));
@@ -1224,12 +1219,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return PopupMenuButton<DocumentKind>(
       tooltip: l10n.newDocument,
       enabled: !workspace.readOnly,
-      popUpAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 155),
-        reverseDuration: Duration(milliseconds: 105),
-        curve: MeowoMotion.standard,
-        reverseCurve: MeowoMotion.exit,
-      ),
+      popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
       onSelected: _createDialog,
       itemBuilder: (context) => [
         PopupMenuItem(

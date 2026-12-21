@@ -1,9 +1,14 @@
 part of 'editor_panels.dart';
 
 class PagePickerSheet extends StatefulWidget {
-  const PagePickerSheet({super.key, required this.controller});
+  const PagePickerSheet({
+    super.key,
+    required this.controller,
+    this.embedded = false,
+  });
 
   final EditorController controller;
+  final bool embedded;
 
   @override
   State<PagePickerSheet> createState() => _PagePickerSheetState();
@@ -408,35 +413,32 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         .clamp(220.0, media.size.height)
         .toDouble();
     final sheetHeight = available * 0.86;
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          key: const ValueKey('page-picker-sheet'),
-          height: sheetHeight,
-          child: ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) {
-              final l10n = context.l10n;
-              final scheme = Theme.of(context).colorScheme;
-              final pages = controller.pages;
-              final entries = <({int index, PageSummary page})>[];
-              for (var i = 0; i < pages.length; i++) {
-                if (_matchesFilter(pages[i])) {
-                  entries.add((index: i, page: pages[i]));
-                }
-              }
-              if (!_scrolledToCurrent) {
-                WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
-              }
-              final header = _buildHeader(context, l10n, scheme, pages);
-              return Column(
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: sheetHeight * 0.55),
-                    child: SingleChildScrollView(child: header),
-                  ),
+    final content = ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final scheme = Theme.of(context).colorScheme;
+        final pages = controller.pages;
+        final entries = <({int index, PageSummary page})>[];
+        for (var i = 0; i < pages.length; i++) {
+          if (_matchesFilter(pages[i])) {
+            entries.add((index: i, page: pages[i]));
+          }
+        }
+        if (!_scrolledToCurrent) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _scrollToCurrent(),
+          );
+        }
+        final header = _buildHeader(context, l10n, scheme, pages);
+        return Column(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (widget.embedded ? available : sheetHeight) * 0.55,
+              ),
+              child: SingleChildScrollView(child: header),
+            ),
                   const Divider(height: 1),
                   Expanded(
                     child: entries.isEmpty
@@ -718,7 +720,18 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                 ],
               );
             },
-          ),
+          );
+    if (widget.embedded) {
+      return content;
+    }
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          key: const ValueKey('page-picker-sheet'),
+          height: sheetHeight,
+          child: content,
         ),
       ),
     );
@@ -738,32 +751,34 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           ].join(' · ')
         : null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
+      padding: EdgeInsets.fromLTRB(16, widget.embedded ? 8 : 4, 12, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.pagePickerTitle,
-                  style: Theme.of(context).textTheme.titleLarge,
+          if (!widget.embedded)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.pagePickerTitle,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                 ),
-              ),
-              if (controller.meta.isBook)
+                if (controller.meta.isBook)
+                  IconButton(
+                    tooltip: l10n.bookSourceHint,
+                    onPressed: () =>
+                        showMessageDialog(context, l10n.bookSourceHint),
+                    icon: const Icon(Icons.info_outline),
+                  ),
                 IconButton(
-                  tooltip: l10n.bookSourceHint,
-                  onPressed: () => showMessageDialog(context, l10n.bookSourceHint),
-                  icon: const Icon(Icons.info_outline),
+                  key: const ValueKey('page-picker-close'),
+                  tooltip: l10n.close,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
                 ),
-              IconButton(
-                key: const ValueKey('page-picker-close'),
-                tooltip: l10n.close,
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close),
-              ),
-            ],
-          ),
+              ],
+            ),
           Text(
             pageCountText(l10n, pages.length),
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
@@ -814,9 +829,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
             ],
           ),
           const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+          if (widget.embedded)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 for (final item in [
                   ('all', l10n.filterAllPages),
@@ -824,21 +840,45 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   ('annotated', l10n.filterAnnotated),
                   ('bookmarked', l10n.filterBookmarked),
                 ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      key: ValueKey('page-filter-${item.$1}'),
-                      label: Text(item.$2),
-                      selected: _filter == item.$1,
-                      onSelected: (_) => setState(() {
-                        _filter = item.$1;
-                        _errorText = null;
-                      }),
-                    ),
+                  ChoiceChip(
+                    key: ValueKey('page-filter-${item.$1}'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text(item.$2, style: const TextStyle(fontSize: 12)),
+                    selected: _filter == item.$1,
+                    onSelected: (_) => setState(() {
+                      _filter = item.$1;
+                      _errorText = null;
+                    }),
                   ),
               ],
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final item in [
+                    ('all', l10n.filterAllPages),
+                    ('notes', l10n.filterNotePages),
+                    ('annotated', l10n.filterAnnotated),
+                    ('bookmarked', l10n.filterBookmarked),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        key: ValueKey('page-filter-${item.$1}'),
+                        label: Text(item.$2),
+                        selected: _filter == item.$1,
+                        onSelected: (_) => setState(() {
+                          _filter = item.$1;
+                          _errorText = null;
+                        }),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -1021,12 +1061,7 @@ class _PageTileState extends State<_PageTile> {
         padding: EdgeInsets.zero,
         iconSize: 18,
         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-        popUpAnimationStyle: const AnimationStyle(
-          duration: Duration(milliseconds: 155),
-          reverseDuration: Duration(milliseconds: 105),
-          curve: MeowoMotion.standard,
-          reverseCurve: MeowoMotion.exit,
-        ),
+        popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
         onSelected: widget.onAction,
         itemBuilder: (context) {
           final isBook = widget.controller.meta.isBook;

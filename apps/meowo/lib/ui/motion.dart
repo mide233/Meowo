@@ -19,6 +19,15 @@ abstract final class MeowoMotion {
   static const Duration pressDuration = Duration(milliseconds: 150);
   static const double pressScale = 0.96;
 
+  /// Snappy popup menu transition (95ms open / 70ms dismiss) so Flutter's
+  /// internal staggered PopupMenuRoute opens immediately without sluggishness.
+  static const AnimationStyle menuAnimationStyle = AnimationStyle(
+    duration: Duration(milliseconds: 95),
+    reverseDuration: Duration(milliseconds: 70),
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeIn,
+  );
+
   static bool reduce(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context);
 }
@@ -154,20 +163,22 @@ class MeowoReveal extends StatelessWidget {
   }
 }
 
-/// Directional vertical ticker transition for changing numeric counters such as
-/// page indicators (`18 / 91` -> `19 / 91`). Slides upward when advancing and
-/// downward when stepping back.
+/// Directional ticker transition for changing numeric counters such as page
+/// indicators (`18 / 91` -> `19 / 91`). Supports horizontal (left/right page
+/// flow) and vertical slide axes.
 class MeowoDirectionalTicker extends StatefulWidget {
   const MeowoDirectionalTicker({
     super.key,
     required this.valueKey,
     required this.numericOrder,
     required this.child,
+    this.axis = Axis.vertical,
   });
 
   final Object valueKey;
   final int numericOrder;
   final Widget child;
+  final Axis axis;
 
   @override
   State<MeowoDirectionalTicker> createState() => _MeowoDirectionalTickerState();
@@ -197,8 +208,10 @@ class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
     final reduced = MeowoMotion.reduce(context);
     return ClipRect(
       child: AnimatedSwitcher(
-        duration: reduced ? MeowoMotion.exitFast : const Duration(milliseconds: 180),
-        reverseDuration: const Duration(milliseconds: 120),
+        duration: reduced
+            ? MeowoMotion.exitFast
+            : const Duration(milliseconds: 175),
+        reverseDuration: const Duration(milliseconds: 115),
         switchInCurve: MeowoMotion.standard,
         switchOutCurve: MeowoMotion.exit,
         transitionBuilder: (child, animation) {
@@ -206,12 +219,17 @@ class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
             return FadeTransition(opacity: animation, child: child);
           }
           final isIncoming = child.key == ValueKey(widget.valueKey);
-          final beginDy = isIncoming ? (0.38 * _direction) : (-0.38 * _direction);
+          final delta = isIncoming
+              ? (0.34 * _direction)
+              : (-0.34 * _direction);
+          final beginOffset = widget.axis == Axis.horizontal
+              ? Offset(delta, 0)
+              : Offset(0, delta);
           return FadeTransition(
             opacity: animation,
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: Offset(0, beginDy),
+                begin: beginOffset,
                 end: Offset.zero,
               ).animate(animation),
               child: child,

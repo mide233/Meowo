@@ -4,9 +4,14 @@ part of 'reader_sheets.dart';
 // ---------------------------------------------------------------------------
 
 class OutlineSheet extends StatefulWidget {
-  const OutlineSheet({super.key, required this.controller});
+  const OutlineSheet({
+    super.key,
+    required this.controller,
+    this.embedded = false,
+  });
 
   final EditorController controller;
+  final bool embedded;
 
   @override
   State<OutlineSheet> createState() => _OutlineSheetState();
@@ -122,122 +127,106 @@ class _OutlineSheetState extends State<OutlineSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: SizedBox(
-        key: const ValueKey('outline-sheet'),
-        height: _sheetHeight(context, fraction: 0.84),
-        child: Column(
-          children: [
-            _sheetHeader(
-              context,
-              icon: Icons.toc,
-              title: l10n.readerOutline,
+    final body = ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final errorCode = controller.readerInfoError;
+        if (errorCode != null) {
+          return _centeredState(
+            icon: Icons.error_outline,
+            iconColor: scheme.error,
+            title: errorCodeText(l10n, errorCode),
+            body: '',
+            action: OutlinedButton.icon(
+              key: const ValueKey('outline-retry'),
+              onPressed: () =>
+                  unawaited(controller.loadReaderInfo(refresh: true)),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: Text(l10n.retry),
             ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: controller,
-                builder: (context, _) {
-                  final errorCode = controller.readerInfoError;
-                  if (errorCode != null) {
-                    return _centeredState(
-                      icon: Icons.error_outline,
-                      iconColor: scheme.error,
-                      title: errorCodeText(l10n, errorCode),
-                      body: '',
-                      action: OutlinedButton.icon(
-                        key: const ValueKey('outline-retry'),
-                        onPressed: () => unawaited(controller.loadReaderInfo(refresh: true)),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: Text(l10n.retry),
-                      ),
-                    );
-                  }
-                  final info = controller.readerInfo;
-                  if (info == null) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (!info.available) {
-                    final reason = info.reason.isEmpty
-                        ? ''
-                        : fallbackReasonText(l10n, info.reason);
-                    return _centeredState(
-                      icon: Icons.info_outline,
-                      iconColor: scheme.outline,
-                      title: l10n.readerUnavailableTitle,
-                      body: reason.isEmpty || reason == l10n.fallbackUnknown
-                          ? l10n.readerUnavailableBody
-                          : '${l10n.readerUnavailableBody}\n$reason',
-                    );
-                  }
-                  if (info.outline.isEmpty) {
-                    return _centeredState(
-                      icon: Icons.toc,
-                      iconColor: scheme.outline,
-                      title: l10n.outlineEmpty,
-                      body: l10n.outlineEmptyBody,
-                    );
-                  }
-                  final lowerQuery = _filterQuery.trim().toLowerCase();
-                  final rows = _flatten(
-                    info.outline,
-                    lowerQuery: lowerQuery,
-                  );
-                  final currentSource = controller.currentSourceIndex;
-                  return Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                        child: TextField(
-                          key: const ValueKey('outline-filter-field'),
-                          controller: _filterController,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            prefixIcon: const Icon(Icons.search, size: 18),
-                            hintText: l10n.outlineFilterHint,
-                            suffixIcon: _filterQuery.isEmpty
-                                ? null
-                                : IconButton(
-                                    key: const ValueKey('outline-filter-clear'),
-                                    tooltip: l10n.searchClear,
-                                    onPressed: () {
-                                      _filterController.clear();
-                                      setState(() => _filterQuery = '');
-                                    },
-                                    icon: const Icon(Icons.clear, size: 18),
-                                  ),
-                          ),
-                          onChanged: (value) {
-                            setState(() => _filterQuery = value);
+          );
+        }
+        final info = controller.readerInfo;
+        if (info == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (!info.available) {
+          final reason = info.reason.isEmpty
+              ? ''
+              : fallbackReasonText(l10n, info.reason);
+          return _centeredState(
+            icon: Icons.info_outline,
+            iconColor: scheme.outline,
+            title: l10n.readerUnavailableTitle,
+            body: reason.isEmpty || reason == l10n.fallbackUnknown
+                ? l10n.readerUnavailableBody
+                : '${l10n.readerUnavailableBody}\n$reason',
+          );
+        }
+        if (info.outline.isEmpty) {
+          return _centeredState(
+            icon: Icons.toc,
+            iconColor: scheme.outline,
+            title: l10n.outlineEmpty,
+            body: l10n.outlineEmptyBody,
+          );
+        }
+        final lowerQuery = _filterQuery.trim().toLowerCase();
+        final rows = _flatten(info.outline, lowerQuery: lowerQuery);
+        final currentSource = controller.currentSourceIndex;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: TextField(
+                key: const ValueKey('outline-filter-field'),
+                controller: _filterController,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  hintText: l10n.outlineFilterHint,
+                  suffixIcon: _filterQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          key: const ValueKey('outline-filter-clear'),
+                          tooltip: l10n.searchClear,
+                          onPressed: () {
+                            _filterController.clear();
+                            setState(() => _filterQuery = '');
                           },
+                          icon: const Icon(Icons.clear, size: 18),
                         ),
-                      ),
-                      if (_actionError != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              _actionError!,
-                              style: TextStyle(color: scheme.error, fontSize: 12),
-                            ),
-                          ),
-                        ),
-                      if (rows.isEmpty && lowerQuery.isNotEmpty)
-                        Expanded(
-                          child: _centeredState(
-                            icon: Icons.search_off,
-                            iconColor: scheme.outline,
-                            title: l10n.searchNoResults,
-                            body: '',
-                          ),
-                        )
-                      else
-                      Expanded(
-                        child: ListView.builder(
-                          key: const ValueKey('outline-list'),
+                ),
+                onChanged: (value) {
+                  setState(() => _filterQuery = value);
+                },
+              ),
+            ),
+            if (_actionError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _actionError!,
+                    style: TextStyle(color: scheme.error, fontSize: 12),
+                  ),
+                ),
+              ),
+            if (rows.isEmpty && lowerQuery.isNotEmpty)
+              Expanded(
+                child: _centeredState(
+                  icon: Icons.search_off,
+                  iconColor: scheme.outline,
+                  title: l10n.searchNoResults,
+                  body: '',
+                ),
+              )
+            else
+              Expanded(
+                child: ListView.builder(
+                  key: const ValueKey('outline-list'),
                           itemCount: rows.length,
                           itemBuilder: (context, index) {
                             final row = rows[index];
@@ -362,8 +351,20 @@ class _OutlineSheetState extends State<OutlineSheet> {
                     ],
                   );
                 },
-              ),
-            ),
+              );
+    if (widget.embedded) {
+      return body;
+    }
+    return SafeArea(
+      top: false,
+      child: SizedBox(
+        key: const ValueKey('outline-sheet'),
+        height: _sheetHeight(context, fraction: 0.84),
+        child: Column(
+          children: [
+            _sheetHeader(context, icon: Icons.toc, title: l10n.readerOutline),
+            const Divider(height: 1),
+            Expanded(child: body),
           ],
         ),
       ),

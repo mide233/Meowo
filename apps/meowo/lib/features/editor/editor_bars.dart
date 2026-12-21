@@ -248,12 +248,7 @@ class EditorTopBar extends StatelessWidget {
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
                 icon: const Icon(Icons.more_vert, size: 21),
                 constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
-                popUpAnimationStyle: const AnimationStyle(
-                  duration: Duration(milliseconds: 155),
-                  reverseDuration: Duration(milliseconds: 105),
-                  curve: MeowoMotion.standard,
-                  reverseCurve: MeowoMotion.exit,
-                ),
+                popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
                   if (controller.meta.isBook) ...[

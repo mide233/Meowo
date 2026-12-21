@@ -11,6 +11,7 @@ import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/epub_reflow_view.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
+import 'package:meowo/features/editor/reader_ui.dart';
 import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/platform/dynamic_color.dart';
@@ -133,6 +134,7 @@ void main() {
       final imported = await harness.repository.importBook(epubPath.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     final controller = workspace.activeTab!;
@@ -216,6 +218,7 @@ void main() {
       final imported = await harness.repository.importBook(epubPath.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     await tester.pumpWidget(MeowoApp(workspace: workspace));
@@ -276,6 +279,7 @@ void main() {
       final imported = await harness.repository.importBook(epubPath.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     await tester.pumpWidget(MeowoApp(workspace: workspace));
@@ -437,6 +441,7 @@ void main() {
       final imported = await harness.repository.importBook(pdfFile.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     await tester.pumpWidget(MeowoApp(workspace: workspace));
@@ -490,6 +495,7 @@ void main() {
       final imported = await harness.repository.importBook(pdfFile.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     await tester.pumpWidget(MeowoApp(workspace: workspace));
@@ -650,6 +656,7 @@ void main() {
       final imported = await harness.repository.importBook(pdfFile.path);
       await workspace.refresh();
       await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
     });
 
     await tester.pumpWidget(MeowoApp(workspace: workspace));
@@ -898,6 +905,64 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('page-picker-view-toggle')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: sheet, matching: find.byType(GridView)), findsOneWidget);
+  });
+
+  testWidgets('Book Reader places Annotate in top bar and unifies Outline & Pages in left-docked side sheet', (tester) async {
+    _setPhoneSurface(tester, const Size(1238, 825));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final epubPath = File(
+      '${Directory.current.path}/../../packages/meowo_core/native/tests/fixtures/sample.epub',
+    );
+    if (!epubPath.existsSync()) return;
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final imported = await harness.repository.importBook(epubPath.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+      await workspace.activeTab!.loadReaderInfo();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Annotate button sits in ReaderTopChrome (same top-right slot as Reading Mode).
+    expect(
+      find.descendant(
+        of: find.byType(ReaderTopChrome),
+        matching: find.byKey(const ValueKey('reader-annotate')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ReaderBottomChrome),
+        matching: find.byKey(const ValueKey('reader-annotate')),
+      ),
+      findsNothing,
+    );
+
+    // Tapping Outline opens the left-docked unified navigator on Outline tab.
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-tab-pages')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-tab-outline')), findsOneWidget);
+    // Panel is docked to the left edge (left == 0, width < half screen).
+    final rect = tester.getRect(find.byKey(const ValueKey('outline-sheet')));
+    expect(rect.left, closeTo(0.0, 2.0));
+    expect(rect.width, lessThan(500.0));
+
+    // Switching to Pages tab inside the same left panel reveals PagePickerSheet.
+    await tester.tap(find.byKey(const ValueKey('nav-tab-pages')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('page-picker-view-toggle')), findsOneWidget);
   });
 }
 
