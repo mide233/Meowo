@@ -302,9 +302,29 @@ void main() {
 
     expect(find.byType(Drawer), findsNothing);
     final initialLibState = tester.state(find.byType(LibraryScreen));
+    final sharedTopBarElement = tester.element(
+      find.byKey(const ValueKey('home-shared-top-bar')),
+    );
+    final sharedSearchElement = tester.element(
+      find.byKey(const ValueKey('home-shared-search-bar')),
+    );
 
     await tester.tap(find.text('To Do'));
     await tester.pumpAndSettle();
+    expect(
+      identical(
+        tester.element(find.byKey(const ValueKey('home-shared-top-bar'))),
+        sharedTopBarElement,
+      ),
+      isTrue,
+    );
+    expect(
+      identical(
+        tester.element(find.byKey(const ValueKey('home-shared-search-bar'))),
+        sharedSearchElement,
+      ),
+      isTrue,
+    );
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
     expect(
@@ -314,6 +334,20 @@ void main() {
 
     await tester.tap(find.text('Memos'));
     await tester.pumpAndSettle();
+    expect(
+      identical(
+        tester.element(find.byKey(const ValueKey('home-shared-top-bar'))),
+        sharedTopBarElement,
+      ),
+      isTrue,
+    );
+    expect(
+      identical(
+        tester.element(find.byKey(const ValueKey('home-shared-search-bar'))),
+        sharedSearchElement,
+      ),
+      isTrue,
+    );
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
     expect(

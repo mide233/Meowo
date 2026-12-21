@@ -32,10 +32,14 @@ class TodoScreen extends StatefulWidget {
     super.key,
     required this.workspace,
     this.topTabsBar,
+    this.showPortraitChrome = true,
+    this.openListsSignal,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
+  final bool showPortraitChrome;
+  final Listenable? openListsSignal;
 
   @override
   State<TodoScreen> createState() => _TodoScreenState();
@@ -65,6 +69,11 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     }
     _search.text = todo.query;
     _quickAddFocus.addListener(_onQuickAddFocusChanged);
+    widget.openListsSignal?.addListener(_onExternalOpenLists);
+  }
+
+  void _onExternalOpenLists() {
+    if (mounted) unawaited(_openListsSheet());
   }
 
   void _onQuickAddFocusChanged() {
@@ -89,6 +98,10 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant TodoScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.openListsSignal != widget.openListsSignal) {
+      oldWidget.openListsSignal?.removeListener(_onExternalOpenLists);
+      widget.openListsSignal?.addListener(_onExternalOpenLists);
+    }
     if (oldWidget.workspace != widget.workspace) {
       if (!todo.initialized) todo.refresh();
       _search.text = todo.query;
@@ -98,6 +111,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.openListsSignal?.removeListener(_onExternalOpenLists);
     WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
     _quickAddFocus.removeListener(_onQuickAddFocusChanged);
@@ -1090,7 +1104,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (todo.readOnly) const MeowoReadOnlyBanner(),
+        if (todo.readOnly && (wide || widget.showPortraitChrome))
+          const MeowoReadOnlyBanner(),
         if (wide) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
@@ -1164,26 +1179,27 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             ),
           ),
         ] else ...[
-          // Portrait: ZERO sidebar/drawer. Clean FlClash top bar with direct
-          // Lists sheet trigger + Settings.
-          MeowoHomeTopBar(
-            workspace: widget.workspace,
-            trailingActions: [
-              IconButton(
-                key: const ValueKey('todo-lists-sheet-btn'),
-                tooltip: l10n.todoLists,
-                onPressed: _openListsSheet,
-                icon: const Icon(
-                  Icons.format_list_bulleted_rounded,
-                  size: MeowoIconSize.md,
+          if (widget.showPortraitChrome) ...[
+            // Portrait standalone fallback: ZERO sidebar/drawer.
+            MeowoHomeTopBar(
+              workspace: widget.workspace,
+              trailingActions: [
+                IconButton(
+                  key: const ValueKey('todo-lists-sheet-btn'),
+                  tooltip: l10n.todoLists,
+                  onPressed: _openListsSheet,
+                  icon: const Icon(
+                    Icons.format_list_bulleted_rounded,
+                    size: MeowoIconSize.md,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-            child: _buildSearchField(context),
-          ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: _buildSearchField(context),
+            ),
+          ],
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
             child: Row(
@@ -1407,8 +1423,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         return LayoutBuilder(
           builder: (context, constraints) {
             final availW = constraints.maxWidth;
-            final wide = availW >= 720;
-            final inlineDetail = availW >= 980;
+            final wide = widget.showPortraitChrome ? availW >= 720 : false;
+            final inlineDetail = wide && availW >= 980;
             final selectedTask = _selectedTaskId == null
                 ? null
                 : todo.items

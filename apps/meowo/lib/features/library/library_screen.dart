@@ -28,10 +28,14 @@ class LibraryScreen extends StatefulWidget {
     super.key,
     required this.workspace,
     this.topTabsBar,
+    this.showPortraitChrome = true,
+    this.openLocationsSignal,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
+  final bool showPortraitChrome;
+  final Listenable? openLocationsSignal;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -99,11 +103,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.initState();
     _search.text = workspace.query;
     _coverCache = DocumentCoverCache(repository: workspace.repository);
+    widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
+  }
+
+  void _onExternalOpenLocations() {
+    if (mounted) unawaited(_openLocationsSheet());
   }
 
   @override
   void didUpdateWidget(covariant LibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.openLocationsSignal != widget.openLocationsSignal) {
+      oldWidget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
+      widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
+    }
     if (oldWidget.workspace.repository != workspace.repository) {
       _coverCache.dispose();
       _coverCache = DocumentCoverCache(repository: workspace.repository);
@@ -112,6 +125,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    widget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
     _coverCache.dispose();
     _search.dispose();
     _debounce?.cancel();
@@ -933,25 +947,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
-        MeowoHomeTopBar(
-          workspace: workspace,
-          trailingActions: [
-            IconButton(
-              key: const ValueKey('library-locations-sheet-btn'),
-              tooltip: l10n.folders,
-              onPressed: _openLocationsSheet,
-              icon: const Icon(
-                Icons.folder_outlined,
-                size: MeowoIconSize.md,
+        if (widget.showPortraitChrome) ...[
+          if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
+          MeowoHomeTopBar(
+            workspace: workspace,
+            trailingActions: [
+              IconButton(
+                key: const ValueKey('library-locations-sheet-btn'),
+                tooltip: l10n.folders,
+                onPressed: _openLocationsSheet,
+                icon: const Icon(
+                  Icons.folder_outlined,
+                  size: MeowoIconSize.md,
+                ),
               ),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-          child: _searchField(context),
-        ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            child: _searchField(context),
+          ),
+        ],
         Expanded(
           child: _LibraryDestinationSwitcher(
             direction: _destDirection,

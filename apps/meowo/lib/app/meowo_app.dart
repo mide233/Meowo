@@ -16,6 +16,7 @@ import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
+import '../ui/controls.dart';
 import '../ui/home_chrome.dart';
 import '../ui/motion.dart';
 import '../ui/surfaces.dart';
@@ -1905,9 +1906,13 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   bool _visitedMemo = false;
   late HomeSection _lastSection;
   int _switchDir = 1;
+  final TextEditingController _sharedSearch = TextEditingController();
+  Timer? _searchDebounce;
+  final ValueNotifier<int> _libraryLocationsSignal = ValueNotifier<int>(0);
+  final ValueNotifier<int> _todoListsSignal = ValueNotifier<int>(0);
   late final AnimationController _switchCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 145),
+    duration: const Duration(milliseconds: 150),
     value: 1.0,
   );
   late final Animation<double> _switchCurve = CurvedAnimation(
@@ -1915,7 +1920,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     curve: MeowoMotion.standard,
   );
   late final Animation<double> _switchOpacity = Tween<double>(
-    begin: 0.55,
+    begin: 0.50,
     end: 1.0,
   ).animate(_switchCurve);
 
@@ -1925,12 +1930,73 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     _lastSection = widget.workspace.homeSection;
     if (_lastSection == HomeSection.todo) _visitedTodo = true;
     if (_lastSection == HomeSection.memo) _visitedMemo = true;
+    _syncSharedSearchFromSection(_lastSection);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeWorkspaceHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != widget.workspace) {
+      _searchDebounce?.cancel();
+      _syncSharedSearchFromSection(widget.workspace.homeSection);
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _sharedSearch.dispose();
+    _libraryLocationsSignal.dispose();
+    _todoListsSignal.dispose();
     _switchCtrl.dispose();
     super.dispose();
+  }
+
+  String _queryForSection(HomeSection section) => switch (section) {
+    HomeSection.library => widget.workspace.query,
+    HomeSection.todo => widget.workspace.todoController.query,
+    HomeSection.memo => widget.workspace.memoController.query,
+  };
+
+  void _syncSharedSearchFromSection(HomeSection section) {
+    final target = _queryForSection(section);
+    if (_sharedSearch.text != target) {
+      _sharedSearch.value = TextEditingValue(
+        text: target,
+        selection: TextSelection.collapsed(offset: target.length),
+      );
+    }
+  }
+
+  void _onSharedSearchChanged(HomeSection section, String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      Duration(milliseconds: section == HomeSection.library ? 260 : 180),
+      () {
+        if (!mounted) return;
+        switch (section) {
+          case HomeSection.library:
+            unawaited(widget.workspace.setQuery(value));
+          case HomeSection.todo:
+            widget.workspace.todoController.setQuery(value);
+          case HomeSection.memo:
+            widget.workspace.memoController.setQuery(value);
+        }
+      },
+    );
+  }
+
+  void _onSharedSearchClear(HomeSection section) {
+    _searchDebounce?.cancel();
+    _sharedSearch.clear();
+    switch (section) {
+      case HomeSection.library:
+        unawaited(widget.workspace.setQuery(''));
+      case HomeSection.todo:
+        widget.workspace.todoController.setQuery('');
+      case HomeSection.memo:
+        widget.workspace.memoController.setQuery('');
+    }
   }
 
   @override
@@ -1944,6 +2010,8 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     if (section != _lastSection) {
       _switchDir = section.index >= _lastSection.index ? 1 : -1;
       _lastSection = section;
+      _searchDebounce?.cancel();
+      _syncSharedSearchFromSection(section);
       if (reduced) {
         _switchCtrl.value = 1.0;
       } else {
@@ -1951,16 +2019,28 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       }
     }
 
+    final sharedPortraitChrome = !widget.wide;
     final stacked = IndexedStack(
       index: section.index,
       children: [
-        LibraryScreen(workspace: widget.workspace),
+        LibraryScreen(
+          workspace: widget.workspace,
+          showPortraitChrome: !sharedPortraitChrome,
+          openLocationsSignal: _libraryLocationsSignal,
+        ),
         if (_visitedTodo)
-          TodoScreen(workspace: widget.workspace)
+          TodoScreen(
+            workspace: widget.workspace,
+            showPortraitChrome: !sharedPortraitChrome,
+            openListsSignal: _todoListsSignal,
+          )
         else
           const SizedBox.shrink(),
         if (_visitedMemo)
-          MemoScreen(workspace: widget.workspace)
+          MemoScreen(
+            workspace: widget.workspace,
+            showPortraitChrome: !sharedPortraitChrome,
+          )
         else
           const SizedBox.shrink(),
       ],
@@ -1977,7 +2057,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         animation: _switchCurve,
         child: stacked,
         builder: (context, child) {
-          final dx = (1.0 - _switchCurve.value) * 8.0 * _switchDir;
+          final dx = (1.0 - _switchCurve.value) * 10.0 * _switchDir;
           return Transform.translate(offset: Offset(dx, 0), child: child);
         },
       ),
@@ -2041,35 +2121,95 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       );
     }
 
-    return Column(
-      children: [
-        Expanded(child: body),
-        if (!widget.keyboardOpen)
-          MeowoFloatingNavBar(
-            key: const ValueKey('home-nav-bar'),
-            selectedIndex: section.index,
-            onSelected: (idx) {
-              widget.workspace.setHomeSection(HomeSection.values[idx]);
-            },
-            items: [
-              MeowoNavItem(
-                icon: Icons.auto_stories_outlined,
-                selectedIcon: Icons.auto_stories,
-                label: l10n.navLibrary,
-              ),
-              MeowoNavItem(
-                icon: Icons.check_circle_outline,
-                selectedIcon: Icons.check_circle,
-                label: l10n.navTodo,
-              ),
-              MeowoNavItem(
-                icon: Icons.chat_bubble_outline_rounded,
-                selectedIcon: Icons.chat_bubble_rounded,
-                label: l10n.navMemo,
+    final searchHint = switch (section) {
+      HomeSection.library => l10n.searchHint,
+      HomeSection.todo => l10n.todoSearchHint,
+      HomeSection.memo => l10n.memoSearchHint,
+    };
+
+    return ColoredBox(
+      color: MeowoSurface.pageColor(scheme),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
+          // Shared persistent top bar + search pill: stay rock-steady across
+          // Library / To Do / Memos transitions while only the page content
+          // below glides smoothly.
+          MeowoHomeTopBar(
+            key: const ValueKey('home-shared-top-bar'),
+            workspace: widget.workspace,
+            trailingActions: [
+              MeowoIconSwap(
+                child: switch (section) {
+                  HomeSection.library => IconButton(
+                    key: const ValueKey('library-locations-sheet-btn'),
+                    tooltip: l10n.folders,
+                    onPressed: () => _libraryLocationsSignal.value++,
+                    icon: const Icon(
+                      Icons.folder_outlined,
+                      size: MeowoIconSize.md,
+                    ),
+                  ),
+                  HomeSection.todo => IconButton(
+                    key: const ValueKey('todo-lists-sheet-btn'),
+                    tooltip: l10n.todoLists,
+                    onPressed: () => _todoListsSignal.value++,
+                    icon: const Icon(
+                      Icons.format_list_bulleted_rounded,
+                      size: MeowoIconSize.md,
+                    ),
+                  ),
+                  HomeSection.memo => const SizedBox(
+                    key: ValueKey('memo-top-action-empty'),
+                    width: 0,
+                    height: 40,
+                  ),
+                },
               ),
             ],
           ),
-      ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            child: MeowoPillSearchField(
+              key: const ValueKey('home-shared-search-bar'),
+              controller: _sharedSearch,
+              hintText: searchHint,
+              clearTooltip: l10n.clearSelection,
+              clearButtonKey: const ValueKey('search-clear-btn'),
+              onChanged: (value) => _onSharedSearchChanged(section, value),
+              onClear: () => _onSharedSearchClear(section),
+            ),
+          ),
+          Expanded(child: body),
+          if (!widget.keyboardOpen)
+            MeowoFloatingNavBar(
+              key: const ValueKey('home-nav-bar'),
+              selectedIndex: section.index,
+              onSelected: (idx) {
+                FocusManager.instance.primaryFocus?.unfocus();
+                widget.workspace.setHomeSection(HomeSection.values[idx]);
+              },
+              items: [
+                MeowoNavItem(
+                  icon: Icons.auto_stories_outlined,
+                  selectedIcon: Icons.auto_stories,
+                  label: l10n.navLibrary,
+                ),
+                MeowoNavItem(
+                  icon: Icons.check_circle_outline,
+                  selectedIcon: Icons.check_circle,
+                  label: l10n.navTodo,
+                ),
+                MeowoNavItem(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  selectedIcon: Icons.chat_bubble_rounded,
+                  label: l10n.navMemo,
+                ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }

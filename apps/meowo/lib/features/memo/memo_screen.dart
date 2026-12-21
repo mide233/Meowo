@@ -24,10 +24,12 @@ class MemoScreen extends StatefulWidget {
     super.key,
     required this.workspace,
     this.topTabsBar,
+    this.showPortraitChrome = true,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
+  final bool showPortraitChrome;
 
   @override
   State<MemoScreen> createState() => _MemoScreenState();
@@ -581,7 +583,7 @@ class _MemoScreenState extends State<MemoScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
-    final wide = width >= 900;
+    final wide = widget.showPortraitChrome ? width >= 900 : false;
 
     return ListenableBuilder(
       listenable: memoController,
@@ -610,7 +612,8 @@ class _MemoScreenState extends State<MemoScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (memoController.readOnly) const MeowoReadOnlyBanner(),
+              if (memoController.readOnly && (wide || widget.showPortraitChrome))
+                const MeowoReadOnlyBanner(),
               if (wide) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
@@ -655,11 +658,13 @@ class _MemoScreenState extends State<MemoScreen> {
                   ),
                 ),
               ] else ...[
-                MeowoHomeTopBar(workspace: widget.workspace),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-                  child: _buildSearchField(context),
-                ),
+                if (widget.showPortraitChrome) ...[
+                  MeowoHomeTopBar(workspace: widget.workspace),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+                    child: _buildSearchField(context),
+                  ),
+                ],
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
                   child: Row(
