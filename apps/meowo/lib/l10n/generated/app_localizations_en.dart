@@ -2595,4 +2595,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String autoArrangedNotice(int count) {
     return 'Arranged $count card(s)';
   }
+
+  @override
+  String get studyScratchpad => 'Scratchpad';
+
+  @override
+  String get studyScratchpadClear => 'Clear';
+
+  @override
+  String get studyScratchpadHint => 'Write your answer here…';
+
+  @override
+  String get studyCramMode => 'Exam cram';
+
+  @override
+  String get studyCramExit => 'Exit cram';
+
+  @override
+  String get studyCramAgain => 'Practice again';
+
+  @override
+  String get studyCramGotIt => 'Got it';
+
+  @override
+  String studyCramProgress(int done, int total) {
+    return '$done / $total practiced';
+  }
+
+  @override
+  String get studyBrowseCards => 'Browse cards';
+
+  @override
+  String get studyBrowseSearchHint => 'Search flashcards…';
+
+  @override
+  String get studyEditCard => 'Edit flashcard';
+
+  @override
+  String get studyCardUpdated => 'Flashcard updated';
+
+  @override
+  String get studyOcclusionCaptionHint => 'Caption / notes (diagram preserved)';
 }

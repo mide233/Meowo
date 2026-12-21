@@ -200,27 +200,45 @@ parseImageOcclusionBlock(String markdown) {
 }
 
 /// Clean human-readable summary for list previews (Backlinks, Flashcard
-/// Browser) so occlusion cards never dump raw fenced JSON.
+/// Browser) so occlusion cards never dump raw fenced JSON on either face.
 ({bool isOcclusion, String title, String subtitle}) summarizeFlashcardFace(
   String frontMarkdown,
   String backMarkdown,
 ) {
   final parsedFront = parseImageOcclusionBlock(frontMarkdown);
-  if (parsedFront.spec != null) {
-    final s = parsedFront.spec!;
-    final caption = parsedFront.remainingMarkdown.replaceAll('\n', ' ').trim();
-    final idxLabel = '#${s.activeIndex + 1}/${s.masks.length}';
-    return (
-      isOcclusion: true,
-      title: caption.isNotEmpty ? caption : 'Image Occlusion $idxLabel',
-      subtitle: caption.isNotEmpty
-          ? 'Image Occlusion · $idxLabel'
-          : '${s.masks.length} masked region(s)',
-    );
+  final parsedBack = parseImageOcclusionBlock(backMarkdown);
+  final spec = parsedFront.spec ?? parsedBack.spec;
+  if (spec != null) {
+    final frontCaption = parsedFront.remainingMarkdown
+        .replaceAll('\n', ' ')
+        .trim();
+    final backCaption = parsedBack.remainingMarkdown
+        .replaceAll('\n', ' ')
+        .trim();
+    final idxLabel = '#${spec.activeIndex + 1}/${spec.masks.length}';
+    final title = frontCaption.isNotEmpty
+        ? frontCaption
+        : (backCaption.isNotEmpty ? backCaption : 'Image Occlusion $idxLabel');
+    final subtitle = frontCaption.isNotEmpty &&
+            backCaption.isNotEmpty &&
+            backCaption != frontCaption
+        ? 'Image Occlusion · $idxLabel · $backCaption'
+        : (frontCaption.isNotEmpty || backCaption.isNotEmpty
+              ? 'Image Occlusion · $idxLabel'
+              : '${spec.masks.length} masked region(s)');
+    return (isOcclusion: true, title: title, subtitle: subtitle);
   }
   final firstLine = frontMarkdown.split('\n').first.trim();
   final backPreview = backMarkdown.replaceAll('\n', ' ').trim();
   return (isOcclusion: false, title: firstLine, subtitle: backPreview);
+}
+
+/// Exact UTF-8 byte length of the fenced JSON block produced by
+/// [encodeImageOcclusionMarkdown] for [spec] (excluding any caption).
+int imageOcclusionFenceByteLength(ImageOcclusionSpec spec) {
+  final payload = jsonEncode(spec.toJson());
+  final block = '```$kImageOcclusionFenceTag\n$payload\n```';
+  return utf8.encode(block).length;
 }
 
 /// Encodes an [ImageOcclusionSpec] into a deterministic fenced Markdown block

@@ -2545,4 +2545,45 @@ class AppLocalizationsZh extends AppLocalizations {
   String autoArrangedNotice(int count) {
     return '已自动排布 $count 张卡片';
   }
+
+  @override
+  String get studyScratchpad => '草稿板';
+
+  @override
+  String get studyScratchpadClear => '清空';
+
+  @override
+  String get studyScratchpadHint => '在此手写演算或默写…';
+
+  @override
+  String get studyCramMode => '考前速刷';
+
+  @override
+  String get studyCramExit => '退出速刷';
+
+  @override
+  String get studyCramAgain => '再练一次';
+
+  @override
+  String get studyCramGotIt => '掌握了';
+
+  @override
+  String studyCramProgress(int done, int total) {
+    return '已刷 $done / $total 张';
+  }
+
+  @override
+  String get studyBrowseCards => '浏览卡片';
+
+  @override
+  String get studyBrowseSearchHint => '搜索记忆卡片…';
+
+  @override
+  String get studyEditCard => '编辑记忆卡片';
+
+  @override
+  String get studyCardUpdated => '记忆卡片已更新';
+
+  @override
+  String get studyOcclusionCaptionHint => '图注 / 笔记（保留遮罩原图）';
 }

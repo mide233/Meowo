@@ -4861,6 +4861,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Arranged {count} card(s)'**
   String autoArrangedNotice(int count);
+
+  /// No description provided for @studyScratchpad.
+  ///
+  /// In en, this message translates to:
+  /// **'Scratchpad'**
+  String get studyScratchpad;
+
+  /// No description provided for @studyScratchpadClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get studyScratchpadClear;
+
+  /// No description provided for @studyScratchpadHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write your answer here…'**
+  String get studyScratchpadHint;
+
+  /// No description provided for @studyCramMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exam cram'**
+  String get studyCramMode;
+
+  /// No description provided for @studyCramExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit cram'**
+  String get studyCramExit;
+
+  /// No description provided for @studyCramAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice again'**
+  String get studyCramAgain;
+
+  /// No description provided for @studyCramGotIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get studyCramGotIt;
+
+  /// No description provided for @studyCramProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} / {total} practiced'**
+  String studyCramProgress(int done, int total);
+
+  /// No description provided for @studyBrowseCards.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse cards'**
+  String get studyBrowseCards;
+
+  /// No description provided for @studyBrowseSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search flashcards…'**
+  String get studyBrowseSearchHint;
+
+  /// No description provided for @studyEditCard.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit flashcard'**
+  String get studyEditCard;
+
+  /// No description provided for @studyCardUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcard updated'**
+  String get studyCardUpdated;
+
+  /// No description provided for @studyOcclusionCaptionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Caption / notes (diagram preserved)'**
+  String get studyOcclusionCaptionHint;
 }
 
 class _AppLocalizationsDelegate

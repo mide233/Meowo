@@ -963,6 +963,25 @@
       "count": { "type": "int" }
     }
   },
+  "studyScratchpad": "草稿板",
+  "studyScratchpadClear": "清空",
+  "studyScratchpadHint": "在此手写演算或默写…",
+  "studyCramMode": "考前速刷",
+  "studyCramExit": "退出速刷",
+  "studyCramAgain": "再练一次",
+  "studyCramGotIt": "掌握了",
+  "studyCramProgress": "已刷 {done} / {total} 张",
+  "@studyCramProgress": {
+    "placeholders": {
+      "done": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "studyBrowseCards": "浏览卡片",
+  "studyBrowseSearchHint": "搜索记忆卡片…",
+  "studyEditCard": "编辑记忆卡片",
+  "studyCardUpdated": "记忆卡片已更新",
+  "studyOcclusionCaptionHint": "图注 / 笔记（保留遮罩原图）",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

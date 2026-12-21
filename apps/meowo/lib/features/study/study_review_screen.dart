@@ -21,6 +21,7 @@ import '../editor/wiki_link_helper.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
 import 'knowledge_graph_screen.dart';
+import 'study_scratchpad.dart';
 
 /// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
 /// optionally linked to a book page or memo via [sourceRef].
@@ -34,7 +35,7 @@ Future<FlashcardModel?> showCreateFlashcardDialog(
 }) {
   return showMeowoDialog<FlashcardModel>(
     context: context,
-    builder: (ctx) => _CreateFlashcardDialog(
+    builder: (ctx) => _FlashcardEditorDialog(
       workspace: workspace,
       initialFront: initialFront,
       initialBack: initialBack,
@@ -44,31 +45,79 @@ Future<FlashcardModel?> showCreateFlashcardDialog(
   );
 }
 
-class _CreateFlashcardDialog extends StatefulWidget {
-  const _CreateFlashcardDialog({
+/// Opens an editor dialog for an existing [flashcard].
+///
+/// For Image-Occlusion flashcards, preserves the raw `meowo-occlusion` JSON
+/// block verbatim and lets the user edit the caption/notes and deck safely.
+Future<FlashcardModel?> showEditFlashcardDialog(
+  BuildContext context, {
+  required WorkspaceController workspace,
+  required FlashcardModel flashcard,
+}) {
+  return showMeowoDialog<FlashcardModel>(
+    context: context,
+    builder: (ctx) => _FlashcardEditorDialog(
+      workspace: workspace,
+      existing: flashcard,
+      initialFront: flashcard.frontMarkdown,
+      initialBack: flashcard.backMarkdown,
+      initialDeck: flashcard.deck,
+      sourceRef: flashcard.sourceRef,
+    ),
+  );
+}
+
+class _FlashcardEditorDialog extends StatefulWidget {
+  const _FlashcardEditorDialog({
     required this.workspace,
     required this.initialFront,
     required this.initialBack,
     required this.initialDeck,
+    this.existing,
     this.sourceRef,
   });
 
   final WorkspaceController workspace;
+  final FlashcardModel? existing;
   final String initialFront;
   final String initialBack;
   final String initialDeck;
   final SourceRef? sourceRef;
 
   @override
-  State<_CreateFlashcardDialog> createState() => _CreateFlashcardDialogState();
+  State<_FlashcardEditorDialog> createState() => _FlashcardEditorDialogState();
 }
 
-class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
+class _FlashcardEditorDialogState extends State<_FlashcardEditorDialog> {
+  late final ({ImageOcclusionSpec? spec, String remainingMarkdown})?
+  _frontParsed = widget.existing != null
+      ? parseImageOcclusionBlock(widget.initialFront)
+      : null;
+  late final ({ImageOcclusionSpec? spec, String remainingMarkdown})?
+  _backParsed = widget.existing != null
+      ? parseImageOcclusionBlock(widget.initialBack)
+      : null;
+
+  ImageOcclusionSpec? get _frontOcclusion => _frontParsed?.spec;
+  ImageOcclusionSpec? get _backOcclusion => _backParsed?.spec;
+
+  int get _frontByteLimit => _frontOcclusion == null
+      ? 32768
+      : math.max(0, 32768 - imageOcclusionFenceByteLength(_frontOcclusion!) - 4);
+
+  int get _backByteLimit => _backOcclusion == null
+      ? 65536
+      : math.max(0, 65536 - imageOcclusionFenceByteLength(_backOcclusion!) - 4);
+
   late final TextEditingController _front = TextEditingController(
-    text: widget.initialFront,
+    text: _frontOcclusion != null
+        ? _frontParsed!.remainingMarkdown
+        : widget.initialFront,
   );
   late final TextEditingController _back = TextEditingController(
-    text: widget.initialBack,
+    text: _backOcclusion != null
+        ? _backParsed!.remainingMarkdown
+        : widget.initialBack,
   );
   late final TextEditingController _deck = TextEditingController(
     text: widget.initialDeck,
@@ -76,9 +125,11 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
   final FocusNode _frontFocus = FocusNode();
   final FocusNode _backFocus = FocusNode();
   late TextEditingController _activeMathTarget =
-      widget.initialFront.isEmpty ? _front : _back;
+      _front.text.isEmpty ? _front : _back;
   bool _showMathBar = false;
   String? _error;
+
+  bool get _isEdit => widget.existing != null;
 
   @override
   void initState() {
@@ -112,20 +163,45 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
   }
 
   void _save() {
-    final front = _front.text.trim();
-    final back = _back.text.trim();
-    if (front.isEmpty || back.isEmpty) {
+    final frontText = _front.text.trim();
+    final backText = _back.text.trim();
+    if ((_frontOcclusion == null && frontText.isEmpty) ||
+        (_backOcclusion == null && backText.isEmpty)) {
       setState(() => _error = context.l10n.errorGeneric);
       return;
     }
+    final finalFront = _frontOcclusion != null
+        ? encodeImageOcclusionMarkdown(
+            _frontOcclusion!,
+            captionMarkdown: frontText,
+            maxCaptionBytes: _frontByteLimit,
+          )
+        : frontText;
+    final finalBack = _backOcclusion != null
+        ? encodeImageOcclusionMarkdown(
+            _backOcclusion!,
+            captionMarkdown: backText,
+            maxCaptionBytes: _backByteLimit,
+          )
+        : backText;
     try {
-      final created = widget.workspace.repository.createFlashcard(
-        frontMarkdown: front,
-        backMarkdown: back,
-        deck: _deck.text.trim(),
-        sourceRef: widget.sourceRef,
-      );
-      Navigator.of(context).pop(created);
+      final FlashcardModel saved;
+      if (_isEdit) {
+        saved = widget.workspace.repository.updateFlashcard(
+          id: widget.existing!.id,
+          frontMarkdown: finalFront,
+          backMarkdown: finalBack,
+          deck: _deck.text.trim(),
+        );
+      } else {
+        saved = widget.workspace.repository.createFlashcard(
+          frontMarkdown: finalFront,
+          backMarkdown: finalBack,
+          deck: _deck.text.trim(),
+          sourceRef: widget.sourceRef,
+        );
+      }
+      Navigator.of(context).pop(saved);
     } catch (e) {
       setState(() => _error = describeError(context.l10n, e));
     }
@@ -135,20 +211,30 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final frontLabel = _frontOcclusion != null
+        ? '${l10n.studyCardFront} · ${l10n.studyOcclusionCaptionHint}'
+        : l10n.studyCardFront;
+    final backLabel = _backOcclusion != null
+        ? '${l10n.studyCardBack} · ${l10n.studyOcclusionCaptionHint}'
+        : l10n.studyCardBack;
     return AlertDialog(
       scrollable: true,
-      title: Text(l10n.studyNewCard),
+      title: Text(_isEdit ? l10n.studyEditCard : l10n.studyNewCard),
       content: SizedBox(
         width: 440,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            WikiLinkSuggestionBar(
+              controller: _activeMathTarget,
+              documents: widget.workspace.allActiveDocuments,
+            ),
             TextField(
               key: const ValueKey('flashcard-front-input'),
               controller: _front,
               focusNode: _frontFocus,
-              autofocus: widget.initialFront.isEmpty,
+              autofocus: !_isEdit && widget.initialFront.isEmpty,
               onTap: () {
                 if (_activeMathTarget != _front) {
                   setState(() => _activeMathTarget = _front);
@@ -156,9 +242,9 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
               },
               minLines: 2,
               maxLines: 5,
-              inputFormatters: const [Utf8ByteLimitTextInputFormatter(32768)],
+              inputFormatters: [Utf8ByteLimitTextInputFormatter(_frontByteLimit)],
               decoration: InputDecoration(
-                labelText: l10n.studyCardFront,
+                labelText: frontLabel,
                 alignLabelWithHint: true,
               ),
             ),
@@ -167,7 +253,10 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
               key: const ValueKey('flashcard-back-input'),
               controller: _back,
               focusNode: _backFocus,
-              autofocus: widget.initialFront.isNotEmpty && widget.initialBack.isEmpty,
+              autofocus:
+                  !_isEdit &&
+                  widget.initialFront.isNotEmpty &&
+                  widget.initialBack.isEmpty,
               onTap: () {
                 if (_activeMathTarget != _back) {
                   setState(() => _activeMathTarget = _back);
@@ -175,9 +264,9 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
               },
               minLines: 2,
               maxLines: 6,
-              inputFormatters: const [Utf8ByteLimitTextInputFormatter(65536)],
+              inputFormatters: [Utf8ByteLimitTextInputFormatter(_backByteLimit)],
               decoration: InputDecoration(
-                labelText: l10n.studyCardBack,
+                labelText: backLabel,
                 alignLabelWithHint: true,
               ),
             ),
@@ -259,9 +348,16 @@ class StudyReviewScreen extends StatefulWidget {
 class _StudyReviewScreenState extends State<StudyReviewScreen> {
   late String? _selectedDeck = widget.initialDeck;
   bool _showAnswer = false;
+  bool _scratchpadOpen = false;
+  bool _cramMode = false;
+  List<FlashcardModel> _cramQueue = <FlashcardModel>[];
+  int _cramPracticed = 0;
+  int _cramTotal = 0;
+  int _cardTurn = 0;
   int _readOnlyIndex = 0;
   late FlashcardListResult _list;
   late StudyHeatmapModel _heatmap;
+  final FocusNode _screenFocusNode = FocusNode(debugLabel: 'study-review-keys');
 
   bool get _readOnly => widget.workspace.readOnly;
 
@@ -269,6 +365,12 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _screenFocusNode.dispose();
+    super.dispose();
   }
 
   void _reload() {
@@ -287,12 +389,100 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     _heatmap = repo.getStudyHeatmap(days: 84);
   }
 
+  void _exitCramIfEmpty() {
+    if (_cramMode && (_list.totalCount == 0 || _cramTotal == 0)) {
+      _cramMode = false;
+      _cramQueue = <FlashcardModel>[];
+      _cramPracticed = 0;
+      _cramTotal = 0;
+    }
+  }
+
+  void _startCram() {
+    final batch = widget.workspace.repository.listFlashcards(
+      deck: _selectedDeck,
+      dueOnly: false,
+      limit: 5000,
+    );
+    if (batch.flashcards.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(context.l10n.studyNoCardsYet)));
+      return;
+    }
+    final shuffled = List<FlashcardModel>.of(batch.flashcards)
+      ..shuffle(math.Random());
+    unawaited(HapticFeedback.lightImpact());
+    setState(() {
+      _cramMode = true;
+      _cramQueue = shuffled;
+      _cramPracticed = 0;
+      _cramTotal = shuffled.length;
+      _cardTurn++;
+      _showAnswer = false;
+    });
+  }
+
+  void _exitCram() {
+    setState(() {
+      _cramMode = false;
+      _cramQueue = <FlashcardModel>[];
+      _cramPracticed = 0;
+      _cramTotal = 0;
+      _cardTurn++;
+      _showAnswer = false;
+      _reload();
+    });
+  }
+
+  void _cramAgain() {
+    if (!_cramMode || _cramQueue.isEmpty) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      final first = _cramQueue.removeAt(0);
+      _cramQueue.add(first);
+      _cardTurn++;
+      _showAnswer = false;
+    });
+  }
+
+  void _cramGotIt() {
+    if (!_cramMode || _cramQueue.isEmpty) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _cramQueue.removeAt(0);
+      _cramPracticed++;
+      _cardTurn++;
+      _showAnswer = false;
+    });
+  }
+
   void _selectDeck(String? deck) {
     setState(() {
       _selectedDeck = deck;
       _showAnswer = false;
       _readOnlyIndex = 0;
+      _cardTurn++;
       _reload();
+      if (_cramMode) {
+        final batch = widget.workspace.repository.listFlashcards(
+          deck: _selectedDeck,
+          dueOnly: false,
+          limit: 5000,
+        );
+        if (batch.flashcards.isEmpty) {
+          _cramMode = false;
+          _cramQueue = <FlashcardModel>[];
+          _cramPracticed = 0;
+          _cramTotal = 0;
+        } else {
+          final shuffled = List<FlashcardModel>.of(batch.flashcards)
+            ..shuffle(math.Random());
+          _cramQueue = shuffled;
+          _cramPracticed = 0;
+          _cramTotal = shuffled.length;
+        }
+      }
     });
   }
 
@@ -306,9 +496,52 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     if (created == null || !mounted) return;
     unawaited(HapticFeedback.lightImpact());
     setState(() {
-      _showAnswer = false;
+      final prevCardId = _activeCard?.id;
       _reload();
+      if (_cramMode &&
+          (_selectedDeck == null || created.deck == _selectedDeck)) {
+        _cramQueue.add(created);
+        _cramTotal++;
+      }
+      if (_activeCard?.id != prevCardId) {
+        _showAnswer = false;
+        _cardTurn++;
+      }
     });
+  }
+
+  Future<void> _editCard(FlashcardModel card) async {
+    if (_readOnly) return;
+    final updated = await showEditFlashcardDialog(
+      context,
+      workspace: widget.workspace,
+      flashcard: card,
+    );
+    if (updated == null || !mounted) return;
+    unawaited(HapticFeedback.lightImpact());
+    setState(() {
+      final prevCardId = _activeCard?.id;
+      _reload();
+      if (_cramMode) {
+        final idx = _cramQueue.indexWhere((c) => c.id == updated.id);
+        if (idx >= 0) {
+          if (_selectedDeck != null && updated.deck != _selectedDeck) {
+            _cramQueue.removeAt(idx);
+            _cramTotal = math.max(_cramPracticed, _cramTotal - 1);
+          } else {
+            _cramQueue[idx] = updated;
+          }
+        }
+        _exitCramIfEmpty();
+      }
+      if (_activeCard?.id != prevCardId) {
+        _showAnswer = false;
+        _cardTurn++;
+      }
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(context.l10n.studyCardUpdated)));
   }
 
   void _rate(FlashcardModel card, int rating) {
@@ -318,6 +551,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
       unawaited(HapticFeedback.selectionClick());
       setState(() {
         _showAnswer = false;
+        _cardTurn++;
         _reload();
       });
     } catch (e) {
@@ -335,7 +569,16 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
       unawaited(HapticFeedback.mediumImpact());
       setState(() {
         _showAnswer = false;
+        _cardTurn++;
         _reload();
+        if (_cramMode) {
+          final beforeLen = _cramQueue.length;
+          _cramQueue.removeWhere((c) => c.id == card.id);
+          if (_cramQueue.length < beforeLen) {
+            _cramTotal = math.max(_cramPracticed, _cramTotal - 1);
+          }
+          _exitCramIfEmpty();
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -343,6 +586,160 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
     }
+  }
+
+  Future<void> _openBrowser() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => _FlashcardBrowserSheet(
+        workspace: widget.workspace,
+        deck: _selectedDeck,
+        readOnly: _readOnly,
+        onChanged: () {
+          if (!mounted) return;
+          setState(() {
+            final prevCardId = _activeCard?.id;
+            _reload();
+            if (_cramMode) {
+              final all = widget.workspace.repository.listFlashcards(
+                deck: _selectedDeck,
+                dueOnly: false,
+                limit: 5000,
+              );
+              final byId = <String, FlashcardModel>{
+                for (final c in all.flashcards) c.id: c,
+              };
+              final nextQueue = <FlashcardModel>[];
+              for (final queued in _cramQueue) {
+                final fresh = byId[queued.id];
+                if (fresh != null) nextQueue.add(fresh);
+              }
+              final removed = _cramQueue.length - nextQueue.length;
+              _cramQueue = nextQueue;
+              if (removed > 0) {
+                _cramTotal = math.max(_cramPracticed, _cramTotal - removed);
+              }
+              _exitCramIfEmpty();
+            }
+            if (_activeCard?.id != prevCardId) {
+              _showAnswer = false;
+              _cardTurn++;
+            }
+          });
+        },
+        onOpenSource: (ref) {
+          Navigator.of(ctx).pop();
+          unawaited(_openSource(ref));
+        },
+      ),
+    );
+  }
+
+  FlashcardModel? get _activeCard {
+    if (_cramMode) {
+      return _cramQueue.isNotEmpty ? _cramQueue.first : null;
+    }
+    final dueCards = _list.flashcards;
+    if (dueCards.isEmpty) return null;
+    return dueCards[_readOnly ? (_readOnlyIndex % dueCards.length) : 0];
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed ||
+        hw.isMetaPressed ||
+        hw.isAltPressed ||
+        hw.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    final primaryWidget = primary?.context?.widget;
+    // Never steal typing keys from writable text inputs.
+    if (primaryWidget is EditableText && !primaryWidget.readOnly) {
+      return KeyEventResult.ignored;
+    }
+    // Let Space/Enter/Arrow keys activate any focused interactive child control
+    // (buttons, chips, menus) instead of hijacking keyboard navigation.
+    final childControlFocused =
+        primary != null &&
+        primary != _screenFocusNode &&
+        primary is! FocusScopeNode &&
+        !(primaryWidget is EditableText && primaryWidget.readOnly);
+
+    final card = _activeCard;
+    if (card == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final isActivateKey =
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+
+    if (!_showAnswer) {
+      if (isActivateKey && !childControlFocused) {
+        setState(() => _showAnswer = true);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (_cramMode) {
+      if (key == LogicalKeyboardKey.digit1 ||
+          key == LogicalKeyboardKey.numpad1) {
+        _cramAgain();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit2 ||
+          key == LogicalKeyboardKey.numpad2 ||
+          key == LogicalKeyboardKey.digit3 ||
+          key == LogicalKeyboardKey.numpad3 ||
+          key == LogicalKeyboardKey.digit4 ||
+          key == LogicalKeyboardKey.numpad4 ||
+          (isActivateKey && !childControlFocused)) {
+        _cramGotIt();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (_readOnly) {
+      if (((key == LogicalKeyboardKey.space ||
+                  key == LogicalKeyboardKey.arrowRight) &&
+              !childControlFocused) &&
+          _list.flashcards.length > 1) {
+        setState(() {
+          _showAnswer = false;
+          _cardTurn++;
+          _readOnlyIndex = (_readOnlyIndex + 1) % _list.flashcards.length;
+        });
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.numpad1) {
+      _rate(card, 1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.digit2 || key == LogicalKeyboardKey.numpad2) {
+      _rate(card, 2);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.digit3 || key == LogicalKeyboardKey.numpad3) {
+      _rate(card, 3);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.digit4 || key == LogicalKeyboardKey.numpad4) {
+      _rate(card, 4);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   Future<void> _exportDeckTsv() async {
@@ -388,24 +785,37 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         ..showSnackBar(SnackBar(content: Text(l10n.studyImportedCount(0))));
       return;
     }
-    var count = 0;
+    final createdCards = <FlashcardModel>[];
     Object? lastError;
     for (final d in drafts) {
       try {
-        widget.workspace.repository.createFlashcard(
+        final created = widget.workspace.repository.createFlashcard(
           frontMarkdown: d.front,
           backMarkdown: d.back,
           deck: d.deck.isNotEmpty ? d.deck : (_selectedDeck ?? ''),
         );
-        count++;
+        createdCards.add(created);
       } catch (e) {
         lastError = e;
       }
     }
+    final count = createdCards.length;
     if (!mounted) return;
     setState(() {
-      _showAnswer = false;
+      final prevCardId = _activeCard?.id;
       _reload();
+      if (_cramMode) {
+        for (final c in createdCards) {
+          if (_selectedDeck == null || c.deck == _selectedDeck) {
+            _cramQueue.add(c);
+            _cramTotal++;
+          }
+        }
+      }
+      if (_activeCard?.id != prevCardId) {
+        _showAnswer = false;
+        _cardTurn++;
+      }
     });
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -439,226 +849,355 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final dueCards = _list.flashcards;
-    final currentCard = dueCards.isNotEmpty
-        ? dueCards[_readOnly ? (_readOnlyIndex % dueCards.length) : 0]
-        : null;
+    final currentCard = _activeCard;
     final compactHeader = MediaQuery.sizeOf(context).width < 420 ||
         MediaQuery.textScalerOf(context).scale(14) > 18;
 
-    return Scaffold(
-      backgroundColor: MeowoSurface.pageColor(scheme),
-      appBar: AppBar(
-        backgroundColor: MeowoSurface.chromeColor(scheme),
-        surfaceTintColor: Colors.transparent,
-        title: Text(
-          l10n.studyHubTitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          FocusTimerPill(timer: widget.workspace.focusTimer),
-          if (!compactHeader)
-            IconButton(
-              key: const ValueKey('study-graph-btn'),
-              tooltip: l10n.knowledgeGraphTitle,
-              onPressed: () {
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        KnowledgeGraphScreen(workspace: widget.workspace),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.hub_outlined, size: 20),
-            ),
-          PopupMenuButton<String>(
-            key: const ValueKey('study-io-menu'),
-            tooltip: l10n.more,
-            onSelected: (val) {
-              if (val == 'graph') {
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        KnowledgeGraphScreen(workspace: widget.workspace),
-                  ),
-                );
-              }
-              if (val == 'exportTsv') unawaited(_exportDeckTsv());
-              if (val == 'importTsv') unawaited(_importDeckTsv());
-            },
-            itemBuilder: (context) => [
-              if (compactHeader)
-                PopupMenuItem(
-                  value: 'graph',
-                  child: Text(l10n.knowledgeGraphTitle),
-                ),
-              PopupMenuItem(
-                value: 'exportTsv',
-                enabled: _list.totalCount > 0,
-                child: Text(l10n.studyExportTsv),
-              ),
-              if (!_readOnly)
-                PopupMenuItem(
-                  value: 'importTsv',
-                  child: Text(l10n.studyImportTsv),
-                ),
-            ],
+    return Focus(
+      focusNode: _screenFocusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(
+        backgroundColor: MeowoSurface.pageColor(scheme),
+        appBar: AppBar(
+          backgroundColor: MeowoSurface.chromeColor(scheme),
+          surfaceTintColor: Colors.transparent,
+          title: Text(
+            l10n.studyHubTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          if (!_readOnly)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: compactHeader
-                  ? IconButton.filledTonal(
-                      key: const ValueKey('study-new-card-btn'),
-                      tooltip: l10n.studyNewCard,
-                      onPressed: _addCard,
-                      icon: const Icon(Icons.add_rounded, size: 20),
-                    )
-                  : FilledButton.tonalIcon(
-                      key: const ValueKey('study-new-card-btn'),
-                      onPressed: _addCard,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(l10n.studyNewCard),
+          actions: [
+            FocusTimerPill(timer: widget.workspace.focusTimer),
+            if (!compactHeader && _list.totalCount > 0)
+              IconButton(
+                key: const ValueKey('study-browse-btn'),
+                tooltip: l10n.studyBrowseCards,
+                onPressed: _openBrowser,
+                icon: const Icon(Icons.list_alt_rounded, size: 20),
+              ),
+            if (!compactHeader)
+              IconButton(
+                key: const ValueKey('study-graph-btn'),
+                tooltip: l10n.knowledgeGraphTitle,
+                onPressed: () {
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          KnowledgeGraphScreen(workspace: widget.workspace),
                     ),
+                  );
+                },
+                icon: const Icon(Icons.hub_outlined, size: 20),
+              ),
+            PopupMenuButton<String>(
+              key: const ValueKey('study-io-menu'),
+              tooltip: l10n.more,
+              onSelected: (val) {
+                if (val == 'browse') unawaited(_openBrowser());
+                if (val == 'cram') {
+                  if (_cramMode) {
+                    _exitCram();
+                  } else {
+                    _startCram();
+                  }
+                }
+                if (val == 'graph') {
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          KnowledgeGraphScreen(workspace: widget.workspace),
+                    ),
+                  );
+                }
+                if (val == 'exportTsv') unawaited(_exportDeckTsv());
+                if (val == 'importTsv') unawaited(_importDeckTsv());
+              },
+              itemBuilder: (context) => [
+                if (compactHeader && _list.totalCount > 0)
+                  PopupMenuItem(
+                    value: 'browse',
+                    child: Text(l10n.studyBrowseCards),
+                  ),
+                if (_list.totalCount > 0)
+                  PopupMenuItem(
+                    value: 'cram',
+                    child: Text(
+                      _cramMode ? l10n.studyCramExit : l10n.studyCramMode,
+                    ),
+                  ),
+                if (compactHeader)
+                  PopupMenuItem(
+                    value: 'graph',
+                    child: Text(l10n.knowledgeGraphTitle),
+                  ),
+                PopupMenuItem(
+                  value: 'exportTsv',
+                  enabled: _list.totalCount > 0,
+                  child: Text(l10n.studyExportTsv),
+                ),
+                if (!_readOnly)
+                  PopupMenuItem(
+                    value: 'importTsv',
+                    child: Text(l10n.studyImportTsv),
+                  ),
+              ],
             ),
-        ],
-      ),
-      bottomNavigationBar: currentCard == null
-          ? null
-          : _StudyReviewActionBar(
-              card: currentCard,
-              showAnswer: _showAnswer,
-              readOnly: _readOnly,
-              onReveal: () => setState(() => _showAnswer = true),
-              onRate: (rating) => _rate(currentCard, rating),
-              onReadOnlyNext: dueCards.length > 1
-                  ? () => setState(() {
-                      _showAnswer = false;
-                      _readOnlyIndex = (_readOnlyIndex + 1) % dueCards.length;
-                    })
-                  : null,
-            ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxW = math.min(constraints.maxWidth, 720.0);
-            return Align(
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                width: maxW,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-                  children: [
-                    _StudyHeatmapCard(heatmap: _heatmap),
-                    const SizedBox(height: 14),
-                    if (_list.decks.isNotEmpty) ...[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: FilterChip(
-                                key: const ValueKey('study-deck-all'),
-                                label: Text(
-                                  '${l10n.studyAllDecks} (${_list.dueCount})',
-                                ),
-                                selected: _selectedDeck == null,
-                                onSelected: (_) => _selectDeck(null),
-                              ),
-                            ),
-                            for (final d in _list.decks)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: FilterChip(
-                                  label: Text('${d.deck} (${d.due})'),
-                                  selected: _selectedDeck == d.deck,
-                                  onSelected: (_) => _selectDeck(
-                                    _selectedDeck == d.deck ? null : d.deck,
+            if (!_readOnly)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: compactHeader
+                    ? IconButton.filledTonal(
+                        key: const ValueKey('study-new-card-btn'),
+                        tooltip: l10n.studyNewCard,
+                        onPressed: _addCard,
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                      )
+                    : FilledButton.tonalIcon(
+                        key: const ValueKey('study-new-card-btn'),
+                        onPressed: _addCard,
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: Text(l10n.studyNewCard),
+                      ),
+              ),
+          ],
+        ),
+        bottomNavigationBar: currentCard == null
+            ? null
+            : _StudyReviewActionBar(
+                card: currentCard,
+                showAnswer: _showAnswer,
+                readOnly: _readOnly,
+                cramMode: _cramMode,
+                onReveal: () => setState(() => _showAnswer = true),
+                onRate: (rating) => _rate(currentCard, rating),
+                onCramAgain: _cramAgain,
+                onCramGotIt: _cramGotIt,
+                onReadOnlyNext: dueCards.length > 1
+                    ? () => setState(() {
+                        _showAnswer = false;
+                        _readOnlyIndex = (_readOnlyIndex + 1) % dueCards.length;
+                      })
+                    : null,
+              ),
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxW = math.min(constraints.maxWidth, 720.0);
+              return Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: maxW,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+                    children: [
+                      _StudyHeatmapCard(heatmap: _heatmap),
+                      const SizedBox(height: 14),
+                      if (_list.decks.isNotEmpty || _list.totalCount > 0) ...[
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              if (_list.totalCount > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: FilterChip(
+                                    key: const ValueKey('study-cram-toggle'),
+                                    avatar: Icon(
+                                      _cramMode
+                                          ? Icons.bolt_rounded
+                                          : Icons.bolt_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      _cramMode
+                                          ? l10n.studyCramExit
+                                          : l10n.studyCramMode,
+                                    ),
+                                    selected: _cramMode,
+                                    onSelected: (selected) {
+                                      if (selected) {
+                                        _startCram();
+                                      } else {
+                                        _exitCram();
+                                      }
+                                    },
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                    ],
-                    if (currentCard != null) ...[
-                      _FlashcardReviewCard(
-                        key: ValueKey('study-card-${currentCard.id}'),
-                        card: currentCard,
-                        repository: widget.workspace.repository,
-                        showAnswer: _showAnswer,
-                        readOnly: _readOnly,
-                        remainingDue: dueCards.length,
-                        onReveal: () => setState(() => _showAnswer = true),
-                        onDelete: () => _deleteCard(currentCard),
-                        onOpenSource: _openSource,
-                        onWikiLinkTap: (target) => unawaited(
-                          openOrCreateWikiLink(
-                            context,
-                            widget.workspace,
-                            target,
+                              if (_list.decks.isNotEmpty) ...[
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: FilterChip(
+                                    key: const ValueKey('study-deck-all'),
+                                    label: Text(
+                                      '${l10n.studyAllDecks} (${_cramMode ? _list.totalCount : _list.dueCount})',
+                                    ),
+                                    selected: _selectedDeck == null,
+                                    onSelected: (_) => _selectDeck(null),
+                                  ),
+                                ),
+                                for (final d in _list.decks)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: FilterChip(
+                                      label: Text(
+                                        '${d.deck} (${_cramMode ? d.total : d.due})',
+                                      ),
+                                      selected: _selectedDeck == d.deck,
+                                      onSelected: (_) => _selectDeck(
+                                        _selectedDeck == d.deck ? null : d.deck,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ],
                           ),
                         ),
-                      ),
-                    ] else ...[
-                      Container(
-                        key: const ValueKey('study-empty-state'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 36,
-                        ),
-                        decoration: BoxDecoration(
-                          color: MeowoSurface.cardColor(scheme),
-                          borderRadius: BorderRadius.circular(MeowoRadius.lg),
-                          border: MeowoSurface.hairlineBorder(context),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _list.totalCount > 0
-                                  ? Icons.check_circle_outline_rounded
-                                  : Icons.style_outlined,
-                              size: 44,
-                              color: scheme.primary,
+                        const SizedBox(height: 14),
+                      ],
+                      if (currentCard != null) ...[
+                        _FlashcardReviewCard(
+                          key: ValueKey('study-card-${currentCard.id}'),
+                          card: currentCard,
+                          scratchpadTurnKey: '${currentCard.id}#$_cardTurn',
+                          repository: widget.workspace.repository,
+                          showAnswer: _showAnswer,
+                          readOnly: _readOnly,
+                          cramMode: _cramMode,
+                          cramPracticed: _cramPracticed,
+                          cramTotal: _cramTotal,
+                          scratchpadOpen: _scratchpadOpen,
+                          remainingDue: dueCards.length,
+                          onToggleScratchpad: () => setState(
+                            () => _scratchpadOpen = !_scratchpadOpen,
+                          ),
+                          onEdit: () => _editCard(currentCard),
+                          onReveal: () => setState(() => _showAnswer = true),
+                          onDelete: () => _deleteCard(currentCard),
+                          onOpenSource: _openSource,
+                          onWikiLinkTap: (target) => unawaited(
+                            openOrCreateWikiLink(
+                              context,
+                              widget.workspace,
+                              target,
                             ),
-                            const SizedBox(height: 12),
-                            Text(
-                              _list.totalCount > 0
-                                  ? l10n.studyAllCaughtUp
-                                  : l10n.studyHubTitle,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                              textAlign: TextAlign.center,
-                            ),
-                            if (_list.totalCount == 0) ...[
-                              const SizedBox(height: 6),
+                          ),
+                        ),
+                      ] else ...[
+                        Container(
+                          key: const ValueKey('study-empty-state'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 36,
+                          ),
+                          decoration: BoxDecoration(
+                            color: MeowoSurface.cardColor(scheme),
+                            borderRadius: BorderRadius.circular(MeowoRadius.lg),
+                            border: MeowoSurface.hairlineBorder(context),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _cramMode || _list.totalCount > 0
+                                    ? Icons.check_circle_outline_rounded
+                                    : Icons.style_outlined,
+                                size: 44,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(height: 12),
                               Text(
-                                l10n.studyNoCardsYet,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                                _cramMode
+                                    ? l10n.studyCramProgress(
+                                        _cramPracticed,
+                                        _cramTotal,
+                                      )
+                                    : (_list.totalCount > 0
+                                          ? l10n.studyAllCaughtUp
+                                          : l10n.studyHubTitle),
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
                                 textAlign: TextAlign.center,
                               ),
-                            ],
-                            if (!_readOnly) ...[
+                              if (_list.totalCount == 0) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  l10n.studyNoCardsYet,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(color: scheme.onSurfaceVariant),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
                               const SizedBox(height: 16),
-                              FilledButton.icon(
-                                onPressed: _addCard,
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: Text(l10n.studyNewCard),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  if (_cramMode) ...[
+                                    FilledButton.icon(
+                                      key: const ValueKey('study-cram-restart'),
+                                      onPressed: _startCram,
+                                      icon: const Icon(
+                                        Icons.bolt_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(l10n.studyCramMode),
+                                    ),
+                                    OutlinedButton(
+                                      key: const ValueKey(
+                                        'study-cram-exit-empty',
+                                      ),
+                                      onPressed: _exitCram,
+                                      child: Text(l10n.studyCramExit),
+                                    ),
+                                  ] else ...[
+                                    if (_list.totalCount > 0)
+                                      FilledButton.tonalIcon(
+                                        key: const ValueKey(
+                                          'study-empty-cram-btn',
+                                        ),
+                                        onPressed: _startCram,
+                                        icon: const Icon(
+                                          Icons.bolt_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(l10n.studyCramMode),
+                                      ),
+                                    if (_list.totalCount > 0)
+                                      OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'study-empty-browse-btn',
+                                        ),
+                                        onPressed: _openBrowser,
+                                        icon: const Icon(
+                                          Icons.list_alt_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(l10n.studyBrowseCards),
+                                      ),
+                                    if (!_readOnly)
+                                      FilledButton.icon(
+                                        onPressed: _addCard,
+                                        icon: const Icon(
+                                          Icons.add_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(l10n.studyNewCard),
+                                      ),
+                                  ],
+                                ],
                               ),
                             ],
-                          ],
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -700,10 +1239,14 @@ class _StudyHeatmapCard extends StatelessWidget {
                     color: scheme.primary,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    l10n.studyActivityHeatmap,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: Text(
+                      l10n.studyActivityHeatmap,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -846,16 +1389,22 @@ class _StudyReviewActionBar extends StatelessWidget {
     required this.card,
     required this.showAnswer,
     required this.readOnly,
+    required this.cramMode,
     required this.onReveal,
     required this.onRate,
+    required this.onCramAgain,
+    required this.onCramGotIt,
     this.onReadOnlyNext,
   });
 
   final FlashcardModel card;
   final bool showAnswer;
   final bool readOnly;
+  final bool cramMode;
   final VoidCallback onReveal;
   final ValueChanged<int> onRate;
+  final VoidCallback onCramAgain;
+  final VoidCallback onCramGotIt;
   final VoidCallback? onReadOnlyNext;
 
   @override
@@ -906,6 +1455,97 @@ class _StudyReviewActionBar extends StatelessWidget {
       );
     }
 
+    Widget buildRevealedActions() {
+      if (cramMode) {
+        return Row(
+          key: const ValueKey('study-cram-action-row'),
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('study-cram-again'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: scheme.errorContainer,
+                  foregroundColor: scheme.onErrorContainer,
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                  ),
+                ),
+                onPressed: onCramAgain,
+                icon: const Icon(Icons.replay_rounded, size: 18),
+                label: Text(
+                  l10n.studyCramAgain,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.icon(
+                key: const ValueKey('study-cram-got-it'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                  ),
+                ),
+                onPressed: onCramGotIt,
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: Text(
+                  l10n.studyCramGotIt,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+      if (readOnly) {
+        return FilledButton.tonal(
+          key: const ValueKey('study-readonly-next-btn'),
+          onPressed: onReadOnlyNext,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+          ),
+          child: Text(l10n.nextPage),
+        );
+      }
+      return Row(
+        key: const ValueKey('study-rating-row'),
+        children: [
+          rateBtn(
+            1,
+            l10n.studyRateAgain,
+            scheme.errorContainer,
+            scheme.onErrorContainer,
+          ),
+          const SizedBox(width: 8),
+          rateBtn(
+            2,
+            l10n.studyRateHard,
+            scheme.surfaceContainerHighest,
+            scheme.onSurface,
+          ),
+          const SizedBox(width: 8),
+          rateBtn(
+            3,
+            l10n.studyRateGood,
+            scheme.primaryContainer,
+            scheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 8),
+          rateBtn(
+            4,
+            l10n.studyRateEasy,
+            scheme.primary,
+            scheme.onPrimary,
+          ),
+        ],
+      );
+    }
+
     return Material(
       color: MeowoSurface.chromeColor(scheme),
       elevation: 0,
@@ -931,47 +1571,7 @@ class _StudyReviewActionBar extends StatelessWidget {
                   duration: reduced ? Duration.zero : MeowoMotion.enterFast,
                   switchInCurve: MeowoMotion.standard,
                   child: showAnswer
-                      ? (readOnly
-                            ? FilledButton.tonal(
-                                key: const ValueKey('study-readonly-next-btn'),
-                                onPressed: onReadOnlyNext,
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(48),
-                                ),
-                                child: Text(l10n.nextPage),
-                              )
-                            : Row(
-                                key: const ValueKey('study-rating-row'),
-                                children: [
-                                  rateBtn(
-                                    1,
-                                    l10n.studyRateAgain,
-                                    scheme.errorContainer,
-                                    scheme.onErrorContainer,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  rateBtn(
-                                    2,
-                                    l10n.studyRateHard,
-                                    scheme.surfaceContainerHighest,
-                                    scheme.onSurface,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  rateBtn(
-                                    3,
-                                    l10n.studyRateGood,
-                                    scheme.primaryContainer,
-                                    scheme.onPrimaryContainer,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  rateBtn(
-                                    4,
-                                    l10n.studyRateEasy,
-                                    scheme.primary,
-                                    scheme.onPrimary,
-                                  ),
-                                ],
-                              ))
+                      ? buildRevealedActions()
                       : FilledButton(
                           key: const ValueKey('study-show-answer-btn'),
                           onPressed: onReveal,
@@ -994,10 +1594,17 @@ class _FlashcardReviewCard extends StatelessWidget {
   const _FlashcardReviewCard({
     super.key,
     required this.card,
+    required this.scratchpadTurnKey,
     required this.repository,
     required this.showAnswer,
     required this.readOnly,
+    required this.cramMode,
+    required this.cramPracticed,
+    required this.cramTotal,
+    required this.scratchpadOpen,
     required this.remainingDue,
+    required this.onToggleScratchpad,
+    required this.onEdit,
     required this.onReveal,
     required this.onDelete,
     required this.onOpenSource,
@@ -1005,14 +1612,45 @@ class _FlashcardReviewCard extends StatelessWidget {
   });
 
   final FlashcardModel card;
+  final String scratchpadTurnKey;
   final MeowoRepository repository;
   final bool showAnswer;
   final bool readOnly;
+  final bool cramMode;
+  final int cramPracticed;
+  final int cramTotal;
+  final bool scratchpadOpen;
   final int remainingDue;
+  final VoidCallback onToggleScratchpad;
+  final VoidCallback onEdit;
   final VoidCallback onReveal;
   final VoidCallback onDelete;
   final ValueChanged<SourceRef> onOpenSource;
   final ValueChanged<String>? onWikiLinkTap;
+
+  Widget _buildOcclusionWithCaption(
+    ImageOcclusionSpec spec,
+    String captionMarkdown,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: ImageOcclusionCardView(spec: spec, repository: repository),
+        ),
+        if (captionMarkdown.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          MeowoRichMarkdownView(
+            data: captionMarkdown,
+            selectable: true,
+            mathFontSize: 16,
+            onWikiLinkTap: onWikiLinkTap,
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _buildFaceContent(String markdown) {
     final parsed = parseImageOcclusionBlock(markdown);
@@ -1024,27 +1662,7 @@ class _FlashcardReviewCard extends StatelessWidget {
         onWikiLinkTap: onWikiLinkTap,
       );
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Center(
-          child: ImageOcclusionCardView(
-            spec: parsed.spec!,
-            repository: repository,
-          ),
-        ),
-        if (parsed.remainingMarkdown.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          MeowoRichMarkdownView(
-            data: parsed.remainingMarkdown,
-            selectable: true,
-            mathFontSize: 16,
-            onWikiLinkTap: onWikiLinkTap,
-          ),
-        ],
-      ],
-    );
+    return _buildOcclusionWithCaption(parsed.spec!, parsed.remainingMarkdown);
   }
 
   @override
@@ -1052,6 +1670,60 @@ class _FlashcardReviewCard extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final reduced = MeowoMotion.reduce(context);
+    final headerActions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            cramMode
+                ? l10n.studyCramProgress(cramPracticed, cramTotal)
+                : l10n.studyDueCount(remainingDue),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: cramMode ? scheme.primary : scheme.onSurfaceVariant,
+              fontWeight: cramMode ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          key: const ValueKey('study-scratchpad-toggle'),
+          tooltip: l10n.studyScratchpad,
+          visualDensity: VisualDensity.compact,
+          isSelected: scratchpadOpen,
+          onPressed: onToggleScratchpad,
+          icon: Icon(
+            scratchpadOpen ? Icons.draw_rounded : Icons.draw_outlined,
+            size: 19,
+            color: scratchpadOpen ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+        ),
+        if (!readOnly) ...[
+          IconButton(
+            key: const ValueKey('study-card-edit-btn'),
+            tooltip: l10n.studyEditCard,
+            visualDensity: VisualDensity.compact,
+            onPressed: onEdit,
+            icon: Icon(
+              Icons.edit_outlined,
+              size: 18,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          IconButton(
+            tooltip: l10n.delete,
+            visualDensity: VisualDensity.compact,
+            onPressed: onDelete,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: 19,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -1063,56 +1735,37 @@ class _FlashcardReviewCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               if (card.deck.isNotEmpty)
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(MeowoRadius.pill),
-                    ),
-                    child: Text(
-                      card.deck,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSecondaryContainer,
-                      ),
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(MeowoRadius.pill),
+                  ),
+                  child: Text(
+                    card.deck,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSecondaryContainer,
                     ),
                   ),
                 )
               else
-                const Spacer(),
-              if (card.deck.isNotEmpty) const SizedBox(width: 8),
-              if (card.deck.isNotEmpty) const Spacer(),
-              Text(
-                l10n.studyDueCount(remainingDue),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              if (!readOnly) ...[
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: l10n.delete,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onDelete,
-                  icon: Icon(
-                    Icons.delete_outline_rounded,
-                    size: 19,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+                const SizedBox.shrink(),
+              headerActions,
             ],
           ),
           const SizedBox(height: 16),
@@ -1125,9 +1778,6 @@ class _FlashcardReviewCard extends StatelessWidget {
                   parsedBack.spec != null &&
                   parsedFront.spec!.docId == parsedBack.spec!.docId &&
                   parsedFront.spec!.assetId == parsedBack.spec!.assetId;
-              final activeMarkdown = (inPlaceOcclusion && showAnswer)
-                  ? card.backMarkdown
-                  : card.frontMarkdown;
               final extraBackNotes = (inPlaceOcclusion &&
                       parsedBack.remainingMarkdown.isNotEmpty &&
                       parsedBack.remainingMarkdown !=
@@ -1155,7 +1805,26 @@ class _FlashcardReviewCard extends StatelessWidget {
                             : null,
                       ),
                       alignment: Alignment.centerLeft,
-                      child: _buildFaceContent(activeMarkdown),
+                      child: inPlaceOcclusion
+                          ? _buildOcclusionWithCaption(
+                              showAnswer
+                                  ? parsedBack.spec!
+                                  : parsedFront.spec!,
+                              parsedFront.remainingMarkdown,
+                            )
+                          : _buildFaceContent(card.frontMarkdown),
+                    ),
+                  ),
+                  AnimatedSize(
+                    duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+                    curve: MeowoMotion.standard,
+                    alignment: Alignment.topCenter,
+                    child: Offstage(
+                      offstage: !scratchpadOpen,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: StudyScratchpad(turnKey: scratchpadTurnKey),
+                      ),
                     ),
                   ),
                   if (card.sourceRef != null) ...[
@@ -1207,6 +1876,365 @@ class _FlashcardReviewCard extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FlashcardBrowserSheet extends StatefulWidget {
+  const _FlashcardBrowserSheet({
+    required this.workspace,
+    required this.deck,
+    required this.readOnly,
+    required this.onChanged,
+    required this.onOpenSource,
+  });
+
+  final WorkspaceController workspace;
+  final String? deck;
+  final bool readOnly;
+  final VoidCallback onChanged;
+  final ValueChanged<SourceRef> onOpenSource;
+
+  @override
+  State<_FlashcardBrowserSheet> createState() => _FlashcardBrowserSheetState();
+}
+
+class _FlashcardBrowserSheetState extends State<_FlashcardBrowserSheet> {
+  final TextEditingController _search = TextEditingController();
+  late String? _activeDeck = widget.deck;
+  late List<FlashcardModel> _allCards;
+  int _totalAvailable = 0;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _load() {
+    var batch = widget.workspace.repository.listFlashcards(
+      deck: _activeDeck,
+      dueOnly: false,
+      limit: 5000,
+    );
+    if (_activeDeck != null &&
+        !batch.decks.any((d) => d.deck == _activeDeck)) {
+      _activeDeck = null;
+      batch = widget.workspace.repository.listFlashcards(
+        dueOnly: false,
+        limit: 5000,
+      );
+    }
+    _allCards = batch.flashcards;
+    if (_activeDeck == null) {
+      _totalAvailable = batch.totalCount;
+    } else {
+      final match = batch.decks.where((d) => d.deck == _activeDeck);
+      _totalAvailable = match.isNotEmpty
+          ? match.first.total
+          : _allCards.length;
+    }
+  }
+
+  List<FlashcardModel> get _filtered {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return _allCards;
+    return _allCards
+        .where((c) {
+          final parsedFront = parseImageOcclusionBlock(c.frontMarkdown);
+          final parsedBack = parseImageOcclusionBlock(c.backMarkdown);
+          final summary = summarizeFlashcardFace(
+            c.frontMarkdown,
+            c.backMarkdown,
+          );
+          if (summary.title.toLowerCase().contains(q) ||
+              summary.subtitle.toLowerCase().contains(q)) {
+            return true;
+          }
+          if (parsedFront.remainingMarkdown.toLowerCase().contains(q) ||
+              parsedBack.remainingMarkdown.toLowerCase().contains(q)) {
+            return true;
+          }
+          if (c.deck.toLowerCase().contains(q)) return true;
+          final docTitle = c.sourceRef?.documentTitle?.toLowerCase() ?? '';
+          return docTitle.contains(q);
+        })
+        .toList(growable: false);
+  }
+
+  Future<void> _edit(FlashcardModel card) async {
+    if (widget.readOnly) return;
+    final updated = await showEditFlashcardDialog(
+      context,
+      workspace: widget.workspace,
+      flashcard: card,
+    );
+    if (updated == null || !mounted) return;
+    setState(_load);
+    widget.onChanged();
+  }
+
+  Future<void> _delete(FlashcardModel card) async {
+    if (widget.readOnly) return;
+    final l10n = context.l10n;
+    final summary = summarizeFlashcardFace(card.frontMarkdown, card.backMarkdown);
+    final confirmed = await showMeowoDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.delete),
+        content: Text(
+          summary.title.isEmpty ? l10n.studyEditCard : summary.title,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('study-browse-delete-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      widget.workspace.repository.deleteFlashcard(card.id);
+      unawaited(HapticFeedback.mediumImpact());
+      setState(_load);
+      widget.onChanged();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final items = _filtered;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final mq = MediaQuery.of(context);
+    final keyboardInset = mq.viewInsets.bottom;
+    final availableHeight = math.max(200.0, mq.size.height - keyboardInset);
+    final sheetHeight = math.min(availableHeight * 0.85, mq.size.height * 0.82);
+    final countLabel = _allCards.length < _totalAvailable
+        ? '${_allCards.length} / $_totalAvailable'
+        : '${_allCards.length}';
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: SizedBox(
+        key: const ValueKey('study-browser-sheet'),
+        height: sheetHeight,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _activeDeck == null
+                          ? '${l10n.studyBrowseCards} ($countLabel)'
+                          : '$_activeDeck ($countLabel)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: TextField(
+                key: const ValueKey('study-browse-search'),
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          tooltip: l10n.studyScratchpadClear,
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        )
+                      : null,
+                  hintText: l10n.studyBrowseSearchHint,
+                  isDense: true,
+                ),
+              ),
+            ),
+            Expanded(
+              child: items.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _allCards.isEmpty && _query.trim().isEmpty
+                              ? l10n.studyNoCardsYet
+                              : l10n.searchNoResults,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final card = items[index];
+                        final summary = summarizeFlashcardFace(
+                          card.frontMarkdown,
+                          card.backMarkdown,
+                        );
+                        final isDue = card.dueAt <= nowMs;
+                        final statusLabel = isDue
+                            ? l10n.studyDueCount(1)
+                            : (card.intervalDays <= 0
+                                  ? '< 1d'
+                                  : '${card.intervalDays}d');
+                        return Container(
+                          key: ValueKey('study-browse-item-${card.id}'),
+                          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                          decoration: BoxDecoration(
+                            color: MeowoSurface.cardColor(scheme),
+                            borderRadius: BorderRadius.circular(MeowoRadius.md),
+                            border: MeowoSurface.hairlineBorder(context),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  summary.isOcclusion
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.style_outlined,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      summary.title.isEmpty
+                                          ? '—'
+                                          : summary.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    if (summary.subtitle.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        summary.subtitle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (card.deck.isNotEmpty)
+                                          _StatBadge(label: card.deck),
+                                        _StatBadge(
+                                          label: statusLabel,
+                                          highlight: isDue,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (card.sourceRef != null)
+                                IconButton(
+                                  tooltip: card.sourceRef!.displayLabel(
+                                    fallbackTitle: card.sourceRef!.hasMemo
+                                        ? l10n.navMemo
+                                        : l10n.untitled,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      widget.onOpenSource(card.sourceRef!),
+                                  icon: Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 18,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              if (!widget.readOnly) ...[
+                                IconButton(
+                                  key: ValueKey('study-browse-edit-${card.id}'),
+                                  tooltip: l10n.studyEditCard,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _edit(card),
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                IconButton(
+                                  key: ValueKey(
+                                    'study-browse-delete-${card.id}',
+                                  ),
+                                  tooltip: l10n.delete,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _delete(card),
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

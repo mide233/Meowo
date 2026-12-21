@@ -326,7 +326,7 @@ json Workspace::list_flashcards(const json& request) {
   const int64_t now = validate_now_ms(request);
   const int64_t raw_limit =
       optional_int64_field(request, "limit").value_or(200);
-  const int64_t limit = std::clamp<int64_t>(raw_limit, 1, 1000);
+  const int64_t limit = std::clamp<int64_t>(raw_limit, 1, 5000);
 
   std::string where;
   std::vector<std::string> text_binds;

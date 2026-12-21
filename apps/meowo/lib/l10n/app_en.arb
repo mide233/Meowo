@@ -963,6 +963,25 @@
       "count": { "type": "int" }
     }
   },
+  "studyScratchpad": "Scratchpad",
+  "studyScratchpadClear": "Clear",
+  "studyScratchpadHint": "Write your answer here…",
+  "studyCramMode": "Exam cram",
+  "studyCramExit": "Exit cram",
+  "studyCramAgain": "Practice again",
+  "studyCramGotIt": "Got it",
+  "studyCramProgress": "{done} / {total} practiced",
+  "@studyCramProgress": {
+    "placeholders": {
+      "done": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "studyBrowseCards": "Browse cards",
+  "studyBrowseSearchHint": "Search flashcards…",
+  "studyEditCard": "Edit flashcard",
+  "studyCardUpdated": "Flashcard updated",
+  "studyOcclusionCaptionHint": "Caption / notes (diagram preserved)",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
