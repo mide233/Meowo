@@ -300,7 +300,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
       ),
-      body: _buildMain(context, wide: false),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MeowoReveal(
+            visible: widget.topTabsBar != null,
+            slideOffset: const Offset(0, -0.25),
+            alignment: Alignment.topCenter,
+            child: widget.topTabsBar ?? const SizedBox.shrink(),
+          ),
+          Expanded(child: _buildMain(context, wide: false)),
+        ],
+      ),
     );
   }
 
