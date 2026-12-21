@@ -921,10 +921,6 @@ class CanvasViewState extends State<CanvasView> {
         }
         _scheduleZoomPublish();
 
-        final images = _resolveImages(page);
-        final raster = controller.currentRaster;
-        final rasterTile = controller.currentZoomTile;
-        final vector = controller.currentVector;
         if (!_isInfinite &&
             document.isBook &&
             !page.isNotePage &&
@@ -940,6 +936,10 @@ class CanvasViewState extends State<CanvasView> {
             effectiveScale,
           );
         }
+        final images = _resolveImages(page);
+        final raster = controller.currentRaster;
+        final rasterTile = controller.currentZoomTile;
+        final vector = controller.currentVector;
         final picture = _pictureFor(
           document.kind,
           document.paper,

@@ -8,6 +8,7 @@ import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
+import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/epub_reflow_view.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/library/document_cover_cache.dart';
@@ -464,6 +465,67 @@ void main() {
     scrollState.resetZoom();
     await tester.pumpAndSettle();
     expect(controller.readerZoomTileForPage(pageId), isNull);
+  });
+
+  testWidgets('Paged/Edit zoom-out evicting zoom tile inside LayoutBuilder never throws or freezes EditorScreen', (tester) async {
+    tester.view.physicalSize = const Size(3095, 2062);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final pdfFile = File('${harness.dir.path}/freeze_repro.pdf');
+      _writeManyPageTestPdf(pdfFile, 2);
+      final imported = await harness.repository.importBook(pdfFile.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final controller = workspace.activeTab!;
+    controller.setReaderMode(false);
+    controller.setTool(EditorTool.hand);
+    await tester.pumpAndSettle();
+
+    final canvasState =
+        tester.state<CanvasViewState>(find.byType(CanvasView));
+    // Zoom in to 3.0x so a high-DPI zoom tile is created.
+    canvasState.zoomBy(3.0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 30 && controller.currentZoomTile == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(controller.currentZoomTile, isNotNull);
+
+    // Zoom back out through 1.66x and 1.0x (previously triggered synchronous
+    // _notify() inside CanvasView's LayoutBuilder, freezing EditorScreen in release).
+    canvasState.zoomBy(1.66 / 3.0);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    canvasState.resetToFit();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    expect(controller.currentZoomTile, isNull);
+
+    // Verify EditorScreen remains 100% live and rebuilds on tool & UI changes.
+    controller.setTool(EditorTool.pen);
+    await tester.pumpAndSettle();
+    final firstColorHex =
+        AppColors.penPalette.first.toARGB32().toRadixString(16).padLeft(8, '0');
+    expect(find.byKey(ValueKey('quick-color-$firstColorHex')), findsOneWidget);
   });
 }
 

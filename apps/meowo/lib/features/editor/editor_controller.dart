@@ -103,6 +103,7 @@ class EditorController extends ChangeNotifier {
   final Map<String, BookRasterTile> _scrollZoomTiles = {};
   int _scrollZoomTileGeneration = 0;
   Timer? _scrollZoomTileTimer;
+  Timer? _deferredNotifyTimer;
 
   DocumentMeta _meta;
   PageModel? _page;
@@ -550,6 +551,18 @@ class EditorController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Defers [notifyListeners] to the next event-loop turn so callers invoked
+  /// during Flutter's build or `LayoutBuilder` layout phases never re-enter
+  /// `markNeedsBuild()` (which corrupts `BuildOwner` in release mode and can
+  /// freeze `EditorScreen`).
+  void _scheduleDeferredNotify() {
+    if (_disposed || _deferredNotifyTimer != null) return;
+    _deferredNotifyTimer = Timer(Duration.zero, () {
+      _deferredNotifyTimer = null;
+      _notify();
+    });
+  }
+
   void _notice(String code) {
     if (_disposed) return;
     notice.value = null;
@@ -843,8 +856,8 @@ class EditorController extends ChangeNotifier {
       _scrollZoomTiles.remove(id)?.dispose();
       evicted = true;
     }
+    if (evicted) _scheduleDeferredNotify();
     if (toRender.isEmpty) {
-      if (evicted) _notify();
       return;
     }
 
@@ -853,7 +866,6 @@ class EditorController extends ChangeNotifier {
     _scrollZoomTileTimer = Timer(const Duration(milliseconds: 80), () {
       unawaited(_runScrollZoomTileBatch(toRender, generation));
     });
-    if (evicted) _notify();
   }
 
   Future<void> _runScrollZoomTileBatch(
@@ -943,7 +955,7 @@ class EditorController extends ChangeNotifier {
     if (effectiveScale <= baseScale * 1.15) {
       if (_zoomTile != null && _zoomTile!.pageId == page.id) {
         _clearZoomTile();
-        _notify();
+        _scheduleDeferredNotify();
       }
       return;
     }
@@ -972,7 +984,7 @@ class EditorController extends ChangeNotifier {
     if (targetScale <= baseScale * 1.1) {
       if (_zoomTile != null && _zoomTile!.pageId == page.id) {
         _clearZoomTile();
-        _notify();
+        _scheduleDeferredNotify();
       }
       return;
     }
@@ -1222,6 +1234,9 @@ class EditorController extends ChangeNotifier {
       _readerAnchorGeneration++;
       _scrollWindow.clear();
       _scrollVectors.retain(const {});
+      _scrollRasters.retain(const {});
+      _rasters.retain(const {});
+      _clearZoomTile();
       _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
       _scheduleReaderData();
@@ -1231,6 +1246,7 @@ class EditorController extends ChangeNotifier {
       _readerAnchorGeneration++;
       _scrollWindow.clear();
       _scrollVectors.retain(const {});
+      _scrollRasters.retain(const {});
       _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
       _clearTextSelectionState();
@@ -5478,6 +5494,8 @@ class EditorController extends ChangeNotifier {
     _scrollRasters.dispose();
     _clearZoomTile();
     _clearScrollZoomTiles();
+    _deferredNotifyTimer?.cancel();
+    _deferredNotifyTimer = null;
     _thumbnails.clear();
     brushState.dispose();
     notice.dispose();
