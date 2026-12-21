@@ -73,7 +73,6 @@ class EditorScreenState extends State<EditorScreen>
   final _tabSnapshotKey = GlobalKey();
   late final AnimationController _tabTransitionController;
   late final CurvedAnimation _tabCurve;
-  late final CurvedAnimation _tabInFade;
   late final CurvedAnimation _tabOutFadeClose;
   late final CurvedAnimation _tabOutFadeSwitch;
   String? _lastTransitionDocId;
@@ -104,7 +103,9 @@ class EditorScreenState extends State<EditorScreen>
       return;
     }
     try {
-      final image = renderObject.toImageSync(pixelRatio: 1.0);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final ratio = dpr >= 2.5 ? 0.75 : 1.0;
+      final image = renderObject.toImageSync(pixelRatio: ratio);
       final previous = _outgoingSnapshot;
       _outgoingSnapshot = image;
       if (previous != null) {
@@ -165,10 +166,6 @@ class EditorScreenState extends State<EditorScreen>
       parent: _tabTransitionController,
       curve: MeowoMotion.standard,
     );
-    _tabInFade = CurvedAnimation(
-      parent: _tabTransitionController,
-      curve: const Interval(0.05, 0.80),
-    );
     _tabOutFadeClose = CurvedAnimation(
       parent: _tabTransitionController,
       curve: const Interval(0.0, 0.72),
@@ -177,6 +174,7 @@ class EditorScreenState extends State<EditorScreen>
       parent: _tabTransitionController,
       curve: const Interval(0.0, 0.65),
     );
+    controller.ensureForegroundResources();
     controller.notice.addListener(_onNotice);
   }
 
@@ -185,6 +183,7 @@ class EditorScreenState extends State<EditorScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.notice.removeListener(_onNotice);
+      widget.controller.ensureForegroundResources();
       widget.controller.notice.addListener(_onNotice);
       _readerChromeVisible = true;
       _searchSheetOpen = false;
@@ -225,7 +224,6 @@ class EditorScreenState extends State<EditorScreen>
     _retiredSnapshots.clear();
     _tabOutFadeSwitch.dispose();
     _tabOutFadeClose.dispose();
-    _tabInFade.dispose();
     _tabCurve.dispose();
     _tabTransitionController.dispose();
     controller.notice.removeListener(_onNotice);
@@ -625,30 +623,24 @@ class EditorScreenState extends State<EditorScreen>
         (_tabTransitionKind == TabViewportTransitionKind.switchPrev ? -1.0 : 1.0) *
         (isRtl ? -1.0 : 1.0);
 
+    // Zero-FBO tab transition: incoming document glides in opaque (no
+    // full-screen OpacityLayer offscreen FBO on Impeller OpenGLES), while the
+    // outgoing snapshot fades directly via RawImage BlendMode.modulate.
     final Widget incomingLayer = RepaintBoundary(
       key: _tabSnapshotKey,
       child: isClose
-          ? FadeTransition(
-              opacity: Tween<double>(begin: 0.30, end: 1.0).animate(_tabCurve),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.96, end: 1.0).animate(_tabCurve),
-                child: child,
-              ),
+          ? ScaleTransition(
+              scale: Tween<double>(begin: 0.965, end: 1.0).animate(_tabCurve),
+              child: child,
             )
-          : FadeTransition(
-              opacity: Tween<double>(
-                begin: _outgoingSnapshot != null ? 0.0 : 0.35,
-                end: 1.0,
-              ).animate(_tabInFade),
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: Offset(0.045 * dirSign, 0),
-                  end: Offset.zero,
-                ).animate(_tabCurve),
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.98, end: 1.0).animate(_tabCurve),
-                  child: child,
-                ),
+          : SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0.055 * dirSign, 0),
+                end: Offset.zero,
+              ).animate(_tabCurve),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.985, end: 1.0).animate(_tabCurve),
+                child: child,
               ),
             ),
     );
@@ -657,52 +649,36 @@ class EditorScreenState extends State<EditorScreen>
         ? null
         : Positioned.fill(
             child: IgnorePointer(
-              child: RepaintBoundary(
-                child: isClose
-                    ? FadeTransition(
-                        opacity: Tween<double>(begin: 1.0, end: 0.0)
-                            .animate(_tabOutFadeClose),
-                        child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: Offset.zero,
-                            end: const Offset(0, 0.045),
-                          ).animate(_tabCurve),
-                          child: ScaleTransition(
-                            scale: Tween<double>(
-                              begin: 1.0,
-                              end: 0.90,
-                            ).animate(_tabCurve),
-                            child: RawImage(
-                              image: _outgoingSnapshot,
-                              fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
-                              filterQuality: FilterQuality.low,
-                            ),
-                          ),
-                        ),
-                      )
-                    : FadeTransition(
-                        opacity: Tween<double>(begin: 1.0, end: 0.0)
-                            .animate(_tabOutFadeSwitch),
-                        child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: Offset.zero,
-                            end: Offset(-0.035 * dirSign, 0),
-                          ).animate(_tabCurve),
-                          child: ScaleTransition(
-                            scale: Tween<double>(
-                              begin: 1.0,
-                              end: 0.975,
-                            ).animate(_tabCurve),
-                            child: RawImage(
-                              image: _outgoingSnapshot,
-                              fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
-                              filterQuality: FilterQuality.low,
-                            ),
-                          ),
-                        ),
-                      ),
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset.zero,
+                  end: isClose
+                      ? const Offset(0, 0.045)
+                      : Offset(-0.04 * dirSign, 0),
+                ).animate(_tabCurve),
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 1.0,
+                    end: isClose ? 0.90 : 0.975,
+                  ).animate(_tabCurve),
+                  child: AnimatedBuilder(
+                    animation: isClose ? _tabOutFadeClose : _tabOutFadeSwitch,
+                    builder: (context, _) {
+                      final fade = isClose
+                          ? _tabOutFadeClose.value
+                          : _tabOutFadeSwitch.value;
+                      final alpha = (1.0 - fade).clamp(0.0, 1.0);
+                      return RawImage(
+                        image: _outgoingSnapshot,
+                        fit: BoxFit.cover,
+                        alignment: Alignment.topCenter,
+                        filterQuality: FilterQuality.low,
+                        color: Colors.white.withValues(alpha: alpha),
+                        colorBlendMode: BlendMode.modulate,
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
           );
@@ -710,9 +686,7 @@ class EditorScreenState extends State<EditorScreen>
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
-        children: isClose
-            ? [incomingLayer, ?outgoingLayer]
-            : [?outgoingLayer, incomingLayer],
+        children: [incomingLayer, ?outgoingLayer],
       ),
     );
   }

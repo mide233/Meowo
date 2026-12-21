@@ -273,9 +273,9 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
             onHorizontalDragCancel: () =>
                 _finishDrag(_indexOf(widget.value)),
             child: DecoratedBox(
-              decoration: ShapeDecoration(
+              decoration: BoxDecoration(
                 color: trackColor,
-                shape: MeowoSurface.superellipse(100),
+                borderRadius: BorderRadius.circular(100),
               ),
               child: Stack(
                 clipBehavior: Clip.none,
@@ -292,10 +292,10 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
                       },
                       child: IgnorePointer(
                         child: DecoratedBox(
-                          decoration: ShapeDecoration(
+                          decoration: BoxDecoration(
                             color: thumbColor,
-                            shape: MeowoSurface.superellipse(100),
-                            shadows: isLight && !widget.solidPrimaryThumb
+                            borderRadius: BorderRadius.circular(100),
+                            boxShadow: isLight && !widget.solidPrimaryThumb
                                 ? [
                                     BoxShadow(
                                       color: Colors.black.withValues(

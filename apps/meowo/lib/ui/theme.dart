@@ -280,7 +280,7 @@ abstract final class MeowoTheme {
         shadowColor: Colors.transparent,
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedSuperellipseBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.all(Radius.circular(18)),
           side: BorderSide(
             color: isLight
@@ -296,7 +296,7 @@ abstract final class MeowoTheme {
         elevation: isLight ? 4 : 8,
         shadowColor: scheme.shadow.withValues(alpha: isLight ? 0.14 : 0.42),
         menuPadding: const EdgeInsets.symmetric(vertical: 6),
-        shape: RoundedSuperellipseBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.all(Radius.circular(20)),
           side: isLight
               ? BorderSide.none

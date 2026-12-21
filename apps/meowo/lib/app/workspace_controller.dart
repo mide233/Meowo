@@ -718,8 +718,12 @@ class WorkspaceController extends ChangeNotifier {
       // payload is ignored so the live controller state is never replaced.
       repository.openDocument(controller.documentId);
     }
-    if (activeTab == controller) return;
+    if (activeTab == controller) {
+      controller.ensureForegroundResources();
+      return;
+    }
     activeTab = controller;
+    controller.ensureForegroundResources();
     _notify();
   }
 
@@ -842,7 +846,6 @@ class WorkspaceController extends ChangeNotifier {
     secondaryTab = null;
     _syncReadingPositions(syncIds);
     _notify();
-    releaseBackgroundTabResources();
     await refresh(
       awaitReadingProgress: false,
       syncReadingDocumentIds: syncIds,

@@ -3708,4 +3708,40 @@ void main() {
     expect(controller.pageLabelOrNumber(0), '1');
     expect(controller.pageLabelOrNumber(1), '2');
   });
+
+  test(
+    'ensureForegroundResources reloads page vector after releaseBackgroundResources',
+    () async {
+      final ctx = _setup(
+        kind: DocumentKind.book,
+        pages: [_pageModel('source-0', 0, sourceIndex: 0)],
+      );
+      addTearDown(ctx.controller.dispose);
+      var svgCalls = 0;
+      ctx.repository.svgHandler = (requested) async {
+        svgCalls++;
+        return {
+          for (final index in requested)
+            index:
+                '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+                '<rect width="10" height="10" fill="#fff"/></svg>',
+        };
+      };
+      await ctx.controller.initialize();
+      for (var i = 0; i < 40 && ctx.controller.currentVector == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(svgCalls, 1);
+      expect(ctx.controller.currentVector, isNotNull);
+
+      ctx.controller.releaseBackgroundResources();
+      expect(ctx.controller.currentVector, isNull);
+
+      ctx.controller.ensureForegroundResources();
+      for (var i = 0; i < 40 && ctx.controller.currentVector == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(ctx.controller.currentVector, isNotNull);
+    },
+  );
 }

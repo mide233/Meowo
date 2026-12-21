@@ -276,6 +276,10 @@ class _MeowoShellState extends State<MeowoShell>
                 _closingEditorSnapshot = null;
               }
             });
+            if (status == AnimationStatus.dismissed &&
+                workspace.activeTab == null) {
+              workspace.releaseBackgroundTabResources();
+            }
             _recordActiveTabsRect(
               inLibrary: workspace.activeTab == null,
               isInfinite: workspace.activeTab?.meta.isInfinite ?? false,
@@ -290,13 +294,13 @@ class _MeowoShellState extends State<MeowoShell>
     );
     _editorFadeEnter = CurvedAnimation(
       parent: _shellTransitionController,
-      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
-      reverseCurve: const Interval(0.20, 1.0, curve: Curves.easeIn),
+      curve: const Interval(0.0, 0.38, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.25, 1.0, curve: Curves.easeIn),
     );
     _editorFadeClose = CurvedAnimation(
       parent: _shellTransitionController,
-      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
-      reverseCurve: const Interval(0.28, 1.0, curve: Curves.easeIn),
+      curve: const Interval(0.0, 0.38, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.30, 1.0, curve: Curves.easeIn),
     );
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
@@ -379,7 +383,9 @@ class _MeowoShellState extends State<MeowoShell>
       return;
     }
     try {
-      final image = renderObject.toImageSync(pixelRatio: 1.0);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final ratio = dpr >= 2.5 ? 0.75 : 1.0;
+      final image = renderObject.toImageSync(pixelRatio: ratio);
       _closingEditorSnapshot?.dispose();
       _closingEditorSnapshot = image;
     } catch (_) {
@@ -537,7 +543,9 @@ class _MeowoShellState extends State<MeowoShell>
             showSplitActions: showSplitActions,
             tabsStripKey: tabsStripKey,
             tabsVisibility: tabsVisibility,
-            onShowLibrary: () => _guard(workspace.showLibrary),
+            onShowLibrary: () => _guard(() async {
+              await workspace.showLibrary();
+            }),
             onActivate: (tab) => _guard(() async {
               final current = workspace.activeTab;
               final previousDocId = current?.documentId;
@@ -731,10 +739,11 @@ class _MeowoShellState extends State<MeowoShell>
                 _renderedSecondaryTab = null;
                 _closingEditorSnapshot?.dispose();
                 _closingEditorSnapshot = null;
+                workspace.releaseBackgroundTabResources();
               }
             } else if (enteringDoc) {
-              _shellTransitionController.duration = const Duration(
-                milliseconds: 200,
+              _shellTransitionController.duration = Duration(
+                milliseconds: viewportWidth < 760 ? 220 : 200,
               );
               _shellTransitionController.forward();
             } else {
@@ -742,7 +751,7 @@ class _MeowoShellState extends State<MeowoShell>
                 milliseconds:
                     _shellTransition == _ShellTransitionKind.closeDocument
                         ? 170
-                        : 180,
+                        : (viewportWidth < 760 ? 200 : 180),
               );
               _shellTransitionController.reverse();
             }
@@ -775,6 +784,8 @@ class _MeowoShellState extends State<MeowoShell>
                 )
               : null;
 
+          final isCloseTransition =
+              _shellTransition == _ShellTransitionKind.closeDocument;
           final displayTab = currentTab ?? _renderedEditorTab;
           final displayCompanion = currentTab != null
               ? companionTab
@@ -788,8 +799,32 @@ class _MeowoShellState extends State<MeowoShell>
           final displayInlineTabs =
               displayTab != null && !displaySplitActive && viewportWidth >= 760;
 
+          final useExitSnapshot =
+              currentTab == null &&
+              _closingEditorSnapshot != null &&
+              !_shellTransitionController.isDismissed;
           Widget? editorSurface;
-          if (displayTab != null && !displayTab.isDisposed) {
+          if (useExitSnapshot) {
+            // Zero-FBO GPU snapshot dismiss: modulates alpha directly in the
+            // RawImage shader instead of allocating a full-screen offscreen FBO.
+            editorSurface = AnimatedBuilder(
+              animation: isCloseTransition ? _editorFadeClose : _editorFadeEnter,
+              builder: (context, _) {
+                final alpha = (isCloseTransition
+                        ? _editorFadeClose.value
+                        : _editorFadeEnter.value)
+                    .clamp(0.0, 1.0);
+                return RawImage(
+                  image: _closingEditorSnapshot,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                  filterQuality: FilterQuality.low,
+                  color: Colors.white.withValues(alpha: alpha),
+                  colorBlendMode: BlendMode.modulate,
+                );
+              },
+            );
+          } else if (displayTab != null && !displayTab.isDisposed) {
             if (displaySplitActive) {
               final leftFlex = (workspace.splitRatio * 1000).round().clamp(
                 250,
@@ -877,21 +912,36 @@ class _MeowoShellState extends State<MeowoShell>
                 ),
               );
             }
-          } else if (_closingEditorSnapshot != null &&
-              !_shellTransitionController.isDismissed) {
-            editorSurface = RawImage(
-              image: _closingEditorSnapshot,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              filterQuality: FilterQuality.low,
-            );
           }
 
-          final isCloseTransition =
-              _shellTransition == _ShellTransitionKind.closeDocument;
           final showEditorLayer =
               editorSurface != null &&
               (currentTab != null || !_shellTransitionController.isDismissed);
+
+          final usePhoneParallaxSlide =
+              viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
+          final libraryContent = KeyedSubtree(
+            key: _libraryRootKey,
+            child: LibraryScreen(
+              workspace: workspace,
+              topTabsBar: libTabs,
+            ),
+          );
+          final Widget animatedLibrary = usePhoneParallaxSlide
+              ? SlideTransition(
+                  position: Tween<Offset>(
+                    begin: Offset.zero,
+                    end: const Offset(-0.18, 0),
+                  ).animate(_shellCurve),
+                  child: libraryContent,
+                )
+              : ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 1.0,
+                    end: 0.982,
+                  ).animate(_shellCurve),
+                  child: libraryContent,
+                );
 
           return PopScope(
             canPop: currentTab == null && !importing,
@@ -930,32 +980,37 @@ class _MeowoShellState extends State<MeowoShell>
                                   offstage: !showLibraryLayer,
                                   child: IgnorePointer(
                                     ignoring: currentTab != null,
-                                    child: FadeTransition(
-                                      opacity: Tween<double>(
-                                        begin: 1.0,
-                                        end: 0.45,
-                                      ).animate(_shellCurve),
-                                      child: ScaleTransition(
-                                        scale: Tween<double>(
-                                          begin: 1.0,
-                                          end: 0.985,
-                                        ).animate(_shellCurve),
-                                        child: RepaintBoundary(
-                                          child: KeyedSubtree(
-                                            key: _libraryRootKey,
-                                            child: LibraryScreen(
-                                              workspace: workspace,
-                                              topTabsBar: libTabs,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                    // Zero-FBO Library layer: slides/scales
+                                    // directly without full-screen OpacityLayer
+                                    // FBO, darkened by a cheap translucent scrim.
+                                    child: animatedLibrary,
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                          if (showLibraryLayer &&
+                              !_shellTransitionController.isDismissed)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: AnimatedBuilder(
+                                  animation: _shellCurve,
+                                  builder: (context, _) {
+                                    final a =
+                                        (_shellCurve.value * 0.14).clamp(
+                                          0.0,
+                                          0.14,
+                                        );
+                                    if (a <= 0.002) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return ColoredBox(
+                                      color: Colors.black.withValues(alpha: a),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                           if (showEditorLayer)
                             ExcludeFocus(
                               excluding: currentTab == null,
@@ -963,32 +1018,66 @@ class _MeowoShellState extends State<MeowoShell>
                                 excluding: currentTab == null,
                                 child: IgnorePointer(
                                   ignoring: currentTab == null,
-                                  child: FadeTransition(
-                                    opacity: isCloseTransition
-                                        ? _editorFadeClose
-                                        : _editorFadeEnter,
-                                    child: SlideTransition(
-                                      position: Tween<Offset>(
-                                        begin: Offset(
-                                          0,
-                                          isCloseTransition ? 0.045 : 0.024,
+                                  child: useExitSnapshot
+                                      ? SlideTransition(
+                                          position: Tween<Offset>(
+                                            begin: Offset(
+                                              0,
+                                              isCloseTransition ? 0.045 : 0.024,
+                                            ),
+                                            end: Offset.zero,
+                                          ).animate(_shellCurve),
+                                          child: ScaleTransition(
+                                            scale: Tween<double>(
+                                              begin: isCloseTransition
+                                                  ? 0.93
+                                                  : 0.968,
+                                              end: 1.0,
+                                            ).animate(_shellCurve),
+                                            child: editorSurface,
+                                          ),
+                                        )
+                                      : usePhoneParallaxSlide
+                                      // Zero-FBO, zero-readback native slide
+                                      // on narrow phones (60fps on Adreno 630).
+                                      ? SlideTransition(
+                                          position: Tween<Offset>(
+                                            begin: const Offset(1.0, 0),
+                                            end: Offset.zero,
+                                          ).animate(_shellCurve),
+                                          child: RepaintBoundary(
+                                            key: _editorRepaintKey,
+                                            child: editorSurface,
+                                          ),
+                                        )
+                                      : FadeTransition(
+                                          opacity: isCloseTransition
+                                              ? _editorFadeClose
+                                              : _editorFadeEnter,
+                                          child: SlideTransition(
+                                            position: Tween<Offset>(
+                                              begin: Offset(
+                                                0,
+                                                isCloseTransition
+                                                    ? 0.045
+                                                    : 0.024,
+                                              ),
+                                              end: Offset.zero,
+                                            ).animate(_shellCurve),
+                                            child: ScaleTransition(
+                                              scale: Tween<double>(
+                                                begin: isCloseTransition
+                                                    ? 0.93
+                                                    : 0.968,
+                                                end: 1.0,
+                                              ).animate(_shellCurve),
+                                              child: RepaintBoundary(
+                                                key: _editorRepaintKey,
+                                                child: editorSurface,
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                        end: Offset.zero,
-                                      ).animate(_shellCurve),
-                                      child: ScaleTransition(
-                                        scale: Tween<double>(
-                                          begin: isCloseTransition
-                                              ? 0.93
-                                              : 0.968,
-                                          end: 1.0,
-                                        ).animate(_shellCurve),
-                                        child: RepaintBoundary(
-                                          key: _editorRepaintKey,
-                                          child: editorSurface,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               ),
                             ),
@@ -1473,24 +1562,22 @@ class _TabsBarState extends State<_TabsBar> {
       DocumentKind.infinite => Icons.open_with,
       DocumentKind.paged => Icons.description_outlined,
     };
-    final tabShape = MeowoSurface.superellipse(
-      12,
-      side: active
-          ? BorderSide(
-              color: MeowoSurface.dividerColor(scheme),
-              width: 0.85,
-            )
-          : (secondary
-                ? BorderSide(
-                    color: scheme.secondary.withValues(alpha: 0.35),
-                    width: 0.9,
-                  )
-                : BorderSide.none),
-    );
+    final tabBorderSide = active
+        ? BorderSide(
+            color: MeowoSurface.dividerColor(scheme),
+            width: 0.85,
+          )
+        : (secondary
+              ? BorderSide(
+                  color: scheme.secondary.withValues(alpha: 0.35),
+                  width: 0.9,
+                )
+              : BorderSide.none);
+    final tabRadius = BorderRadius.circular(12);
     return Material(
       key: active ? _activeTabKey : null,
       color: Colors.transparent,
-      shape: tabShape,
+      shape: RoundedRectangleBorder(borderRadius: tabRadius),
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         button: true,
@@ -1510,14 +1597,17 @@ class _TabsBarState extends State<_TabsBar> {
               maxHeight: MeowoControl.tabHeight,
             ),
             padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
-            decoration: ShapeDecoration(
+            decoration: BoxDecoration(
               color: active
                   ? MeowoSurface.cardColor(scheme)
                   : (secondary
                         ? scheme.secondaryContainer.withValues(alpha: 0.55)
                         : scheme.onSurface.withValues(alpha: 0.04)),
-              shape: tabShape,
-              shadows: active
+              borderRadius: tabRadius,
+              border: tabBorderSide == BorderSide.none
+                  ? null
+                  : Border.fromBorderSide(tabBorderSide),
+              boxShadow: active
                   ? [
                       BoxShadow(
                         color: Colors.black.withValues(

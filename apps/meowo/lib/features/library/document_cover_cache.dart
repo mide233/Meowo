@@ -24,7 +24,7 @@ import '../editor/page_painter.dart';
 class DocumentCoverCache extends ChangeNotifier {
   DocumentCoverCache({
     required this.repository,
-    this.maxEntries = 48,
+    this.maxEntries = 24,
     this.maxConcurrent = 2,
   });
 

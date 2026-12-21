@@ -2554,16 +2554,25 @@ class _DocumentCard extends StatelessWidget {
         final isBook = document.kind == DocumentKind.book;
         final radius = BorderRadius.circular(isMiniature ? 6 : 8);
         final Widget coverWidget;
+        final isLightCover = scheme.brightness == Brightness.light;
+        final coverShadow = isLightCover
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: isMiniature ? 0.08 : 0.11,
+                  ),
+                  blurRadius: isMiniature ? 5 : 9,
+                  offset: Offset(0, isMiniature ? 1.5 : 3),
+                ),
+              ]
+            : const <BoxShadow>[];
         if (image != null) {
           coverWidget = Container(
             key: ValueKey('cover-loaded-${document.id}'),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: radius,
-              boxShadow: MeowoSurface.elevatedShadows(
-                context,
-                floating: !isMiniature,
-              ),
+              boxShadow: coverShadow,
             ),
             clipBehavior: Clip.antiAlias,
             child: Stack(
@@ -2611,7 +2620,7 @@ class _DocumentCard extends StatelessWidget {
               color: scheme.surfaceContainerLowest,
               borderRadius: radius,
               border: MeowoSurface.hairlineBorder(context),
-              boxShadow: MeowoSurface.elevatedShadows(context),
+              boxShadow: coverShadow,
             ),
             child: Center(
               child: Icon(
@@ -2852,7 +2861,7 @@ class _DocumentCard extends StatelessWidget {
           : null;
       final isLight = scheme.brightness == Brightness.light;
       return Container(
-        decoration: ShapeDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -2862,16 +2871,14 @@ class _DocumentCard extends StatelessWidget {
             ],
             stops: const [0.0, 0.52],
           ),
-          shape: MeowoSurface.superellipse(
-            22,
-            side: BorderSide(
-              color: isLight
-                  ? Colors.black.withValues(alpha: 0.065)
-                  : Colors.white.withValues(alpha: 0.09),
-              width: 0.85,
-            ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: isLight
+                ? Colors.black.withValues(alpha: 0.065)
+                : Colors.white.withValues(alpha: 0.09),
+            width: 0.85,
           ),
-          shadows: MeowoSurface.elevatedShadows(context),
+          boxShadow: MeowoSurface.elevatedShadows(context),
         ),
         clipBehavior: Clip.antiAlias,
         child: Material(
@@ -3121,8 +3128,8 @@ class _DocumentCard extends StatelessWidget {
           ? scheme.primaryContainer.withValues(alpha: 0.35)
           : MeowoSurface.cardColor(scheme),
       elevation: 0,
-      shape: MeowoSurface.superellipse(
-        18,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
         side: selected
             ? BorderSide(color: scheme.primary, width: 1.8)
             : BorderSide(
@@ -3144,7 +3151,7 @@ class _DocumentCard extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: ClipRSuperellipse(
+                child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: Stack(
                     children: [
@@ -3193,11 +3200,11 @@ class _DocumentCard extends StatelessWidget {
                                 horizontal: 7,
                                 vertical: 2.5,
                               ),
-                              decoration: ShapeDecoration(
+                              decoration: BoxDecoration(
                                 color: MeowoSurface.cardColor(
                                   scheme,
                                 ).withValues(alpha: 0.94),
-                                shape: MeowoSurface.superellipse(7),
+                                borderRadius: BorderRadius.circular(7),
                               ),
                               child: Text(
                                 badgeLabel,

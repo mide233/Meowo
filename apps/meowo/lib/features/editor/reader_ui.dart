@@ -885,10 +885,10 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                     alignment: Alignment(scrubAlignX, 1.0),
                     child: Container(
                       width: controller.meta.isBook ? 132 : null,
-                      decoration: ShapeDecoration(
+                      decoration: BoxDecoration(
                         color: MeowoSurface.floatingColor(scheme),
-                        shape: MeowoSurface.superellipse(16),
-                        shadows: MeowoSurface.elevatedShadows(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: MeowoSurface.elevatedShadows(
                           context,
                           floating: true,
                         ),

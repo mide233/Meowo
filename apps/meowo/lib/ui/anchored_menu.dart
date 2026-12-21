@@ -386,6 +386,10 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
 
   @override
   Widget build(BuildContext context) {
+    final border = widget.borderSide == BorderSide.none
+        ? null
+        : Border.fromBorderSide(widget.borderSide);
+    final borderRadius = BorderRadius.circular(widget.menuRadius);
     if (widget.reduced) {
       return ListenableBuilder(
         listenable: widget.animation,
@@ -394,35 +398,32 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
           child: FadeTransition(opacity: widget.animation, child: child),
         ),
         child: DecoratedBox(
-          decoration: ShapeDecoration(
+          decoration: BoxDecoration(
             color: widget.surfaceColor,
-            shape: MeowoSurface.superellipse(
-              widget.menuRadius,
-              side: widget.borderSide,
-            ),
-            shadows: widget.shadows,
+            borderRadius: borderRadius,
+            border: border,
+            boxShadow: widget.shadows,
           ),
-          child: ClipRSuperellipse(
-            borderRadius: BorderRadius.circular(widget.menuRadius),
+          child: ClipRRect(
+            borderRadius: borderRadius,
             child: widget.child,
           ),
         ),
       );
     }
 
-    final shape = MeowoSurface.superellipse(
-      widget.menuRadius,
-      side: widget.borderSide,
-    );
+    // Use BoxDecoration with BorderRadius so Impeller OpenGLES hits its fast
+    // analytic RRect shadow shader instead of path-tessellated blur FBOs.
     final platter = RepaintBoundary(
       child: DecoratedBox(
-        decoration: ShapeDecoration(
+        decoration: BoxDecoration(
           color: widget.surfaceColor,
-          shape: shape,
-          shadows: widget.shadows,
+          borderRadius: borderRadius,
+          border: border,
+          boxShadow: widget.shadows,
         ),
-        child: ClipRSuperellipse(
-          borderRadius: BorderRadius.circular(widget.menuRadius),
+        child: ClipRRect(
+          borderRadius: borderRadius,
           child: widget.child,
         ),
       ),
@@ -447,23 +448,27 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
                 ? 1.0
                 : widget.openSpring.x(rawT * widget.openSeconds);
             scale = lerpDouble(0.76, 1.0, springVal)!.clamp(0.72, 1.03);
-            platterOpacity = (rawT / 0.24).clamp(0.0, 1.0);
+            platterOpacity = (rawT / 0.22).clamp(0.0, 1.0);
           } else {
             final dismissT = Curves.easeOutCubic.transform(rawT);
             scale = lerpDouble(0.84, 1.0, dismissT)!;
             platterOpacity = dismissT;
           }
 
+          Widget scaled = Transform.scale(
+            scale: scale,
+            alignment: _origin.value,
+            child: cachedPlatter,
+          );
+          if (platterOpacity < 0.999) {
+            scaled = FadeTransition(
+              opacity: AlwaysStoppedAnimation<double>(platterOpacity),
+              child: scaled,
+            );
+          }
           return IgnorePointer(
             ignoring: isReversing,
-            child: FadeTransition(
-              opacity: AlwaysStoppedAnimation<double>(platterOpacity),
-              child: Transform.scale(
-                scale: scale,
-                alignment: _origin.value,
-                child: cachedPlatter,
-              ),
-            ),
+            child: scaled,
           );
         },
       ),

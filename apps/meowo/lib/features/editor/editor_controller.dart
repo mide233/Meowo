@@ -2993,6 +2993,17 @@ class EditorController extends ChangeNotifier {
     _scrollZoomTiles.clear();
   }
 
+  /// Re-warms the active page's raster/vector representation if GPU caches
+  /// were released while this tab was inactive in the background.
+  void ensureForegroundResources() {
+    if (_disposed) return;
+    final page = _page;
+    if (page == null) return;
+    if (_rasters[page.id] == null && _vectors[page.id] == null) {
+      unawaited(_loadVectorFor(page));
+    }
+  }
+
   Uint8List? peekThumbnail(PageSummary summary) => _thumbnails.peek(summary.id);
 
   Future<Uint8List?> thumbnailFor(PageSummary summary) {

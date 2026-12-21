@@ -242,7 +242,7 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
         elevation: 8,
         shadowColor: scheme.shadow.withValues(alpha: 0.22),
         clipBehavior: Clip.antiAlias,
-        shape: const RoundedSuperellipseBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadiusDirectional.horizontal(
             end: Radius.circular(26),
           ),
