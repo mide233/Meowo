@@ -1141,6 +1141,13 @@ class _MemoScreenState extends State<MemoScreen> {
                             readOnly: memoController.readOnly,
                             bottomGap: groupedWithNext ? 5.0 : 12.0,
                             onTap: () => _openDetail(memo),
+                            onWikiLinkTap: (target) => unawaited(
+                              openOrCreateWikiLink(
+                                context,
+                                widget.workspace,
+                                target,
+                              ),
+                            ),
                             onTogglePin: () => _guard(
                               () => memoController.togglePinned(memo),
                             ),
@@ -1351,6 +1358,7 @@ class _MemoBubbleCard extends StatelessWidget {
     required this.timeLabel,
     required this.readOnly,
     required this.onTap,
+    this.onWikiLinkTap,
     required this.onTogglePin,
     required this.onCopyMarkdown,
     required this.onOpenCanvas,
@@ -1367,6 +1375,7 @@ class _MemoBubbleCard extends StatelessWidget {
   final String timeLabel;
   final bool readOnly;
   final VoidCallback onTap;
+  final ValueChanged<String>? onWikiLinkTap;
   final VoidCallback onTogglePin;
   final VoidCallback onCopyMarkdown;
   final VoidCallback onOpenCanvas;
@@ -1454,6 +1463,7 @@ class _MemoBubbleCard extends StatelessWidget {
                         MeowoRichMarkdownView(
                           data: memo.basicMarkdown,
                           shrinkWrap: true,
+                          onWikiLinkTap: onWikiLinkTap,
                           onMarkdownChanged: controller.readOnly
                               ? null
                               : (next) {

@@ -1065,6 +1065,16 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                   : _basic.text,
                               selectable: true,
                               styleSheet: previewSheet,
+                              onWikiLinkTap: (target) {
+                                if (!_saveSync()) return;
+                                unawaited(
+                                  openOrCreateWikiLink(
+                                    context,
+                                    widget.workspace,
+                                    target,
+                                  ),
+                                );
+                              },
                               onMarkdownChanged: _readOnly
                                   ? null
                                   : (next) {
@@ -1133,6 +1143,16 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                   : _detail.text,
                               selectable: true,
                               styleSheet: previewSheet,
+                              onWikiLinkTap: (target) {
+                                if (!_saveSync()) return;
+                                unawaited(
+                                  openOrCreateWikiLink(
+                                    context,
+                                    widget.workspace,
+                                    target,
+                                  ),
+                                );
+                              },
                               onMarkdownChanged: _readOnly
                                   ? null
                                   : (next) {

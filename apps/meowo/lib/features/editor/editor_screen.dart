@@ -31,6 +31,7 @@ import 'reader_sheets.dart';
 import 'reader_spread_view.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
+import '../study/knowledge_graph_screen.dart';
 import '../study/study_review_screen.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
@@ -738,6 +739,16 @@ class EditorScreenState extends State<EditorScreen>
       MediaQuery.sizeOf(context).width >= 760 &&
       controller.kind != DocumentKind.infinite;
 
+  Future<void> _openBacklinkDocument(
+    String docId, {
+    bool popModal = false,
+  }) => _runGuarded(() async {
+    await widget.workspace.openDocument(docId);
+    if (popModal && mounted) {
+      Navigator.of(context, rootNavigator: true).maybePop();
+    }
+  });
+
   Widget _buildDockedNavPanel(BuildContext context, {required bool allowShow}) {
     if (!_canDockNavPanel(context)) return const SizedBox.shrink();
     final open = _navPanelOpen && allowShow;
@@ -764,6 +775,18 @@ class EditorScreenState extends State<EditorScreen>
               onSelectPage: (index) => unawaited(_navigateToPage(index)),
               onOpenMemo: (memoId) => unawaited(
                 widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
+              ),
+              onOpenDocument: (docId) => unawaited(_openBacklinkDocument(docId)),
+              onOpenLocalGraph: () => unawaited(
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => KnowledgeGraphScreen(
+                      workspace: widget.workspace,
+                      initialFocusNodeId: 'doc:${controller.documentId}',
+                      initialLocalOnly: true,
+                    ),
+                  ),
+                ),
               ),
               onReviewFlashcards: () => unawaited(
                 Navigator.of(context).push<void>(
@@ -1904,6 +1927,22 @@ class EditorScreenState extends State<EditorScreen>
         Navigator.of(context, rootNavigator: true).maybePop();
         unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
       },
+      onOpenDocument: (docId) =>
+          unawaited(_openBacklinkDocument(docId, popModal: true)),
+      onOpenLocalGraph: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => KnowledgeGraphScreen(
+                workspace: widget.workspace,
+                initialFocusNodeId: 'doc:${controller.documentId}',
+                initialLocalOnly: true,
+              ),
+            ),
+          ),
+        );
+      },
       onReviewFlashcards: () {
         Navigator.of(context, rootNavigator: true).maybePop();
         unawaited(
@@ -2667,6 +2706,22 @@ class EditorScreenState extends State<EditorScreen>
       onOpenMemo: (memoId) {
         Navigator.of(context, rootNavigator: true).maybePop();
         unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
+      },
+      onOpenDocument: (docId) =>
+          unawaited(_openBacklinkDocument(docId, popModal: true)),
+      onOpenLocalGraph: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => KnowledgeGraphScreen(
+                workspace: widget.workspace,
+                initialFocusNodeId: 'doc:${controller.documentId}',
+                initialLocalOnly: true,
+              ),
+            ),
+          ),
+        );
       },
       onReviewFlashcards: () {
         Navigator.of(context, rootNavigator: true).maybePop();

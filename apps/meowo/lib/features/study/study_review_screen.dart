@@ -15,6 +15,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
 import '../editor/math_composer_bar.dart';
+import '../editor/wiki_link_helper.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
 import 'knowledge_graph_screen.dart';
@@ -590,6 +591,13 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                         onReveal: () => setState(() => _showAnswer = true),
                         onDelete: () => _deleteCard(currentCard),
                         onOpenSource: _openSource,
+                        onWikiLinkTap: (target) => unawaited(
+                          openOrCreateWikiLink(
+                            context,
+                            widget.workspace,
+                            target,
+                          ),
+                        ),
                       ),
                     ] else ...[
                       Container(
@@ -989,6 +997,7 @@ class _FlashcardReviewCard extends StatelessWidget {
     required this.onReveal,
     required this.onDelete,
     required this.onOpenSource,
+    this.onWikiLinkTap,
   });
 
   final FlashcardModel card;
@@ -998,6 +1007,7 @@ class _FlashcardReviewCard extends StatelessWidget {
   final VoidCallback onReveal;
   final VoidCallback onDelete;
   final ValueChanged<SourceRef> onOpenSource;
+  final ValueChanged<String>? onWikiLinkTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1083,6 +1093,7 @@ class _FlashcardReviewCard extends StatelessWidget {
                 data: card.frontMarkdown,
                 selectable: true,
                 mathFontSize: 19,
+                onWikiLinkTap: onWikiLinkTap,
               ),
             ),
           ),
@@ -1122,6 +1133,7 @@ class _FlashcardReviewCard extends StatelessWidget {
                           data: card.backMarkdown,
                           selectable: true,
                           mathFontSize: 19,
+                          onWikiLinkTap: onWikiLinkTap,
                         ),
                       ),
                     ],

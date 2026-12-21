@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
+import '../../l10n/error_text.dart';
+import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 
@@ -117,6 +121,89 @@ TextEditingValue applyWikiLinkCompletion(
     text: nextText,
     selection: TextSelection.collapsed(offset: nextOffset),
   );
+}
+
+bool _wikiLinkOpening = false;
+
+/// Resolves a clicked `[[Target]]` wiki-link against [workspace.allActiveDocuments].
+/// Opens an existing matching Book/Note immediately; if none exists and the
+/// workspace is writable, offers 1-tap creation (classic Obsidian workflow).
+Future<void> openOrCreateWikiLink(
+  BuildContext context,
+  WorkspaceController workspace,
+  String rawTarget,
+) async {
+  if (_wikiLinkOpening) return;
+  final target = rawTarget.trim();
+  if (target.isEmpty) return;
+  _wikiLinkOpening = true;
+  final l10n = context.l10n;
+  final nav = Navigator.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final lower = target.toLowerCase();
+
+  DocumentSummary? findMatch(Iterable<DocumentSummary> docs) {
+    for (final doc in docs) {
+      if (!doc.isDeleted && doc.title.trim().toLowerCase() == lower) {
+        return doc;
+      }
+    }
+    return null;
+  }
+
+  try {
+    var match = findMatch(workspace.allActiveDocuments);
+    if (match == null) {
+      try {
+        match = findMatch(workspace.repository.listDocuments(trash: false));
+      } catch (_) {}
+    }
+    if (match != null) {
+      await workspace.openDocument(match.id);
+      if (context.mounted) {
+        nav.popUntil((r) => r.isFirst);
+      }
+      return;
+    }
+    if (workspace.readOnly) {
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l10n.wikiLinkNotFound(target))));
+      return;
+    }
+    final create = await showMeowoDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('wikilink-create-dialog'),
+        title: Text(ctx.l10n.wikiLinkCreateTitle),
+        content: Text(ctx.l10n.wikiLinkCreateBody(target)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(ctx.l10n.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('wikilink-create-confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(ctx.l10n.create),
+          ),
+        ],
+      ),
+    );
+    if (create != true || !context.mounted) return;
+    await workspace.createDocument(title: target, kind: DocumentKind.paged);
+    if (context.mounted) {
+      nav.popUntil((r) => r.isFirst);
+    }
+  } catch (e) {
+    if (context.mounted) {
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(l10n, e))));
+    }
+  } finally {
+    _wikiLinkOpening = false;
+  }
 }
 
 /// Compact inline `[[Wiki-Link]]` completion pill strip shown above Markdown

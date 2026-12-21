@@ -4705,6 +4705,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Filter graph nodes…'**
   String get knowledgeGraphSearchHint;
+
+  /// No description provided for @knowledgeGraphLocalOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'1-hop local'**
+  String get knowledgeGraphLocalOnly;
+
+  /// No description provided for @wikiLinkCreateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Create linked note?'**
+  String get wikiLinkCreateTitle;
+
+  /// No description provided for @wikiLinkCreateBody.
+  ///
+  /// In en, this message translates to:
+  /// **'No note titled \"{title}\" exists yet. Create and open it now?'**
+  String wikiLinkCreateBody(String title);
+
+  /// No description provided for @wikiLinkNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Note \"{title}\" not found'**
+  String wikiLinkNotFound(String title);
+
+  /// No description provided for @backlinksMentions.
+  ///
+  /// In en, this message translates to:
+  /// **'Wiki-Link Mentions'**
+  String get backlinksMentions;
 }
 
 class _AppLocalizationsDelegate

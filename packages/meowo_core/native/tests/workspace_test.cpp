@@ -1930,4 +1930,10 @@ TEST(Workspace, KnowledgeGraphBuildsDocumentMemoTagDeckAndWikiLinkEdges) {
   EXPECT_TRUE(found_source_ref);
   EXPECT_TRUE(found_tag);
   EXPECT_TRUE(found_flashcard);
+
+  // Inbound [[Wiki-Link]] mention backlinks also surface in list_document_backlinks!
+  const json backlinks =
+      core.call({{"op", "list_document_backlinks"}, {"documentId", note_id}});
+  EXPECT_GE(backlinks["counts"]["memos"].get<int64_t>(), 1);
+  ASSERT_GE(backlinks["memos"].size(), 1u);
 }

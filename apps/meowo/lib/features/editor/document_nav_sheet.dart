@@ -27,6 +27,8 @@ class DocumentNavPanel extends StatelessWidget {
     required this.onClose,
     this.onSelectPage,
     this.onOpenMemo,
+    this.onOpenDocument,
+    this.onOpenLocalGraph,
     this.onReviewFlashcards,
     this.docked = false,
   });
@@ -37,6 +39,8 @@ class DocumentNavPanel extends StatelessWidget {
   final VoidCallback onClose;
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
+  final ValueChanged<String>? onOpenDocument;
+  final VoidCallback? onOpenLocalGraph;
   final VoidCallback? onReviewFlashcards;
   final bool docked;
 
@@ -253,6 +257,8 @@ class DocumentNavPanel extends StatelessWidget {
                           controller: controller,
                           onSelectPage: docked ? onSelectPage : null,
                           onOpenMemo: onOpenMemo,
+                          onOpenDocument: onOpenDocument,
+                          onOpenLocalGraph: onOpenLocalGraph,
                           onReviewFlashcards: onReviewFlashcards,
                           keepOpenOnNavigate: docked,
                         ),
@@ -289,6 +295,8 @@ class DocumentNavPanel extends StatelessWidget {
                           controller: controller,
                           onSelectPage: docked ? onSelectPage : null,
                           onOpenMemo: onOpenMemo,
+                          onOpenDocument: onOpenDocument,
+                          onOpenLocalGraph: onOpenLocalGraph,
                           onReviewFlashcards: onReviewFlashcards,
                           keepOpenOnNavigate: docked,
                         ),
@@ -310,6 +318,8 @@ Future<int?> showDocumentNavigationSideSheet(
   required EditorController controller,
   DocumentNavTab initialTab = DocumentNavTab.pages,
   ValueChanged<String>? onOpenMemo,
+  ValueChanged<String>? onOpenDocument,
+  VoidCallback? onOpenLocalGraph,
   VoidCallback? onReviewFlashcards,
 }) {
   final reduced = MeowoMotion.reduce(context);
@@ -334,6 +344,8 @@ Future<int?> showDocumentNavigationSideSheet(
           controller: controller,
           initialTab: effectiveTab,
           onOpenMemo: onOpenMemo,
+          onOpenDocument: onOpenDocument,
+          onOpenLocalGraph: onOpenLocalGraph,
           onReviewFlashcards: onReviewFlashcards,
         );
       },
@@ -366,12 +378,16 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     required this.controller,
     required this.initialTab,
     this.onOpenMemo,
+    this.onOpenDocument,
+    this.onOpenLocalGraph,
     this.onReviewFlashcards,
   });
 
   final EditorController controller;
   final DocumentNavTab initialTab;
   final ValueChanged<String>? onOpenMemo;
+  final ValueChanged<String>? onOpenDocument;
+  final VoidCallback? onOpenLocalGraph;
   final VoidCallback? onReviewFlashcards;
 
   @override
@@ -411,6 +427,8 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 controller: widget.controller,
                 tab: _tab,
                 onOpenMemo: widget.onOpenMemo,
+                onOpenDocument: widget.onOpenDocument,
+                onOpenLocalGraph: widget.onOpenLocalGraph,
                 onReviewFlashcards: widget.onReviewFlashcards,
                 onTabChanged: (next) {
                   if (next != _tab) setState(() => _tab = next);

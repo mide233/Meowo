@@ -22,6 +22,7 @@ class MeowoRichMarkdownView extends StatelessWidget {
     this.selectable = false,
     this.shrinkWrap = true,
     this.onMarkdownChanged,
+    this.onWikiLinkTap,
     this.mathFontSize = 17.0,
   });
 
@@ -30,7 +31,21 @@ class MeowoRichMarkdownView extends StatelessWidget {
   final bool selectable;
   final bool shrinkWrap;
   final ValueChanged<String>? onMarkdownChanged;
+  final ValueChanged<String>? onWikiLinkTap;
   final double mathFontSize;
+
+  void _handleLinkTap(String text, String? href, String title) {
+    if (href == null || onWikiLinkTap == null) return;
+    if (href.startsWith(_kWikiLinkScheme)) {
+      final encoded = href.substring(_kWikiLinkScheme.length);
+      try {
+        final decoded = Uri.decodeComponent(encoded).trim();
+        if (decoded.isNotEmpty) onWikiLinkTap!(decoded);
+      } catch (_) {
+        if (encoded.trim().isNotEmpty) onWikiLinkTap!(encoded.trim());
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,13 +54,14 @@ class MeowoRichMarkdownView extends StatelessWidget {
     final effectiveSheet = styleSheet ?? MarkdownStyleSheet.fromTheme(theme);
 
     final hasMath = data.contains(r'$');
+    final hasWikiLinks = onWikiLinkTap != null && data.contains('[[');
     final hasInteractiveTasks =
         onMarkdownChanged != null &&
         RegExp(r'^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]', multiLine: true)
             .hasMatch(data);
 
-    // Zero-overhead fast path when plain Markdown without math or interactive tasks.
-    if (!hasMath && !hasInteractiveTasks) {
+    // Zero-overhead fast path when plain Markdown without math, wiki-links, or tasks.
+    if (!hasMath && !hasWikiLinks && !hasInteractiveTasks) {
       return MarkdownBody(
         data: data,
         shrinkWrap: shrinkWrap,
@@ -143,26 +159,202 @@ class MeowoRichMarkdownView extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: Text(
-                    displayLabel,
-                    style: textStyle,
-                  ),
+                  child: (onWikiLinkTap != null && displayLabel.contains('[['))
+                      ? MarkdownBody(
+                          data: replaceWikiLinksForDisplay(displayLabel),
+                          shrinkWrap: true,
+                          selectable: false,
+                          softLineBreak: true,
+                          styleSheet: sheet.copyWith(p: textStyle),
+                          onTapLink: _handleLinkTap,
+                        )
+                      : Text(displayLabel, style: textStyle),
                 ),
               ],
             ),
           ),
         );
       case _MarkdownSegment(:final markdown):
-        final rendered = _replaceInlineMathOutsideCode(markdown);
+        // Rewrite [[Wiki-Links]] BEFORE inline $...$ math so titles containing
+        // currency ($5) aren't mangled and math expressions keep raw brackets.
+        var rendered = markdown;
+        if (onWikiLinkTap != null && rendered.contains('[[')) {
+          rendered = replaceWikiLinksForDisplay(rendered);
+        }
+        rendered = _replaceInlineMathOutsideCode(rendered);
         return MarkdownBody(
           data: rendered,
           shrinkWrap: shrinkWrap,
           selectable: selectable,
           softLineBreak: true,
           styleSheet: sheet,
+          onTapLink: onWikiLinkTap != null ? _handleLinkTap : null,
         );
     }
   }
+}
+
+const String _kWikiLinkScheme = 'meowo-wiki://';
+
+/// Rewrites `[[Target]]` and `[[Target|Alias]]` outside fenced code blocks and
+/// inline backticks into interactive `meowo-wiki://` Markdown links.
+String replaceWikiLinksForDisplay(String input) {
+  if (!input.contains('[[')) return input;
+  final lines = input.split('\n');
+  String? activeFenceChar;
+  int activeFenceLen = 0;
+  final out = <String>[];
+  for (final line in lines) {
+    if (activeFenceChar == null) {
+      final fm = _kRichFenceOpenRe.firstMatch(line);
+      if (fm != null) {
+        final token = fm.group(1)!;
+        final rest = line.substring(fm.end);
+        if (token[0] != '`' || !rest.contains('`')) {
+          activeFenceChar = token[0];
+          activeFenceLen = token.length;
+          out.add(line);
+          continue;
+        }
+      }
+    } else {
+      final cm = _kRichFenceCloseRe.firstMatch(line);
+      if (cm != null) {
+        final token = cm.group(1)!;
+        if (token[0] == activeFenceChar && token.length >= activeFenceLen) {
+          activeFenceChar = null;
+          activeFenceLen = 0;
+        }
+      }
+      out.add(line);
+      continue;
+    }
+    if (!line.contains('[[')) {
+      out.add(line);
+      continue;
+    }
+    out.add(_replaceWikiLinksInLine(line));
+  }
+  return out.join('\n');
+}
+
+String _escapeMdLinkLabel(String s) {
+  final sb = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    final c = s[i];
+    if (c == r'\' ||
+        c == '*' ||
+        c == '_' ||
+        c == '~' ||
+        c == '`' ||
+        c == '[' ||
+        c == ']' ||
+        c == '<' ||
+        c == '>') {
+      sb.write(r'\');
+    }
+    sb.write(c);
+  }
+  return sb.toString();
+}
+
+String _replaceWikiLinksInLine(String line) {
+  final sb = StringBuffer();
+  var i = 0;
+  var codeBacktickLen = 0;
+  var inInlineMath = false;
+  while (i < line.length) {
+    final ch = line[i];
+    // Respect backslash escapes outside code spans (e.g. \` or \[[raw]]).
+    if (codeBacktickLen == 0 && ch == r'\' && i + 1 < line.length) {
+      sb.write(ch);
+      sb.write(line[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (!inInlineMath && ch == '`') {
+      var run = 0;
+      while (i + run < line.length && line[i + run] == '`') {
+        run++;
+      }
+      if (codeBacktickLen == 0) {
+        // Only enter code span if a matching closing backtick run exists on this line.
+        final needle = '`' * run;
+        if (line.indexOf(needle, i + run) != -1) {
+          codeBacktickLen = run;
+        }
+      } else if (codeBacktickLen == run) {
+        codeBacktickLen = 0;
+      }
+      sb.write(line.substring(i, i + run));
+      i += run;
+      continue;
+    }
+    if (codeBacktickLen == 0 && ch == r'$') {
+      if (i + 1 < line.length && line[i + 1] == r'$') {
+        sb.write(r'$$');
+        i += 2;
+        continue;
+      }
+      if (!inInlineMath) {
+        // Check if there is a closing unescaped $ on this line so currency "$5" doesn't swallow links.
+        var j = i + 1;
+        var hasClose = false;
+        while (j < line.length) {
+          if (line[j] == '`') break;
+          if (line[j] == r'\' && j + 1 < line.length) {
+            j += 2;
+            continue;
+          }
+          if (line[j] == r'$') {
+            hasClose = j > i + 1 && line[i + 1] != ' ' && line[j - 1] != ' ';
+            break;
+          }
+          j++;
+        }
+        if (hasClose) inInlineMath = true;
+      } else {
+        inInlineMath = false;
+      }
+      sb.write(ch);
+      i++;
+      continue;
+    }
+    if (codeBacktickLen == 0 &&
+        !inInlineMath &&
+        ch == '[' &&
+        i + 1 < line.length &&
+        line[i + 1] == '[') {
+      final close = line.indexOf(']]', i + 2);
+      if (close > i + 2) {
+        final nextOpen = line.indexOf('[[', i + 2);
+        if (nextOpen == -1 || nextOpen > close) {
+          final inner = line.substring(i + 2, close);
+          if (!inner.contains('[') && !inner.contains(']') && !inner.contains('`')) {
+            final bar = inner.indexOf('|');
+            final target =
+                (bar >= 0 ? inner.substring(0, bar) : inner).trim();
+            final alias =
+                (bar >= 0 ? inner.substring(bar + 1) : target).trim();
+            if (target.isNotEmpty) {
+              final label = _escapeMdLinkLabel(alias.isEmpty ? target : alias);
+              // RFC 3986 leaves '(' and ')' unencoded in Uri.encodeComponent;
+              // percent-encode them so Markdown link destination parsing never breaks.
+              final encoded = Uri.encodeComponent(target)
+                  .replaceAll('(', '%28')
+                  .replaceAll(')', '%29');
+              sb.write('[↗ $label]($_kWikiLinkScheme$encoded)');
+              i = close + 2;
+              continue;
+            }
+          }
+        }
+      }
+    }
+    sb.write(ch);
+    i++;
+  }
+  return sb.toString();
 }
 
 sealed class _RichSegment {

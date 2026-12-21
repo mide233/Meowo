@@ -2504,4 +2504,23 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get knowledgeGraphSearchHint => 'Filter graph nodes…';
+
+  @override
+  String get knowledgeGraphLocalOnly => '1-hop local';
+
+  @override
+  String get wikiLinkCreateTitle => 'Create linked note?';
+
+  @override
+  String wikiLinkCreateBody(String title) {
+    return 'No note titled \"$title\" exists yet. Create and open it now?';
+  }
+
+  @override
+  String wikiLinkNotFound(String title) {
+    return 'Note \"$title\" not found';
+  }
+
+  @override
+  String get backlinksMentions => 'Wiki-Link Mentions';
 }

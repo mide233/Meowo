@@ -2455,4 +2455,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get knowledgeGraphSearchHint => '筛选图谱节点…';
+
+  @override
+  String get knowledgeGraphLocalOnly => '局部 1 跳';
+
+  @override
+  String get wikiLinkCreateTitle => '创建关联笔记？';
+
+  @override
+  String wikiLinkCreateBody(String title) {
+    return '尚未找到名为“$title”的笔记，是否立即创建并打开？';
+  }
+
+  @override
+  String wikiLinkNotFound(String title) {
+    return '未找到笔记“$title”';
+  }
+
+  @override
+  String get backlinksMentions => '双链提及';
 }

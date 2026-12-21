@@ -167,37 +167,73 @@ class StudyHeatmapModel {
 }
 
 /// Bidirectional knowledge backlinks aggregated for a single document (and
-/// optional page) across Flashcards, Memos, and Todo tasks.
+/// A document mentioning the active document via `[[Wiki-Link]]`.
+class WikiLinkMentionDoc {
+  const WikiLinkMentionDoc({
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final DocumentKind kind;
+  final int updatedAt;
+
+  factory WikiLinkMentionDoc.fromJson(Map<String, dynamic> json) {
+    final rawKind = readString(json['kind'], 'paged');
+    final kind = switch (rawKind) {
+      'book' => DocumentKind.book,
+      'infinite' => DocumentKind.infinite,
+      _ => DocumentKind.paged,
+    };
+    return WikiLinkMentionDoc(
+      id: readString(json['id']),
+      title: readString(json['title'], 'Untitled'),
+      kind: kind,
+      updatedAt: readInt(json['updatedAt']),
+    );
+  }
+}
+
+/// optional page) across Flashcards, Memos, Todo tasks, and `[[Wiki-Link]]` mentions.
 class DocumentBacklinks {
   const DocumentBacklinks({
     required this.flashcards,
     required this.memos,
     required this.todos,
+    this.mentioningDocuments = const [],
     required this.flashcardCount,
     required this.dueFlashcardCount,
     required this.memoCount,
     required this.todoCount,
+    this.mentionCount = 0,
   });
 
   static const DocumentBacklinks empty = DocumentBacklinks(
     flashcards: [],
     memos: [],
     todos: [],
+    mentioningDocuments: [],
     flashcardCount: 0,
     dueFlashcardCount: 0,
     memoCount: 0,
     todoCount: 0,
+    mentionCount: 0,
   );
 
   final List<FlashcardModel> flashcards;
   final List<MemoItemModel> memos;
   final List<TodoItemModel> todos;
+  final List<WikiLinkMentionDoc> mentioningDocuments;
   final int flashcardCount;
   final int dueFlashcardCount;
   final int memoCount;
   final int todoCount;
+  final int mentionCount;
 
-  int get totalCount => flashcardCount + memoCount + todoCount;
+  int get totalCount => flashcardCount + memoCount + todoCount + mentionCount;
   bool get isEmpty => totalCount == 0;
 
   factory DocumentBacklinks.fromJson(Map<String, dynamic> json) {
@@ -214,14 +250,20 @@ class DocumentBacklinks {
       for (final raw in asList(json['todos']))
         TodoItemModel.fromJson(asMap(raw)),
     ];
+    final mentions = [
+      for (final raw in asList(json['mentioningDocuments']))
+        WikiLinkMentionDoc.fromJson(asMap(raw)),
+    ];
     return DocumentBacklinks(
       flashcards: List<FlashcardModel>.unmodifiable(cards),
       memos: List<MemoItemModel>.unmodifiable(memos),
       todos: List<TodoItemModel>.unmodifiable(todos),
+      mentioningDocuments: List<WikiLinkMentionDoc>.unmodifiable(mentions),
       flashcardCount: readInt(counts['flashcards'], cards.length),
       dueFlashcardCount: readInt(counts['dueFlashcards'], 0),
       memoCount: readInt(counts['memos'], memos.length),
       todoCount: readInt(counts['todos'], todos.length),
+      mentionCount: readInt(counts['mentions'], mentions.length),
     );
   }
 }

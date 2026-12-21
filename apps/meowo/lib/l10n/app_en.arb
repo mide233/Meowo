@@ -906,6 +906,21 @@
   "knowledgeGraphOpenNode": "Open",
   "knowledgeGraphRecenter": "Recenter view",
   "knowledgeGraphSearchHint": "Filter graph nodes…",
+  "knowledgeGraphLocalOnly": "1-hop local",
+  "wikiLinkCreateTitle": "Create linked note?",
+  "wikiLinkCreateBody": "No note titled \"{title}\" exists yet. Create and open it now?",
+  "@wikiLinkCreateBody": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "wikiLinkNotFound": "Note \"{title}\" not found",
+  "@wikiLinkNotFound": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "backlinksMentions": "Wiki-Link Mentions",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

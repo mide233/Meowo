@@ -88,6 +88,88 @@ json normalize_fc_source_ref(const json& raw) {
   return out;
 }
 
+std::string ascii_lower_trimmed(std::string s) {
+  s = trim(std::move(s));
+  for (char& ch : s) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return s;
+}
+
+std::vector<std::string> extract_wikilink_titles_shared(
+    const std::string& text, size_t max_titles = 64) {
+  std::vector<std::string> out;
+  std::unordered_set<std::string> seen;
+  size_t pos = 0;
+  while (pos < text.size() && out.size() < max_titles) {
+    const size_t open = text.find("[[", pos);
+    if (open == std::string::npos) break;
+    const size_t close = text.find("]]", open + 2);
+    if (close == std::string::npos) break;
+    const size_t next_open = text.find("[[", open + 2);
+    if (next_open != std::string::npos && next_open < close) {
+      pos = next_open;
+      continue;
+    }
+    const size_t len = close - (open + 2);
+    if (len > 0 && len <= 180) {
+      std::string raw = text.substr(open + 2, len);
+      if (raw.find('\n') == std::string::npos &&
+          raw.find('\r') == std::string::npos &&
+          raw.find('[') == std::string::npos &&
+          raw.find(']') == std::string::npos) {
+        const size_t bar = raw.find('|');
+        if (bar != std::string::npos) raw.resize(bar);
+        raw = trim(std::move(raw));
+        if (!raw.empty() && seen.insert(ascii_lower_trimmed(raw)).second) {
+          out.push_back(std::move(raw));
+        }
+        pos = close + 2;
+        continue;
+      }
+    }
+    pos = open + 2;
+  }
+  return out;
+}
+
+// Fast targeted scan checking whether |text| contains [[target]] or [[target|...]]
+// without capping out after 64 unrelated links in huge index notes.
+bool text_mentions_wikilink(const std::string& text,
+                            const std::string& target_norm) {
+  if (target_norm.empty()) return false;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const size_t open = text.find("[[", pos);
+    if (open == std::string::npos) return false;
+    const size_t close = text.find("]]", open + 2);
+    if (close == std::string::npos) return false;
+    const size_t next_open = text.find("[[", open + 2);
+    if (next_open != std::string::npos && next_open < close) {
+      pos = next_open;
+      continue;
+    }
+    const size_t len = close - (open + 2);
+    if (len > 0 && len <= 180) {
+      std::string raw = text.substr(open + 2, len);
+      if (raw.find('\n') == std::string::npos &&
+          raw.find('\r') == std::string::npos &&
+          raw.find('[') == std::string::npos &&
+          raw.find(']') == std::string::npos) {
+        const size_t bar = raw.find('|');
+        if (bar != std::string::npos) raw.resize(bar);
+        if (ascii_lower_trimmed(std::move(raw)) == target_norm) {
+          return true;
+        }
+        pos = close + 2;
+        continue;
+      }
+    }
+    pos = open + 2;
+  }
+  return false;
+}
+
 int64_t validate_now_ms(const json& request) {
   const int64_t value = optional_int64_field(request, "nowMs").value_or(now_ms());
   if (value < 0 || value > kMaxValidTimestampMs) {
@@ -720,6 +802,7 @@ json Workspace::list_document_backlinks(const json& request) {
 
   json memos = json::array();
   int64_t total_memos = 0;
+  std::unordered_set<std::string> seen_memo_ids;
   if (has_todo_memo_tables_ && has_memo_source_ref_column_) {
     std::string where = ref_where_base;
     if (page_index) {
@@ -747,6 +830,7 @@ json Workspace::list_document_backlinks(const json& request) {
     stmt.bind_int64(b++, limit);
     while (stmt.step_row()) {
       const std::string memo_id = stmt.column_text(0);
+      seen_memo_ids.insert(memo_id);
       json ref = stmt.is_null(9) ? json(nullptr) : parse_ref_col(stmt.column_text(9));
       json tags = json::array();
       if (has_memo_tags_table_) {
@@ -775,6 +859,133 @@ json Workspace::list_document_backlinks(const json& request) {
           {"sourceRef", std::move(ref)},
           {"tags", std::move(tags)},
       });
+    }
+  }
+
+  // Inbound [[Wiki-Link]] mentions from other documents & memos (document-level).
+  json mentioning_documents = json::array();
+  int64_t total_mentions = 0;
+  if (!page_index) {
+    std::string self_title_norm;
+    {
+      Statement tstmt(db_->get(), "SELECT title FROM documents WHERE id=?;");
+      tstmt.bind_text(1, doc_id);
+      if (tstmt.step_row()) {
+        self_title_norm = ascii_lower_trimmed(tstmt.column_text(0));
+      }
+    }
+    if (!self_title_norm.empty()) {
+      auto mentions_self = [&](const std::string& text) -> bool {
+        return text_mentions_wikilink(text, self_title_norm);
+      };
+
+      // Inspect both head (256 KiB) and tail (512 KiB) of search_text so
+      // user-authored canvas text boxes appended after large PDF page text are
+      // never truncated away while keeping per-row memory strictly bounded.
+      const char* doc_sql =
+          has_todo_memo_tables_
+              ? "SELECT id, title, kind, updated_at, "
+                "substr(search_text, 1, 262144), "
+                "CASE WHEN length(search_text) > 262144 "
+                "THEN substr(search_text, -524288) ELSE NULL END "
+                "FROM documents "
+                "WHERE id != ? AND deleted_at IS NULL "
+                "AND instr(search_text, '[[') > 0 "
+                "AND id NOT IN (SELECT document_id FROM memos) "
+                "ORDER BY updated_at DESC LIMIT 500;"
+              : "SELECT id, title, kind, updated_at, "
+                "substr(search_text, 1, 262144), "
+                "CASE WHEN length(search_text) > 262144 "
+                "THEN substr(search_text, -524288) ELSE NULL END "
+                "FROM documents "
+                "WHERE id != ? AND deleted_at IS NULL "
+                "AND instr(search_text, '[[') > 0 "
+                "ORDER BY updated_at DESC LIMIT 500;";
+      Statement dstmt(db_->get(), doc_sql);
+      dstmt.bind_text(1, doc_id);
+      while (dstmt.step_row()) {
+        const bool hit_head =
+            !dstmt.is_null(4) && mentions_self(dstmt.column_text(4));
+        const bool hit_tail =
+            !hit_head && !dstmt.is_null(5) && mentions_self(dstmt.column_text(5));
+        if (!hit_head && !hit_tail) continue;
+        total_mentions++;
+        if (static_cast<int64_t>(mentioning_documents.size()) < limit) {
+          mentioning_documents.push_back(json{
+              {"id", dstmt.column_text(0)},
+              {"title", truncate_utf8(sanitize_utf8(dstmt.column_text(1)), 120)},
+              {"kind", dstmt.column_text(2)},
+              {"updatedAt", dstmt.column_int64(3)},
+          });
+        }
+      }
+
+      if (has_todo_memo_tables_) {
+        // Exclude self-canvas memo (document_id != doc_id) AND any memo already
+        // counted via source_ref_json $.documentId == doc_id so total_memos is
+        // never double-counted even when sourceRef memos exceed |limit|.
+        const std::string msql =
+            std::string(
+                "SELECT id, document_id, basic_markdown, detail_markdown, "
+                "basic_assets_json, detail_assets_json, pinned, created_at, "
+                "updated_at") +
+            (has_memo_source_ref_column_ ? ", source_ref_json" : ", NULL") +
+            " FROM memos WHERE document_id != ? "
+            "AND (instr(basic_markdown, '[[') > 0 "
+            "OR instr(detail_markdown, '[[') > 0) "
+            "ORDER BY pinned DESC, updated_at DESC LIMIT 500;";
+        Statement mstmt(db_->get(), msql.c_str());
+        mstmt.bind_text(1, doc_id);
+        while (mstmt.step_row()) {
+          const std::string memo_id = mstmt.column_text(0);
+          if (seen_memo_ids.find(memo_id) != seen_memo_ids.end()) continue;
+          json ref = mstmt.is_null(9)
+                         ? json(nullptr)
+                         : parse_ref_col(mstmt.column_text(9));
+          // Skip memos already counted in the sourceRef COUNT(*) pass.
+          if (ref.is_object() && ref.contains("documentId") &&
+              ref["documentId"].is_string() &&
+              ref["documentId"].get<std::string>() == doc_id) {
+            continue;
+          }
+          const std::string basic = mstmt.column_text(2);
+          const std::string detail = mstmt.column_text(3);
+          if (!mentions_self(basic) && !mentions_self(detail)) continue;
+          seen_memo_ids.insert(memo_id);
+          total_memos++;
+          if (static_cast<int64_t>(memos.size()) < limit) {
+            json tags = json::array();
+            if (has_memo_tags_table_) {
+              Statement tag_stmt(
+                  db_->get(),
+                  "SELECT tag FROM memo_tags WHERE memo_id=? ORDER BY tag ASC;");
+              tag_stmt.bind_text(1, memo_id);
+              while (tag_stmt.step_row()) {
+                tags.push_back(tag_stmt.column_text(0));
+              }
+            }
+            json basic_assets =
+                parse_json_col(mstmt.column_text(4), json::array());
+            if (!basic_assets.is_array()) basic_assets = json::array();
+            json detail_assets =
+                parse_json_col(mstmt.column_text(5), json::array());
+            if (!detail_assets.is_array()) detail_assets = json::array();
+            memos.push_back(json{
+                {"id", memo_id},
+                {"documentId", mstmt.column_text(1)},
+                {"basicMarkdown", basic},
+                {"detailMarkdown", detail},
+                {"basicAssets", std::move(basic_assets)},
+                {"detailAssets", std::move(detail_assets)},
+                {"pinned", mstmt.column_int64(6) != 0},
+                {"createdAt", mstmt.column_int64(7)},
+                {"updatedAt", mstmt.column_int64(8)},
+                {"sourceRef", std::move(ref)},
+                {"tags", std::move(tags)},
+            });
+          }
+        }
+      }
     }
   }
 
@@ -844,11 +1055,13 @@ json Workspace::list_document_backlinks(const json& request) {
       {"flashcards", std::move(flashcards)},
       {"memos", std::move(memos)},
       {"todos", std::move(todos)},
+      {"mentioningDocuments", std::move(mentioning_documents)},
       {"counts",
        {{"flashcards", total_flashcards},
         {"dueFlashcards", due_flashcards},
         {"memos", total_memos},
-        {"todos", total_todos}}},
+        {"todos", total_todos},
+        {"mentions", total_mentions}}},
   };
 }
 
@@ -864,51 +1077,10 @@ json Workspace::get_knowledge_graph(const json& request) {
       int64_field(request, "maxEdges", 400, 10, 600);
 
   auto ascii_lower = [](std::string s) {
-    s = trim(std::move(s));
-    for (char& ch : s) {
-      if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-    }
-    return s;
+    return ascii_lower_trimmed(std::move(s));
   };
-
-  auto extract_wikilink_titles = [&](const std::string& text) {
-    std::vector<std::string> out;
-    std::unordered_set<std::string> seen;
-    size_t pos = 0;
-    while (pos < text.size() && out.size() < 64) {
-      const size_t open = text.find("[[", pos);
-      if (open == std::string::npos) break;
-      const size_t close = text.find("]]", open + 2);
-      if (close == std::string::npos) break;
-      // If another `[[` starts before `]]`, jump to the inner `[[` so an
-      // unclosed outer bracket never swallows a valid link like `[[foo [[bar]]`.
-      const size_t next_open = text.find("[[", open + 2);
-      if (next_open != std::string::npos && next_open < close) {
-        pos = next_open;
-        continue;
-      }
-      const size_t len = close - (open + 2);
-      if (len > 0 && len <= 180) {
-        std::string raw = text.substr(open + 2, len);
-        if (raw.find('\n') == std::string::npos &&
-            raw.find('\r') == std::string::npos &&
-            raw.find('[') == std::string::npos &&
-            raw.find(']') == std::string::npos) {
-          // Support Obsidian-style [[Target|Alias]] by stripping |Alias.
-          const size_t bar = raw.find('|');
-          if (bar != std::string::npos) raw.resize(bar);
-          raw = trim(std::move(raw));
-          if (!raw.empty() && seen.insert(ascii_lower(raw)).second) {
-            out.push_back(std::move(raw));
-          }
-          pos = close + 2;
-          continue;
-        }
-      }
-      // Invalid span: advance past opening `[[` rather than jumping over `]]`.
-      pos = open + 2;
-    }
-    return out;
+  auto extract_wikilink_titles = [](const std::string& text) {
+    return extract_wikilink_titles_shared(text);
   };
 
   auto first_line_preview = [](const std::string& primary,

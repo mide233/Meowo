@@ -906,6 +906,21 @@
   "knowledgeGraphOpenNode": "打开",
   "knowledgeGraphRecenter": "重置视角",
   "knowledgeGraphSearchHint": "筛选图谱节点…",
+  "knowledgeGraphLocalOnly": "局部 1 跳",
+  "wikiLinkCreateTitle": "创建关联笔记？",
+  "wikiLinkCreateBody": "尚未找到名为“{title}”的笔记，是否立即创建并打开？",
+  "@wikiLinkCreateBody": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "wikiLinkNotFound": "未找到笔记“{title}”",
+  "@wikiLinkNotFound": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "backlinksMentions": "双链提及",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -18,6 +18,8 @@ class BacklinksInspectorTab extends StatefulWidget {
     required this.controller,
     this.onSelectPage,
     this.onOpenMemo,
+    this.onOpenDocument,
+    this.onOpenLocalGraph,
     this.onReviewFlashcards,
     this.keepOpenOnNavigate = false,
   });
@@ -25,6 +27,8 @@ class BacklinksInspectorTab extends StatefulWidget {
   final EditorController controller;
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
+  final ValueChanged<String>? onOpenDocument;
+  final VoidCallback? onOpenLocalGraph;
   final VoidCallback? onReviewFlashcards;
   final bool keepOpenOnNavigate;
 
@@ -186,6 +190,14 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                   ],
                 ),
               ),
+              if (widget.onOpenLocalGraph != null)
+                IconButton(
+                  key: const ValueKey('backlinks-local-graph-btn'),
+                  tooltip: l10n.knowledgeGraphTitle,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.hub_outlined, size: 18),
+                  onPressed: widget.onOpenLocalGraph,
+                ),
               IconButton(
                 tooltip: l10n.retry,
                 visualDensity: VisualDensity.compact,
@@ -254,6 +266,23 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                   key: const ValueKey('backlinks-list'),
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
                   children: [
+                    if (_links.mentioningDocuments.isNotEmpty) ...[
+                      _SectionHeader(
+                        icon: Icons.link_rounded,
+                        title:
+                            '${l10n.backlinksMentions} (${_links.mentionCount})',
+                      ),
+                      for (final doc in _links.mentioningDocuments)
+                        _BacklinkTile(
+                          key: ValueKey('backlink-mention-${doc.id}'),
+                          icon: doc.kind == DocumentKind.book
+                              ? Icons.menu_book_outlined
+                              : Icons.description_outlined,
+                          title: doc.title,
+                          onTap: () => widget.onOpenDocument?.call(doc.id),
+                        ),
+                      const SizedBox(height: 12),
+                    ],
                     if (_links.flashcards.isNotEmpty) ...[
                       _SectionHeader(
                         icon: Icons.style_outlined,
@@ -473,6 +502,8 @@ class _BacklinkTile extends StatelessWidget {
             children: [
               Row(
                 children: [
+                  Icon(icon, size: 15, color: scheme.primary),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       title.isEmpty ? '…' : title,

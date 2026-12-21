@@ -133,20 +133,33 @@ class KnowledgeGraphPhysics {
     return energy;
   }
 
-  /// Bounding box enclosing all nodes with generous padding.
-  Rect contentBounds() {
+  /// Bounding box enclosing [indices] (or all nodes when omitted) with padding.
+  Rect contentBounds([Iterable<int>? indices]) {
     if (positions.isEmpty) return const Rect.fromLTWH(-120, -120, 240, 240);
-    var minX = positions.first.dx;
-    var maxX = positions.first.dx;
-    var minY = positions.first.dy;
-    var maxY = positions.first.dy;
-    for (final p in positions) {
-      if (p.dx < minX) minX = p.dx;
-      if (p.dx > maxX) maxX = p.dx;
-      if (p.dy < minY) minY = p.dy;
-      if (p.dy > maxY) maxY = p.dy;
+    var first = true;
+    var minX = 0.0;
+    var maxX = 0.0;
+    var minY = 0.0;
+    var maxY = 0.0;
+    final target = (indices != null && indices.isNotEmpty)
+        ? indices
+        : Iterable<int>.generate(positions.length);
+    for (final i in target) {
+      if (i < 0 || i >= positions.length) continue;
+      final p = positions[i];
+      if (first) {
+        minX = maxX = p.dx;
+        minY = maxY = p.dy;
+        first = false;
+      } else {
+        if (p.dx < minX) minX = p.dx;
+        if (p.dx > maxX) maxX = p.dx;
+        if (p.dy < minY) minY = p.dy;
+        if (p.dy > maxY) maxY = p.dy;
+      }
     }
-    return Rect.fromLTRB(minX - 80, minY - 80, maxX + 80, maxY + 80);
+    if (first) return const Rect.fromLTWH(-120, -120, 240, 240);
+    return Rect.fromLTRB(minX - 90, minY - 90, maxX + 90, maxY + 90);
   }
 }
 
@@ -157,10 +170,12 @@ class KnowledgeGraphScreen extends StatefulWidget {
     super.key,
     required this.workspace,
     this.initialFocusNodeId,
+    this.initialLocalOnly = false,
   });
 
   final WorkspaceController workspace;
   final String? initialFocusNodeId;
+  final bool initialLocalOnly;
 
   @override
   State<KnowledgeGraphScreen> createState() => _KnowledgeGraphScreenState();
@@ -185,6 +200,7 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
   int? _selectedIndex;
   int? _dragNodeIndex;
   KnowledgeGraphNodeKind? _kindFilter;
+  late bool _localOnly = widget.initialLocalOnly;
   String _searchQuery = '';
   final TextEditingController _searchCtrl = TextEditingController();
   Size _viewportSize = Size.zero;
@@ -207,15 +223,29 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
 
   void _rebuildVisibleIndices() {
     final graph = _graph;
+    final phys = _physics;
     if (graph == null) {
       _cachedVisibleIndices = const {};
       return;
     }
+    Set<int>? egoSet;
+    if (_localOnly && _selectedIndex != null && phys != null) {
+      egoSet = <int>{_selectedIndex!};
+      for (final (u, v, _) in phys.edgeIndices) {
+        if (u == _selectedIndex) egoSet.add(v);
+        if (v == _selectedIndex) egoSet.add(u);
+      }
+    }
     final q = _searchQuery.trim().toLowerCase();
     final out = <int>{};
     for (var i = 0; i < graph.nodes.length; i++) {
+      if (egoSet != null && !egoSet.contains(i)) continue;
       final n = graph.nodes[i];
-      if (_kindFilter != null && n.kind != _kindFilter) continue;
+      final keepAnchor =
+          _localOnly && i == _selectedIndex && q.isEmpty;
+      if (!keepAnchor && _kindFilter != null && n.kind != _kindFilter) {
+        continue;
+      }
       if (q.isNotEmpty && !n.label.toLowerCase().contains(q)) continue;
       out.add(i);
     }
@@ -246,6 +276,7 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
         _graph = graph;
         _physics = physics;
         _selectedIndex = initialSel;
+        if (initialSel == null) _localOnly = false;
         _loading = false;
         _needsFit = true;
         _simVersion++;
@@ -279,7 +310,7 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
   void _fitToViewport(Size size) {
     final phys = _physics;
     if (phys == null || size.isEmpty) return;
-    final bounds = phys.contentBounds();
+    final bounds = phys.contentBounds(_cachedVisibleIndices);
     final sx = (size.width * 0.86) / math.max(bounds.width, 1.0);
     final sy = (size.height * 0.80) / math.max(bounds.height, 1.0);
     final nextZoom = math.min(sx, sy).clamp(0.42, 1.45);
@@ -336,7 +367,10 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
         phys.pinnedIndex = hit;
         phys.wake();
         if (!(_ticker?.isActive ?? false)) _ticker?.start();
-        setState(() => _selectedIndex = hit);
+        setState(() {
+          _selectedIndex = hit;
+          _rebuildVisibleIndices();
+        });
         return;
       }
     }
@@ -388,7 +422,13 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
 
   void _handleTapUp(TapUpDetails details) {
     final hit = _hitTestNode(details.localPosition);
-    setState(() => _selectedIndex = hit);
+    setState(() {
+      _selectedIndex = hit;
+      if (hit == null && _localOnly) {
+        _localOnly = false;
+      }
+      _rebuildVisibleIndices();
+    });
   }
 
   Future<void> _openSelectedNode(KnowledgeGraphNode node) async {
@@ -542,6 +582,24 @@ class _KnowledgeGraphScreenState extends State<KnowledgeGraphScreen>
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
+                      if (_selectedIndex != null)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 6),
+                          child: FilterChip(
+                            key: const ValueKey('graph-filter-local'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(Icons.radar_rounded, size: 14),
+                            label: Text(l10n.knowledgeGraphLocalOnly),
+                            selected: _localOnly,
+                            onSelected: (v) => setState(() {
+                              _localOnly = v;
+                              _rebuildVisibleIndices();
+                              if (_viewportSize.width > 0) {
+                                _fitToViewport(_viewportSize);
+                              }
+                            }),
+                          ),
+                        ),
                       Padding(
                         padding: const EdgeInsetsDirectional.only(end: 6),
                         child: ChoiceChip(
