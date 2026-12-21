@@ -5,6 +5,8 @@ import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
+import 'markdown_stats.dart';
+import 'math_composer_bar.dart';
 
 Future<String?> showMarkdownEditor(
   BuildContext context, {
@@ -29,10 +31,13 @@ class _MarkdownEditorDialog extends StatefulWidget {
 
 class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
   late final TextEditingController _controller = TextEditingController(text: widget.initial);
+  final FocusNode _editorFocus = FocusNode();
   bool _showPreviewOnly = false;
+  bool _showMathBar = false;
 
   @override
   void dispose() {
+    _editorFocus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -108,6 +113,21 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
           btn('list', '•', () => _prefixLine('- ')),
           btn('task', '☑', () => _prefixLine('- [ ] ')),
           btn('math', r'$x^2$', () => _wrapSelection(r'$', r'$', r'E = mc^2')),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: FilterChip(
+              key: const ValueKey('md-fmt-math-bar'),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              showCheckmark: false,
+              selected: _showMathBar,
+              label: Text(
+                '∑ ${context.l10n.mathComposerToggle}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              onSelected: (v) => setState(() => _showMathBar = v),
+            ),
+          ),
           btn(
             'table',
             '⊞',
@@ -130,13 +150,20 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     final availableHeight = media.height - viewInsets.bottom - 160;
     final dialogHeight = availableHeight.clamp(200.0, 560.0);
 
+    final stats = computeMarkdownStats(_controller.text);
     final source = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildFormatBar(context),
+        if (_showMathBar)
+          MathComposerBar(
+            controller: _controller,
+            onInserted: () => setState(() {}),
+          ),
         Expanded(
           child: TextField(
             controller: _controller,
+            focusNode: _editorFocus,
             expands: true,
             maxLines: null,
             minLines: null,
@@ -148,11 +175,66 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
               hintText: l10n.markdownHint,
               alignLabelWithHint: true,
             ),
-            onChanged: (_) {
-              // Rebuild preview in wide side-by-side mode and in narrow preview mode.
-              if (wide || _showPreviewOnly) setState(() {});
-            },
+            onChanged: (_) => setState(() {}),
           ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                key: const ValueKey('markdown-stats-footer'),
+                l10n.markdownStatsSummary(stats.words, stats.readingMinutes),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            if (stats.headings.isNotEmpty)
+              PopupMenuButton<int>(
+                key: const ValueKey('markdown-headings-menu'),
+                tooltip: l10n.markdownHeadingsCount(stats.headings.length),
+                onSelected: (offset) {
+                  final safe = offset.clamp(0, _controller.text.length);
+                  _editorFocus.requestFocus();
+                  _controller.selection = TextSelection.collapsed(offset: safe);
+                },
+                itemBuilder: (_) => [
+                  for (final h in stats.headings)
+                    PopupMenuItem<int>(
+                      value: h.offset,
+                      child: Padding(
+                        padding: EdgeInsets.only(left: (h.level - 1) * 10.0),
+                        child: Text(
+                          h.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.toc, size: 15, color: colorScheme.primary),
+                      const SizedBox(width: 4),
+                      Text(
+                        l10n.markdownHeadingsCount(stats.headings.length),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       ],
     );

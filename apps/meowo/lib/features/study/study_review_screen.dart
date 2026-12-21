@@ -14,6 +14,7 @@ import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
+import '../editor/math_composer_bar.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
 
@@ -68,10 +69,38 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
   late final TextEditingController _deck = TextEditingController(
     text: widget.initialDeck,
   );
+  final FocusNode _frontFocus = FocusNode();
+  final FocusNode _backFocus = FocusNode();
+  late TextEditingController _activeMathTarget =
+      widget.initialFront.isEmpty ? _front : _back;
+  bool _showMathBar = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _frontFocus.addListener(_onFrontFocus);
+    _backFocus.addListener(_onBackFocus);
+  }
+
+  void _onFrontFocus() {
+    if (_frontFocus.hasFocus && _activeMathTarget != _front && mounted) {
+      setState(() => _activeMathTarget = _front);
+    }
+  }
+
+  void _onBackFocus() {
+    if (_backFocus.hasFocus && _activeMathTarget != _back && mounted) {
+      setState(() => _activeMathTarget = _back);
+    }
+  }
+
+  @override
   void dispose() {
+    _frontFocus.removeListener(_onFrontFocus);
+    _backFocus.removeListener(_onBackFocus);
+    _frontFocus.dispose();
+    _backFocus.dispose();
     _front.dispose();
     _back.dispose();
     _deck.dispose();
@@ -114,7 +143,13 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
             TextField(
               key: const ValueKey('flashcard-front-input'),
               controller: _front,
+              focusNode: _frontFocus,
               autofocus: widget.initialFront.isEmpty,
+              onTap: () {
+                if (_activeMathTarget != _front) {
+                  setState(() => _activeMathTarget = _front);
+                }
+              },
               minLines: 2,
               maxLines: 5,
               inputFormatters: const [Utf8ByteLimitTextInputFormatter(32768)],
@@ -127,7 +162,13 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
             TextField(
               key: const ValueKey('flashcard-back-input'),
               controller: _back,
+              focusNode: _backFocus,
               autofocus: widget.initialFront.isNotEmpty && widget.initialBack.isEmpty,
+              onTap: () {
+                if (_activeMathTarget != _back) {
+                  setState(() => _activeMathTarget = _back);
+                }
+              },
               minLines: 2,
               maxLines: 6,
               inputFormatters: const [Utf8ByteLimitTextInputFormatter(65536)],
@@ -136,6 +177,22 @@ class _CreateFlashcardDialogState extends State<_CreateFlashcardDialog> {
                 alignLabelWithHint: true,
               ),
             ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilterChip(
+                key: const ValueKey('flashcard-math-toggle'),
+                visualDensity: VisualDensity.compact,
+                showCheckmark: false,
+                selected: _showMathBar,
+                label: Text('∑ ${l10n.mathComposerToggle}'),
+                onSelected: (v) => setState(() => _showMathBar = v),
+              ),
+            ),
+            if (_showMathBar) ...[
+              const SizedBox(height: 6),
+              MathComposerBar(controller: _activeMathTarget),
+            ],
             const SizedBox(height: 12),
             TextField(
               key: const ValueKey('flashcard-deck-input'),

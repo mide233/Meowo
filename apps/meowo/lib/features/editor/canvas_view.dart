@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
+import 'canvas_ruler.dart';
 import 'editor_controller.dart';
 import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
@@ -145,6 +146,16 @@ class CanvasViewState extends State<CanvasView>
   // Zoom Window target box drag state.
   bool _draggingZoomBox = false;
   Offset? _zoomBoxDragLast;
+  // On-canvas Virtual Ruler interaction state (120Hz zero-rebuild via _liveInk).
+  int _rulerPointer = -1;
+  PointerDeviceKind? _rulerPointerKind;
+  String _rulerGesture = ''; // 'move' | 'rotate'
+  Offset? _rulerDragLast;
+  double _rulerRotateStartAngle = 0;
+  double _rulerStartAngleRadians = 0;
+  bool _rulerWasSnapped = false;
+  int _rulerStrokeEdgeSign = 0;
+  Offset? _rulerStrokeOrigin;
 
   // Ephemeral 120Hz Laser Pointer fading trail (0% CPU when idle).
   Ticker? _laserTicker;
@@ -532,6 +543,7 @@ class CanvasViewState extends State<CanvasView>
       // the previous document's zoom, pan or wheel throttling state.
       _resetViewForNewPage(keepZoom: false);
       _resetWheelState();
+      _resetRulerGesture();
       _imageIdsPage = null;
       _imageIds = const [];
       _lastAnimatedPageId = widget.controller.page?.id;
@@ -963,12 +975,15 @@ class CanvasViewState extends State<CanvasView>
 
   void _scheduleQuickShapeTimer() {
     _cancelQuickShapeTimer();
+    if (_rulerStrokeEdgeSign != 0) return;
     _quickShapeTimer = Timer(const Duration(milliseconds: 420), _trySnapQuickShape);
   }
 
   void _trySnapQuickShape() {
     _quickShapeTimer = null;
-    if (!mounted || !_drawing || _points.length < 4) return;
+    if (!mounted || !_drawing || _rulerStrokeEdgeSign != 0 || _points.length < 4) {
+      return;
+    }
     final match = recognizeQuickShapeMatch(
       _points,
       lineOnly: _drawingHighlighter,
@@ -1171,6 +1186,12 @@ class CanvasViewState extends State<CanvasView>
     _liveInk.zoomWindowBox =
         (!_isInfinite && !controller.readerMode && controller.brushState.zoomWindowOpen)
             ? controller.brushState.zoomWindowBox
+            : null;
+    _liveInk.rulerState =
+        (!controller.readerMode &&
+                !controller.readOnly &&
+                controller.brushState.rulerOpen)
+            ? controller.brushState.rulerState
             : null;
     _liveInk.laserTrail = List.of(_laserTrail);
     _liveInk.laserNowMs = DateTime.now().millisecondsSinceEpoch;
@@ -2140,10 +2161,60 @@ class CanvasViewState extends State<CanvasView>
     _textSelectStart = null;
   }
 
+  void _resetRulerGesture({bool clearStroke = true}) {
+    final hadLive =
+        _liveInk.rulerActiveEdge != 0 || _liveInk.rulerStrokeLengthMm != null;
+    _rulerPointer = -1;
+    _rulerPointerKind = null;
+    _rulerGesture = '';
+    _rulerDragLast = null;
+    if (clearStroke) {
+      _rulerStrokeEdgeSign = 0;
+      _rulerStrokeOrigin = null;
+      _liveInk.rulerActiveEdge = 0;
+      _liveInk.rulerStrokeLengthMm = null;
+      if (hadLive) _notifyLiveInk();
+    }
+  }
+
+  bool _tryStartRulerPointer(PointerDownEvent event, Offset point) {
+    if (controller.readerMode ||
+        controller.readOnly ||
+        !controller.brushState.rulerOpen) {
+      return false;
+    }
+    final ruler = controller.brushState.rulerState;
+    final knob = ruler.hitTestRotateKnob(point, scale: _lastScale);
+    if (knob != 0) {
+      _rulerPointer = event.pointer;
+      _rulerPointerKind = event.kind;
+      _rulerGesture = 'rotate';
+      _rulerRotateStartAngle = math.atan2(
+        point.dy - ruler.center.dy,
+        point.dx - ruler.center.dx,
+      );
+      _rulerStartAngleRadians = ruler.angleRadians;
+      _rulerWasSnapped = true;
+      return true;
+    }
+    final isDrawingTool =
+        controller.tool == EditorTool.pen ||
+        controller.tool == EditorTool.highlighter;
+    if (ruler.hitTestBody(point, margin: isDrawingTool ? -6.0 : 6.0)) {
+      _rulerPointer = event.pointer;
+      _rulerPointerKind = event.kind;
+      _rulerGesture = 'move';
+      _rulerDragLast = point;
+      return true;
+    }
+    return false;
+  }
+
   void _cancelActiveGesture() {
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _clearLaserTrail();
+    _resetRulerGesture();
     _snappedShapePoints = null;
     _quickShapeMatch = null;
     _quickShapeLastLocal = null;
@@ -2207,8 +2278,11 @@ class CanvasViewState extends State<CanvasView>
     Focus.maybeOf(context)?.requestFocus();
     if (event.kind == PointerDeviceKind.touch) {
       // Do not let a palm/finger contact interrupt an active stylus or mouse
-      // gesture on the same canvas.
-      if (_toolPointer != null && _toolKind != PointerDeviceKind.touch) {
+      // gesture on the same canvas (including stylus ruler repositioning).
+      if ((_toolPointer != null && _toolKind != PointerDeviceKind.touch) ||
+          (_rulerPointer != -1 &&
+              _rulerPointerKind != null &&
+              _rulerPointerKind != PointerDeviceKind.touch)) {
         return;
       }
       _touches[event.pointer] = event.localPosition;
@@ -2250,6 +2324,7 @@ class CanvasViewState extends State<CanvasView>
       _toolPointer = null;
       _toolKind = null;
       _touches.clear();
+      _resetRulerGesture();
       _notifyLiveInk();
     }
     if (event.kind == PointerDeviceKind.mouse &&
@@ -2287,14 +2362,17 @@ class CanvasViewState extends State<CanvasView>
       return;
     }
     if (controller.tool == EditorTool.hand) {
+      final handPagePt = _toPage(event.localPosition);
+      if (_tryStartRulerPointer(event, handPagePt)) {
+        return;
+      }
       // Allow dragging the Zoom Window target box directly on the main canvas.
       if (!_isInfinite &&
           !controller.readerMode &&
           controller.brushState.zoomWindowOpen) {
-        final pagePt = _toPage(event.localPosition);
-        if (controller.brushState.zoomWindowBox.inflate(10 / math.max(_lastScale, 0.25)).contains(pagePt)) {
+        if (controller.brushState.zoomWindowBox.inflate(10 / math.max(_lastScale, 0.25)).contains(handPagePt)) {
           _draggingZoomBox = true;
-          _zoomBoxDragLast = pagePt;
+          _zoomBoxDragLast = handPagePt;
           _handPointer = event.pointer;
           return;
         }
@@ -2329,6 +2407,9 @@ class CanvasViewState extends State<CanvasView>
       return;
     }
     final point = _toPage(event.localPosition);
+    if (_tryStartRulerPointer(event, point)) {
+      return;
+    }
     switch (controller.tool) {
       case EditorTool.select:
         _toolPointer = event.pointer;
@@ -2369,8 +2450,27 @@ class CanvasViewState extends State<CanvasView>
         final isNonStylus =
             event.kind == PointerDeviceKind.touch ||
             event.kind == PointerDeviceKind.mouse;
+        var strokeStartPt = point;
+        _rulerStrokeEdgeSign = 0;
+        _rulerStrokeOrigin = null;
+        if (!controller.readerMode && controller.brushState.rulerOpen) {
+          final ruler = controller.brushState.rulerState;
+          final proj = ruler.projectDrawingPoint(
+            point,
+            snapMargin: 16.0 / math.max(_lastScale, 0.25),
+            penHalfWidth: controller.activeWidth * 0.5 + 1.0,
+          );
+          if (proj.snapped) {
+            strokeStartPt = proj.projected;
+            _rulerStrokeEdgeSign = proj.edgeSign;
+            _rulerStrokeOrigin = proj.projected;
+            _liveInk.rulerActiveEdge = proj.edgeSign;
+            _liveInk.rulerStrokeLengthMm = 0.0;
+            unawaited(HapticFeedback.selectionClick());
+          }
+        }
         final firstSample = _smoother.sample(
-          point,
+          strokeStartPt,
           _pressureOf(event),
           event.timeStamp,
           simulateVelocityPressure:
@@ -2524,6 +2624,35 @@ class CanvasViewState extends State<CanvasView>
       return;
     }
     final point = _toPage(event.localPosition);
+    if (_rulerPointer != -1 && event.pointer == _rulerPointer) {
+      final ruler = controller.brushState.rulerState;
+      if (_rulerGesture == 'move') {
+        final last = _rulerDragLast;
+        if (last != null) {
+          final next = ruler.copyWith(center: ruler.center + (point - last));
+          controller.brushState.setRulerState(next);
+        }
+        _rulerDragLast = point;
+      } else if (_rulerGesture == 'rotate') {
+        final currAngle = math.atan2(
+          point.dy - ruler.center.dy,
+          point.dx - ruler.center.dx,
+        );
+        final rawAngle =
+            _rulerStartAngleRadians + (currAngle - _rulerRotateStartAngle);
+        final snap = CanvasRulerState.snapAngle(
+          rawAngle,
+          strict15Deg: HardwareKeyboard.instance.isShiftPressed,
+        );
+        if (snap.snapped && !_rulerWasSnapped) {
+          unawaited(HapticFeedback.selectionClick());
+        }
+        _rulerWasSnapped = snap.snapped;
+        final next = ruler.copyWith(angleRadians: snap.radians);
+        controller.brushState.setRulerState(next);
+      }
+      return;
+    }
     switch (controller.tool) {
       case EditorTool.select:
         if (event.pointer != _toolPointer) return;
@@ -2551,8 +2680,23 @@ class CanvasViewState extends State<CanvasView>
         final isNonStylus =
             event.kind == PointerDeviceKind.touch ||
             event.kind == PointerDeviceKind.mouse;
+        var sampleInput = point;
+        if (_rulerStrokeEdgeSign != 0 && controller.brushState.rulerOpen) {
+          final ruler = controller.brushState.rulerState;
+          final proj = ruler.projectDrawingPoint(
+            point,
+            lockedEdgeSign: _rulerStrokeEdgeSign,
+            penHalfWidth: _drawingWidth * 0.5 + 1.0,
+          );
+          sampleInput = proj.projected;
+          if (_rulerStrokeOrigin != null) {
+            _liveInk.rulerStrokeLengthMm =
+                (sampleInput - _rulerStrokeOrigin!).distance /
+                kPointsPerMillimeter;
+          }
+        }
         final sample = _smoother.sample(
-          point,
+          sampleInput,
           _pressureOf(event),
           event.timeStamp,
           simulateVelocityPressure:
@@ -2636,6 +2780,10 @@ class CanvasViewState extends State<CanvasView>
       _draggingZoomBox = false;
       _zoomBoxDragLast = null;
       _handPointer = -1;
+      return;
+    }
+    if (_rulerPointer != -1 && event.pointer == _rulerPointer) {
+      _resetRulerGesture(clearStroke: false);
       return;
     }
     if (_invertedEraser && event.pointer == _toolPointer) {
@@ -2728,6 +2876,10 @@ class CanvasViewState extends State<CanvasView>
         _snappedShapePoints = null;
         _quickShapeMatch = null;
         _quickShapeLastLocal = null;
+        _rulerStrokeEdgeSign = 0;
+        _rulerStrokeOrigin = null;
+        _liveInk.rulerActiveEdge = 0;
+        _liveInk.rulerStrokeLengthMm = null;
         setState(() {
           _drawing = false;
           _points.clear();
@@ -2965,6 +3117,10 @@ class CanvasViewState extends State<CanvasView>
       }
       return;
     }
+    if (_rulerPointer != -1 && pointer == _rulerPointer) {
+      _resetRulerGesture(clearStroke: false);
+      return;
+    }
     if (_panning && (_handPointer == -1 || pointer == _handPointer)) {
       setState(() => _panning = false);
       _resetHandGesture();
@@ -2974,6 +3130,7 @@ class CanvasViewState extends State<CanvasView>
     _toolPointer = null;
     _toolKind = null;
     _cancelQuickShapeTimer();
+    _resetRulerGesture();
     _snappedShapePoints = null;
     _quickShapeMatch = null;
     _quickShapeLastLocal = null;
@@ -3525,6 +3682,9 @@ class _CanvasLiveInk extends ChangeNotifier {
   int laserNowMs = 0;
   List<SnapGuideLine> snapGuides = const [];
   double? rotateLiveDegrees;
+  CanvasRulerState? rulerState;
+  int rulerActiveEdge = 0;
+  double? rulerStrokeLengthMm;
 
   void bump() => notifyListeners();
 }
@@ -3750,6 +3910,18 @@ class _CanvasPainter extends CustomPainter {
           ..strokeWidth = (isCenter ? 1.15 : 0.9) * invScale;
         canvas.drawLine(guide.start, guide.end, guidePaint);
       }
+    }
+    final activeRuler = liveInk.rulerState;
+    if (activeRuler != null) {
+      paintCanvasRuler(
+        canvas,
+        ruler: activeRuler,
+        scale: scale,
+        accentColor: accent,
+        darkSurface: darkSurface,
+        activeEdgeSign: liveInk.rulerActiveEdge,
+        activeLengthMm: liveInk.rulerStrokeLengthMm,
+      );
     }
     final bounds = selectionBounds;
     if (bounds == null) return;

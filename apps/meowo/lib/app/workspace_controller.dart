@@ -1071,7 +1071,11 @@ class WorkspaceController extends ChangeNotifier {
     var removedProgress = false;
     for (final id in targets) {
       _purgedDocumentIds.add(id);
-      for (final key in [readingSettingKey(id), bookmarksSettingKey(id)]) {
+      for (final key in [
+        readingSettingKey(id),
+        bookmarksSettingKey(id),
+        'cover.$id',
+      ]) {
         try {
           repository.setSetting(key, null);
         } catch (_) {

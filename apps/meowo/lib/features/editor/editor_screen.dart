@@ -405,6 +405,8 @@ class EditorScreenState extends State<EditorScreen>
           insertCenter: _insertionCenter,
         ),
       ),
+      onToggleRuler: () =>
+          controller.brushState.toggleRuler(center: _insertionCenter),
       onPickPageBackground: _pickPageBackground,
       onPickPageMargins: _pickPageMargins,
       onOpenPagePicker: _openPagePicker,
@@ -558,6 +560,12 @@ class EditorScreenState extends State<EditorScreen>
               controller.brushState.toggleZoomWindow(
                 pageSize: page == null ? null : Size(page.width, page.height),
               );
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.keyR): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts) {
+              controller.brushState.toggleRuler(center: _insertionCenter);
             }
           },
           const SingleActivator(

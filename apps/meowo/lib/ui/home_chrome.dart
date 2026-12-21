@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app/workspace_controller.dart';
+import '../features/library/workspace_health_dialog.dart';
 import '../l10n/l10n.dart';
 import 'motion.dart';
 import 'surfaces.dart';
@@ -729,6 +730,15 @@ Future<void> showMeowoSettingsDialog(
                   SelectableText(
                     workspace.libraryRoot,
                     style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const ValueKey('settings-workspace-health-btn'),
+                    onPressed: () => unawaited(
+                      showWorkspaceHealthDialog(dialogContext, workspace),
+                    ),
+                    icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+                    label: Text(l10n.workspaceHealthTitle),
                   ),
                   const SizedBox(height: 12),
                   Text(

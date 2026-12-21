@@ -325,6 +325,7 @@ class MeowoRepository {
     'import_book',
     'import_document',
     'import_markdown',
+    'optimize_workspace',
   };
 
   Map<String, dynamic> _call(String op, [Map<String, dynamic>? args]) =>
@@ -1356,4 +1357,16 @@ class MeowoRepository {
     });
     return DocumentBacklinks.fromJson(result);
   }
+
+  WorkspaceHealthModel getWorkspaceHealth() =>
+      WorkspaceHealthModel.fromJson(_call('get_workspace_health'));
+
+  Future<WorkspaceHealthModel> getWorkspaceHealthAsync() async =>
+      WorkspaceHealthModel.fromJson(await _worker('get_workspace_health', {}));
+
+  WorkspaceOptimizeResult optimizeWorkspace() =>
+      WorkspaceOptimizeResult.fromJson(_call('optimize_workspace'));
+
+  Future<WorkspaceOptimizeResult> optimizeWorkspaceAsync() async =>
+      WorkspaceOptimizeResult.fromJson(await _worker('optimize_workspace', {}));
 }

@@ -1216,7 +1216,7 @@ json Workspace::invoke(const json& request) {
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
       "get_memo", "list_flashcards", "get_study_heatmap",
-      "list_document_backlinks",
+      "list_document_backlinks", "get_workspace_health",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1288,6 +1288,8 @@ json Workspace::invoke(const json& request) {
   if (op == "review_flashcard") return review_flashcard(request);
   if (op == "get_study_heatmap") return get_study_heatmap(request);
   if (op == "list_document_backlinks") return list_document_backlinks(request);
+  if (op == "get_workspace_health") return get_workspace_health();
+  if (op == "optimize_workspace") return optimize_workspace();
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
@@ -1674,6 +1676,9 @@ json Workspace::purge_document(const json& request) {
   Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
   stmt.bind_text(1, id);
   stmt.step_done();
+  Statement del_cover(db_->get(), "DELETE FROM settings WHERE key=?;");
+  del_cover.bind_text(1, "cover." + id);
+  del_cover.step_done();
   tx.commit();
   return json{{"id", id}, {"purged", true}};
 }
@@ -1775,8 +1780,12 @@ json Workspace::bulk_purge_documents(const json& request) {
         del_memo.step_done();
       }
     }
+    Statement del_cover(db_->get(), "DELETE FROM settings WHERE key=?;");
     Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
     for (const auto& id : removed_ids) {
+      del_cover.reset();
+      del_cover.bind_text(1, "cover." + id);
+      del_cover.step_done();
       stmt.reset();
       stmt.bind_text(1, id);
       stmt.step_done();
@@ -1820,8 +1829,12 @@ json Workspace::empty_trash() {
         del_memo.step_done();
       }
     }
+    Statement del_cover(db_->get(), "DELETE FROM settings WHERE key=?;");
     Statement del(db_->get(), "DELETE FROM documents WHERE id=?;");
     for (const auto& id : removed_ids) {
+      del_cover.reset();
+      del_cover.bind_text(1, "cover." + id);
+      del_cover.step_done();
       del.reset();
       del.bind_text(1, id);
       del.step_done();
@@ -2234,6 +2247,195 @@ json Workspace::export_markdown(const json& request) {
   }
   cleanup.release();
   return json{{"path", target}, {"size", size}};
+}
+
+json Workspace::get_workspace_health() {
+  std::vector<std::string> integrity;
+  bool ok = true;
+  {
+    Statement qc(db_->get(), "PRAGMA quick_check(10);");
+    while (qc.step_row()) {
+      const std::string msg = qc.column_text(0);
+      integrity.push_back(msg);
+      if (msg != "ok") ok = false;
+    }
+  }
+  if (integrity.empty()) ok = false;
+
+  auto safe_file_size = [](const fs::path& p) -> int64_t {
+    std::error_code ec;
+    const auto sz = fs::file_size(p, ec);
+    return ec ? 0 : static_cast<int64_t>(sz);
+  };
+
+  // Deferred read transaction ensures all catalog counts & known IDs observe a
+  // single consistent SQLite snapshot even under concurrent writer activity.
+  struct ReadTxGuard {
+    Database* db;
+    bool active = false;
+    explicit ReadTxGuard(Database* d) : db(d) {
+      db->exec("BEGIN;");
+      active = true;
+    }
+    void finish() {
+      if (active) {
+        active = false;
+        db->exec("COMMIT;");
+      }
+    }
+    ~ReadTxGuard() {
+      if (active) {
+        sqlite3_exec(db->get(), "ROLLBACK;", nullptr, nullptr, nullptr);
+      }
+    }
+  } read_tx(db_.get());
+
+  const int64_t catalog_db_bytes = safe_file_size(workspace_path_);
+  const int64_t catalog_wal_bytes =
+      safe_file_size(fs::path(workspace_path_.string() + "-wal")) +
+      safe_file_size(fs::path(workspace_path_.string() + "-shm"));
+
+  int64_t books_count = 0;
+  int64_t notes_count = 0;
+  int64_t trash_count = 0;
+  int64_t books_bytes = 0;
+  int64_t notes_bytes = 0;
+  std::unordered_set<std::string> known_doc_ids;
+  {
+    const char* sql =
+        has_todo_memo_tables_
+            ? "SELECT id, kind, deleted_at FROM documents "
+              "WHERE id NOT IN (SELECT document_id FROM memos);"
+            : "SELECT id, kind, deleted_at FROM documents;";
+    Statement stmt(db_->get(), sql);
+    while (stmt.step_row()) {
+      const std::string id = stmt.column_text(0);
+      const std::string kind = stmt.column_text(1);
+      const bool trashed = !stmt.is_null(2);
+      if (!safe_id(id)) {
+        ok = false;
+        integrity.push_back("invalid document id in catalog");
+        continue;
+      }
+      known_doc_ids.insert(id);
+      const fs::path p = document_path(id);
+      const int64_t sz =
+          safe_file_size(p) + safe_file_size(fs::path(p.string() + "-wal"));
+      if (trashed) {
+        trash_count++;
+      } else if (kind == "book") {
+        books_count++;
+      } else {
+        notes_count++;
+      }
+      if (kind == "book") {
+        books_bytes += sz;
+      } else {
+        notes_bytes += sz;
+      }
+    }
+  }
+  if (has_todo_memo_tables_) {
+    Statement memo_docs(db_->get(), "SELECT document_id FROM memos;");
+    while (memo_docs.step_row()) {
+      const std::string id = memo_docs.column_text(0);
+      if (!safe_id(id)) {
+        ok = false;
+        integrity.push_back("invalid memo document id in catalog");
+        continue;
+      }
+      known_doc_ids.insert(id);
+      const fs::path p = document_path(id);
+      notes_bytes +=
+          safe_file_size(p) + safe_file_size(fs::path(p.string() + "-wal"));
+    }
+  }
+
+  int64_t flashcards_count = 0;
+  if (has_flashcards_table_) {
+    Statement s(db_->get(), "SELECT COUNT(*) FROM flashcards;");
+    if (s.step_row()) flashcards_count = s.column_int64(0);
+  }
+  int64_t memos_count = 0;
+  int64_t todos_count = 0;
+  if (has_todo_memo_tables_) {
+    Statement s1(db_->get(), "SELECT COUNT(*) FROM memos;");
+    if (s1.step_row()) memos_count = s1.column_int64(0);
+    Statement s2(db_->get(), "SELECT COUNT(*) FROM todo_items;");
+    if (s2.step_row()) todos_count = s2.column_int64(0);
+  }
+  read_tx.finish();
+
+  int64_t orphan_files = 0;
+  {
+    std::error_code ec;
+    const fs::path docs_dir = documents_dir();
+    if (fs::exists(docs_dir, ec) && !ec) {
+      std::error_code iter_ec;
+      for (auto it = fs::directory_iterator(docs_dir, iter_ec);
+           !iter_ec && it != fs::directory_iterator();
+           it.increment(iter_ec)) {
+        std::error_code entry_ec;
+        const auto st = it->symlink_status(entry_ec);
+        if (entry_ec || !fs::is_regular_file(st)) continue;
+        const fs::path p = it->path();
+        if (p.extension() != ".meowo") continue;
+        const std::string stem = p.stem().string();
+        if (known_doc_ids.find(stem) == known_doc_ids.end()) {
+          orphan_files++;
+        }
+      }
+    }
+  }
+
+  return json{
+      {"ok", ok},
+      {"integrityMessages", integrity},
+      {"schemaVersion", has_todo_memo_tables_ ? kWorkspaceSchemaVersion : 2},
+      {"orphanDocumentFiles", orphan_files},
+      {"counts",
+       {{"documents", books_count + notes_count},
+        {"books", books_count},
+        {"notes", notes_count},
+        {"trash", trash_count},
+        {"flashcards", flashcards_count},
+        {"memos", memos_count},
+        {"todos", todos_count}}},
+      {"bytes",
+       {{"catalogDb", catalog_db_bytes},
+        {"catalogWal", catalog_wal_bytes},
+        {"booksTotal", books_bytes},
+        {"notesTotal", notes_bytes},
+        {"documentsTotal", books_bytes + notes_bytes}}},
+  };
+}
+
+json Workspace::optimize_workspace() {
+  require_writable();
+  auto safe_file_size = [](const fs::path& p) -> int64_t {
+    std::error_code ec;
+    const auto sz = fs::file_size(p, ec);
+    return ec ? 0 : static_cast<int64_t>(sz);
+  };
+  const fs::path wal_path(workspace_path_.string() + "-wal");
+  const int64_t before_wal = safe_file_size(wal_path);
+  int checkpoint_busy = 0;
+  {
+    Statement cp(db_->get(), "PRAGMA wal_checkpoint(TRUNCATE);");
+    if (cp.step_row()) {
+      checkpoint_busy = cp.column_int(0);
+    }
+  }
+  db_->exec("PRAGMA optimize;");
+  const int64_t after_wal = safe_file_size(wal_path);
+  const int64_t reclaimed = before_wal > after_wal ? (before_wal - after_wal) : 0;
+  return json{
+      {"ok", checkpoint_busy == 0},
+      {"busy", checkpoint_busy != 0},
+      {"beforeWalBytes", before_wal},
+      {"afterWalBytes", after_wal},
+      {"reclaimedBytes", reclaimed},
+  };
 }
 
 }  // namespace meowo

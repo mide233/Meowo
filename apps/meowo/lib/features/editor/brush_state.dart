@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
+import 'canvas_ruler.dart';
 
 /// Focused reactive slice for brush style, ink stabilization, and the
 /// GoodNotes-style magnified Zoom Window.
@@ -19,11 +20,43 @@ class BrushState extends ChangeNotifier {
   double _zoomWindowScale = 2.5;
   double _zoomLineStartX = 48;
 
+  bool _rulerOpen = false;
+  CanvasRulerState _rulerState = const CanvasRulerState(
+    center: Offset(280, 320),
+    angleRadians: 0.0,
+    length: 420.0,
+    thickness: 46.0,
+  );
+
   BrushKind get penBrush => _penBrush;
   double get inkSmoothing => _inkSmoothing;
   bool get zoomWindowOpen => _zoomWindowOpen;
   Rect get zoomWindowBox => _zoomWindowBox;
   double get zoomWindowScale => _zoomWindowScale;
+  bool get rulerOpen => _rulerOpen;
+  CanvasRulerState get rulerState => _rulerState;
+
+  void setRulerOpen(bool open, {Offset? center}) {
+    if (_rulerOpen == open && center == null) return;
+    _rulerOpen = open;
+    if (open && center != null && center.dx.isFinite && center.dy.isFinite) {
+      _rulerState = _rulerState.copyWith(center: center);
+    }
+    notifyListeners();
+  }
+
+  void toggleRuler({Offset? center}) =>
+      setRulerOpen(!_rulerOpen, center: center);
+
+  void setRulerState(CanvasRulerState next) {
+    if (!next.center.dx.isFinite ||
+        !next.center.dy.isFinite ||
+        !next.angleRadians.isFinite) {
+      return;
+    }
+    _rulerState = next;
+    notifyListeners();
+  }
 
   void setPenBrush(BrushKind kind) {
     if (_penBrush == kind) return;

@@ -4447,6 +4447,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Highlight'**
   String get harvestBadgeHighlight;
+
+  /// No description provided for @toolRuler.
+  ///
+  /// In en, this message translates to:
+  /// **'Ruler'**
+  String get toolRuler;
+
+  /// No description provided for @rulerHide.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide ruler'**
+  String get rulerHide;
+
+  /// No description provided for @mathComposerToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Formulas'**
+  String get mathComposerToggle;
+
+  /// No description provided for @mathCatCommon.
+  ///
+  /// In en, this message translates to:
+  /// **'Basic'**
+  String get mathCatCommon;
+
+  /// No description provided for @mathCatCalculus.
+  ///
+  /// In en, this message translates to:
+  /// **'Calculus'**
+  String get mathCatCalculus;
+
+  /// No description provided for @mathCatAlgebra.
+  ///
+  /// In en, this message translates to:
+  /// **'Matrices'**
+  String get mathCatAlgebra;
+
+  /// No description provided for @mathCatGreek.
+  ///
+  /// In en, this message translates to:
+  /// **'Greek'**
+  String get mathCatGreek;
+
+  /// No description provided for @mathCatRelations.
+  ///
+  /// In en, this message translates to:
+  /// **'Symbols'**
+  String get mathCatRelations;
+
+  /// No description provided for @markdownStatsSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{words} words · ~{minutes} min'**
+  String markdownStatsSummary(int words, int minutes);
+
+  /// No description provided for @markdownHeadingsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} headings'**
+  String markdownHeadingsCount(int count);
+
+  /// No description provided for @workspaceHealthTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage & health'**
+  String get workspaceHealthTitle;
+
+  /// No description provided for @workspaceHealthOk.
+  ///
+  /// In en, this message translates to:
+  /// **'Database integrity verified'**
+  String get workspaceHealthOk;
+
+  /// No description provided for @workspaceHealthIssue.
+  ///
+  /// In en, this message translates to:
+  /// **'Integrity warning detected'**
+  String get workspaceHealthIssue;
+
+  /// No description provided for @workspaceHealthBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'Books'**
+  String get workspaceHealthBooks;
+
+  /// No description provided for @workspaceHealthNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get workspaceHealthNotes;
+
+  /// No description provided for @workspaceHealthCatalog.
+  ///
+  /// In en, this message translates to:
+  /// **'Index & WAL'**
+  String get workspaceHealthCatalog;
+
+  /// No description provided for @workspaceHealthOptimize.
+  ///
+  /// In en, this message translates to:
+  /// **'Optimize storage'**
+  String get workspaceHealthOptimize;
+
+  /// No description provided for @workspaceHealthOptimized.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage optimized ({saved} reclaimed)'**
+  String workspaceHealthOptimized(String saved);
+
+  /// No description provided for @coverStudioTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize cover'**
+  String get coverStudioTitle;
+
+  /// No description provided for @coverStylePagePreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Page 1'**
+  String get coverStylePagePreview;
+
+  /// No description provided for @coverStyleClassic.
+  ///
+  /// In en, this message translates to:
+  /// **'Classic'**
+  String get coverStyleClassic;
+
+  /// No description provided for @coverStyleBand.
+  ///
+  /// In en, this message translates to:
+  /// **'Band'**
+  String get coverStyleBand;
+
+  /// No description provided for @coverStyleLinen.
+  ///
+  /// In en, this message translates to:
+  /// **'Linen'**
+  String get coverStyleLinen;
+
+  /// No description provided for @coverStyleMinimal.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimal'**
+  String get coverStyleMinimal;
+
+  /// No description provided for @coverStyleLeather.
+  ///
+  /// In en, this message translates to:
+  /// **'Journal'**
+  String get coverStyleLeather;
 }
 
 class _AppLocalizationsDelegate

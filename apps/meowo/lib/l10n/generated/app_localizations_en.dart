@@ -2360,4 +2360,85 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get harvestBadgeHighlight => 'Highlight';
+
+  @override
+  String get toolRuler => 'Ruler';
+
+  @override
+  String get rulerHide => 'Hide ruler';
+
+  @override
+  String get mathComposerToggle => 'Formulas';
+
+  @override
+  String get mathCatCommon => 'Basic';
+
+  @override
+  String get mathCatCalculus => 'Calculus';
+
+  @override
+  String get mathCatAlgebra => 'Matrices';
+
+  @override
+  String get mathCatGreek => 'Greek';
+
+  @override
+  String get mathCatRelations => 'Symbols';
+
+  @override
+  String markdownStatsSummary(int words, int minutes) {
+    return '$words words · ~$minutes min';
+  }
+
+  @override
+  String markdownHeadingsCount(int count) {
+    return '$count headings';
+  }
+
+  @override
+  String get workspaceHealthTitle => 'Storage & health';
+
+  @override
+  String get workspaceHealthOk => 'Database integrity verified';
+
+  @override
+  String get workspaceHealthIssue => 'Integrity warning detected';
+
+  @override
+  String get workspaceHealthBooks => 'Books';
+
+  @override
+  String get workspaceHealthNotes => 'Notes';
+
+  @override
+  String get workspaceHealthCatalog => 'Index & WAL';
+
+  @override
+  String get workspaceHealthOptimize => 'Optimize storage';
+
+  @override
+  String workspaceHealthOptimized(String saved) {
+    return 'Storage optimized ($saved reclaimed)';
+  }
+
+  @override
+  String get coverStudioTitle => 'Customize cover';
+
+  @override
+  String get coverStylePagePreview => 'Page 1';
+
+  @override
+  String get coverStyleClassic => 'Classic';
+
+  @override
+  String get coverStyleBand => 'Band';
+
+  @override
+  String get coverStyleLinen => 'Linen';
+
+  @override
+  String get coverStyleMinimal => 'Minimal';
+
+  @override
+  String get coverStyleLeather => 'Journal';
 }

@@ -25,6 +25,7 @@ import '../editor/study_dialogs.dart';
 import '../study/focus_timer.dart';
 import '../study/study_review_screen.dart';
 import 'document_cover_cache.dart';
+import 'cover_studio.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({
@@ -51,6 +52,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   final Set<String> _selected = {};
   late DocumentCoverCache _coverCache;
+  final Map<String, DocumentCoverTheme?> _customCovers = {};
   String? _lastLoadedDestKey;
   int _lastLoadedDestOrdinal = 0;
   int _destDirection = 1;
@@ -123,6 +125,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (oldWidget.workspace.repository != workspace.repository) {
       _coverCache.dispose();
       _coverCache = DocumentCoverCache(repository: workspace.repository);
+      _customCovers.clear();
     }
   }
 
@@ -1039,6 +1042,49 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return null;
   }
 
+  DocumentCoverTheme? _coverThemeFor(DocumentSummary doc) {
+    if (doc.kind == DocumentKind.book) return null;
+    if (_customCovers.length > 256) {
+      final liveIds = workspace.documents.map((d) => d.id).toSet();
+      _customCovers.removeWhere((id, _) => !liveIds.contains(id));
+    }
+    if (_customCovers.containsKey(doc.id)) return _customCovers[doc.id];
+    try {
+      final parsed = DocumentCoverTheme.decode(
+        workspace.repository.getSetting(coverSettingKey(doc.id)),
+      );
+      _customCovers[doc.id] = parsed;
+      return parsed;
+    } catch (_) {
+      // Do not permanently cache transient read failures.
+      return null;
+    }
+  }
+
+  Future<void> _customizeCover(DocumentSummary doc) async {
+    if (workspace.readOnly || doc.kind == DocumentKind.book) return;
+    final picked = await showCoverStudioSheet(
+      context,
+      documentTitle: doc.title,
+      initial: _coverThemeFor(doc),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      workspace.repository.setSetting(
+        coverSettingKey(doc.id),
+        picked.isCustom ? picked.encode() : null,
+      );
+      setState(() {
+        _customCovers[doc.id] = picked.isCustom ? picked : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
+    }
+  }
+
   Widget _buildDocumentCard(
     BuildContext context,
     DocumentSummary document, {
@@ -1050,6 +1096,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return _DocumentCard(
       document: document,
       coverCache: _coverCache,
+      customCover: _coverThemeFor(document),
       compactRow: compactRow,
       readingPosition: workspace.readingPositionFor(document.id),
       readOnly: workspace.readOnly,
@@ -1721,6 +1768,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       case 'export':
         await _exportSnapshot(doc);
+      case 'cover':
+        await _customizeCover(doc);
       case 'move':
         final folder = await _pickFolderDialog();
         if (folder == null) return;
@@ -2420,6 +2469,7 @@ class _DocumentCard extends StatelessWidget {
     super.key,
     required this.document,
     required this.coverCache,
+    this.customCover,
     this.compactRow = false,
     this.heroSpotlight = false,
     required this.readingPosition,
@@ -2438,6 +2488,7 @@ class _DocumentCard extends StatelessWidget {
 
   final DocumentSummary document;
   final DocumentCoverCache coverCache;
+  final DocumentCoverTheme? customCover;
   final bool compactRow;
   final bool heroSpotlight;
   final ReadingPosition? readingPosition;
@@ -2553,6 +2604,12 @@ class _DocumentCard extends StatelessWidget {
                   value: 'favorite',
                   child: Text(document.favorite ? l10n.unfavorite : l10n.favorite),
                 ),
+                if (document.kind != DocumentKind.book)
+                  PopupMenuItem(
+                    key: ValueKey('doc-menu-cover-${document.id}'),
+                    value: 'cover',
+                    child: Text(l10n.coverStudioTitle),
+                  ),
                 PopupMenuItem(value: 'move', child: Text(l10n.moveToFolder)),
                 const PopupMenuDivider(),
                 PopupMenuItem(value: 'trash', child: Text(l10n.moveToTrash)),
@@ -2567,6 +2624,33 @@ class _DocumentCard extends StatelessWidget {
     required bool isMiniature,
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final cover = customCover;
+    if (cover != null && cover.isCustom) {
+      final radius = BorderRadius.circular(isMiniature ? 6 : 8);
+      return AspectRatio(
+        aspectRatio: isMiniature ? 0.78 : 0.74,
+        child: Container(
+          key: ValueKey('cover-custom-${document.id}'),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: scheme.brightness == Brightness.light
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: isMiniature ? 5 : 9,
+                      offset: Offset(0, isMiniature ? 1.5 : 3),
+                    ),
+                  ]
+                : const [],
+          ),
+          child: VectorNotebookCover(
+            theme: cover,
+            title: document.title,
+            compact: isMiniature,
+          ),
+        ),
+      );
+    }
     coverCache.ensureLoaded(document);
     return ListenableBuilder(
       listenable: coverCache,

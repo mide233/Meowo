@@ -39,6 +39,7 @@ class EditorScreenActions {
     required this.onInsertAttachment,
     required this.onInsertBody,
     this.onOpenStamps,
+    this.onToggleRuler,
     required this.onPickPageBackground,
     this.onPickPageMargins,
     required this.onOpenPagePicker,
@@ -76,6 +77,7 @@ class EditorScreenActions {
   final VoidCallback onInsertAttachment;
   final VoidCallback onInsertBody;
   final VoidCallback? onOpenStamps;
+  final VoidCallback? onToggleRuler;
   final VoidCallback onPickPageBackground;
   final VoidCallback? onPickPageMargins;
   final VoidCallback onOpenPagePicker;
@@ -1723,6 +1725,28 @@ class EditorBottomBar extends StatelessWidget {
                               },
                         icon: const Icon(Icons.auto_awesome_outlined, size: 20),
                       ),
+                      ListenableBuilder(
+                        listenable: controller.brushState,
+                        builder: (context, _) => IconButton(
+                          key: const ValueKey('shape-ruler-button'),
+                          tooltip: controller.brushState.rulerOpen
+                              ? l10n.rulerHide
+                              : l10n.toolRuler,
+                          color: controller.brushState.rulerOpen
+                              ? scheme.primary
+                              : null,
+                          onPressed: controller.readOnly
+                              ? null
+                              : () {
+                                  if (actions.onToggleRuler != null) {
+                                    actions.onToggleRuler!();
+                                  } else {
+                                    controller.brushState.toggleRuler();
+                                  }
+                                },
+                          icon: const Icon(Icons.straighten_rounded, size: 20),
+                        ),
+                      ),
                       PopupMenuButton<String>(
                         key: const ValueKey('shape-kind-menu'),
                         tooltip: l10n.shapeKind,
@@ -2143,6 +2167,12 @@ class EditorBottomBar extends StatelessWidget {
                             } else {
                               unawaited(showVectorStampTray(context, controller));
                             }
+                          case 'ruler':
+                            if (actions.onToggleRuler != null) {
+                              actions.onToggleRuler!();
+                            } else {
+                              controller.brushState.toggleRuler();
+                            }
                           case 'body':
                             actions.onInsertBody();
                           case 'bodyStyle':
@@ -2192,6 +2222,27 @@ class EditorBottomBar extends StatelessWidget {
                               size: 20,
                             ),
                             title: Text(l10n.stampsTitle),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          key: const ValueKey('insert-ruler'),
+                          value: 'ruler',
+                          enabled: !controller.readOnly,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: Icon(
+                              Icons.straighten_rounded,
+                              size: 20,
+                              color: controller.brushState.rulerOpen
+                                  ? scheme.primary
+                                  : null,
+                            ),
+                            title: Text(
+                              controller.brushState.rulerOpen
+                                  ? l10n.rulerHide
+                                  : l10n.toolRuler,
+                            ),
                           ),
                         ),
                         PopupMenuItem(

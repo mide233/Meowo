@@ -739,6 +739,42 @@ class _FakeRepository implements MeowoRepository {
     int? nowMs,
   }) async =>
       DocumentBacklinks.empty;
+
+  @override
+  WorkspaceHealthModel getWorkspaceHealth() => const WorkspaceHealthModel(
+    ok: true,
+    integrityMessages: ['ok'],
+    schemaVersion: 3,
+    orphanDocumentFiles: 0,
+    documentsCount: 0,
+    booksCount: 0,
+    notesCount: 0,
+    trashCount: 0,
+    flashcardsCount: 0,
+    memosCount: 0,
+    todosCount: 0,
+    catalogDbBytes: 0,
+    catalogWalBytes: 0,
+    booksBytes: 0,
+    notesBytes: 0,
+  );
+
+  @override
+  Future<WorkspaceHealthModel> getWorkspaceHealthAsync() async =>
+      getWorkspaceHealth();
+
+  @override
+  WorkspaceOptimizeResult optimizeWorkspace() =>
+      const WorkspaceOptimizeResult(
+        ok: true,
+        beforeWalBytes: 0,
+        afterWalBytes: 0,
+        reclaimedBytes: 0,
+      );
+
+  @override
+  Future<WorkspaceOptimizeResult> optimizeWorkspaceAsync() async =>
+      optimizeWorkspace();
 }
 
 ({

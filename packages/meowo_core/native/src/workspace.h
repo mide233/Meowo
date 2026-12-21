@@ -170,6 +170,8 @@ class Workspace {
   json review_flashcard(const json& request);
   json get_study_heatmap(const json& request);
   json list_document_backlinks(const json& request);
+  json get_workspace_health();
+  json optimize_workspace();
 
   friend struct BookOpsAccess;
 };

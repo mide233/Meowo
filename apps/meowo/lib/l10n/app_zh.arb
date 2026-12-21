@@ -825,6 +825,47 @@
   },
   "harvestBadgeTape": "遮挡胶带",
   "harvestBadgeHighlight": "高亮摘录",
+  "toolRuler": "直尺",
+  "rulerHide": "隐藏直尺",
+  "mathComposerToggle": "公式栏",
+  "mathCatCommon": "常用",
+  "mathCatCalculus": "微积分",
+  "mathCatAlgebra": "线代",
+  "mathCatGreek": "希腊",
+  "mathCatRelations": "符号",
+  "markdownStatsSummary": "{words} 字 · 约 {minutes} 分钟",
+  "@markdownStatsSummary": {
+    "placeholders": {
+      "words": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "markdownHeadingsCount": "{count} 个标题",
+  "@markdownHeadingsCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "workspaceHealthTitle": "存储与健康检查",
+  "workspaceHealthOk": "数据库完整性校验通过",
+  "workspaceHealthIssue": "检测到完整性告警",
+  "workspaceHealthBooks": "书籍",
+  "workspaceHealthNotes": "笔记",
+  "workspaceHealthCatalog": "索引与日志",
+  "workspaceHealthOptimize": "优化并压缩存储",
+  "workspaceHealthOptimized": "存储已优化（释放 {saved}）",
+  "@workspaceHealthOptimized": {
+    "placeholders": {
+      "saved": { "type": "String" }
+    }
+  },
+  "coverStudioTitle": "自定义封面",
+  "coverStylePagePreview": "首页预览",
+  "coverStyleClassic": "经典精装",
+  "coverStyleBand": "腰封",
+  "coverStyleLinen": "布纹",
+  "coverStyleMinimal": "极简",
+  "coverStyleLeather": "皮面手账",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

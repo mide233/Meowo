@@ -1,0 +1,346 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../app/workspace_controller.dart';
+import '../../core/models.dart';
+import '../../l10n/error_text.dart';
+import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
+
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+/// Opens the local-first Workspace Storage & SQLite Health Diagnostics dialog.
+Future<void> showWorkspaceHealthDialog(
+  BuildContext context,
+  WorkspaceController workspace,
+) {
+  return showMeowoDialog<void>(
+    context: context,
+    builder: (_) => _WorkspaceHealthDialog(workspace: workspace),
+  );
+}
+
+class _WorkspaceHealthDialog extends StatefulWidget {
+  const _WorkspaceHealthDialog({required this.workspace});
+  final WorkspaceController workspace;
+
+  @override
+  State<_WorkspaceHealthDialog> createState() => _WorkspaceHealthDialogState();
+}
+
+class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
+  WorkspaceHealthModel? _health;
+  Object? _error;
+  bool _loading = true;
+  bool _optimizing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final res = await widget.workspace.repository.getWorkspaceHealthAsync();
+      if (!mounted) return;
+      setState(() {
+        _health = res;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _optimize() async {
+    if (_optimizing || widget.workspace.readOnly) return;
+    setState(() => _optimizing = true);
+    try {
+      final res = await widget.workspace.repository.optimizeWorkspaceAsync();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.workspaceHealthOptimized(
+                _formatBytes(res.reclaimedBytes),
+              ),
+            ),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, e))),
+        );
+    } finally {
+      if (mounted) setState(() => _optimizing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final h = _health;
+
+    return AlertDialog(
+      key: const ValueKey('workspace-health-dialog'),
+      scrollable: true,
+      title: Row(
+        children: [
+          Icon(Icons.health_and_safety_outlined, color: scheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l10n.workspaceHealthTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: _loading && h == null
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            : _error != null && h == null
+            ? Text(describeError(l10n, _error!))
+            : h == null
+            ? const SizedBox.shrink()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: h.ok
+                          ? scheme.primaryContainer.withValues(alpha: 0.55)
+                          : scheme.errorContainer.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(MeowoRadius.md),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          h.ok
+                              ? Icons.verified_outlined
+                              : Icons.warning_amber_rounded,
+                          size: 20,
+                          color: h.ok ? scheme.primary : scheme.error,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            h.ok
+                                ? l10n.workspaceHealthOk
+                                : l10n.workspaceHealthIssue,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!h.ok && h.integrityMessages.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      h.integrityMessages.take(3).join('\n'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  _StorageBar(health: h),
+                  const SizedBox(height: 10),
+                  _StatRow(
+                    color: scheme.primary,
+                    label: '${l10n.workspaceHealthBooks} (${h.booksCount})',
+                    value: _formatBytes(h.booksBytes),
+                  ),
+                  _StatRow(
+                    color: scheme.tertiary,
+                    label: '${l10n.workspaceHealthNotes} (${h.notesCount})',
+                    value: _formatBytes(h.notesBytes),
+                  ),
+                  _StatRow(
+                    color: scheme.secondary,
+                    label: l10n.workspaceHealthCatalog,
+                    value: _formatBytes(h.catalogBytes),
+                  ),
+                  if (h.trashCount > 0 || h.orphanDocumentFiles > 0) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        if (h.trashCount > 0) '${l10n.trash}: ${h.trashCount}',
+                        if (h.orphanDocumentFiles > 0)
+                          'Orphan files: ${h.orphanDocumentFiles}',
+                      ].join(' · '),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 20),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          '${l10n.backlinksFlashcards}: ${h.flashcardsCount}',
+                        ),
+                      ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${l10n.backlinksMemos}: ${h.memosCount}'),
+                      ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${l10n.backlinksTodos}: ${h.todosCount}'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
+      actions: [
+        if (!widget.workspace.readOnly)
+          OutlinedButton.icon(
+            key: const ValueKey('workspace-health-optimize-btn'),
+            onPressed: _optimizing ? null : () => unawaited(_optimize()),
+            icon: _optimizing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.cleaning_services_outlined, size: 17),
+            label: Text(l10n.workspaceHealthOptimize),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.close),
+        ),
+      ],
+    );
+  }
+}
+
+class _StorageBar extends StatelessWidget {
+  const _StorageBar({required this.health});
+  final WorkspaceHealthModel health;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final total = health.totalBytes <= 0 ? 1 : health.totalBytes;
+    final bFrac = (health.booksBytes / total).clamp(0.0, 1.0);
+    final nFrac = (health.notesBytes / total).clamp(0.0, 1.0);
+    final cFrac = (health.catalogBytes / total).clamp(0.0, 1.0);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        height: 10,
+        color: MeowoSurface.dividerColor(scheme),
+        child: Row(
+          children: [
+            if (bFrac > 0)
+              Flexible(
+                flex: (bFrac * 1000).round().clamp(1, 1000),
+                child: Container(color: scheme.primary),
+              ),
+            if (nFrac > 0)
+              Flexible(
+                flex: (nFrac * 1000).round().clamp(1, 1000),
+                child: Container(color: scheme.tertiary),
+              ),
+            if (cFrac > 0)
+              Flexible(
+                flex: (cFrac * 1000).round().clamp(1, 1000),
+                child: Container(color: scheme.secondary),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatRow extends StatelessWidget {
+  const _StatRow({
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+
+  final Color color;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

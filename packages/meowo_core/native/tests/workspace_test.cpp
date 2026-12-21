@@ -1760,3 +1760,33 @@ TEST(Workspace, StrokeOnlySaveFastPathUpdatesTimestampAndKeepsSearchText) {
   EXPECT_EQ(searched["items"][0]["id"], doc_id);
   EXPECT_EQ(searched["items"][0]["updatedAt"], saved["updatedAt"]);
 }
+
+TEST(Workspace, WorkspaceHealthAndOptimizeReportsIntegrityAndReclaimsWal) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Health Note"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  core.call({{"op", "set_setting"}, {"key", "cover." + doc_id}, {"value", "{\"style\":\"classic\",\"color\":4288432955}"}});
+
+  // Drop an orphan .meowo file in documents/ to verify orphan detection.
+  write_binary_file(temp.path / "documents" / "orphan-doc.meowo", "stub");
+
+  const json health = core.call({{"op", "get_workspace_health"}});
+  EXPECT_EQ(health["ok"], true);
+  EXPECT_EQ(health["orphanDocumentFiles"], 1);
+  EXPECT_EQ(health["counts"]["notes"], 1);
+  EXPECT_EQ(health["counts"]["documents"], 1);
+  EXPECT_GT(health["bytes"]["catalogDb"].get<int64_t>(), 0);
+  EXPECT_GT(health["bytes"]["notesTotal"].get<int64_t>(), 0);
+
+  const json opt = core.call({{"op", "optimize_workspace"}});
+  EXPECT_EQ(opt["ok"], true);
+  EXPECT_GE(opt["reclaimedBytes"].get<int64_t>(), 0);
+
+  // Purging the document also cleans its cover.<id> setting.
+  core.call({{"op", "purge_document"}, {"id", doc_id}});
+  const json cover_after =
+      core.call({{"op", "get_setting"}, {"key", "cover." + doc_id}});
+  EXPECT_TRUE(cover_after["value"].is_null());
+}

@@ -225,3 +225,89 @@ class DocumentBacklinks {
     );
   }
 }
+
+/// Read-only SQLite integrity & storage breakdown snapshot for the local workspace.
+class WorkspaceHealthModel {
+  const WorkspaceHealthModel({
+    required this.ok,
+    required this.integrityMessages,
+    required this.schemaVersion,
+    required this.orphanDocumentFiles,
+    required this.documentsCount,
+    required this.booksCount,
+    required this.notesCount,
+    required this.trashCount,
+    required this.flashcardsCount,
+    required this.memosCount,
+    required this.todosCount,
+    required this.catalogDbBytes,
+    required this.catalogWalBytes,
+    required this.booksBytes,
+    required this.notesBytes,
+  });
+
+  final bool ok;
+  final List<String> integrityMessages;
+  final int schemaVersion;
+  final int orphanDocumentFiles;
+  final int documentsCount;
+  final int booksCount;
+  final int notesCount;
+  final int trashCount;
+  final int flashcardsCount;
+  final int memosCount;
+  final int todosCount;
+  final int catalogDbBytes;
+  final int catalogWalBytes;
+  final int booksBytes;
+  final int notesBytes;
+
+  int get catalogBytes => catalogDbBytes + catalogWalBytes;
+  int get totalBytes => catalogBytes + booksBytes + notesBytes;
+
+  factory WorkspaceHealthModel.fromJson(Map<String, dynamic> json) {
+    final counts = json['counts'] is Map ? asMap(json['counts']) : const <String, dynamic>{};
+    final bytes = json['bytes'] is Map ? asMap(json['bytes']) : const <String, dynamic>{};
+    return WorkspaceHealthModel(
+      ok: readBool(json['ok'], true),
+      integrityMessages: [
+        for (final m in asList(json['integrityMessages'])) readString(m),
+      ],
+      schemaVersion: readInt(json['schemaVersion'], 3),
+      orphanDocumentFiles: readInt(json['orphanDocumentFiles']),
+      documentsCount: readInt(counts['documents']),
+      booksCount: readInt(counts['books']),
+      notesCount: readInt(counts['notes']),
+      trashCount: readInt(counts['trash']),
+      flashcardsCount: readInt(counts['flashcards']),
+      memosCount: readInt(counts['memos']),
+      todosCount: readInt(counts['todos']),
+      catalogDbBytes: readInt(bytes['catalogDb']),
+      catalogWalBytes: readInt(bytes['catalogWal']),
+      booksBytes: readInt(bytes['booksTotal']),
+      notesBytes: readInt(bytes['notesTotal']),
+    );
+  }
+}
+
+class WorkspaceOptimizeResult {
+  const WorkspaceOptimizeResult({
+    required this.ok,
+    required this.beforeWalBytes,
+    required this.afterWalBytes,
+    required this.reclaimedBytes,
+  });
+
+  final bool ok;
+  final int beforeWalBytes;
+  final int afterWalBytes;
+  final int reclaimedBytes;
+
+  factory WorkspaceOptimizeResult.fromJson(Map<String, dynamic> json) =>
+      WorkspaceOptimizeResult(
+        ok: readBool(json['ok'], true),
+        beforeWalBytes: readInt(json['beforeWalBytes']),
+        afterWalBytes: readInt(json['afterWalBytes']),
+        reclaimedBytes: readInt(json['reclaimedBytes']),
+      );
+}

@@ -2312,4 +2312,85 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get harvestBadgeHighlight => '高亮摘录';
+
+  @override
+  String get toolRuler => '直尺';
+
+  @override
+  String get rulerHide => '隐藏直尺';
+
+  @override
+  String get mathComposerToggle => '公式栏';
+
+  @override
+  String get mathCatCommon => '常用';
+
+  @override
+  String get mathCatCalculus => '微积分';
+
+  @override
+  String get mathCatAlgebra => '线代';
+
+  @override
+  String get mathCatGreek => '希腊';
+
+  @override
+  String get mathCatRelations => '符号';
+
+  @override
+  String markdownStatsSummary(int words, int minutes) {
+    return '$words 字 · 约 $minutes 分钟';
+  }
+
+  @override
+  String markdownHeadingsCount(int count) {
+    return '$count 个标题';
+  }
+
+  @override
+  String get workspaceHealthTitle => '存储与健康检查';
+
+  @override
+  String get workspaceHealthOk => '数据库完整性校验通过';
+
+  @override
+  String get workspaceHealthIssue => '检测到完整性告警';
+
+  @override
+  String get workspaceHealthBooks => '书籍';
+
+  @override
+  String get workspaceHealthNotes => '笔记';
+
+  @override
+  String get workspaceHealthCatalog => '索引与日志';
+
+  @override
+  String get workspaceHealthOptimize => '优化并压缩存储';
+
+  @override
+  String workspaceHealthOptimized(String saved) {
+    return '存储已优化（释放 $saved）';
+  }
+
+  @override
+  String get coverStudioTitle => '自定义封面';
+
+  @override
+  String get coverStylePagePreview => '首页预览';
+
+  @override
+  String get coverStyleClassic => '经典精装';
+
+  @override
+  String get coverStyleBand => '腰封';
+
+  @override
+  String get coverStyleLinen => '布纹';
+
+  @override
+  String get coverStyleMinimal => '极简';
+
+  @override
+  String get coverStyleLeather => '皮面手账';
 }

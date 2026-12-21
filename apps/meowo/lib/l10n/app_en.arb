@@ -825,6 +825,47 @@
   },
   "harvestBadgeTape": "Study tape",
   "harvestBadgeHighlight": "Highlight",
+  "toolRuler": "Ruler",
+  "rulerHide": "Hide ruler",
+  "mathComposerToggle": "Formulas",
+  "mathCatCommon": "Basic",
+  "mathCatCalculus": "Calculus",
+  "mathCatAlgebra": "Matrices",
+  "mathCatGreek": "Greek",
+  "mathCatRelations": "Symbols",
+  "markdownStatsSummary": "{words} words · ~{minutes} min",
+  "@markdownStatsSummary": {
+    "placeholders": {
+      "words": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "markdownHeadingsCount": "{count} headings",
+  "@markdownHeadingsCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "workspaceHealthTitle": "Storage & health",
+  "workspaceHealthOk": "Database integrity verified",
+  "workspaceHealthIssue": "Integrity warning detected",
+  "workspaceHealthBooks": "Books",
+  "workspaceHealthNotes": "Notes",
+  "workspaceHealthCatalog": "Index & WAL",
+  "workspaceHealthOptimize": "Optimize storage",
+  "workspaceHealthOptimized": "Storage optimized ({saved} reclaimed)",
+  "@workspaceHealthOptimized": {
+    "placeholders": {
+      "saved": { "type": "String" }
+    }
+  },
+  "coverStudioTitle": "Customize cover",
+  "coverStylePagePreview": "Page 1",
+  "coverStyleClassic": "Classic",
+  "coverStyleBand": "Band",
+  "coverStyleLinen": "Linen",
+  "coverStyleMinimal": "Minimal",
+  "coverStyleLeather": "Journal",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
