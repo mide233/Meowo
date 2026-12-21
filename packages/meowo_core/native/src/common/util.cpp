@@ -1,14 +1,9 @@
 #include "common/util.h"
 
 #include "common/error.h"
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <unistd.h>
+#include "common/platform_fs.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -17,10 +12,6 @@
 #include <limits>
 #include <random>
 #include <system_error>
-
-#ifndef RENAME_NOREPLACE
-#define RENAME_NOREPLACE (1 << 0)
-#endif
 
 namespace meowo {
 
@@ -261,29 +252,18 @@ void write_progress_json_atomic(const std::filesystem::path& target,
   if (target.empty()) return;
   try {
     const std::filesystem::path temp = target.string() + ".tmp-" + new_id();
-    const int fd = ::open(temp.string().c_str(),
-                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return;
-    size_t offset = 0;
-    bool ok = true;
-    while (offset < payload.size()) {
-      const ssize_t n = ::write(fd, payload.data() + offset, payload.size() - offset);
-      if (n < 0) {
-        if (errno == EINTR) continue;
-        ok = false;
-        break;
-      }
-      if (n == 0) {
-        ok = false;
-        break;
-      }
-      offset += static_cast<size_t>(n);
-    }
-    if (::close(fd) != 0) ok = false;
+    ExclusiveFile file;
+    std::string io_err;
+    if (!file.open_exclusive(temp, true, io_err)) return;
+    bool ok = file.write_all(payload.data(), payload.size(), io_err);
+    if (!file.close_only(io_err)) ok = false;
     std::error_code ec;
     if (ok) {
-      std::filesystem::rename(temp, target, ec);
-      if (ec) std::filesystem::remove(temp, ec);
+      std::string pub_err;
+      if (publish_temp_file_replace_platform(temp, target, pub_err) !=
+          PublishStatus::kOk) {
+        std::filesystem::remove(temp, ec);
+      }
     } else {
       std::filesystem::remove(temp, ec);
     }
@@ -390,18 +370,6 @@ void remove_tree_quietly(const std::filesystem::path& path) {
   std::filesystem::remove_all(path, ec);
 }
 
-namespace {
-void fsync_parent_dir_best_effort(const std::filesystem::path& target) {
-  const std::filesystem::path dir =
-      target.parent_path().empty() ? std::filesystem::path(".") : target.parent_path();
-  const int dir_fd = ::open(dir.string().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (dir_fd < 0) return;
-  while (::fsync(dir_fd) != 0 && errno == EINTR) {
-  }
-  ::close(dir_fd);
-}
-}  // namespace
-
 PublishStatus publish_temp_file(const std::filesystem::path& temp,
                                 const std::filesystem::path& target, bool overwrite,
                                 std::string& message) {
@@ -420,50 +388,12 @@ PublishStatus publish_temp_file(const std::filesystem::path& temp,
       message = "Target exists and is not a regular file";
       return PublishStatus::kFailed;
     }
-    std::error_code ec;
-    std::filesystem::rename(temp, target, ec);
-    if (ec) {
-      message = ec.message();
-      return PublishStatus::kFailed;
-    }
-    fsync_parent_dir_best_effort(target);
-    return PublishStatus::kOk;
+    return publish_temp_file_replace_platform(temp, target, message);
   }
   if (overwrite) {
-    std::error_code ec;
-    std::filesystem::rename(temp, target, ec);
-    if (ec) {
-      message = ec.message();
-      return PublishStatus::kFailed;
-    }
-    fsync_parent_dir_best_effort(target);
-    return PublishStatus::kOk;
+    return publish_temp_file_replace_platform(temp, target, message);
   }
-
-  const std::string from = temp.string();
-  const std::string to = target.string();
-#if defined(__linux__) && defined(SYS_renameat2)
-  if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
-                RENAME_NOREPLACE) == 0) {
-    fsync_parent_dir_best_effort(target);
-    return PublishStatus::kOk;
-  }
-  const int err = errno;
-  if (err == EEXIST) return PublishStatus::kExists;
-  if (err != ENOSYS && err != EINVAL && err != EOPNOTSUPP) {
-    message = std::strerror(err);
-    return PublishStatus::kFailed;
-  }
-#endif
-  if (::link(from.c_str(), to.c_str()) == 0) {
-    ::unlink(from.c_str());
-    fsync_parent_dir_best_effort(target);
-    return PublishStatus::kOk;
-  }
-  const int link_err = errno;
-  if (link_err == EEXIST) return PublishStatus::kExists;
-  message = std::strerror(link_err);
-  return PublishStatus::kFailed;
+  return publish_temp_file_noreplace_platform(temp, target, message);
 }
 
 std::string json_dump(const json& value) { return value.dump(); }

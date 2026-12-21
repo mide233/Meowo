@@ -159,6 +159,9 @@ class MeowoCore {
     var dir = Directory.current.absolute;
     for (var i = 0; i < 6; i++) {
       candidates.add('${dir.path}/packages/meowo_core/native/build/$name');
+      if (Platform.isWindows) {
+        candidates.add('${dir.path}/packages/meowo_core/native/build/Release/$name');
+      }
       candidates.add('${dir.path}/build/$name');
       final parent = dir.parent;
       if (parent.path == dir.path) break;

@@ -1,11 +1,10 @@
 #include "mupdf_export.h"
 
+#include "common/platform_fs.h"
 #include "common/util.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
-
-#include <sys/stat.h>
 
 #include <nlohmann/json.hpp>
 
@@ -30,10 +29,7 @@ namespace meowo {
 
 bool export_cancel_requested(const std::string& cancelPath) {
   if (cancelPath.empty()) return false;
-  // POSIX stat avoids C++ path construction/allocation in callers that poll
-  // this from inside MuPDF device callbacks / fz_try frames.
-  struct stat status;
-  return ::stat(cancelPath.c_str(), &status) == 0;
+  return path_exists_fast(cancelPath.c_str());
 }
 
 namespace {

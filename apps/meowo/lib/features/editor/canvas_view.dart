@@ -93,6 +93,8 @@ class CanvasViewState extends State<CanvasView> {
   bool _invertedEraser = false;
   Offset? _eraseLast;
   Offset? _eraserCursor;
+  Offset? _hoverCursor;
+  bool _hoverEraser = false;
   bool _drawingHighlighter = false;
   BrushKind _drawingBrush = BrushKind.ballpoint;
   Color _drawingColor = const Color(0xFF2B2A27);
@@ -719,6 +721,21 @@ class CanvasViewState extends State<CanvasView> {
     _liveInk.lasso = _lasso;
     _liveInk.eraserCursor = _eraserCursor;
     _liveInk.eraserRadius = controller.eraserRadius;
+    _liveInk.hoverCursor = _hoverCursor;
+    _liveInk.hoverRadius = _hoverEraser
+        ? controller.eraserRadius
+        : math.max(
+            2.0,
+            (controller.tool == EditorTool.highlighter
+                    ? controller.highlighterWidth
+                    : controller.penWidth) *
+                0.55,
+          );
+    _liveInk.hoverColor = _hoverEraser
+        ? const Color(0x9957534E)
+        : (controller.tool == EditorTool.highlighter
+              ? controller.highlighterColor.withValues(alpha: 0.7)
+              : controller.penColor.withValues(alpha: 0.85));
     _liveInk.zoomWindowBox =
         (!_isInfinite && !controller.readerMode && controller.brushState.zoomWindowOpen)
             ? controller.brushState.zoomWindowBox
@@ -925,11 +942,18 @@ class CanvasViewState extends State<CanvasView> {
                 Positioned.fill(
                   child: MouseRegion(
                     cursor: cursor,
+                    onExit: (_) {
+                      if (_hoverCursor != null) {
+                        _hoverCursor = null;
+                        _notifyLiveInk();
+                      }
+                    },
                     child: Semantics(
                       container: true,
                       label: context.l10n.canvasLabel,
                       child: Listener(
                         behavior: HitTestBehavior.opaque,
+                        onPointerHover: _onPointerHover,
                         onPointerSignal: _onPointerSignal,
                         onPointerPanZoomStart: _onPointerPanZoomStart,
                         onPointerPanZoomUpdate: _onPointerPanZoomUpdate,
@@ -1073,6 +1097,29 @@ class CanvasViewState extends State<CanvasView> {
   // ---------------------------------------------------------------------------
   // View gestures
   // ---------------------------------------------------------------------------
+
+  void _onPointerHover(PointerHoverEvent event) {
+    if (controller.isDisposed || controller.readOnly || controller.readerMode) {
+      if (_hoverCursor != null) {
+        _hoverCursor = null;
+        _notifyLiveInk();
+      }
+      return;
+    }
+    final isStylus = event.kind == PointerDeviceKind.stylus;
+    final isInverted = event.kind == PointerDeviceKind.invertedStylus;
+    if (!isStylus && !isInverted) {
+      if (_hoverCursor != null) {
+        _hoverCursor = null;
+        _notifyLiveInk();
+      }
+      return;
+    }
+    final pt = _toPage(event.localPosition);
+    _hoverCursor = pt;
+    _hoverEraser = isInverted || controller.tool == EditorTool.eraser;
+    _notifyLiveInk();
+  }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
@@ -2446,6 +2493,9 @@ class _CanvasLiveInk extends ChangeNotifier {
   List<Offset> lasso = const [];
   Offset? eraserCursor;
   double eraserRadius = 14.0;
+  Offset? hoverCursor;
+  double hoverRadius = 3.0;
+  Color hoverColor = const Color(0xCC2B2A27);
   Rect? zoomWindowBox;
 
   void bump() => notifyListeners();
@@ -2572,6 +2622,22 @@ class _CanvasPainter extends CustomPainter {
           ..color = const Color(0xCC57534E)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5 / math.max(scale, 0.01),
+      );
+    } else if (liveInk.hoverCursor != null && liveInk.points.isEmpty) {
+      final center = liveInk.hoverCursor!;
+      final radius = math.max(liveInk.hoverRadius, 2.5 / math.max(scale, 0.01));
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = liveInk.hoverColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.25 / math.max(scale, 0.01),
+      );
+      canvas.drawCircle(
+        center,
+        1.2 / math.max(scale, 0.01),
+        Paint()..color = liveInk.hoverColor,
       );
     }
     _paintSelection(canvas);

@@ -8,8 +8,6 @@
 #include "mupdf_import.h"
 #include "mupdf_reader.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cstdint>

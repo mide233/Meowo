@@ -2,15 +2,11 @@
 
 #include "asset_store.h"
 #include "common/error.h"
+#include "common/platform_fs.h"
 #include "document_store.h"
 #include "markdown_export.h"
 
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
 #include <limits>
 #include <cstdio>
@@ -394,10 +390,6 @@ void validate_export_target(const fs::path& target_path, bool overwrite) {
 
 }  // namespace
 
-Workspace::FileLock::~FileLock() {
-  if (fd >= 0) ::close(fd);
-}
-
 Workspace::Workspace(fs::path root, bool take_lock)
     : root_(fs::absolute(std::move(root))),
       workspace_path_(root_ / "workspace.sqlite") {
@@ -460,38 +452,20 @@ Workspace::~Workspace() = default;
 
 void Workspace::acquire_lock() {
   const fs::path lock_path = root_ / ".meowo.lock";
-  bool opened_readonly = false;
-  int fd = ::open(lock_path.string().c_str(),
-                  O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
-  if (fd < 0 && (errno == EACCES || errno == EROFS || errno == EPERM)) {
-    fd = ::open(lock_path.string().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    opened_readonly = true;
-  }
-  if (fd < 0) {
-    throw CoreError("workspace_open_failed",
-                    "Unable to open library lock file: " + std::string(std::strerror(errno)));
-  }
-  if (opened_readonly) {
-    // The directory or lock file is not writable: open in read-only mode
-    // instead of taking an exclusive lock and failing later on RW SQLite open.
-    ::close(fd);
-    read_only_ = true;
-    return;
-  }
-  if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
-    lock_.fd = fd;
+  std::string err;
+  const LockStatus status = lock_.try_lock_exclusive(lock_path, err);
+  if (status == LockStatus::kLocked) {
     read_only_ = false;
     return;
   }
-  const int error = errno;
-  ::close(fd);
-  if (error == EWOULDBLOCK || error == EAGAIN) {
-    // Another instance owns the library: keep the door open for reading.
+  if (status == LockStatus::kReadOnlyFs || status == LockStatus::kContended) {
+    // Either the directory is read-only or another instance owns the lock:
+    // keep the door open in strict read-only mode.
     read_only_ = true;
     return;
   }
   throw CoreError("workspace_open_failed",
-                  "Unable to lock library: " + std::string(std::strerror(error)));
+                  "Unable to lock library: " + err);
 }
 
 Workspace::ProbeResult Workspace::probe_workspace_db(const fs::path& path) const {
@@ -738,10 +712,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     }
   }
   if (fallback_readonly) {
-    if (lock_.fd >= 0) {
-      ::close(lock_.fd);
-      lock_.fd = -1;
-    }
+    lock_.unlock();
     read_only_ = true;
     open_readonly_workspace_db();
   }

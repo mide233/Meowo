@@ -1,12 +1,11 @@
 #include "mupdf_reader.h"
 
+#include "common/platform_fs.h"
 #include "common/util.h"
 #include "mupdf_blob_stream.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
-
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cmath>
@@ -68,8 +67,7 @@ bool document_is_encrypted(fz_context* ctx, fz_document* doc) {
 
 bool cancel_file_exists(const std::string& path) {
   if (path.empty()) return false;
-  struct stat status;
-  return ::stat(path.c_str(), &status) == 0;
+  return path_exists_fast(path.c_str());
 }
 
 bool utf8_sequence_length_cstr(const char* p, size_t& length) {

@@ -1,13 +1,11 @@
 #include "asset_store.h"
 
 #include "common/error.h"
+#include "common/platform_fs.h"
 
 #include <sqlite3.h>
-#include <fcntl.h>
-#include <unistd.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <system_error>
@@ -343,24 +341,16 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
   }
   const fs::path temp = target.string() + ".tmp-" + new_id();
   TempPath cleanup;
-  const int fd = ::open(temp.string().c_str(),
-                        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
-  if (fd < 0) {
+  ExclusiveFile file;
+  std::string io_err;
+  if (!file.open_exclusive(temp, false, io_err)) {
     sqlite3_blob_close(blob);
     throw CoreError("file_write_failed",
-                    "Unable to create target asset file: " +
-                        std::string(std::strerror(errno)));
+                    "Unable to create target asset file: " + io_err);
   }
   // Arm cleanup only after exclusive creation succeeded so a pre-existing
   // file/symlink at |temp| is never removed on EEXIST.
   cleanup.set(temp);
-  bool fd_closed = false;
-  const auto close_fd = [&]() {
-    if (!fd_closed) {
-      ::close(fd);
-      fd_closed = true;
-    }
-  };
   std::vector<char> buffer(kAssetCopyChunkBytes);
   int64_t offset = 0;
   try {
@@ -371,45 +361,26 @@ void extract_asset_to_file(Database& db, const std::string& asset_id,
           SQLITE_OK) {
         throw CoreError("asset_read_failed", "Unable to read asset chunk");
       }
-      size_t written = 0;
-      while (written < static_cast<size_t>(want)) {
-        const ssize_t n =
-            ::write(fd, buffer.data() + written, static_cast<size_t>(want) - written);
-        if (n < 0) {
-          if (errno == EINTR) continue;
-          throw CoreError("file_write_failed",
-                          "Unable to write asset file: " +
-                              std::string(std::strerror(errno)));
-        }
-        if (n == 0) throw CoreError("file_write_failed", "Unable to write asset file");
-        written += static_cast<size_t>(n);
+      if (!file.write_all(buffer.data(), static_cast<size_t>(want), io_err)) {
+        throw CoreError("file_write_failed",
+                        "Unable to write asset file: " + io_err);
       }
       offset += want;
     }
   } catch (...) {
     sqlite3_blob_close(blob);
-    close_fd();
+    file.close_quietly();
     throw;
   }
   const int close_rc = sqlite3_blob_close(blob);
   if (close_rc != SQLITE_OK) {
-    close_fd();
+    file.close_quietly();
     throw CoreError("asset_read_failed", "Unable to finish reading asset");
   }
-  while (::fsync(fd) != 0) {
-    if (errno == EINTR) continue;
-    const int sync_err = errno;
-    close_fd();
+  if (!file.sync_and_close(io_err)) {
     throw CoreError("file_write_failed",
-                    "Unable to flush target asset file: " +
-                        std::string(std::strerror(sync_err)));
+                    "Unable to finalize target asset file: " + io_err);
   }
-  if (::close(fd) != 0) {
-    fd_closed = true;
-    throw CoreError("file_write_failed",
-                    "Unable to finish writing target asset file");
-  }
-  fd_closed = true;
   std::string message;
   const PublishStatus status = publish_temp_file(temp, target, true, message);
   if (status == PublishStatus::kFailed) {

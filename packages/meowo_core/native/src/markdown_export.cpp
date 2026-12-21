@@ -1,15 +1,12 @@
 #include "markdown_export.h"
 
 #include "common/error.h"
+#include "common/platform_fs.h"
 #include "common/sqlite.h"
 #include "common/util.h"
 #include "document_store.h"
 
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -139,22 +136,14 @@ size_t longest_backtick_run(const std::string& content) {
 class MarkdownStream {
  public:
   explicit MarkdownStream(const fs::path& path) {
-    const std::string raw = path.string();
-    const int fd = ::open(raw.c_str(),
-                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
-                          0644);
-    if (fd < 0) {
-      const int error = errno;
+    std::string io_err;
+    if (!file_.open_exclusive(path, false, io_err)) {
       throw CoreError("storage_export_failed",
-                      "Unable to create Markdown export file: " +
-                          std::string(std::strerror(error)));
+                      "Unable to create Markdown export file: " + io_err);
     }
-    fd_ = fd;
   }
 
-  ~MarkdownStream() {
-    if (fd_ >= 0) ::close(fd_);
-  }
+  ~MarkdownStream() = default;
 
   MarkdownStream(const MarkdownStream&) = delete;
   MarkdownStream& operator=(const MarkdownStream&) = delete;
@@ -182,25 +171,17 @@ class MarkdownStream {
   int64_t finish() {
     ensure_newline();
     flush_buffer();
-    int failure = 0;
-    while (::fsync(fd_) != 0) {
-      if (errno == EINTR) continue;
-      failure = errno;
-      break;
-    }
-    if (::close(fd_) != 0 && failure == 0) failure = errno;
-    fd_ = -1;
-    if (failure != 0) {
+    std::string io_err;
+    if (!file_.sync_and_close(io_err)) {
       throw CoreError("storage_export_failed",
-                      "Unable to finalize Markdown export: " +
-                          std::string(std::strerror(failure)));
+                      "Unable to finalize Markdown export: " + io_err);
     }
     return bytes_;
   }
 
  private:
   static constexpr size_t kWriteBufferCapacity = 32ull * 1024ull;
-  int fd_ = -1;
+  ExclusiveFile file_;
   int64_t bytes_ = 0;
   bool has_block_ = false;
   bool last_newline_ = true;
@@ -242,22 +223,10 @@ class MarkdownStream {
   }
 
   void write_raw(const char* data, size_t length) {
-    size_t offset = 0;
-    while (offset < length) {
-      const size_t chunk = std::min<size_t>(length - offset, 1024ull * 1024ull);
-      const ssize_t written = ::write(fd_, data + offset, chunk);
-      if (written < 0) {
-        if (errno == EINTR) continue;
-        const int error = errno;
-        throw CoreError("storage_export_failed",
-                        "Unable to write Markdown export: " +
-                            std::string(std::strerror(error)));
-      }
-      if (written == 0) {
-        throw CoreError("storage_export_failed",
-                        "Unable to write Markdown export: short write");
-      }
-      offset += static_cast<size_t>(written);
+    std::string io_err;
+    if (!file_.write_all(data, length, io_err)) {
+      throw CoreError("storage_export_failed",
+                      "Unable to write Markdown export: " + io_err);
     }
   }
 };

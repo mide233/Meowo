@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/platform_fs.h"
 #include "common/sqlite.h"
 #include "common/util.h"
 
@@ -24,10 +25,6 @@ class Workspace {
   json info();
 
  private:
-  struct FileLock {
-    int fd = -1;
-    ~FileLock();
-  };
   enum class ProbeStatus { kValid, kInvalidFormat, kUnavailable };
   struct ProbeResult {
     ProbeStatus status = ProbeStatus::kUnavailable;
@@ -37,7 +34,7 @@ class Workspace {
   std::filesystem::path root_;
   std::filesystem::path workspace_path_;
   bool read_only_ = false;
-  FileLock lock_;
+  AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
   std::optional<std::string> legacy_backup_;
   std::mutex invoke_mutex_;

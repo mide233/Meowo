@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-if(ANDROID)
+if(ANDROID OR WIN32)
   add_library(meowo_sqlite3 STATIC ../../../third_party/sqlite3/sqlite3.c)
   target_include_directories(meowo_sqlite3 PUBLIC ../../../third_party/sqlite3)
   target_compile_definitions(meowo_sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION)
@@ -26,6 +26,7 @@ set(MEOWO_CORE_SOURCES
   src/markdown_export.cpp
   src/document_store.cpp
   src/asset_store.cpp
+  src/common/platform_fs.cpp
   src/common/sqlite.cpp
   src/common/util.cpp
 )
@@ -36,7 +37,11 @@ target_include_directories(meowo_core
   PRIVATE src ../../../third_party
 )
 target_link_libraries(meowo_core PRIVATE ${MEOWO_SQLITE_TARGET})
-target_compile_options(meowo_core PRIVATE -Wall -Wextra -Wpedantic)
+if(MSVC)
+  target_compile_options(meowo_core PRIVATE /W4 /utf-8)
+else()
+  target_compile_options(meowo_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 target_compile_definitions(meowo_core PRIVATE MEOWO_CORE_BUILD)
 
 if(MEOWO_WITH_MUPDF)
@@ -57,6 +62,14 @@ if(MEOWO_WITH_MUPDF)
       "${MEOWO_MUPDF_ANDROID_OBJ}/libmupdf_thirdparty_openjpeg.a"
       "${MEOWO_MUPDF_ANDROID_OBJ}/libmupdf_thirdparty_extract.a"
       "${MEOWO_MUPDF_ANDROID_OBJ}/libmupdf_thirdparty_brotli.a"
+    )
+  elseif(WIN32)
+    set(MEOWO_MUPDF_WIN_LIB_DIR "${MEOWO_MUPDF_ROOT}/platform/win32/x64/Release"
+        CACHE PATH "MuPDF Windows x64 static library directory")
+    set(MEOWO_MUPDF_LIBS
+      "${MEOWO_MUPDF_WIN_LIB_DIR}/libmupdf.lib"
+      "${MEOWO_MUPDF_WIN_LIB_DIR}/libthirdparty.lib"
+      "${MEOWO_MUPDF_WIN_LIB_DIR}/libresources.lib"
     )
   else()
     set(MEOWO_MUPDF_LIBS
@@ -79,6 +92,8 @@ if(MEOWO_WITH_MUPDF)
   if(ANDROID)
     target_link_libraries(meowo_core PRIVATE
       -Wl,--start-group ${MEOWO_MUPDF_LIBS} -Wl,--end-group z log)
+  elseif(WIN32)
+    target_link_libraries(meowo_core PRIVATE ${MEOWO_MUPDF_LIBS})
   else()
     target_link_libraries(meowo_core PRIVATE ${MEOWO_MUPDF_LIBS} m pthread dl)
   endif()
@@ -87,6 +102,7 @@ endif()
 set_target_properties(meowo_core PROPERTIES
   OUTPUT_NAME meowo_core
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 
 if(NOT ANDROID)
