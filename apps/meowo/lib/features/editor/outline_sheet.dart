@@ -19,20 +19,14 @@ class OutlineSheet extends StatefulWidget {
   State<OutlineSheet> createState() => _OutlineSheetState();
 }
 
-class _OutlineRow {
-  const _OutlineRow({
+class _OutlineNodeEntry {
+  const _OutlineNodeEntry({
     required this.path,
     required this.node,
-    required this.depth,
-    required this.hasChildren,
-    required this.expanded,
   });
 
   final String path;
   final BookOutlineNode node;
-  final int depth;
-  final bool hasChildren;
-  final bool expanded;
 }
 
 class _OutlineSheetState extends State<OutlineSheet> {
@@ -63,41 +57,222 @@ class _OutlineSheetState extends State<OutlineSheet> {
     return false;
   }
 
-  List<_OutlineRow> _flatten(
+  List<_OutlineNodeEntry> _visibleEntries(
     List<BookOutlineNode> nodes, {
     String prefix = '',
-    int depth = 0,
     String lowerQuery = '',
   }) {
-    final rows = <_OutlineRow>[];
+    final entries = <_OutlineNodeEntry>[];
     final filtering = lowerQuery.isNotEmpty;
     for (var i = 0; i < nodes.length; i++) {
       final node = nodes[i];
       if (filtering && !_nodeOrDescendantMatches(node, lowerQuery)) continue;
-      final path = '$prefix$i';
-      final hasChildren = node.children.isNotEmpty;
-      final expanded = filtering ? hasChildren : _expanded.contains(path);
-      rows.add(
-        _OutlineRow(
-          path: path,
-          node: node,
-          depth: depth,
-          hasChildren: hasChildren,
-          expanded: expanded,
-        ),
-      );
-      if (hasChildren && expanded) {
-        rows.addAll(
-          _flatten(
+      entries.add(_OutlineNodeEntry(path: '$prefix$i', node: node));
+    }
+    return entries;
+  }
+
+  void _toggleExpanded(String path) {
+    setState(() {
+      if (!_expanded.add(path)) {
+        _expanded.remove(path);
+      }
+    });
+  }
+
+  Widget _buildNodeSubtree(
+    BuildContext context, {
+    required _OutlineNodeEntry entry,
+    required int depth,
+    required String lowerQuery,
+    required int? currentSource,
+    required AppLocalizations l10n,
+    required ColorScheme scheme,
+    required bool reduced,
+  }) {
+    final node = entry.node;
+    final path = entry.path;
+    final filtering = lowerQuery.isNotEmpty;
+    final visibleChildren = node.children.isEmpty
+        ? const <_OutlineNodeEntry>[]
+        : _visibleEntries(
             node.children,
             prefix: '$path/',
-            depth: depth + 1,
             lowerQuery: lowerQuery,
+          );
+    final hasChildren = visibleChildren.isNotEmpty;
+    final expanded = filtering ? hasChildren : _expanded.contains(path);
+    final selected =
+        node.pageIndex != null && node.pageIndex == currentSource;
+    final title = node.title.trim().isEmpty ? l10n.untitled : node.title;
+    final docIndex = node.pageIndex == null
+        ? -1
+        : controller.pages.indexWhere(
+            (page) => !page.isNotePage && page.sourceIndex == node.pageIndex,
+          );
+    final clampedDepth = math.min(depth, 6);
+
+    final rowTile = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+        curve: MeowoMotion.standard,
+        decoration: BoxDecoration(
+          color: selected
+              ? scheme.primaryContainer.withValues(alpha: 0.55)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('outline-node-$path'),
+            onTap: () {
+              if (node.pageIndex == null && node.uri.isEmpty && hasChildren) {
+                _toggleExpanded(path);
+              } else {
+                unawaited(_activate(node));
+              }
+            },
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: 4 + clampedDepth * 16,
+                end: 10,
+                top: 2,
+                bottom: 2,
+              ),
+              child: Row(
+                children: [
+                  if (hasChildren)
+                    IconButton(
+                      key: ValueKey('outline-toggle-$path'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _toggleExpanded(path),
+                      icon: AnimatedRotation(
+                        turns: expanded ? 0.25 : 0.0,
+                        duration: reduced
+                            ? Duration.zero
+                            : const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: const Icon(
+                          Icons.chevron_right,
+                          size: MeowoIconSize.sm,
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 36),
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: selected,
+                      label: title,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Text(
+                          title,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.labelStyle(
+                            selected
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurface,
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (docIndex >= 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 120),
+                        child: Text(
+                          controller.pageLabelOrNumber(docIndex),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.captionStyle(
+                            selected ? scheme.primary : scheme.onSurfaceVariant,
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            tabularFigures: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (node.pageIndex == null && node.uri.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Icon(
+                        Icons.open_in_new,
+                        size: MeowoIconSize.xs,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
-        );
-      }
-    }
-    return rows;
+        ),
+      ),
+    );
+
+    if (!hasChildren) return rowTile;
+
+    final guideStart = 21.0 + clampedDepth * 16.0;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        rowTile,
+        MeowoReveal(
+          visible: expanded,
+          axis: Axis.vertical,
+          alignment: Alignment.topCenter,
+          slideOffset: const Offset(0, -0.05),
+          enterDuration: const Duration(milliseconds: 210),
+          exitDuration: const Duration(milliseconds: 160),
+          child: Stack(
+            children: [
+              PositionedDirectional(
+                start: guideStart,
+                top: 4,
+                bottom: 6,
+                width: 1,
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final child in visibleChildren)
+                    _buildNodeSubtree(
+                      context,
+                      entry: child,
+                      depth: depth + 1,
+                      lowerQuery: lowerQuery,
+                      currentSource: currentSource,
+                      l10n: l10n,
+                      scheme: scheme,
+                      reduced: reduced,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _activate(BookOutlineNode node) async {
@@ -176,8 +351,9 @@ class _OutlineSheetState extends State<OutlineSheet> {
           );
         }
         final lowerQuery = _filterQuery.trim().toLowerCase();
-        final rows = _flatten(info.outline, lowerQuery: lowerQuery);
+        final roots = _visibleEntries(info.outline, lowerQuery: lowerQuery);
         final currentSource = controller.currentSourceIndex;
+        final reduced = MeowoMotion.reduce(context);
         return Column(
           children: [
             Padding(
@@ -213,15 +389,11 @@ class _OutlineSheetState extends State<OutlineSheet> {
               ),
             Expanded(
               child: AnimatedSwitcher(
-                duration: MeowoMotion.reduce(context)
-                    ? Duration.zero
-                    : MeowoMotion.enterFast,
-                reverseDuration: MeowoMotion.reduce(context)
-                    ? Duration.zero
-                    : MeowoMotion.exitFast,
+                duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+                reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
                 switchInCurve: MeowoMotion.standard,
                 switchOutCurve: MeowoMotion.exit,
-                child: rows.isEmpty && lowerQuery.isNotEmpty
+                child: roots.isEmpty && lowerQuery.isNotEmpty
                     ? KeyedSubtree(
                         key: const ValueKey('outline-no-match'),
                         child: _centeredState(
@@ -237,169 +409,17 @@ class _OutlineSheetState extends State<OutlineSheet> {
                           horizontal: 6,
                           vertical: 4,
                         ),
-                        itemCount: rows.length,
-                        itemBuilder: (context, index) {
-                          final row = rows[index];
-                          final node = row.node;
-                          final selected =
-                              node.pageIndex != null &&
-                              node.pageIndex == currentSource;
-                          final title = node.title.trim().isEmpty
-                              ? l10n.untitled
-                              : node.title;
-                          final docIndex = node.pageIndex == null
-                              ? -1
-                              : controller.pages.indexWhere(
-                                  (page) =>
-                                      !page.isNotePage &&
-                                      page.sourceIndex == node.pageIndex,
-                                );
-                          final reduced = MeowoMotion.reduce(context);
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1),
-                            child: AnimatedContainer(
-                              duration: reduced
-                                  ? Duration.zero
-                                  : MeowoMotion.enterFast,
-                              curve: MeowoMotion.standard,
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? scheme.primaryContainer.withValues(
-                                        alpha: 0.55,
-                                      )
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Material(
-                                type: MaterialType.transparency,
-                                borderRadius: BorderRadius.circular(10),
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  key: ValueKey('outline-node-${row.path}'),
-                                  onTap: () {
-                                    if (node.pageIndex == null &&
-                                        node.uri.isEmpty &&
-                                        row.hasChildren) {
-                                      setState(() {
-                                        if (!_expanded.add(row.path)) {
-                                          _expanded.remove(row.path);
-                                        }
-                                      });
-                                    } else {
-                                      unawaited(_activate(node));
-                                    }
-                                  },
-                                  child: Padding(
-                                    padding: EdgeInsetsDirectional.only(
-                                      start: 4 + math.min(row.depth, 6) * 16,
-                                      end: 10,
-                                      top: 2,
-                                      bottom: 2,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        if (row.hasChildren)
-                                          IconButton(
-                                            key: ValueKey(
-                                              'outline-toggle-${row.path}',
-                                            ),
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            onPressed: () {
-                                              setState(() {
-                                                if (!_expanded.add(row.path)) {
-                                                  _expanded.remove(row.path);
-                                                }
-                                              });
-                                            },
-                                            icon: AnimatedRotation(
-                                              turns: row.expanded ? 0.25 : 0.0,
-                                              duration: reduced
-                                                  ? Duration.zero
-                                                  : MeowoMotion.enterFast,
-                                              curve: MeowoMotion.standard,
-                                                child: const Icon(
-                                                  Icons.chevron_right,
-                                                  size: MeowoIconSize.sm,
-                                                ),
-                                            ),
-                                          )
-                                        else
-                                          const SizedBox(width: 36),
-                                        Expanded(
-                                          child: Semantics(
-                                            button: true,
-                                            selected: selected,
-                                            label: title,
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    vertical: 9,
-                                                  ),
-                                              child: Text(
-                                                title,
-                                                maxLines: 3,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: MeowoType.labelStyle(
-                                                  selected
-                                                      ? scheme
-                                                            .onPrimaryContainer
-                                                      : scheme.onSurface,
-                                                  weight: selected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w400,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        if (docIndex >= 0)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 8,
-                                            ),
-                                            child: ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 120,
-                                              ),
-                                              child: Text(
-                                                controller.pageLabelOrNumber(
-                                                  docIndex,
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: MeowoType.captionStyle(
-                                                  selected
-                                                      ? scheme.primary
-                                                      : scheme.onSurfaceVariant,
-                                                  weight: selected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w400,
-                                                  tabularFigures: true,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (node.pageIndex == null &&
-                                            node.uri.isNotEmpty)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 6,
-                                            ),
-                                            child: Icon(
-                                              Icons.open_in_new,
-                                              size: MeowoIconSize.xs,
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                        itemCount: roots.length,
+                        itemBuilder: (context, index) => _buildNodeSubtree(
+                          context,
+                          entry: roots[index],
+                          depth: 0,
+                          lowerQuery: lowerQuery,
+                          currentSource: currentSource,
+                          l10n: l10n,
+                          scheme: scheme,
+                          reduced: reduced,
+                        ),
                       ),
               ),
             ),

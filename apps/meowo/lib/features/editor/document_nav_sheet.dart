@@ -48,11 +48,6 @@ class DocumentNavPanel extends StatelessWidget {
           : MeowoSurface.floatingColor(scheme),
       surfaceTintColor: Colors.transparent,
       child: Column(
-        key: ValueKey(
-          effectiveTab == DocumentNavTab.outline
-              ? 'outline-sheet'
-              : 'page-picker-sheet',
-        ),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
@@ -123,30 +118,39 @@ class DocumentNavPanel extends StatelessWidget {
           ),
           Expanded(
             child: isBook
-                ? IndexedStack(
+                ? _AnimatedNavTabBody(
                     index: effectiveTab == DocumentNavTab.pages ? 0 : 1,
                     children: [
-                      PagePickerSheet(
-                        key: const ValueKey('nav-body-pages'),
-                        controller: controller,
-                        embedded: true,
-                        onSelectPage: docked ? onSelectPage : null,
-                        keepOpenOnInsert: docked,
+                      KeyedSubtree(
+                        key: const ValueKey('page-picker-sheet'),
+                        child: PagePickerSheet(
+                          key: const ValueKey('nav-body-pages'),
+                          controller: controller,
+                          embedded: true,
+                          onSelectPage: docked ? onSelectPage : null,
+                          keepOpenOnInsert: docked,
+                        ),
                       ),
-                      OutlineSheet(
-                        key: const ValueKey('nav-body-outline'),
-                        controller: controller,
-                        embedded: true,
-                        keepOpenOnNavigate: docked,
+                      KeyedSubtree(
+                        key: const ValueKey('outline-sheet'),
+                        child: OutlineSheet(
+                          key: const ValueKey('nav-body-outline'),
+                          controller: controller,
+                          embedded: true,
+                          keepOpenOnNavigate: docked,
+                        ),
                       ),
                     ],
                   )
-                : PagePickerSheet(
-                    key: const ValueKey('nav-body-pages'),
-                    controller: controller,
-                    embedded: true,
-                    onSelectPage: docked ? onSelectPage : null,
-                    keepOpenOnInsert: docked,
+                : KeyedSubtree(
+                    key: const ValueKey('page-picker-sheet'),
+                    child: PagePickerSheet(
+                      key: const ValueKey('nav-body-pages'),
+                      controller: controller,
+                      embedded: true,
+                      onSelectPage: docked ? onSelectPage : null,
+                      keepOpenOnInsert: docked,
+                    ),
                   ),
           ),
         ],
@@ -259,6 +263,146 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Keeps both Pages and Outline subtrees persistently mounted (offstage when
+/// settled inactive) so scroll offsets, cached thumbnails, and filter queries
+/// survive tab swaps, while animating directional horizontal slide + fade on
+/// GPU compositor layers whenever the active tab changes.
+class _AnimatedNavTabBody extends StatefulWidget {
+  const _AnimatedNavTabBody({
+    required this.index,
+    required this.children,
+  });
+
+  final int index;
+  final List<Widget> children;
+
+  @override
+  State<_AnimatedNavTabBody> createState() => _AnimatedNavTabBodyState();
+}
+
+class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 210),
+    value: 1.0,
+  )..addStatusListener(_onStatus);
+
+  late int _currentIndex = widget.index;
+  int? _outgoingIndex;
+  double _direction = 1.0;
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _outgoingIndex != null) {
+      if (mounted) {
+        setState(() => _outgoingIndex = null);
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedNavTabBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index != _currentIndex) {
+      final prev = _currentIndex;
+      _direction = widget.index > prev ? 1.0 : -1.0;
+      _currentIndex = widget.index;
+      if (MeowoMotion.reduce(context)) {
+        _outgoingIndex = null;
+        _controller.value = 1.0;
+      } else {
+        _outgoingIndex = prev;
+        _controller.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final dir = _direction * (isRtl ? -1.0 : 1.0);
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < widget.children.length; i++)
+            _buildPane(
+              index: i,
+              child: widget.children[i],
+              curved: curved,
+              dir: dir,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPane({
+    required int index,
+    required Widget child,
+    required Animation<double> curved,
+    required double dir,
+  }) {
+    final isCurrent = index == _currentIndex;
+    final isOutgoing = index == _outgoingIndex;
+    final visible = isCurrent || isOutgoing;
+
+    Widget content = RepaintBoundary(child: child);
+    if (isCurrent && _outgoingIndex != null) {
+      content = FadeTransition(
+        opacity: CurvedAnimation(
+          parent: _controller,
+          curve: const Interval(0.12, 1.0, curve: Curves.easeOut),
+        ),
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0.14 * dir, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: content,
+        ),
+      );
+    } else if (isOutgoing) {
+      content = IgnorePointer(
+        child: FadeTransition(
+          opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
+            CurvedAnimation(
+              parent: _controller,
+              curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+            ),
+          ),
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: Offset.zero,
+              end: Offset(-0.10 * dir, 0),
+            ).animate(curved),
+            child: content,
+          ),
+        ),
+      );
+    }
+
+    return TickerMode(
+      enabled: visible,
+      child: Offstage(
+        offstage: !visible,
+        child: content,
       ),
     );
   }
