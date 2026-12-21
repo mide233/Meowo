@@ -955,8 +955,10 @@ class _MeowoShellState extends State<MeowoShell>
                     // cuts QHD+ overdraw in half during Enter/Return).
                     final exposedFraction =
                         (1.0 - _shellCurve.value).clamp(0.0, 1.0);
-                    if (exposedFraction >= 0.999) return child!;
                     return ClipRect(
+                      clipBehavior: exposedFraction >= 0.999
+                          ? Clip.none
+                          : Clip.hardEdge,
                       clipper: _LeadingStripClipper(exposedFraction),
                       child: child,
                     );
@@ -1912,6 +1914,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     parent: _switchCtrl,
     curve: MeowoMotion.standard,
   );
+  late final Animation<double> _switchOpacity = Tween<double>(
+    begin: 0.55,
+    end: 1.0,
+  ).animate(_switchCurve);
 
   @override
   void initState() {
@@ -1960,20 +1966,21 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       ],
     );
 
-    // Subtle 6px directional glide + crisp fade (145ms) when switching top-level
-    // home destinations, zero FBO when resting (value == 1.0).
-    final Widget body = AnimatedBuilder(
-      animation: _switchCurve,
-      child: stacked,
-      builder: (context, child) {
-        final t = _switchCurve.value;
-        if (t >= 0.999) return child!;
-        final dx = (1.0 - t) * 8.0 * _switchDir;
-        return Transform.translate(
-          offset: Offset(dx, 0),
-          child: Opacity(opacity: (0.45 + 0.55 * t).clamp(0.0, 1.0), child: child),
-        );
-      },
+    // Keep widget tree topology 100% constant across t = 0..1 so switching
+    // Library <-> To Do <-> Memos NEVER unmounts/remounts IndexedStack or
+    // resets DocumentCoverCache / entrance animations. At rest (t == 1.0),
+    // FadeTransition short-circuits compositing (0 FBO) and Offset.zero is
+    // an identity transform.
+    final Widget body = FadeTransition(
+      opacity: _switchOpacity,
+      child: AnimatedBuilder(
+        animation: _switchCurve,
+        child: stacked,
+        builder: (context, child) {
+          final dx = (1.0 - _switchCurve.value) * 8.0 * _switchDir;
+          return Transform.translate(offset: Offset(dx, 0), child: child);
+        },
+      ),
     );
 
     if (widget.wide) {

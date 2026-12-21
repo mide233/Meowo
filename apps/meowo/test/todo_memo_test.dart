@@ -8,6 +8,7 @@ import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
+import 'package:meowo/features/library/library_screen.dart';
 import 'package:meowo/features/memo/memo_controller.dart';
 import 'package:meowo/features/memo/memo_detail_screen.dart';
 import 'package:meowo/platform/export_target.dart';
@@ -288,5 +289,36 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('todo-heading-selector')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('todo-sheet-new-list')), findsOneWidget);
+  });
+
+  testWidgets('Returning from To Do or Memos to Library preserves LibraryScreen state without remount flashing', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Drawer), findsNothing);
+    final initialLibState = tester.state(find.byType(LibraryScreen));
+
+    await tester.tap(find.text('To Do'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state(find.byType(LibraryScreen)), initialLibState),
+      isTrue,
+    );
+
+    await tester.tap(find.text('Memos'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state(find.byType(LibraryScreen)), initialLibState),
+      isTrue,
+    );
   });
 }

@@ -38,7 +38,6 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  final _narrowScaffoldKey = GlobalKey<ScaffoldState>();
   final _search = TextEditingController();
   Timer? _debounce;
   bool _selecting = false;
@@ -266,7 +265,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   padding: const EdgeInsets.fromLTRB(18, 20, 14, 12),
                   child: Row(
                     children: [
-                      const _Logo(),
+                      const MeowoLogo(),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -316,63 +315,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _narrowLayout(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      key: _narrowScaffoldKey,
-      drawer: Drawer(
-        width: 288,
-        backgroundColor: scheme.surface,
-        surfaceTintColor: Colors.transparent,
-        child: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 18, 14, 10),
-                child: Row(
-                  children: [
-                    const _Logo(size: 34),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        context.l10n.appTitle,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _LocationList(
-                  workspace: workspace,
-                  onChanged: () {
-                    _clearSelection();
-                    Navigator.of(context).maybePop();
-                  },
-                ),
-              ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  leading: const Icon(Icons.settings_outlined),
-                  title: Text(context.l10n.settings),
-                  dense: true,
-                  onTap: () {
-                    Navigator.of(context).maybePop();
-                    _showSettings();
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      body: Column(
+    return ColoredBox(
+      color: MeowoSurface.pageColor(scheme),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           MeowoReveal(
@@ -384,6 +329,84 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           Expanded(child: _buildMain(context, wide: false)),
         ],
+      ),
+    );
+  }
+
+  /// FlClash-style adaptive sheet replacing the portrait sidebar/drawer so
+  /// users can switch between All / Favorites / Trash and manage folders cleanly.
+  Future<void> _openLocationsSheet() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showMeowoAdaptiveSheet<void>(
+      context: context,
+      initialChildSize: 0.62,
+      minChildSize: 0.38,
+      maxChildSize: 0.88,
+      maxDialogHeight: 540,
+      builder: (sheetContext, scrollController) => ListenableBuilder(
+        listenable: workspace,
+        builder: (context, _) {
+          final l10n = context.l10n;
+          final scheme = Theme.of(context).colorScheme;
+          return Column(
+            children: [
+              SizedBox(
+                height: MeowoControl.inspectorHeaderHeight,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.folders,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (!workspace.readOnly)
+                        TextButton.icon(
+                          key: const ValueKey('library-sheet-new-folder'),
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(
+                              _LocationList._showFolderDialog(
+                                this.context,
+                                workspace,
+                                parentId: null,
+                                existing: null,
+                              ),
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.create_new_folder_outlined,
+                            size: MeowoIconSize.sm,
+                          ),
+                          label: Text(l10n.newFolder),
+                        ),
+                      IconButton(
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+              Expanded(
+                child: _LocationList(
+                  workspace: workspace,
+                  scrollController: scrollController,
+                  showCreateButton: false,
+                  onChanged: () {
+                    _clearSelection();
+                    Navigator.of(sheetContext).pop();
+                  },
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -741,18 +764,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: Row(
             children: [
               Expanded(
-                child: _LibraryHeaderAxisSwitcher(
-                  valueKey: 'narrow-hdr-$destKey-$title',
-                  direction: _destDirection,
-                  child: Text(
-                    '$title · ${docCountText(l10n, count)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: MeowoPressScale(
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                      child: InkWell(
+                        key: const ValueKey('library-heading-selector'),
+                        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                        onTap: _openLocationsSheet,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 3,
+                          ),
+                          child: _LibraryHeaderAxisSwitcher(
+                            valueKey: 'narrow-hdr-$destKey-$title',
+                            direction: _destDirection,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '$title · ${docCountText(l10n, count)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: MeowoType.labelStyle(
+                                      scheme.onSurface,
+                                      weight: FontWeight.w600,
+                                      tabularFigures: true,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: MeowoIconSize.sm,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -881,8 +936,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
         MeowoHomeTopBar(
           workspace: workspace,
-          drawerButtonKey: const ValueKey('library-drawer-button'),
-          onOpenDrawer: () => _narrowScaffoldKey.currentState?.openDrawer(),
+          trailingActions: [
+            IconButton(
+              key: const ValueKey('library-locations-sheet-btn'),
+              tooltip: l10n.folders,
+              onPressed: _openLocationsSheet,
+              icon: const Icon(
+                Icons.folder_outlined,
+                size: MeowoIconSize.md,
+              ),
+            ),
+          ],
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
@@ -1821,10 +1885,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
 }
 
 class _LocationList extends StatelessWidget {
-  const _LocationList({required this.workspace, required this.onChanged});
+  const _LocationList({
+    required this.workspace,
+    required this.onChanged,
+    this.scrollController,
+    this.showCreateButton = true,
+  });
 
   final WorkspaceController workspace;
   final VoidCallback onChanged;
+  final ScrollController? scrollController;
+  final bool showCreateButton;
 
   @override
   Widget build(BuildContext context) {
@@ -1840,7 +1911,8 @@ class _LocationList extends StatelessWidget {
             LibraryFilter.trash => 2,
           };
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      controller: scrollController,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
         Stack(
           children: [
@@ -1908,14 +1980,20 @@ class _LocationList extends StatelessWidget {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: l10n.newFolder,
-              visualDensity: VisualDensity.compact,
-              onPressed: workspace.readOnly
-                  ? null
-                  : () => _showFolderDialog(context, workspace, parentId: null, existing: null),
-              icon: const Icon(Icons.create_new_folder_outlined, size: 19),
-            ),
+            if (showCreateButton)
+              IconButton(
+                tooltip: l10n.newFolder,
+                visualDensity: VisualDensity.compact,
+                onPressed: workspace.readOnly
+                    ? null
+                    : () => _showFolderDialog(
+                        context,
+                        workspace,
+                        parentId: null,
+                        existing: null,
+                      ),
+                icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+              ),
           ],
         ),
         if (folders.isEmpty)
@@ -3105,25 +3183,6 @@ class _DocumentCard extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Logo extends StatelessWidget {
-  const _Logo({this.size = 38});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(size * 0.32),
-      ),
-      child: Icon(Icons.pets, color: scheme.onPrimaryContainer, size: size * 0.55),
     );
   }
 }

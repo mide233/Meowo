@@ -846,17 +846,18 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Portrait tablet uses the Navigation Drawer as the single navigation source
-    // without duplicating filter/folder chips below the search bar.
-    expect(find.byKey(const ValueKey('library-drawer-button')), findsOneWidget);
+    // Portrait uses the FlClash adaptive Locations & Folders sheet with zero
+    // sidebar/drawer and without duplicating folder chips below the search bar.
+    expect(find.byType(Drawer), findsNothing);
+    expect(find.byKey(const ValueKey('library-locations-sheet-btn')), findsOneWidget);
     expect(find.byKey(ValueKey('narrow-folder-chip-$folderId')), findsNothing);
 
-    // Open navigation drawer and tap the folder to enter it cleanly.
-    await tester.tap(find.byKey(const ValueKey('library-drawer-button')));
+    // Open locations sheet and tap the folder to enter it cleanly.
+    await tester.tap(find.byKey(const ValueKey('library-locations-sheet-btn')));
     await tester.pumpAndSettle();
-    expect(find.byType(Drawer), findsOneWidget);
+    expect(find.byKey(const ValueKey('library-sheet-new-folder')), findsOneWidget);
     await tester.tap(
-      find.descendant(of: find.byType(Drawer), matching: find.text('Lectures')),
+      find.descendant(of: find.byType(Dialog), matching: find.text('Lectures')),
     );
     await tester.pumpAndSettle();
     expect(workspace.selectedFolderId, folderId);
