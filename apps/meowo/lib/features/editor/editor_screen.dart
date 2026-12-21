@@ -29,6 +29,8 @@ import 'reader_ui.dart';
 import 'study_dialogs.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/theme.dart';
 import 'brush_presets.dart';
@@ -174,9 +176,12 @@ class EditorScreenState extends State<EditorScreen> {
       if (code == 'layer_locked' && !controller.readOnly) {
         final activeId = controller.activeLayerId;
         if (activeId != null) {
+          final accessible = MediaQuery.accessibleNavigationOf(context);
           _showSnack(
             _noticeText(l10n, code),
-            duration: const Duration(seconds: 4),
+            duration: accessible
+                ? const Duration(minutes: 1)
+                : const Duration(seconds: 10),
             action: SnackBarAction(
               key: const ValueKey('notice-unlock-layer'),
               label: l10n.layerUnlock,
@@ -550,6 +555,7 @@ class EditorScreenState extends State<EditorScreen> {
                     );
 
                     final Widget workspacePane;
+                    final reduced = MeowoMotion.reduce(context);
                     if (floatingChrome) {
                       workspacePane = Stack(
                         children: [
@@ -561,13 +567,21 @@ class EditorScreenState extends State<EditorScreen> {
                             child: IgnorePointer(
                               ignoring: _focusMode,
                               child: AnimatedSlide(
-                                duration: const Duration(milliseconds: 240),
-                                curve: Curves.easeOutCubic,
-                                offset: _focusMode
+                                duration: reduced
+                                    ? Duration.zero
+                                    : (_focusMode
+                                          ? MeowoMotion.exitFast
+                                          : MeowoMotion.enterMedium),
+                                curve: _focusMode
+                                    ? MeowoMotion.exit
+                                    : MeowoMotion.standard,
+                                offset: (_focusMode && !reduced)
                                     ? const Offset(0, 1.1)
                                     : Offset.zero,
                                 child: AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 180),
+                                  duration: _focusMode
+                                      ? MeowoMotion.exitFast
+                                      : MeowoMotion.enterFast,
                                   opacity: _focusMode ? 0.0 : 1.0,
                                   child: bottomChromeWidgets,
                                 ),
@@ -575,34 +589,47 @@ class EditorScreenState extends State<EditorScreen> {
                             ),
                           ),
                           if (_focusMode)
-                            Positioned(
+                            PositionedDirectional(
                               top: 12,
-                              right: 14,
+                              end: 14,
                               child: SafeArea(
                                 bottom: false,
-                                child: Material(
-                                  key: const ValueKey('editor-focus-exit'),
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerLowest
-                                      .withValues(alpha: 0.88),
-                                  elevation: 3,
-                                  shape: const StadiumBorder(),
-                                  child: InkWell(
-                                    customBorder: const StadiumBorder(),
-                                    onTap: () =>
-                                        setState(() => _focusMode = false),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 8,
-                                      ),
-                                      child: Icon(
-                                        Icons.fullscreen_exit_rounded,
-                                        size: 20,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface,
+                                child: Tooltip(
+                                  message: l10n.exitFocusMode,
+                                  excludeFromSemantics: true,
+                                  child: Semantics(
+                                    button: true,
+                                    label: l10n.exitFocusMode,
+                                    child: Container(
+                                      key: const ValueKey('editor-focus-exit'),
+                                      decoration:
+                                          MeowoSurface.floatingGlassDecoration(
+                                            context,
+                                            radius: 999,
+                                          ),
+                                      child: Material(
+                                        type: MaterialType.transparency,
+                                        shape: const StadiumBorder(),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: InkWell(
+                                          customBorder: const StadiumBorder(),
+                                          onTap: () => setState(
+                                            () => _focusMode = false,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 8,
+                                            ),
+                                            child: Icon(
+                                              Icons.fullscreen_exit_rounded,
+                                              size: 20,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface,
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -799,6 +826,9 @@ class EditorScreenState extends State<EditorScreen> {
     required Widget child,
     Offset hiddenOffset = Offset.zero,
   }) {
+    final reduced = MeowoMotion.reduce(context);
+    final duration = visible ? MeowoMotion.enterMedium : MeowoMotion.exitFast;
+    final curve = visible ? MeowoMotion.standard : MeowoMotion.exit;
     return ExcludeFocus(
       excluding: !visible,
       child: ExcludeSemantics(
@@ -806,13 +836,13 @@ class EditorScreenState extends State<EditorScreen> {
         child: IgnorePointer(
           ignoring: !visible,
           child: AnimatedSlide(
-            offset: visible ? Offset.zero : hiddenOffset,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+            offset: (visible || reduced) ? Offset.zero : hiddenOffset,
+            duration: reduced ? Duration.zero : duration,
+            curve: curve,
             child: AnimatedOpacity(
               opacity: visible ? 1 : 0,
-              duration: const Duration(milliseconds: 190),
-              curve: Curves.easeOutCubic,
+              duration: reduced ? MeowoMotion.exitFast : duration,
+              curve: curve,
               child: child,
             ),
           ),

@@ -1661,4 +1661,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get splitNotesSuffix => '笔记';
+
+  @override
+  String get focusMode => '专注模式';
+
+  @override
+  String get exitFocusMode => '退出专注模式';
 }

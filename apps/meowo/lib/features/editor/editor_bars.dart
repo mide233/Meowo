@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/error_feedback.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
@@ -142,7 +144,7 @@ class EditorTopBar extends StatelessWidget {
     return Material(
       color: scheme.surface,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 54),
+        constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
@@ -208,14 +210,17 @@ class EditorTopBar extends StatelessWidget {
               if (onToggleFocus != null && !compact)
                 IconButton(
                   key: const ValueKey('editor-focus-toggle'),
-                  tooltip: focusMode ? l10n.close : l10n.fitPage,
+                  tooltip: focusMode ? l10n.exitFocusMode : l10n.focusMode,
                   visualDensity: VisualDensity.compact,
                   onPressed: onToggleFocus,
-                  icon: Icon(
-                    focusMode
-                        ? Icons.fullscreen_exit_rounded
-                        : Icons.fullscreen_rounded,
-                    size: 21,
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      focusMode
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      key: ValueKey(focusMode),
+                      size: 21,
+                    ),
                   ),
                 ),
               PopupMenuButton<String>(
@@ -899,20 +904,10 @@ class EditorBottomBar extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest.withValues(alpha: 0.84),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.65),
-                width: 0.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.shadow.withValues(alpha: 0.10),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+            decoration: MeowoSurface.floatingGlassDecoration(
+              context,
+              radius: 18,
+              lightAlpha: 0.86,
             ),
             child: Material(
               type: MaterialType.transparency,
@@ -1571,7 +1566,7 @@ class EditorBottomBar extends StatelessWidget {
                         ),
                       ],
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 12, 8),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1589,26 +1584,17 @@ class EditorBottomBar extends StatelessWidget {
     }
 
     Widget buildSculpturalDock() {
+      // Concentric corner geometry: outer 22 = inner tool pill 18 + 4px inset.
       return ClipRRect(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Container(
             key: const ValueKey('editor-floating-dock'),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest.withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.72),
-                width: 0.9,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.shadow.withValues(alpha: 0.14),
-                  blurRadius: 22,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+            decoration: MeowoSurface.floatingGlassDecoration(
+              context,
+              radius: 22,
+              lightAlpha: 0.90,
             ),
             child: Material(
               type: MaterialType.transparency,
@@ -1949,10 +1935,10 @@ class _PhysicalToolButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
           child: Material(
             color: Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(18),
               onTap: enabled
                   ? () {
                       unawaited(HapticFeedback.selectionClick());
@@ -1960,15 +1946,15 @@ class _PhysicalToolButton extends StatelessWidget {
                     }
                   : null,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
+                duration: MeowoMotion.exitFast,
+                curve: MeowoMotion.standard,
                 width: 46,
                 height: 50,
                 decoration: BoxDecoration(
                   color: selected
-                      ? scheme.primaryContainer.withValues(alpha: 0.72)
+                      ? scheme.primaryContainer.withValues(alpha: 0.76)
                       : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 alignment: Alignment.bottomCenter,
                 child: PhysicalToolNib(
@@ -2021,10 +2007,10 @@ class _ToolButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Material(
             color: Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(18),
               onTap: enabled
                   ? () {
                       unawaited(HapticFeedback.selectionClick());
@@ -2032,13 +2018,13 @@ class _ToolButton extends StatelessWidget {
                     }
                   : null,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
+                duration: MeowoMotion.exitFast,
+                curve: MeowoMotion.standard,
                 width: 44,
                 height: 46,
                 decoration: BoxDecoration(
                   color: selected ? scheme.primaryContainer : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Center(child: Icon(icon, size: 20, color: fgColor)),
               ),
@@ -2241,7 +2227,12 @@ Future<void> _showQuickBrushSheet(
                       style: Theme.of(context).textTheme.labelLarge,
                     ),
                     const Spacer(),
-                    Text('${width.toStringAsFixed(1)} pt'),
+                    Text(
+                      '${width.toStringAsFixed(1)} pt',
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ],
                 ),
                 Slider(
@@ -2257,7 +2248,12 @@ Future<void> _showQuickBrushSheet(
                       style: Theme.of(context).textTheme.labelLarge,
                     ),
                     const Spacer(),
-                    Text('${(smoothing * 100).round()}%'),
+                    Text(
+                      '${(smoothing * 100).round()}%',
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ],
                 ),
                 Slider(

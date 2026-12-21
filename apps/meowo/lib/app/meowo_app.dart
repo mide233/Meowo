@@ -13,6 +13,8 @@ import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
+import '../ui/motion.dart';
+import '../ui/surfaces.dart';
 import '../ui/theme.dart';
 import 'workspace_controller.dart';
 
@@ -99,8 +101,7 @@ class _MeowoAppState extends State<MeowoApp> {
         theme: MeowoTheme.light(dynamicPalette: palette),
         darkTheme: MeowoTheme.dark(dynamicPalette: palette),
         themeMode: widget.workspace.themeMode,
-        themeAnimationDuration: const Duration(milliseconds: 300),
-        themeAnimationCurve: Curves.easeOutCubic,
+        themeAnimationDuration: Duration.zero,
         builder: (context, child) {
           final brightness = Theme.of(context).brightness;
           final overlay = brightness == Brightness.dark
@@ -402,31 +403,45 @@ class _MeowoShellState extends State<MeowoShell> {
                         onSwapSplit: workspace.swapSplitPanes,
                       ),
                     Expanded(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, animation) {
-                          final scale = Tween<double>(
-                            begin: 0.985,
-                            end: 1.0,
-                          ).animate(animation);
-                          return FadeTransition(
-                            opacity: animation,
-                            child: ScaleTransition(
-                              scale: scale,
-                              child: child,
+                      child: Builder(
+                        builder: (context) {
+                          final reduced = MeowoMotion.reduce(context);
+                          return AnimatedSwitcher(
+                            duration: reduced
+                                ? MeowoMotion.exitFast
+                                : MeowoMotion.enterMedium,
+                            reverseDuration: MeowoMotion.exitFast,
+                            switchInCurve: MeowoMotion.standard,
+                            switchOutCurve: MeowoMotion.exit,
+                            transitionBuilder: (child, animation) {
+                              if (reduced) {
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                );
+                              }
+                              final scale = Tween<double>(
+                                begin: 0.985,
+                                end: 1.0,
+                              ).animate(animation);
+                              return FadeTransition(
+                                opacity: animation,
+                                child: ScaleTransition(
+                                  scale: scale,
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: KeyedSubtree(
+                              key: ValueKey(
+                                currentTab == null
+                                    ? 'shell-library'
+                                    : 'shell-workspace',
+                              ),
+                              child: body,
                             ),
                           );
                         },
-                        child: KeyedSubtree(
-                          key: ValueKey(
-                            currentTab == null
-                                ? 'shell-library'
-                                : 'shell-workspace',
-                          ),
-                          child: body,
-                        ),
                       ),
                     ),
                   ],
@@ -508,18 +523,10 @@ class _TabsBarState extends State<_TabsBar> {
       _scheduleEnsureActiveVisible();
     }
     return Material(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surface,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: scheme.outlineVariant.withValues(alpha: 0.5),
-              width: 0.8,
-            ),
-          ),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsetsDirectional.fromSTEB(6, 3, 6, 2),
         child: Row(
           children: [
             Tooltip(
@@ -537,10 +544,12 @@ class _TabsBarState extends State<_TabsBar> {
                   child: InkWell(
                     onTap: importing ? null : widget.onShowLibrary,
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
+                      duration: MeowoMotion.exitFast,
+                      curve: MeowoMotion.standard,
                       constraints: const BoxConstraints(minWidth: 44, minHeight: 38),
-                      padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 12),
+                      padding: narrow
+                          ? const EdgeInsets.symmetric(horizontal: 10)
+                          : const EdgeInsetsDirectional.fromSTEB(10, 0, 12, 0),
                       decoration: BoxDecoration(
                         color: workspace.activeTab == null
                             ? scheme.primaryContainer
@@ -642,10 +651,13 @@ class _TabsBarState extends State<_TabsBar> {
                 iconSize: 18,
                 isSelected: workspace.isSplitScreen,
                 onPressed: importing ? null : widget.onToggleSplit,
-                icon: Icon(
-                  workspace.isSplitScreen
-                      ? Icons.view_sidebar
-                      : Icons.vertical_split_outlined,
+                icon: MeowoIconSwap(
+                  child: Icon(
+                    workspace.isSplitScreen
+                        ? Icons.view_sidebar
+                        : Icons.vertical_split_outlined,
+                    key: ValueKey(workspace.isSplitScreen),
+                  ),
                 ),
               ),
             ],
@@ -683,10 +695,10 @@ class _TabsBarState extends State<_TabsBar> {
         child: InkWell(
           onTap: importing ? null : () => widget.onActivate(tab),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 38),
-            padding: const EdgeInsets.only(left: 11, right: 2),
+            duration: MeowoMotion.exitFast,
+            curve: MeowoMotion.standard,
+            constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 36),
+            padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
             decoration: BoxDecoration(
               color: active
                   ? scheme.surfaceContainerLowest
@@ -694,22 +706,16 @@ class _TabsBarState extends State<_TabsBar> {
                         ? scheme.secondaryContainer.withValues(alpha: 0.55)
                         : Colors.transparent),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: active
-                    ? scheme.outlineVariant.withValues(alpha: 0.8)
-                    : (secondary
-                          ? scheme.secondary.withValues(alpha: 0.35)
-                          : Colors.transparent),
-                width: 0.9,
-              ),
+              border: active
+                  ? MeowoSurface.hairlineBorder(context)
+                  : (secondary
+                        ? Border.all(
+                            color: scheme.secondary.withValues(alpha: 0.35),
+                            width: 0.9,
+                          )
+                        : Border.all(color: Colors.transparent, width: 0.9)),
               boxShadow: active
-                  ? [
-                      BoxShadow(
-                        color: scheme.shadow.withValues(alpha: 0.06),
-                        blurRadius: 6,
-                        offset: const Offset(0, 1),
-                      ),
-                    ]
+                  ? MeowoSurface.elevatedShadows(context)
                   : const [],
             ),
             child: Row(

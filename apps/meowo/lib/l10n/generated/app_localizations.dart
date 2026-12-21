@@ -3199,6 +3199,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Notes'**
   String get splitNotesSuffix;
+
+  /// No description provided for @focusMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Focus mode'**
+  String get focusMode;
+
+  /// No description provided for @exitFocusMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit focus mode'**
+  String get exitFocusMode;
 }
 
 class _AppLocalizationsDelegate

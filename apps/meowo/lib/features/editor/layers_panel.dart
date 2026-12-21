@@ -88,9 +88,14 @@ class LayersPanel extends StatelessWidget {
                                 onPressed: controller.readOnly
                                     ? null
                                     : () => controller.setLayerVisibility(layer.id, !layer.visible),
-                                icon: Icon(
-                                  layer.visible ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                                  size: 19,
+                                icon: MeowoIconSwap(
+                                  child: Icon(
+                                    layer.visible
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    key: ValueKey(layer.visible),
+                                    size: 19,
+                                  ),
                                 ),
                               ),
                               IconButton(
@@ -99,9 +104,14 @@ class LayersPanel extends StatelessWidget {
                                 onPressed: controller.readOnly
                                     ? null
                                     : () => controller.setLayerLocked(layer.id, !layer.locked),
-                                icon: Icon(
-                                  layer.locked ? Icons.lock_outline : Icons.lock_open_outlined,
-                                  size: 18,
+                                icon: MeowoIconSwap(
+                                  child: Icon(
+                                    layer.locked
+                                        ? Icons.lock_outline
+                                        : Icons.lock_open_outlined,
+                                    key: ValueKey(layer.locked),
+                                    size: 18,
+                                  ),
                                 ),
                               ),
                               Expanded(
@@ -245,7 +255,10 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
             '${(_value * 100).round()}%',
             textAlign: TextAlign.right,
             maxLines: 1,
-            style: const TextStyle(fontSize: 11),
+            style: const TextStyle(
+              fontSize: 11,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],

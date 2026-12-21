@@ -10,6 +10,8 @@ import '../../core/models.dart';
 import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 
@@ -308,10 +310,13 @@ class ReaderTopChrome extends StatelessWidget {
                     ? l10n.readerBookmarkRemove
                     : l10n.readerBookmarkAdd,
                 onPressed: controller.readOnly ? null : actions.onToggleBookmark,
-                icon: Icon(
-                  controller.isCurrentPageBookmarked
-                      ? Icons.bookmark
-                      : Icons.bookmark_border,
+                icon: MeowoIconSwap(
+                  child: Icon(
+                    controller.isCurrentPageBookmarked
+                        ? Icons.bookmark
+                        : Icons.bookmark_border,
+                    key: ValueKey(controller.isCurrentPageBookmarked),
+                  ),
                 ),
               ),
               PopupMenuButton<String>(
@@ -639,22 +644,29 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
         (scrubSourceIndex != null ? _lastScrubThumb : null);
     final scrubAlignX = (_scrubTrackFraction * 2.0 - 1.0).clamp(-0.86, 0.86);
 
+    final reduced = MeowoMotion.reduce(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AnimatedSwitcher(
-          duration: const Duration(milliseconds: 160),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
-              alignment: Alignment.bottomCenter,
-              child: child,
-            ),
-          ),
+          duration: reduced ? MeowoMotion.exitFast : MeowoMotion.enterFast,
+          reverseDuration: MeowoMotion.exitFast,
+          switchInCurve: MeowoMotion.standard,
+          switchOutCurve: MeowoMotion.exit,
+          transitionBuilder: (child, anim) {
+            if (reduced) {
+              return FadeTransition(opacity: anim, child: child);
+            }
+            return FadeTransition(
+              opacity: anim,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+                alignment: Alignment.bottomCenter,
+                child: child,
+              ),
+            );
+          },
           child: scrubIndex != null
               ? Padding(
                   key: const ValueKey('reader-scrub-preview-pill'),
@@ -666,17 +678,11 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                       decoration: BoxDecoration(
                         color: scheme.surfaceContainerLowest,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.78),
-                          width: 0.9,
+                        border: MeowoSurface.hairlineBorder(context),
+                        boxShadow: MeowoSurface.elevatedShadows(
+                          context,
+                          floating: true,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: scheme.shadow.withValues(alpha: 0.22),
-                            blurRadius: 20,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Column(
@@ -686,24 +692,35 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                             SizedBox(
                               width: 132,
                               height: 164,
-                              child: ColoredBox(
-                                color: Colors.white,
-                                child: scrubThumb != null
-                                    ? RawImage(
-                                        image: scrubThumb,
-                                        fit: BoxFit.contain,
-                                        filterQuality: FilterQuality.medium,
-                                      )
-                                    : Center(
-                                        child: Icon(
-                                          scrubSourceIndex == null
-                                              ? Icons.edit_note_outlined
-                                              : Icons.menu_book_outlined,
-                                          size: 28,
-                                          color: scheme.primary
-                                              .withValues(alpha: 0.55),
-                                        ),
-                                      ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  ColoredBox(
+                                    color: Colors.white,
+                                    child: scrubThumb != null
+                                        ? RawImage(
+                                            image: scrubThumb,
+                                            fit: BoxFit.contain,
+                                            filterQuality: FilterQuality.medium,
+                                          )
+                                        : Center(
+                                            child: Icon(
+                                              scrubSourceIndex == null
+                                                  ? Icons.edit_note_outlined
+                                                  : Icons.menu_book_outlined,
+                                              size: 28,
+                                              color: scheme.primary
+                                                  .withValues(alpha: 0.55),
+                                            ),
+                                          ),
+                                  ),
+                                  MeowoSurface.imageInnerOutline(
+                                    context,
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(13),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           Container(
@@ -879,7 +896,11 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                                 overflow: TextOverflow.ellipsis,
                                                 style: Theme.of(
                                                   context,
-                                                ).textTheme.labelLarge,
+                                                ).textTheme.labelLarge?.copyWith(
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
                                               ),
                                               const SizedBox(height: 4),
                                               ClipRRect(

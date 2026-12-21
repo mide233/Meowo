@@ -533,6 +533,8 @@
     }
   },
   "splitNotesSuffix": "笔记",
+  "focusMode": "专注模式",
+  "exitFocusMode": "退出专注模式",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

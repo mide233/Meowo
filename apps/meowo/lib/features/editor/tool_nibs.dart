@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../ui/motion.dart';
 
 /// Custom-painted physical writing instruments (Pen, Chisel Highlighter,
 /// Architectural Eraser) that rise out of the dock with spring motion when
@@ -29,10 +30,17 @@ class PhysicalToolNib extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final reduced = MeowoMotion.reduce(context);
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
-      curve: selected ? Curves.easeOutBack : Curves.easeOutCubic,
-      transform: Matrix4.translationValues(0, selected ? -6.0 : 1.0, 0),
+      duration: reduced
+          ? Duration.zero
+          : (selected ? MeowoMotion.enterMedium : MeowoMotion.exitFast),
+      curve: selected ? MeowoMotion.standard : MeowoMotion.exit,
+      transform: Matrix4.translationValues(
+        0,
+        reduced ? 0.0 : (selected ? -6.0 : 1.0),
+        0,
+      ),
       width: 34,
       height: 44,
       child: Opacity(

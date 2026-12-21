@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
@@ -2143,23 +2145,36 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         final zoomPercentLabel = '${(effectiveZoom * 100).round()}%';
         final zoomStepOut = _scrollZoom <= 1.0 ? 0.15 : 0.25;
         final zoomStepIn = _scrollZoom < 1.0 ? 0.15 : 0.25;
+        final reduced = MeowoMotion.reduce(context);
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
-            Positioned(
-              right: 14,
+            PositionedDirectional(
+              end: 14,
               bottom: 74,
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 190),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.92, end: 1.0).animate(animation),
-                    child: child,
-                  ),
-                ),
+                duration: reduced
+                    ? MeowoMotion.exitFast
+                    : MeowoMotion.enterFast,
+                reverseDuration: MeowoMotion.exitFast,
+                switchInCurve: MeowoMotion.standard,
+                switchOutCurve: MeowoMotion.exit,
+                transitionBuilder: (child, animation) {
+                  if (reduced) {
+                    return FadeTransition(opacity: animation, child: child);
+                  }
+                  return FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.96,
+                        end: 1.0,
+                      ).animate(animation),
+                      alignment: Alignment.bottomRight,
+                      child: child,
+                    ),
+                  );
+                },
                 child: showOverlayBar
                     ? ClipRRect(
                         key: ValueKey(
@@ -2170,27 +2185,20 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                         borderRadius: BorderRadius.circular(24),
                         child: BackdropFilter(
                           filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                          child: Material(
+                          child: Container(
                             key: ValueKey(
                               showInkBar
                                   ? 'reader-scroll-ink-bar'
                                   : 'reader-scroll-zoom-bar',
                             ),
-                            color: scheme.surfaceContainerLowest.withValues(
-                              alpha: 0.88,
+                            decoration: MeowoSurface.floatingGlassDecoration(
+                              context,
+                              radius: 24,
+                              lightAlpha: 0.88,
                             ),
-                            elevation: 3,
-                            shadowColor: scheme.shadow.withValues(alpha: 0.16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
-                              side: BorderSide(
-                                color: scheme.outlineVariant.withValues(
-                                  alpha: 0.65,
-                                ),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Padding(
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
                                 vertical: 2,
@@ -2341,6 +2349,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                                 ],
                               ),
                             ),
+                          ),
                           ),
                         ),
                       )

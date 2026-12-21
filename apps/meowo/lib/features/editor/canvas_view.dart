@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
@@ -337,6 +338,10 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _animateZoomAt(Offset focus, double factor) {
+    if (MeowoMotion.reduce(context)) {
+      _zoomAt(focus, factor);
+      return;
+    }
     final oldScale = _lastScale;
     if (oldScale <= 0 || _viewportSize.isEmpty) return;
     final pagePoint = (focus - _offset) / oldScale;
@@ -358,6 +363,10 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _animateResetToFit() {
+    if (MeowoMotion.reduce(context)) {
+      resetToFit();
+      return;
+    }
     if (_viewportSize.isEmpty || controller.page == null) return;
     final targetOffset = _isInfinite
         ? _clampInfiniteOffset(kInfiniteOriginScreen, 1)

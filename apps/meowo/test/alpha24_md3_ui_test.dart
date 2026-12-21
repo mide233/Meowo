@@ -14,6 +14,7 @@ import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/platform/dynamic_color.dart';
+import 'package:meowo/ui/motion.dart';
 import 'package:meowo/ui/theme.dart';
 
 import 'test_helpers.dart';
@@ -728,11 +729,42 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('editor-focus-toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('editor-focus-exit')), findsOneWidget);
+    expect(find.byTooltip('Exit focus mode'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('editor-focus-exit')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('editor-focus-exit')), findsNothing);
-    expect(find.byKey(const ValueKey('editor-focus-toggle')), findsOneWidget);
+    expect(find.byTooltip('Focus mode'), findsOneWidget);
+  });
+
+  testWidgets('MeowoPressScale and MeowoMotion honor disableAnimations and disabled state', (tester) async {
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(disableAnimations: true),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: MeowoPressScale(
+            enabled: true,
+            child: SizedBox(width: 80, height: 44),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(AnimatedScale), findsNothing);
+
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(disableAnimations: false),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: MeowoPressScale(
+            enabled: false,
+            child: SizedBox(width: 80, height: 44),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(AnimatedScale), findsNothing);
   });
 }
 

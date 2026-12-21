@@ -533,6 +533,8 @@
     }
   },
   "splitNotesSuffix": "Notes",
+  "focusMode": "Focus mode",
+  "exitFocusMode": "Exit focus mode",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

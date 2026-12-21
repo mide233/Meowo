@@ -1698,4 +1698,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get splitNotesSuffix => 'Notes';
+
+  @override
+  String get focusMode => 'Focus mode';
+
+  @override
+  String get exitFocusMode => 'Exit focus mode';
 }

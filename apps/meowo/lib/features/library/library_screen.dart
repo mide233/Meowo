@@ -12,6 +12,8 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../editor/study_dialogs.dart';
 import 'document_cover_cache.dart';
@@ -677,9 +679,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       tooltip: _listView ? l10n.viewGrid : l10n.viewList,
       visualDensity: VisualDensity.compact,
       onPressed: () => setState(() => _listView = !_listView),
-      icon: Icon(
-        _listView ? Icons.grid_view_outlined : Icons.view_agenda_outlined,
-        size: 20,
+      icon: MeowoIconSwap(
+        child: Icon(
+          _listView ? Icons.grid_view_outlined : Icons.view_agenda_outlined,
+          key: ValueKey(_listView),
+          size: 20,
+        ),
       ),
     );
   }
@@ -882,7 +887,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ],
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 12, vertical: 8),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 8)
+            : const EdgeInsetsDirectional.fromSTEB(10, 8, 14, 8),
         decoration: BoxDecoration(
           color: workspace.readOnly
               ? Theme.of(context).colorScheme.surfaceContainerHighest
@@ -1915,17 +1922,10 @@ class _DocumentCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: radius,
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.72),
-                width: 0.6,
+              boxShadow: MeowoSurface.elevatedShadows(
+                context,
+                floating: !isMiniature,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.shadow.withValues(alpha: 0.14),
-                  blurRadius: isMiniature ? 4 : 12,
-                  offset: Offset(0, isMiniature ? 1.5 : 4),
-                ),
-              ],
             ),
             clipBehavior: Clip.antiAlias,
             child: Stack(
@@ -1938,8 +1938,8 @@ class _DocumentCard extends StatelessWidget {
                   filterQuality: FilterQuality.medium,
                 ),
                 if (isBook)
-                  Positioned(
-                    left: 0,
+                  PositionedDirectional(
+                    start: 0,
                     top: 0,
                     bottom: 0,
                     width: isMiniature ? 5 : 10,
@@ -1947,8 +1947,8 @@ class _DocumentCard extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
+                            begin: AlignmentDirectional.centerStart,
+                            end: AlignmentDirectional.centerEnd,
                             colors: [
                               Colors.black.withValues(alpha: 0.14),
                               Colors.white.withValues(alpha: 0.12),
@@ -1961,6 +1961,8 @@ class _DocumentCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                // Pure neutral 1px inset outline (zero palette fringe on artwork).
+                MeowoSurface.imageInnerOutline(context, borderRadius: radius),
               ],
             ),
           );
@@ -1970,17 +1972,8 @@ class _DocumentCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: scheme.surfaceContainerLowest,
               borderRadius: radius,
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.8),
-                width: 0.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.shadow.withValues(alpha: 0.08),
-                  blurRadius: isMiniature ? 3 : 8,
-                  offset: Offset(0, isMiniature ? 1 : 2.5),
-                ),
-              ],
+              border: MeowoSurface.hairlineBorder(context),
+              boxShadow: MeowoSurface.elevatedShadows(context),
             ),
             child: Center(
               child: Icon(
@@ -1992,9 +1985,10 @@ class _DocumentCard extends StatelessWidget {
           );
         }
         final Widget switched = AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
+          duration: MeowoMotion.enterMedium,
+          reverseDuration: MeowoMotion.exitFast,
+          switchInCurve: MeowoMotion.standard,
+          switchOutCurve: MeowoMotion.exit,
           child: coverWidget,
         );
         if (isMiniature || document.pageCount <= 1) {
@@ -2190,7 +2184,8 @@ class _DocumentCard extends StatelessWidget {
       final percent = hasProgress
           ? ((currentPage / pageCount) * 100).round().clamp(1, 100)
           : null;
-      return _PressScale(
+      return MeowoPressScale(
+        enabled: !deleted,
         child: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -2204,17 +2199,8 @@ class _DocumentCard extends StatelessWidget {
               stops: const [0.0, 0.56, 1.0],
             ),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.72),
-              width: 0.9,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.shadow.withValues(alpha: 0.07),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
+            border: MeowoSurface.hairlineBorder(context),
+            boxShadow: MeowoSurface.elevatedShadows(context),
           ),
           clipBehavior: Clip.antiAlias,
           child: Material(
@@ -2347,6 +2333,14 @@ class _DocumentCard extends StatelessWidget {
                             children: [
                               FilledButton.tonalIcon(
                                 onPressed: onTap,
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsetsDirectional.fromSTEB(
+                                    14,
+                                    10,
+                                    16,
+                                    10,
+                                  ),
+                                ),
                                 icon: Icon(
                                   isBook
                                       ? Icons.auto_stories_outlined
@@ -2375,7 +2369,8 @@ class _DocumentCard extends StatelessWidget {
     }
 
     if (compactRow) {
-      return _PressScale(
+      return MeowoPressScale(
+        enabled: !deleted || selectionMode,
         child: Card(
           color: selected ? scheme.secondaryContainer : null,
           child: InkWell(
@@ -2418,7 +2413,8 @@ class _DocumentCard extends StatelessWidget {
       );
     }
 
-    return _PressScale(
+    return MeowoPressScale(
+      enabled: !deleted || selectionMode,
       child: Card(
         color: selected ? scheme.secondaryContainer : null,
         child: InkWell(
@@ -2460,8 +2456,8 @@ class _DocumentCard extends StatelessWidget {
                         ),
                       ),
                     if (!selectionMode && (badgeLabel != null || document.favorite))
-                      Positioned(
-                        left: 8,
+                      PositionedDirectional(
+                        start: 8,
                         top: 8,
                         child: ExcludeSemantics(
                           child: Container(
@@ -2473,11 +2469,9 @@ class _DocumentCard extends StatelessWidget {
                               color: scheme.surfaceContainerLowest.withValues(
                                 alpha: 0.92,
                               ),
-                              borderRadius: BorderRadius.circular(7),
-                              border: Border.all(
-                                color: scheme.outlineVariant.withValues(alpha: 0.8),
-                                width: 0.7,
-                              ),
+                              // Concentric with 16px outer card radius at 8px inset.
+                              borderRadius: BorderRadius.circular(8),
+                              border: MeowoSurface.hairlineBorder(context),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -2518,39 +2512,6 @@ class _DocumentCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _PressScale extends StatefulWidget {
-  const _PressScale({required this.child});
-  final Widget child;
-
-  @override
-  State<_PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<_PressScale> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (!mounted || _pressed == value) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: _pressed ? 0.975 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
-        child: widget.child,
       ),
     );
   }
