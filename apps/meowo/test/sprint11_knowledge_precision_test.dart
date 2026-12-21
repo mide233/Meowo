@@ -171,7 +171,7 @@ void main() {
       );
       expect(clozes.length, 1);
       expect(clozes.first.fromStudyTape, isTrue);
-      expect(clozes.first.frontPrompt, contains('______'));
+      expect(clozes.first.frontPrompt, contains('{{c1::'));
       expect(clozes.first.backAnswer, contains('mass'));
     });
 

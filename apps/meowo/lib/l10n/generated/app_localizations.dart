@@ -4939,6 +4939,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Caption / notes (diagram preserved)'**
   String get studyOcclusionCaptionHint;
+
+  /// No description provided for @studyClozeButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloze'**
+  String get studyClozeButton;
+
+  /// No description provided for @studyClozeCountBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Generates {count} cloze card(s)'**
+  String studyClozeCountBadge(int count);
+
+  /// No description provided for @studyClozeExtraBackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Extra notes (optional for Cloze)'**
+  String get studyClozeExtraBackHint;
+
+  /// No description provided for @studyMasteredLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Mastered {count}'**
+  String studyMasteredLabel(int count);
+
+  /// No description provided for @studyLearningLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Learning {count}'**
+  String studyLearningLabel(int count);
+
+  /// No description provided for @studyNewLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New {count}'**
+  String studyNewLabel(int count);
+
+  /// No description provided for @studyForecast7d.
+  ///
+  /// In en, this message translates to:
+  /// **'7-day due forecast'**
+  String get studyForecast7d;
+
+  /// No description provided for @studyCramFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All shuffled'**
+  String get studyCramFilterAll;
+
+  /// No description provided for @studyCramFilterWeakest.
+  ///
+  /// In en, this message translates to:
+  /// **'Weakest first'**
+  String get studyCramFilterWeakest;
+
+  /// No description provided for @studyCramFilterDueSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Due ≤ 7d'**
+  String get studyCramFilterDueSoon;
+
+  /// No description provided for @studyCramFilterEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No cards match this cram filter'**
+  String get studyCramFilterEmpty;
+
+  /// No description provided for @studyClozeBlankHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Blank: {hint}'**
+  String studyClozeBlankHint(String hint);
+
+  /// No description provided for @studyClozeHiddenBlank.
+  ///
+  /// In en, this message translates to:
+  /// **'Hidden blank'**
+  String get studyClozeHiddenBlank;
+
+  /// No description provided for @studySwapFrontBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Swap front & back'**
+  String get studySwapFrontBack;
 }
 
 class _AppLocalizationsDelegate

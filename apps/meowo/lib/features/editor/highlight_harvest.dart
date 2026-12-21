@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Color, Offset, Rect;
 
 import '../../core/models.dart';
+import '../study/cloze_card.dart';
 import '../../ui/text_limits.dart';
 
 /// A text passage recovered by intersecting a visible highlighter stroke with
@@ -253,8 +254,9 @@ List<HarvestedHighlight> harvestHighlightedPassages({
 }
 
 /// Recovers Cloze flashcards from visible `BrushKind.tape` occlusion strips on
-/// [page], replacing the exact tape-covered words with `______` inside their
-/// enclosing context line without corrupting CJK word spacing!
+/// [page], wrapping the exact tape-covered words with native interactive
+/// `{{c1::...}}` Cloze syntax inside their enclosing context line without
+/// corrupting CJK word spacing!
 List<HarvestedFlashcardDraft> harvestStudyTapeClozes({
   required PageModel page,
   required List<PageTextLine> lines,
@@ -316,9 +318,10 @@ List<HarvestedFlashcardDraft> harvestStudyTapeClozes({
       final fullLine = _joinSegments(_joinSegments(before, covered), after)
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();
-      final clozeLine = _joinSegments(_joinSegments(before, '______'), after)
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
+      final clozeLine = _joinSegments(
+        _joinSegments(before, formatClozeDeletion(covered)),
+        after,
+      ).replaceAll(RegExp(r'\s+'), ' ').trim();
       promptParts.add(clozeLine);
       answerParts.add(covered);
       fullContextParts.add(fullLine);
@@ -331,7 +334,9 @@ List<HarvestedFlashcardDraft> harvestStudyTapeClozes({
     answer = answer.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (answer.isEmpty) continue;
     final front = truncateUtf8Bytes(
-      promptParts.isEmpty ? '______ (p. $pageLabel)' : promptParts.join('\n').trim(),
+      promptParts.isEmpty
+          ? '${formatClozeDeletion(answer)} (p. $pageLabel)'
+          : promptParts.join('\n').trim(),
       32000,
     );
     final fullCtx = fullContextParts.join('\n').trim();

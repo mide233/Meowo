@@ -2636,4 +2636,56 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get studyOcclusionCaptionHint => 'Caption / notes (diagram preserved)';
+
+  @override
+  String get studyClozeButton => 'Cloze';
+
+  @override
+  String studyClozeCountBadge(int count) {
+    return 'Generates $count cloze card(s)';
+  }
+
+  @override
+  String get studyClozeExtraBackHint => 'Extra notes (optional for Cloze)';
+
+  @override
+  String studyMasteredLabel(int count) {
+    return 'Mastered $count';
+  }
+
+  @override
+  String studyLearningLabel(int count) {
+    return 'Learning $count';
+  }
+
+  @override
+  String studyNewLabel(int count) {
+    return 'New $count';
+  }
+
+  @override
+  String get studyForecast7d => '7-day due forecast';
+
+  @override
+  String get studyCramFilterAll => 'All shuffled';
+
+  @override
+  String get studyCramFilterWeakest => 'Weakest first';
+
+  @override
+  String get studyCramFilterDueSoon => 'Due ≤ 7d';
+
+  @override
+  String get studyCramFilterEmpty => 'No cards match this cram filter';
+
+  @override
+  String studyClozeBlankHint(String hint) {
+    return 'Blank: $hint';
+  }
+
+  @override
+  String get studyClozeHiddenBlank => 'Hidden blank';
+
+  @override
+  String get studySwapFrontBack => 'Swap front & back';
 }

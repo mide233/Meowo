@@ -754,7 +754,7 @@ class _HarvestFlashcardsDialogState extends State<_HarvestFlashcardsDialog> {
                 });
               },
               title: Text(
-                d.frontPrompt,
+                summarizeFlashcardFace(d.frontPrompt, d.backAnswer).title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(

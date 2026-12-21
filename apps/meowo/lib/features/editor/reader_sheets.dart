@@ -12,6 +12,7 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import '../../ui/text_limits.dart';
+import '../study/image_occlusion_card.dart';
 import 'bookmarks_markdown.dart';
 import 'editor_controller.dart';
 import 'highlight_harvest.dart';

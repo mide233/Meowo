@@ -308,7 +308,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open collapsible scratchpad at 360dp @ 200% text scale -> zero overflow!
-      await tester.tap(find.byKey(const ValueKey('study-scratchpad-toggle')));
+      final toggleBtn = find.byKey(const ValueKey('study-scratchpad-toggle'));
+      await tester.ensureVisible(toggleBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(toggleBtn);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('study-scratchpad'), skipOffstage: true),

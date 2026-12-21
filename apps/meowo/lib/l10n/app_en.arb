@@ -982,6 +982,45 @@
   "studyEditCard": "Edit flashcard",
   "studyCardUpdated": "Flashcard updated",
   "studyOcclusionCaptionHint": "Caption / notes (diagram preserved)",
+  "studyClozeButton": "Cloze",
+  "studyClozeCountBadge": "Generates {count} cloze card(s)",
+  "@studyClozeCountBadge": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyClozeExtraBackHint": "Extra notes (optional for Cloze)",
+  "studyMasteredLabel": "Mastered {count}",
+  "@studyMasteredLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyLearningLabel": "Learning {count}",
+  "@studyLearningLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyNewLabel": "New {count}",
+  "@studyNewLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyForecast7d": "7-day due forecast",
+  "studyCramFilterAll": "All shuffled",
+  "studyCramFilterWeakest": "Weakest first",
+  "studyCramFilterDueSoon": "Due ≤ 7d",
+  "studyCramFilterEmpty": "No cards match this cram filter",
+  "studyClozeBlankHint": "Blank: {hint}",
+  "@studyClozeBlankHint": {
+    "placeholders": {
+      "hint": { "type": "String" }
+    }
+  },
+  "studyClozeHiddenBlank": "Hidden blank",
+  "studySwapFrontBack": "Swap front & back",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

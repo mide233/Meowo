@@ -2586,4 +2586,56 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get studyOcclusionCaptionHint => '图注 / 笔记（保留遮罩原图）';
+
+  @override
+  String get studyClozeButton => '挖空';
+
+  @override
+  String studyClozeCountBadge(int count) {
+    return '将生成 $count 张挖空卡片';
+  }
+
+  @override
+  String get studyClozeExtraBackHint => '补充解析（挖空卡可留空）';
+
+  @override
+  String studyMasteredLabel(int count) {
+    return '已掌握 $count';
+  }
+
+  @override
+  String studyLearningLabel(int count) {
+    return '学习中 $count';
+  }
+
+  @override
+  String studyNewLabel(int count) {
+    return '新卡片 $count';
+  }
+
+  @override
+  String get studyForecast7d => '未来 7 天待复习预测';
+
+  @override
+  String get studyCramFilterAll => '全部随机';
+
+  @override
+  String get studyCramFilterWeakest => '薄弱优先';
+
+  @override
+  String get studyCramFilterDueSoon => '7 天内到期';
+
+  @override
+  String get studyCramFilterEmpty => '当前筛选条件下没有可练习的卡片';
+
+  @override
+  String studyClozeBlankHint(String hint) {
+    return '挖空提示：$hint';
+  }
+
+  @override
+  String get studyClozeHiddenBlank => '隐藏挖空';
+
+  @override
+  String get studySwapFrontBack => '互换正反面';
 }

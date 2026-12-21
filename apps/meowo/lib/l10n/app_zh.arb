@@ -982,6 +982,45 @@
   "studyEditCard": "编辑记忆卡片",
   "studyCardUpdated": "记忆卡片已更新",
   "studyOcclusionCaptionHint": "图注 / 笔记（保留遮罩原图）",
+  "studyClozeButton": "挖空",
+  "studyClozeCountBadge": "将生成 {count} 张挖空卡片",
+  "@studyClozeCountBadge": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyClozeExtraBackHint": "补充解析（挖空卡可留空）",
+  "studyMasteredLabel": "已掌握 {count}",
+  "@studyMasteredLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyLearningLabel": "学习中 {count}",
+  "@studyLearningLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyNewLabel": "新卡片 {count}",
+  "@studyNewLabel": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyForecast7d": "未来 7 天待复习预测",
+  "studyCramFilterAll": "全部随机",
+  "studyCramFilterWeakest": "薄弱优先",
+  "studyCramFilterDueSoon": "7 天内到期",
+  "studyCramFilterEmpty": "当前筛选条件下没有可练习的卡片",
+  "studyClozeBlankHint": "挖空提示：{hint}",
+  "@studyClozeBlankHint": {
+    "placeholders": {
+      "hint": { "type": "String" }
+    }
+  },
+  "studyClozeHiddenBlank": "隐藏挖空",
+  "studySwapFrontBack": "互换正反面",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

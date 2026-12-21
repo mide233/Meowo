@@ -13,6 +13,7 @@ import '../../core/models.dart';
 import '../../data/repository.dart';
 import '../editor/ink_geometry.dart';
 import '../editor/study_board_logic.dart';
+import 'cloze_card.dart';
 
 const String kImageOcclusionFenceTag = 'meowo-occlusion';
 const Rect _kFullCrop = Rect.fromLTRB(0.0, 0.0, 1.0, 1.0);
@@ -200,7 +201,8 @@ parseImageOcclusionBlock(String markdown) {
 }
 
 /// Clean human-readable summary for list previews (Backlinks, Flashcard
-/// Browser) so occlusion cards never dump raw fenced JSON on either face.
+/// Browser) so occlusion cards never dump raw fenced JSON and Cloze cards
+/// render clean `[…]` / `[hint]` blanks instead of raw `<!--c:1--> {{c1::}}`.
 ({bool isOcclusion, String title, String subtitle}) summarizeFlashcardFace(
   String frontMarkdown,
   String backMarkdown,
@@ -227,6 +229,15 @@ parseImageOcclusionBlock(String markdown) {
               ? 'Image Occlusion · $idxLabel'
               : '${spec.masks.length} masked region(s)');
     return (isOcclusion: true, title: title, subtitle: subtitle);
+  }
+  final cloze = parseClozeMarkdown(frontMarkdown);
+  if (cloze.hasCloze) {
+    final summary = summarizeClozeCard(cloze, backMarkdown);
+    return (
+      isOcclusion: false,
+      title: summary.title,
+      subtitle: summary.subtitle,
+    );
   }
   final firstLine = frontMarkdown.split('\n').first.trim();
   final backPreview = backMarkdown.replaceAll('\n', ' ').trim();

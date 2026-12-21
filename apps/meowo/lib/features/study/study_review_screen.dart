@@ -18,14 +18,17 @@ import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
 import '../editor/math_composer_bar.dart';
 import '../editor/wiki_link_helper.dart';
+import 'cloze_card.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
 import 'knowledge_graph_screen.dart';
+import 'study_diagnostics.dart';
 import 'study_scratchpad.dart';
 
-/// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
-/// optionally linked to a book page or memo via [sourceRef].
-Future<FlashcardModel?> showCreateFlashcardDialog(
+/// Opens a crisp dialog to create one or more SM-2 spaced-repetition
+/// flashcards (expanding multi-cloze `c1..cK` notes automatically), returning
+/// all created cards or `null` if canceled.
+Future<List<FlashcardModel>?> showCreateFlashcardsDialog(
   BuildContext context, {
   required WorkspaceController workspace,
   String initialFront = '',
@@ -33,7 +36,7 @@ Future<FlashcardModel?> showCreateFlashcardDialog(
   String initialDeck = '',
   SourceRef? sourceRef,
 }) {
-  return showMeowoDialog<FlashcardModel>(
+  return showMeowoDialog<List<FlashcardModel>>(
     context: context,
     builder: (ctx) => _FlashcardEditorDialog(
       workspace: workspace,
@@ -45,16 +48,38 @@ Future<FlashcardModel?> showCreateFlashcardDialog(
   );
 }
 
+/// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
+/// optionally linked to a book page or memo via [sourceRef].
+Future<FlashcardModel?> showCreateFlashcardDialog(
+  BuildContext context, {
+  required WorkspaceController workspace,
+  String initialFront = '',
+  String initialBack = '',
+  String initialDeck = '',
+  SourceRef? sourceRef,
+}) async {
+  final created = await showCreateFlashcardsDialog(
+    context,
+    workspace: workspace,
+    initialFront: initialFront,
+    initialBack: initialBack,
+    initialDeck: initialDeck,
+    sourceRef: sourceRef,
+  );
+  return (created != null && created.isNotEmpty) ? created.first : null;
+}
+
 /// Opens an editor dialog for an existing [flashcard].
 ///
 /// For Image-Occlusion flashcards, preserves the raw `meowo-occlusion` JSON
 /// block verbatim and lets the user edit the caption/notes and deck safely.
+/// For Multi-Cloze flashcards, hides and preserves the `<!--c:N-->` directive.
 Future<FlashcardModel?> showEditFlashcardDialog(
   BuildContext context, {
   required WorkspaceController workspace,
   required FlashcardModel flashcard,
-}) {
-  return showMeowoDialog<FlashcardModel>(
+}) async {
+  final updated = await showMeowoDialog<List<FlashcardModel>>(
     context: context,
     builder: (ctx) => _FlashcardEditorDialog(
       workspace: workspace,
@@ -65,6 +90,7 @@ Future<FlashcardModel?> showEditFlashcardDialog(
       sourceRef: flashcard.sourceRef,
     ),
   );
+  return (updated != null && updated.isNotEmpty) ? updated.first : null;
 }
 
 class _FlashcardEditorDialog extends StatefulWidget {
@@ -97,27 +123,58 @@ class _FlashcardEditorDialogState extends State<_FlashcardEditorDialog> {
   _backParsed = widget.existing != null
       ? parseImageOcclusionBlock(widget.initialBack)
       : null;
+  late final ({int? markerIndex, String body})? _initialClozeStripped =
+      (widget.existing != null && _frontParsed?.spec == null)
+      ? stripClozeMarker(widget.initialFront)
+      : null;
+  late final int? _preservedClozeIndex = _initialClozeStripped?.markerIndex;
+  late final ParsedClozeDocument? _initialClozeDoc =
+      (widget.existing != null && _frontParsed?.spec == null)
+      ? parseClozeMarkdown(widget.initialFront)
+      : null;
 
   ImageOcclusionSpec? get _frontOcclusion => _frontParsed?.spec;
   ImageOcclusionSpec? get _backOcclusion => _backParsed?.spec;
 
-  int get _frontByteLimit => _frontOcclusion == null
-      ? 32768
-      : math.max(0, 32768 - imageOcclusionFenceByteLength(_frontOcclusion!) - 4);
+  int get _frontByteLimit {
+    if (_frontOcclusion != null) {
+      return math.max(
+        0,
+        32768 - imageOcclusionFenceByteLength(_frontOcclusion!) - 4,
+      );
+    }
+    return _preservedClozeIndex != null ? 32752 : 32768;
+  }
 
   int get _backByteLimit => _backOcclusion == null
       ? 65536
       : math.max(0, 65536 - imageOcclusionFenceByteLength(_backOcclusion!) - 4);
 
+  String _initialFrontText() {
+    if (_frontOcclusion != null) return _frontParsed!.remainingMarkdown;
+    if (_initialClozeStripped != null) return _initialClozeStripped.body;
+    return widget.initialFront;
+  }
+
+  String _initialBackText() {
+    if (_backOcclusion != null) return _backParsed!.remainingMarkdown;
+    if (_initialClozeDoc != null && _initialClozeDoc.hasCloze) {
+      final autoSummary = clozeAnswerSummaryForIndex(
+        _initialClozeDoc,
+        _initialClozeDoc.activeIndex,
+      );
+      if (widget.initialBack.trim() == autoSummary) {
+        return '';
+      }
+    }
+    return widget.initialBack;
+  }
+
   late final TextEditingController _front = TextEditingController(
-    text: _frontOcclusion != null
-        ? _frontParsed!.remainingMarkdown
-        : widget.initialFront,
+    text: _initialFrontText(),
   );
   late final TextEditingController _back = TextEditingController(
-    text: _backOcclusion != null
-        ? _backParsed!.remainingMarkdown
-        : widget.initialBack,
+    text: _initialBackText(),
   );
   late final TextEditingController _deck = TextEditingController(
     text: widget.initialDeck,
@@ -162,46 +219,116 @@ class _FlashcardEditorDialogState extends State<_FlashcardEditorDialog> {
     super.dispose();
   }
 
+  void _insertCloze() {
+    if (_frontOcclusion != null) return;
+    _front.value = wrapSelectionWithCloze(_front.value);
+    _frontFocus.requestFocus();
+  }
+
+  void _swapFrontAndBack() {
+    if (_frontOcclusion != null || _backOcclusion != null) return;
+    final tmp = _front.text;
+    _front.value = TextEditingValue(
+      text: _back.text,
+      selection: TextSelection.collapsed(offset: _back.text.length),
+    );
+    _back.value = TextEditingValue(
+      text: tmp,
+      selection: TextSelection.collapsed(offset: tmp.length),
+    );
+    _frontFocus.requestFocus();
+  }
+
   void _save() {
     final frontText = _front.text.trim();
     final backText = _back.text.trim();
+    final parsedCloze = _frontOcclusion == null
+        ? parseClozeMarkdown(frontText)
+        : null;
+    final isCloze = parsedCloze != null && parsedCloze.hasCloze;
+
     if ((_frontOcclusion == null && frontText.isEmpty) ||
-        (_backOcclusion == null && backText.isEmpty)) {
+        (_backOcclusion == null && !isCloze && backText.isEmpty)) {
       setState(() => _error = context.l10n.errorGeneric);
       return;
     }
-    final finalFront = _frontOcclusion != null
-        ? encodeImageOcclusionMarkdown(
+
+    try {
+      if (_isEdit) {
+        final String finalFront;
+        if (_frontOcclusion != null) {
+          finalFront = encodeImageOcclusionMarkdown(
             _frontOcclusion!,
             captionMarkdown: frontText,
             maxCaptionBytes: _frontByteLimit,
-          )
-        : frontText;
-    final finalBack = _backOcclusion != null
-        ? encodeImageOcclusionMarkdown(
-            _backOcclusion!,
-            captionMarkdown: backText,
-            maxCaptionBytes: _backByteLimit,
-          )
-        : backText;
-    try {
-      final FlashcardModel saved;
-      if (_isEdit) {
-        saved = widget.workspace.repository.updateFlashcard(
+          );
+        } else if (isCloze &&
+            _preservedClozeIndex != null &&
+            parsedCloze.distinctIndices.length > 1 &&
+            parsedCloze.distinctIndices.contains(_preservedClozeIndex) &&
+            stripClozeMarker(frontText).markerIndex == null) {
+          finalFront = '<!--c:$_preservedClozeIndex-->\n$frontText';
+        } else {
+          finalFront = frontText;
+        }
+        final activeIdx =
+            (isCloze &&
+                _preservedClozeIndex != null &&
+                parsedCloze.distinctIndices.contains(_preservedClozeIndex))
+            ? _preservedClozeIndex
+            : parsedCloze?.activeIndex ?? 1;
+        final finalBack = _backOcclusion != null
+            ? encodeImageOcclusionMarkdown(
+                _backOcclusion!,
+                captionMarkdown: backText,
+                maxCaptionBytes: _backByteLimit,
+              )
+            : (isCloze && backText.isEmpty
+                  ? clozeAnswerSummaryForIndex(parsedCloze, activeIdx)
+                  : backText);
+        final saved = widget.workspace.repository.updateFlashcard(
           id: widget.existing!.id,
           frontMarkdown: finalFront,
           backMarkdown: finalBack,
           deck: _deck.text.trim(),
         );
-      } else {
-        saved = widget.workspace.repository.createFlashcard(
-          frontMarkdown: finalFront,
-          backMarkdown: finalBack,
-          deck: _deck.text.trim(),
-          sourceRef: widget.sourceRef,
-        );
+        Navigator.of(context).pop(<FlashcardModel>[saved]);
+        return;
       }
-      Navigator.of(context).pop(saved);
+
+      if (isCloze) {
+        final expanded = expandMultiClozeCards(frontText, backText);
+        final prepared = <({String front, String back})>[];
+        for (final entry in expanded) {
+          final safeFront = truncateUtf8Bytes(entry.front, 32768).trim();
+          final safeBack = truncateUtf8Bytes(entry.back, 65536).trim();
+          if (safeFront.isEmpty || safeBack.isEmpty) {
+            setState(() => _error = context.l10n.errorGeneric);
+            return;
+          }
+          prepared.add((front: safeFront, back: safeBack));
+        }
+        final createdAll = <FlashcardModel>[];
+        for (final entry in prepared) {
+          final created = widget.workspace.repository.createFlashcard(
+            frontMarkdown: entry.front,
+            backMarkdown: entry.back,
+            deck: _deck.text.trim(),
+            sourceRef: widget.sourceRef,
+          );
+          createdAll.add(created);
+        }
+        Navigator.of(context).pop(createdAll);
+        return;
+      }
+
+      final created = widget.workspace.repository.createFlashcard(
+        frontMarkdown: frontText,
+        backMarkdown: backText,
+        deck: _deck.text.trim(),
+        sourceRef: widget.sourceRef,
+      );
+      Navigator.of(context).pop(<FlashcardModel>[created]);
     } catch (e) {
       setState(() => _error = describeError(context.l10n, e));
     }
@@ -214,102 +341,163 @@ class _FlashcardEditorDialogState extends State<_FlashcardEditorDialog> {
     final frontLabel = _frontOcclusion != null
         ? '${l10n.studyCardFront} · ${l10n.studyOcclusionCaptionHint}'
         : l10n.studyCardFront;
-    final backLabel = _backOcclusion != null
-        ? '${l10n.studyCardBack} · ${l10n.studyOcclusionCaptionHint}'
-        : l10n.studyCardBack;
     return AlertDialog(
       scrollable: true,
       title: Text(_isEdit ? l10n.studyEditCard : l10n.studyNewCard),
       content: SizedBox(
         width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            WikiLinkSuggestionBar(
-              controller: _activeMathTarget,
-              documents: widget.workspace.allActiveDocuments,
-            ),
-            TextField(
-              key: const ValueKey('flashcard-front-input'),
-              controller: _front,
-              focusNode: _frontFocus,
-              autofocus: !_isEdit && widget.initialFront.isEmpty,
-              onTap: () {
-                if (_activeMathTarget != _front) {
-                  setState(() => _activeMathTarget = _front);
-                }
-              },
-              minLines: 2,
-              maxLines: 5,
-              inputFormatters: [Utf8ByteLimitTextInputFormatter(_frontByteLimit)],
-              decoration: InputDecoration(
-                labelText: frontLabel,
-                alignLabelWithHint: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('flashcard-back-input'),
-              controller: _back,
-              focusNode: _backFocus,
-              autofocus:
-                  !_isEdit &&
-                  widget.initialFront.isNotEmpty &&
-                  widget.initialBack.isEmpty,
-              onTap: () {
-                if (_activeMathTarget != _back) {
-                  setState(() => _activeMathTarget = _back);
-                }
-              },
-              minLines: 2,
-              maxLines: 6,
-              inputFormatters: [Utf8ByteLimitTextInputFormatter(_backByteLimit)],
-              decoration: InputDecoration(
-                labelText: backLabel,
-                alignLabelWithHint: true,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilterChip(
-                key: const ValueKey('flashcard-math-toggle'),
-                visualDensity: VisualDensity.compact,
-                showCheckmark: false,
-                selected: _showMathBar,
-                label: Text('∑ ${l10n.mathComposerToggle}'),
-                onSelected: (v) => setState(() => _showMathBar = v),
-              ),
-            ),
-            if (_showMathBar) ...[
-              const SizedBox(height: 6),
-              MathComposerBar(controller: _activeMathTarget),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('flashcard-deck-input'),
-              controller: _deck,
-              inputFormatters: const [Utf8ByteLimitTextInputFormatter(64)],
-              decoration: InputDecoration(
-                labelText: l10n.studyCardDeck,
-              ),
-            ),
-            if (widget.sourceRef != null) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SourceRefChip(sourceRef: widget.sourceRef!, onTap: () {}),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-            ],
-          ],
+        child: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _front,
+          builder: (context, frontValue, _) {
+            final parsedCloze = _frontOcclusion == null
+                ? parseClozeMarkdown(frontValue.text)
+                : null;
+            final isCloze = parsedCloze != null && parsedCloze.hasCloze;
+            final nextClozeIdx = parsedCloze == null ||
+                    parsedCloze.distinctIndices.isEmpty
+                ? 1
+                : math.min(99, parsedCloze.distinctIndices.last + 1);
+            final backLabel = _backOcclusion != null
+                ? '${l10n.studyCardBack} · ${l10n.studyOcclusionCaptionHint}'
+                : (isCloze ? l10n.studyClozeExtraBackHint : l10n.studyCardBack);
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                WikiLinkSuggestionBar(
+                  controller: _activeMathTarget,
+                  documents: widget.workspace.allActiveDocuments,
+                ),
+                CallbackShortcuts(
+                  bindings: <ShortcutActivator, VoidCallback>{
+                    const SingleActivator(
+                      LogicalKeyboardKey.keyC,
+                      control: true,
+                      shift: true,
+                    ): _insertCloze,
+                  },
+                  child: TextField(
+                    key: const ValueKey('flashcard-front-input'),
+                    controller: _front,
+                    focusNode: _frontFocus,
+                    autofocus: !_isEdit && widget.initialFront.isEmpty,
+                    onTap: () {
+                      if (_activeMathTarget != _front) {
+                        setState(() => _activeMathTarget = _front);
+                      }
+                    },
+                    minLines: 2,
+                    maxLines: 5,
+                    inputFormatters: [
+                      Utf8ByteLimitTextInputFormatter(_frontByteLimit),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: frontLabel,
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                ),
+                if (!_isEdit && isCloze) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _StatBadge(
+                      label: l10n.studyClozeCountBadge(
+                        parsedCloze.distinctIndices.length,
+                      ),
+                      highlight: true,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('flashcard-back-input'),
+                  controller: _back,
+                  focusNode: _backFocus,
+                  autofocus:
+                      !_isEdit &&
+                      widget.initialFront.isNotEmpty &&
+                      widget.initialBack.isEmpty,
+                  onTap: () {
+                    if (_activeMathTarget != _back) {
+                      setState(() => _activeMathTarget = _back);
+                    }
+                  },
+                  minLines: 2,
+                  maxLines: 6,
+                  inputFormatters: [
+                    Utf8ByteLimitTextInputFormatter(_backByteLimit),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: backLabel,
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (_frontOcclusion == null)
+                      ActionChip(
+                        key: const ValueKey('flashcard-cloze-btn'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.short_text_rounded, size: 16),
+                        label: Text(
+                          '{{c$nextClozeIdx}} ${l10n.studyClozeButton}',
+                        ),
+                        onPressed: _insertCloze,
+                      ),
+                    if (_frontOcclusion == null && _backOcclusion == null)
+                      ActionChip(
+                        key: const ValueKey('flashcard-swap-btn'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.swap_vert_rounded, size: 16),
+                        label: Text(l10n.studySwapFrontBack),
+                        onPressed: _swapFrontAndBack,
+                      ),
+                    FilterChip(
+                      key: const ValueKey('flashcard-math-toggle'),
+                      visualDensity: VisualDensity.compact,
+                      showCheckmark: false,
+                      selected: _showMathBar,
+                      label: Text('∑ ${l10n.mathComposerToggle}'),
+                      onSelected: (v) => setState(() => _showMathBar = v),
+                    ),
+                  ],
+                ),
+                if (_showMathBar) ...[
+                  const SizedBox(height: 6),
+                  MathComposerBar(controller: _activeMathTarget),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('flashcard-deck-input'),
+                  controller: _deck,
+                  inputFormatters: const [Utf8ByteLimitTextInputFormatter(64)],
+                  decoration: InputDecoration(labelText: l10n.studyCardDeck),
+                ),
+                if (widget.sourceRef != null) ...[
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: SourceRefChip(
+                      sourceRef: widget.sourceRef!,
+                      onTap: () {},
+                    ),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: TextStyle(color: scheme.error, fontSize: 12),
+                  ),
+                ],
+              ],
+            );
+          },
         ),
       ),
       actions: [
@@ -350,13 +538,16 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   bool _showAnswer = false;
   bool _scratchpadOpen = false;
   bool _cramMode = false;
+  CramFilter _cramFilter = CramFilter.all;
   List<FlashcardModel> _cramQueue = <FlashcardModel>[];
   int _cramPracticed = 0;
   int _cramTotal = 0;
   int _cardTurn = 0;
   int _readOnlyIndex = 0;
   late FlashcardListResult _list;
+  List<FlashcardModel> _allDeckCards = <FlashcardModel>[];
   late StudyHeatmapModel _heatmap;
+  late StudyDeckDiagnostics _diagnostics;
   final FocusNode _screenFocusNode = FocusNode(debugLabel: 'study-review-keys');
 
   bool get _readOnly => widget.workspace.readOnly;
@@ -375,11 +566,42 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
 
   void _reload() {
     final repo = widget.workspace.repository;
-    _list = repo.listFlashcards(deck: _selectedDeck, dueOnly: true);
+    // Single FFI query for the selected deck (derives due cards + diagnostics
+    // in memory, avoiding double 5000-row full-Markdown FFI scans!).
+    var allBatch = repo.listFlashcards(
+      deck: _selectedDeck,
+      dueOnly: false,
+      limit: 5000,
+    );
     if (_selectedDeck != null &&
-        !_list.decks.any((d) => d.deck == _selectedDeck)) {
+        !allBatch.decks.any((d) => d.deck == _selectedDeck)) {
       _selectedDeck = null;
-      _list = repo.listFlashcards(dueOnly: true);
+      allBatch = repo.listFlashcards(dueOnly: false, limit: 5000);
+    }
+    _allDeckCards = List<FlashcardModel>.of(allBatch.flashcards);
+    _diagnostics = computeStudyDiagnostics(_allDeckCards);
+
+    final deckCap = _selectedDeck == null
+        ? allBatch.totalCount
+        : (allBatch.decks
+                  .where((d) => d.deck == _selectedDeck)
+                  .map((d) => d.total)
+                  .firstOrNull ??
+              _allDeckCards.length);
+    if (_allDeckCards.length < deckCap) {
+      // Deck exceeds 5,000 cards: query due queue directly so no due card is missed.
+      _list = repo.listFlashcards(deck: _selectedDeck, dueOnly: true);
+    } else {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final dueCards = _allDeckCards
+          .where((c) => c.dueAt <= nowMs)
+          .toList(growable: false);
+      _list = FlashcardListResult(
+        flashcards: dueCards,
+        dueCount: allBatch.dueCount,
+        totalCount: allBatch.totalCount,
+        decks: allBatch.decks,
+      );
     }
     if (_list.flashcards.isEmpty) {
       _readOnlyIndex = 0;
@@ -390,7 +612,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   }
 
   void _exitCramIfEmpty() {
-    if (_cramMode && (_list.totalCount == 0 || _cramTotal == 0)) {
+    if (_cramMode && _list.totalCount == 0) {
       _cramMode = false;
       _cramQueue = <FlashcardModel>[];
       _cramPracticed = 0;
@@ -398,7 +620,8 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     }
   }
 
-  void _startCram() {
+  void _startCram({CramFilter? filter}) {
+    final nextFilter = filter ?? _cramFilter;
     final batch = widget.workspace.repository.listFlashcards(
       deck: _selectedDeck,
       dueOnly: false,
@@ -410,17 +633,22 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         ..showSnackBar(SnackBar(content: Text(context.l10n.studyNoCardsYet)));
       return;
     }
-    final shuffled = List<FlashcardModel>.of(batch.flashcards)
-      ..shuffle(math.Random());
+    final queue = buildCramQueue(batch.flashcards, nextFilter);
     unawaited(HapticFeedback.lightImpact());
     setState(() {
       _cramMode = true;
-      _cramQueue = shuffled;
+      _cramFilter = nextFilter;
+      _cramQueue = queue;
       _cramPracticed = 0;
-      _cramTotal = shuffled.length;
+      _cramTotal = queue.length;
       _cardTurn++;
       _showAnswer = false;
     });
+  }
+
+  void _setCramFilter(CramFilter filter) {
+    if (!_cramMode) return;
+    _startCram(filter: filter);
   }
 
   void _exitCram() {
@@ -476,11 +704,10 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
           _cramPracticed = 0;
           _cramTotal = 0;
         } else {
-          final shuffled = List<FlashcardModel>.of(batch.flashcards)
-            ..shuffle(math.Random());
-          _cramQueue = shuffled;
+          final queue = buildCramQueue(batch.flashcards, _cramFilter);
+          _cramQueue = queue;
           _cramPracticed = 0;
-          _cramTotal = shuffled.length;
+          _cramTotal = queue.length;
         }
       }
     });
@@ -488,20 +715,23 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
 
   Future<void> _addCard() async {
     if (_readOnly) return;
-    final created = await showCreateFlashcardDialog(
+    final createdList = await showCreateFlashcardsDialog(
       context,
       workspace: widget.workspace,
       initialDeck: _selectedDeck ?? '',
     );
-    if (created == null || !mounted) return;
+    if (createdList == null || createdList.isEmpty || !mounted) return;
     unawaited(HapticFeedback.lightImpact());
     setState(() {
       final prevCardId = _activeCard?.id;
       _reload();
-      if (_cramMode &&
-          (_selectedDeck == null || created.deck == _selectedDeck)) {
-        _cramQueue.add(created);
-        _cramTotal++;
+      if (_cramMode) {
+        for (final created in createdList) {
+          if (_selectedDeck == null || created.deck == _selectedDeck) {
+            _cramQueue.add(created);
+            _cramTotal++;
+          }
+        }
       }
       if (_activeCard?.id != prevCardId) {
         _showAnswer = false;
@@ -547,12 +777,54 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   void _rate(FlashcardModel card, int rating) {
     if (_readOnly) return;
     try {
-      widget.workspace.repository.reviewFlashcard(card.id, rating);
+      final res = widget.workspace.repository.reviewFlashcard(card.id, rating);
       unawaited(HapticFeedback.selectionClick());
       setState(() {
         _showAnswer = false;
         _cardTurn++;
-        _reload();
+        final idx = _allDeckCards.indexWhere((c) => c.id == card.id);
+        final deckCap = _selectedDeck == null
+            ? _list.totalCount
+            : (_list.decks
+                      .where((d) => d.deck == _selectedDeck)
+                      .map((d) => d.total)
+                      .firstOrNull ??
+                  _allDeckCards.length);
+        if (idx >= 0 && _allDeckCards.length >= deckCap) {
+          // Fast O(N) in-memory patch — avoids re-serializing up to 5,000 full
+          // Markdown flashcards across FFI on every rating tap!
+          _allDeckCards[idx] = res.flashcard;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          final dueCards = _allDeckCards
+              .where((c) => c.dueAt <= nowMs)
+              .toList()
+            ..sort((a, b) {
+              final dueCmp = a.dueAt.compareTo(b.dueAt);
+              return dueCmp != 0 ? dueCmp : a.createdAt.compareTo(b.createdAt);
+            });
+          final updatedDecks = _list.decks
+              .map((d) {
+                if (d.deck != card.deck) return d;
+                final nowDue = res.flashcard.dueAt <= nowMs;
+                final delta = nowDue ? 0 : -1;
+                return FlashcardDeckSummary(
+                  deck: d.deck,
+                  total: d.total,
+                  due: math.max(0, d.due + delta),
+                );
+              })
+              .toList(growable: false);
+          _list = FlashcardListResult(
+            flashcards: dueCards,
+            dueCount: res.dueCount,
+            totalCount: _list.totalCount,
+            decks: updatedDecks,
+          );
+          _diagnostics = computeStudyDiagnostics(_allDeckCards, nowMs: nowMs);
+          _heatmap = widget.workspace.repository.getStudyHeatmap(days: 84);
+        } else {
+          _reload();
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -991,7 +1263,10 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
                     children: [
-                      _StudyHeatmapCard(heatmap: _heatmap),
+                      _StudyHeatmapCard(
+                        heatmap: _heatmap,
+                        diagnostics: _diagnostics,
+                      ),
                       const SizedBox(height: 14),
                       if (_list.decks.isNotEmpty || _list.totalCount > 0) ...[
                         SingleChildScrollView(
@@ -1053,6 +1328,49 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                             ],
                           ),
                         ),
+                        if (_cramMode) ...[
+                          const SizedBox(height: 8),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ChoiceChip(
+                                    key: const ValueKey(
+                                      'study-cram-filter-all',
+                                    ),
+                                    label: Text(l10n.studyCramFilterAll),
+                                    selected: _cramFilter == CramFilter.all,
+                                    onSelected: (_) =>
+                                        _setCramFilter(CramFilter.all),
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ChoiceChip(
+                                    key: const ValueKey(
+                                      'study-cram-filter-weakest',
+                                    ),
+                                    label: Text(l10n.studyCramFilterWeakest),
+                                    selected: _cramFilter == CramFilter.weakest,
+                                    onSelected: (_) =>
+                                        _setCramFilter(CramFilter.weakest),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  key: const ValueKey(
+                                    'study-cram-filter-dueSoon',
+                                  ),
+                                  label: Text(l10n.studyCramFilterDueSoon),
+                                  selected: _cramFilter == CramFilter.dueSoon,
+                                  onSelected: (_) =>
+                                      _setCramFilter(CramFilter.dueSoon),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 14),
                       ],
                       if (currentCard != null) ...[
@@ -1099,19 +1417,23 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                _cramMode || _list.totalCount > 0
-                                    ? Icons.check_circle_outline_rounded
-                                    : Icons.style_outlined,
+                                _cramMode && _cramTotal == 0
+                                    ? Icons.filter_alt_off_outlined
+                                    : (_cramMode || _list.totalCount > 0
+                                          ? Icons.check_circle_outline_rounded
+                                          : Icons.style_outlined),
                                 size: 44,
                                 color: scheme.primary,
                               ),
                               const SizedBox(height: 12),
                               Text(
                                 _cramMode
-                                    ? l10n.studyCramProgress(
-                                        _cramPracticed,
-                                        _cramTotal,
-                                      )
+                                    ? (_cramTotal == 0
+                                          ? l10n.studyCramFilterEmpty
+                                          : l10n.studyCramProgress(
+                                              _cramPracticed,
+                                              _cramTotal,
+                                            ))
                                     : (_list.totalCount > 0
                                           ? l10n.studyAllCaughtUp
                                           : l10n.studyHubTitle),
@@ -1135,15 +1457,31 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                                 alignment: WrapAlignment.center,
                                 children: [
                                   if (_cramMode) ...[
-                                    FilledButton.icon(
-                                      key: const ValueKey('study-cram-restart'),
-                                      onPressed: _startCram,
-                                      icon: const Icon(
-                                        Icons.bolt_rounded,
-                                        size: 18,
+                                    if (_cramTotal == 0)
+                                      FilledButton.icon(
+                                        key: const ValueKey(
+                                          'study-cram-show-all',
+                                        ),
+                                        onPressed: () =>
+                                            _setCramFilter(CramFilter.all),
+                                        icon: const Icon(
+                                          Icons.bolt_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(l10n.studyCramFilterAll),
+                                      )
+                                    else
+                                      FilledButton.icon(
+                                        key: const ValueKey(
+                                          'study-cram-restart',
+                                        ),
+                                        onPressed: _startCram,
+                                        icon: const Icon(
+                                          Icons.bolt_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(l10n.studyCramMode),
                                       ),
-                                      label: Text(l10n.studyCramMode),
-                                    ),
                                     OutlinedButton(
                                       key: const ValueKey(
                                         'study-cram-exit-empty',
@@ -1205,14 +1543,25 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
 }
 
 class _StudyHeatmapCard extends StatelessWidget {
-  const _StudyHeatmapCard({required this.heatmap});
+  const _StudyHeatmapCard({
+    required this.heatmap,
+    required this.diagnostics,
+  });
 
   final StudyHeatmapModel heatmap;
+  final StudyDeckDiagnostics diagnostics;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final masteredColor = isDark
+        ? const Color(0xFF5CD690)
+        : const Color(0xFF2E7D52);
+    final learningColor = scheme.primary;
+    final newColor = scheme.surfaceContainerHighest;
+
     return Container(
       key: const ValueKey('study-heatmap-card'),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -1270,9 +1619,9 @@ class _StudyHeatmapCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           SizedBox(
-            height: 118,
+            height: 82,
             child: CustomPaint(
               key: const ValueKey('study-heatmap-grid'),
               painter: _HeatmapGridPainter(
@@ -1282,8 +1631,170 @@ class _StudyHeatmapCard extends StatelessWidget {
               ),
             ),
           ),
+          if (diagnostics.totalCount > 0) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+            const SizedBox(height: 8),
+            ClipRRect(
+              key: const ValueKey('study-mastery-bar'),
+              borderRadius: BorderRadius.circular(MeowoRadius.pill),
+              child: SizedBox(
+                height: 6,
+                child: Row(
+                  children: [
+                    if (diagnostics.masteredCount > 0)
+                      Expanded(
+                        flex: diagnostics.masteredCount,
+                        child: ColoredBox(color: masteredColor),
+                      ),
+                    if (diagnostics.learningCount > 0)
+                      Expanded(
+                        flex: diagnostics.learningCount,
+                        child: ColoredBox(color: learningColor),
+                      ),
+                    if (diagnostics.newOrLapsedCount > 0)
+                      Expanded(
+                        flex: diagnostics.newOrLapsedCount,
+                        child: ColoredBox(color: newColor),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _LegendDot(
+                  color: masteredColor,
+                  label: l10n.studyMasteredLabel(diagnostics.masteredCount),
+                ),
+                _LegendDot(
+                  color: learningColor,
+                  label: l10n.studyLearningLabel(diagnostics.learningCount),
+                ),
+                _LegendDot(
+                  color: scheme.outline,
+                  label: l10n.studyNewLabel(diagnostics.newOrLapsedCount),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    l10n.studyForecast7d,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              key: const ValueKey('study-forecast-chart'),
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var d = 0; d < diagnostics.forecast7Days.length; d++)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: d == 6 ? 0 : 4),
+                      child: Tooltip(
+                        message:
+                            '${d == 0 ? '0d' : '+${d}d'}: ${l10n.studyDueCount(diagnostics.forecast7Days[d])}',
+                        child: Semantics(
+                          label:
+                              '${d == 0 ? '0d' : '+${d}d'}: ${l10n.studyDueCount(diagnostics.forecast7Days[d])}',
+                          excludeSemantics: true,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              SizedBox(
+                                height: 22,
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: FractionallySizedBox(
+                                    heightFactor:
+                                        diagnostics.maxForecastBucket == 0
+                                        ? 0.14
+                                        : math.max(
+                                            0.14,
+                                            diagnostics.forecast7Days[d] /
+                                                diagnostics.maxForecastBucket,
+                                          ),
+                                    widthFactor: 0.72,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: diagnostics.forecast7Days[d] > 0
+                                            ? (d == 0
+                                                  ? scheme.primary
+                                                  : scheme.primary.withValues(
+                                                      alpha: 0.48,
+                                                    ))
+                                            : scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                d == 0 ? '0d' : '+${d}d',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1778,12 +2289,33 @@ class _FlashcardReviewCard extends StatelessWidget {
                   parsedBack.spec != null &&
                   parsedFront.spec!.docId == parsedBack.spec!.docId &&
                   parsedFront.spec!.assetId == parsedBack.spec!.assetId;
-              final extraBackNotes = (inPlaceOcclusion &&
-                      parsedBack.remainingMarkdown.isNotEmpty &&
-                      parsedBack.remainingMarkdown !=
-                          parsedFront.remainingMarkdown)
-                  ? parsedBack.remainingMarkdown
+              final parsedCloze = (!inPlaceOcclusion && parsedFront.spec == null)
+                  ? parseClozeMarkdown(card.frontMarkdown)
                   : null;
+              final isInPlaceCloze = parsedCloze != null && parsedCloze.hasCloze;
+              final inPlaceReveal = inPlaceOcclusion || isInPlaceCloze;
+
+              final String? extraBackNotes;
+              if (inPlaceOcclusion) {
+                extraBackNotes = (parsedBack.remainingMarkdown.isNotEmpty &&
+                        parsedBack.remainingMarkdown !=
+                            parsedFront.remainingMarkdown)
+                    ? parsedBack.remainingMarkdown
+                    : null;
+              } else if (isInPlaceCloze) {
+                final autoSummary = clozeAnswerSummaryForIndex(
+                  parsedCloze,
+                  parsedCloze.activeIndex,
+                );
+                final trimmedBack = card.backMarkdown.trim();
+                extraBackNotes =
+                    (trimmedBack.isNotEmpty && trimmedBack != autoSummary)
+                    ? trimmedBack
+                    : null;
+              } else {
+                extraBackNotes = null;
+              }
+
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1794,11 +2326,11 @@ class _FlashcardReviewCard extends StatelessWidget {
                       constraints: const BoxConstraints(minHeight: 110),
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: (inPlaceOcclusion && showAnswer)
+                        color: (inPlaceReveal && showAnswer)
                             ? scheme.primaryContainer.withValues(alpha: 0.18)
                             : MeowoSurface.blockColor(scheme),
                         borderRadius: BorderRadius.circular(MeowoRadius.md),
-                        border: (inPlaceOcclusion && showAnswer)
+                        border: (inPlaceReveal && showAnswer)
                             ? Border.all(
                                 color: scheme.primary.withValues(alpha: 0.28),
                               )
@@ -1812,7 +2344,13 @@ class _FlashcardReviewCard extends StatelessWidget {
                                   : parsedFront.spec!,
                               parsedFront.remainingMarkdown,
                             )
-                          : _buildFaceContent(card.frontMarkdown),
+                          : (isInPlaceCloze
+                                ? ClozeCardView(
+                                    parsed: parsedCloze,
+                                    revealed: showAnswer,
+                                    onWikiLinkTap: onWikiLinkTap,
+                                  )
+                                : _buildFaceContent(card.frontMarkdown)),
                     ),
                   ),
                   AnimatedSize(
@@ -1840,7 +2378,7 @@ class _FlashcardReviewCard extends StatelessWidget {
                   AnimatedSwitcher(
                     duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
                     switchInCurve: MeowoMotion.standard,
-                    child: (showAnswer && (!inPlaceOcclusion || extraBackNotes != null))
+                    child: (showAnswer && (!inPlaceReveal || extraBackNotes != null))
                         ? Column(
                             key: const ValueKey('study-card-back-visible'),
                             crossAxisAlignment: CrossAxisAlignment.stretch,
