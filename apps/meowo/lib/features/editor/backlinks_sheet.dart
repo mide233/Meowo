@@ -8,6 +8,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../study/image_occlusion_card.dart';
 import 'editor_controller.dart';
 
 /// Bidirectional Knowledge Backlinks Inspector showing every Flashcard, Memo,
@@ -307,18 +308,26 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                             : null,
                       ),
                       for (final card in _links.flashcards)
-                        _BacklinkTile(
-                          key: ValueKey('backlink-fc-${card.id}'),
-                          icon: Icons.style_outlined,
-                          title: card.frontMarkdown.split('\n').first.trim(),
-                          subtitle: card.backMarkdown
-                              .replaceAll('\n', ' ')
-                              .trim(),
-                          pageLabel: card.sourceRef?.pageLabel ??
-                              (card.sourceRef?.pageIndex != null
-                                  ? '${card.sourceRef!.pageIndex! + 1}'
-                                  : null),
-                          onTap: () => _jumpToPage(card.sourceRef?.pageIndex),
+                        Builder(
+                          builder: (_) {
+                            final summary = summarizeFlashcardFace(
+                              card.frontMarkdown,
+                              card.backMarkdown,
+                            );
+                            return _BacklinkTile(
+                              key: ValueKey('backlink-fc-${card.id}'),
+                              icon: summary.isOcclusion
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.style_outlined,
+                              title: summary.title,
+                              subtitle: summary.subtitle,
+                              pageLabel: card.sourceRef?.pageLabel ??
+                                  (card.sourceRef?.pageIndex != null
+                                      ? '${card.sourceRef!.pageIndex! + 1}'
+                                      : null),
+                              onTap: () => _jumpToPage(card.sourceRef?.pageIndex),
+                            );
+                          },
                         ),
                       const SizedBox(height: 12),
                     ],

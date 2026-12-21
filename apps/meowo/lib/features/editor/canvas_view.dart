@@ -1877,11 +1877,12 @@ class CanvasViewState extends State<CanvasView>
     final hasTextEdit = singleEl is TextElement;
     final canConnect = controller.selectedConnectableCount >= 2;
     final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
+    final hasOcclusionImages = controller.hasSelectedOcclusionImage;
     final showOutline =
         hasSelectedTextCards && widget.onCopySelectionOutline != null;
     final showFlashcards =
         !controller.readOnly &&
-        hasSelectedTextCards &&
+        (hasSelectedTextCards || hasOcclusionImages) &&
         widget.onCreateFlashcardsFromSelection != null;
     final actionCount =
         3 + // duplicate + bringToFront + delete

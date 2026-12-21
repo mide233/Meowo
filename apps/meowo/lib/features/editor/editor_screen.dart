@@ -34,6 +34,7 @@ import 'reader_spread_view.dart';
 import 'reader_ui.dart';
 import 'study_board_logic.dart';
 import 'study_dialogs.dart';
+import '../study/image_occlusion_card.dart';
 import '../study/knowledge_graph_screen.dart';
 import '../study/study_review_screen.dart';
 import '../../ui/controls.dart';
@@ -1938,61 +1939,105 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
+  bool _creatingFlashcards = false;
+
   Future<void> _createFlashcardsFromSelectedCards() async {
-    if (controller.isDisposed || controller.readOnly) return;
+    if (_creatingFlashcards || controller.isDisposed || controller.readOnly) {
+      return;
+    }
+    final page = controller.page;
+    if (page == null) return;
+    final occlusionImages = controller.selectedOcclusionImages;
     final cards = sortCardsInReadingOrder(controller.selectedTextElements)
         .whereType<TextElement>()
         .toList();
-    if (cards.isEmpty) return;
-    final l10n = context.l10n;
-    final deck = truncateUtf8Bytes(
-      controller.meta.title.replaceAll('\u0000', '').trim(),
-      56,
-      suffix: '',
-    );
-    final ref = SourceRef(
-      documentId: controller.documentId,
-      documentTitle: truncateUtf8Bytes(
+    if (cards.isEmpty && occlusionImages.isEmpty) return;
+    _creatingFlashcards = true;
+    try {
+      final l10n = context.l10n;
+      final deck = truncateUtf8Bytes(
         controller.meta.title.replaceAll('\u0000', '').trim(),
-        240,
-      ),
-      pageIndex: controller.pageIndex,
-      pageLabel: truncateUtf8Bytes(
-        controller.pageLabelOrNumber(controller.pageIndex),
-        60,
-      ),
-    );
-    var created = 0;
-    Object? lastError;
-    for (final card in cards) {
-      final pair = extractFlashcardPairFromTextCard(card);
-      if (pair == null) continue;
-      final front = truncateUtf8Bytes(
-        pair.front.replaceAll('\u0000', '').trim(),
-        4000,
+        56,
+        suffix: '',
       );
-      final back = truncateUtf8Bytes(
-        pair.back.replaceAll('\u0000', '').trim(),
-        8000,
+      final ref = SourceRef(
+        documentId: controller.documentId,
+        documentTitle: truncateUtf8Bytes(
+          controller.meta.title.replaceAll('\u0000', '').trim(),
+          240,
+        ),
+        pageIndex: controller.pageIndex,
+        pageLabel: truncateUtf8Bytes(
+          controller.pageLabelOrNumber(controller.pageIndex),
+          60,
+        ),
       );
-      if (front.isEmpty || back.isEmpty) continue;
-      try {
-        widget.workspace.repository.createFlashcard(
-          frontMarkdown: front,
-          backMarkdown: back,
-          deck: deck,
-          sourceRef: ref,
+      var created = 0;
+      Object? lastError;
+
+      // 1. Generate Image-Occlusion SM-2 flashcards for any selected diagrams
+      //    covered with Study Tape strokes (1 card per tape mask!).
+      //    Caption is bounded BEFORE JSON fence encoding so JSON is never sliced.
+      var consumedCaptions = const <String>{};
+      if (occlusionImages.isNotEmpty) {
+        final extracted = extractImageOcclusionCards(
+          documentId: controller.documentId,
+          page: page,
+          images: occlusionImages,
         );
-        created++;
-      } catch (error) {
-        lastError = error;
+        consumedCaptions = extracted.consumedCaptionIds;
+        for (final occ in extracted.cards) {
+          final front = occ.front.replaceAll('\u0000', '').trim();
+          final back = occ.back.replaceAll('\u0000', '').trim();
+          if (front.isEmpty || back.isEmpty) continue;
+          try {
+            widget.workspace.repository.createFlashcard(
+              frontMarkdown: front,
+              backMarkdown: back,
+              deck: deck,
+              sourceRef: ref,
+            );
+            created++;
+          } catch (error) {
+            lastError = error;
+          }
+        }
       }
-    }
-    if (!mounted) return;
-    if (created > 0) {
-      _showSnack(l10n.flashcardsCreatedFromCards(created));
-    } else if (lastError != null) {
-      _showSnack(describeError(l10n, lastError));
+
+      // 2. Generate standard text/excerpt flashcards for remaining text cards.
+      for (final card in cards) {
+        if (consumedCaptions.contains(card.id)) continue;
+        final pair = extractFlashcardPairFromTextCard(card);
+        if (pair == null) continue;
+        final front = truncateUtf8Bytes(
+          pair.front.replaceAll('\u0000', '').trim(),
+          4000,
+        );
+        final back = truncateUtf8Bytes(
+          pair.back.replaceAll('\u0000', '').trim(),
+          8000,
+        );
+        if (front.isEmpty || back.isEmpty) continue;
+        try {
+          widget.workspace.repository.createFlashcard(
+            frontMarkdown: front,
+            backMarkdown: back,
+            deck: deck,
+            sourceRef: ref,
+          );
+          created++;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (!mounted) return;
+      if (created > 0) {
+        _showSnack(l10n.flashcardsCreatedFromCards(created));
+      } else if (lastError != null) {
+        _showSnack(describeError(l10n, lastError));
+      }
+    } finally {
+      _creatingFlashcards = false;
     }
   }
 

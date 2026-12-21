@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
+import '../../data/repository.dart';
+import 'image_occlusion_card.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
@@ -585,6 +587,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                       _FlashcardReviewCard(
                         key: ValueKey('study-card-${currentCard.id}'),
                         card: currentCard,
+                        repository: widget.workspace.repository,
                         showAnswer: _showAnswer,
                         readOnly: _readOnly,
                         remainingDue: dueCards.length,
@@ -991,6 +994,7 @@ class _FlashcardReviewCard extends StatelessWidget {
   const _FlashcardReviewCard({
     super.key,
     required this.card,
+    required this.repository,
     required this.showAnswer,
     required this.readOnly,
     required this.remainingDue,
@@ -1001,6 +1005,7 @@ class _FlashcardReviewCard extends StatelessWidget {
   });
 
   final FlashcardModel card;
+  final MeowoRepository repository;
   final bool showAnswer;
   final bool readOnly;
   final int remainingDue;
@@ -1008,6 +1013,39 @@ class _FlashcardReviewCard extends StatelessWidget {
   final VoidCallback onDelete;
   final ValueChanged<SourceRef> onOpenSource;
   final ValueChanged<String>? onWikiLinkTap;
+
+  Widget _buildFaceContent(String markdown) {
+    final parsed = parseImageOcclusionBlock(markdown);
+    if (parsed.spec == null) {
+      return MeowoRichMarkdownView(
+        data: markdown,
+        selectable: true,
+        mathFontSize: 19,
+        onWikiLinkTap: onWikiLinkTap,
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: ImageOcclusionCardView(
+            spec: parsed.spec!,
+            repository: repository,
+          ),
+        ),
+        if (parsed.remainingMarkdown.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          MeowoRichMarkdownView(
+            data: parsed.remainingMarkdown,
+            selectable: true,
+            mathFontSize: 16,
+            onWikiLinkTap: onWikiLinkTap,
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1078,69 +1116,95 @@ class _FlashcardReviewCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          InkWell(
-            borderRadius: BorderRadius.circular(MeowoRadius.sm),
-            onTap: showAnswer ? null : onReveal,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 110),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: MeowoSurface.blockColor(scheme),
-                borderRadius: BorderRadius.circular(MeowoRadius.md),
-              ),
-              alignment: Alignment.centerLeft,
-              child: MeowoRichMarkdownView(
-                data: card.frontMarkdown,
-                selectable: true,
-                mathFontSize: 19,
-                onWikiLinkTap: onWikiLinkTap,
-              ),
-            ),
-          ),
-          if (card.sourceRef != null) ...[
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SourceRefChip(
-                sourceRef: card.sourceRef!,
-                onTap: () => onOpenSource(card.sourceRef!),
-              ),
-            ),
-          ],
-          AnimatedSwitcher(
-            duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
-            switchInCurve: MeowoMotion.standard,
-            child: showAnswer
-                ? Column(
-                    key: const ValueKey('study-card-back-visible'),
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SizedBox(height: 14),
-                      Divider(color: MeowoSurface.dividerColor(scheme)),
-                      const SizedBox(height: 12),
-                      Container(
-                        constraints: const BoxConstraints(minHeight: 100),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: scheme.primaryContainer.withValues(alpha: 0.24),
-                          borderRadius: BorderRadius.circular(MeowoRadius.md),
-                          border: Border.all(
-                            color: scheme.primary.withValues(alpha: 0.22),
-                          ),
-                        ),
-                        alignment: Alignment.centerLeft,
-                        child: MeowoRichMarkdownView(
-                          data: card.backMarkdown,
-                          selectable: true,
-                          mathFontSize: 19,
-                          onWikiLinkTap: onWikiLinkTap,
-                        ),
+          Builder(
+            builder: (context) {
+              final parsedFront = parseImageOcclusionBlock(card.frontMarkdown);
+              final parsedBack = parseImageOcclusionBlock(card.backMarkdown);
+              final inPlaceOcclusion =
+                  parsedFront.spec != null &&
+                  parsedBack.spec != null &&
+                  parsedFront.spec!.docId == parsedBack.spec!.docId &&
+                  parsedFront.spec!.assetId == parsedBack.spec!.assetId;
+              final activeMarkdown = (inPlaceOcclusion && showAnswer)
+                  ? card.backMarkdown
+                  : card.frontMarkdown;
+              final extraBackNotes = (inPlaceOcclusion &&
+                      parsedBack.remainingMarkdown.isNotEmpty &&
+                      parsedBack.remainingMarkdown !=
+                          parsedFront.remainingMarkdown)
+                  ? parsedBack.remainingMarkdown
+                  : null;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                    onTap: showAnswer ? null : onReveal,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 110),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: (inPlaceOcclusion && showAnswer)
+                            ? scheme.primaryContainer.withValues(alpha: 0.18)
+                            : MeowoSurface.blockColor(scheme),
+                        borderRadius: BorderRadius.circular(MeowoRadius.md),
+                        border: (inPlaceOcclusion && showAnswer)
+                            ? Border.all(
+                                color: scheme.primary.withValues(alpha: 0.28),
+                              )
+                            : null,
                       ),
-                    ],
-                  )
-                : const SizedBox.shrink(
-                    key: ValueKey('study-card-back-hidden'),
+                      alignment: Alignment.centerLeft,
+                      child: _buildFaceContent(activeMarkdown),
+                    ),
                   ),
+                  if (card.sourceRef != null) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: SourceRefChip(
+                        sourceRef: card.sourceRef!,
+                        onTap: () => onOpenSource(card.sourceRef!),
+                      ),
+                    ),
+                  ],
+                  AnimatedSwitcher(
+                    duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+                    switchInCurve: MeowoMotion.standard,
+                    child: (showAnswer && (!inPlaceOcclusion || extraBackNotes != null))
+                        ? Column(
+                            key: const ValueKey('study-card-back-visible'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const SizedBox(height: 14),
+                              Divider(color: MeowoSurface.dividerColor(scheme)),
+                              const SizedBox(height: 12),
+                              Container(
+                                constraints: const BoxConstraints(minHeight: 80),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: scheme.primaryContainer
+                                      .withValues(alpha: 0.24),
+                                  borderRadius:
+                                      BorderRadius.circular(MeowoRadius.md),
+                                  border: Border.all(
+                                    color: scheme.primary.withValues(alpha: 0.22),
+                                  ),
+                                ),
+                                alignment: Alignment.centerLeft,
+                                child: _buildFaceContent(
+                                  extraBackNotes ?? card.backMarkdown,
+                                ),
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('study-card-back-hidden'),
+                          ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
