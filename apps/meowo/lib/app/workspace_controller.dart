@@ -75,11 +75,21 @@ class WorkspaceController extends ChangeNotifier {
 
   LibraryFilter filter = LibraryFilter.all;
   String? selectedFolderId;
+  LibraryFilter _loadedFilter = LibraryFilter.all;
+  String? _loadedFolderId;
+  bool _catalogInitialized = false;
   String query = '';
   LibrarySort sort = LibrarySort.updated;
   bool loading = false;
   String? error;
   Object? errorObject;
+
+  /// Filter & folder matching the currently loaded [documents] snapshot.
+  /// Updated atomically with [documents] so destination transitions never
+  /// flash stale cards from the previous destination.
+  LibraryFilter get loadedFilter => _loadedFilter;
+  String? get loadedFolderId => _loadedFolderId;
+  bool get catalogInitialized => _catalogInitialized;
 
   /// Narrow listenable for MaterialApp locale/theme rebuilds so autosave,
   /// search keystrokes, and import polls do not rebuild MaterialApp.
@@ -237,8 +247,9 @@ class WorkspaceController extends ChangeNotifier {
   }) async {
     if (_disposed) return;
     final catalogGeneration = ++_catalogGeneration;
-    final trash = filter == LibraryFilter.trash;
-    final favorites = filter == LibraryFilter.favorites;
+    final requestFilter = filter;
+    final trash = requestFilter == LibraryFilter.trash;
+    final favorites = requestFilter == LibraryFilter.favorites;
     final folderId = selectedFolderId;
     final requestQuery = query;
     final requestSort = switch (sort) {
@@ -295,13 +306,20 @@ class WorkspaceController extends ChangeNotifier {
     } else {
       final merged = _mergeOpenDocumentMeta(documents!);
       final trimmedQuery = requestQuery.trim();
+      final destChanged =
+          !_catalogInitialized ||
+          _loadedFilter != requestFilter ||
+          _loadedFolderId != folderId;
       final docsChanged =
           !_sameDocuments(_documents, merged, checkLastOpened: sort == LibrarySort.opened);
       final foldersChanged = folders != null && !_sameFolders(_folders, folders);
       final queryChanged = _catalogQuery != trimmedQuery;
-      if (docsChanged || foldersChanged || queryChanged) {
+      if (destChanged || docsChanged || foldersChanged || queryChanged) {
         catalogChanged = true;
       }
+      _loadedFilter = requestFilter;
+      _loadedFolderId = folderId;
+      _catalogInitialized = true;
       _documents
         ..clear()
         ..addAll(merged);
@@ -523,7 +541,12 @@ class WorkspaceController extends ChangeNotifier {
     if (filter == value && selectedFolderId == null) return;
     filter = value;
     selectedFolderId = null;
-    await refresh(reloadFolders: false, reloadReadingProgress: false);
+    _notify();
+    await refresh(
+      reloadFolders: false,
+      reloadReadingProgress: false,
+      silent: true,
+    );
   }
 
   Future<void> setFolder(String? id) async {
@@ -532,7 +555,12 @@ class WorkspaceController extends ChangeNotifier {
     }
     selectedFolderId = id;
     if (id != null && filter != LibraryFilter.all) filter = LibraryFilter.all;
-    await refresh(reloadFolders: false, reloadReadingProgress: false);
+    _notify();
+    await refresh(
+      reloadFolders: false,
+      reloadReadingProgress: false,
+      silent: true,
+    );
   }
 
   Future<void> setQuery(String value) async {

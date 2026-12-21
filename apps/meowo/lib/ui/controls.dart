@@ -903,14 +903,16 @@ class MeowoSidebarIndicator extends StatefulWidget {
 
 class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
     with SingleTickerProviderStateMixin {
-  static const _duration = Duration(milliseconds: 280);
+  static const _duration = Duration(milliseconds: 230);
 
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: _duration,
     value: 1.0,
   );
-  late int _fromIndex = widget.selectedIndex;
+  late int _fromIndex = widget.selectedIndex >= 0 ? widget.selectedIndex : 0;
+  late int _lastVisibleIndex =
+      widget.selectedIndex >= 0 ? widget.selectedIndex : 0;
 
   @override
   void didUpdateWidget(covariant MeowoSidebarIndicator oldWidget) {
@@ -918,13 +920,18 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
     if (oldWidget.selectedIndex != widget.selectedIndex) {
       if (oldWidget.selectedIndex >= 0 && widget.selectedIndex >= 0) {
         _fromIndex = oldWidget.selectedIndex;
+        _lastVisibleIndex = widget.selectedIndex;
         if (MeowoMotion.reduce(context)) {
           _controller.value = 1.0;
         } else {
           _controller.forward(from: 0.0);
         }
-      } else {
+      } else if (widget.selectedIndex >= 0) {
         _fromIndex = widget.selectedIndex;
+        _lastVisibleIndex = widget.selectedIndex;
+        _controller.value = 1.0;
+      } else {
+        _fromIndex = _lastVisibleIndex;
         _controller.value = 1.0;
       }
     }
@@ -941,14 +948,16 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.selectedIndex < 0) return const SizedBox.shrink();
+    final visible = widget.selectedIndex >= 0;
+    final reduced = MeowoMotion.reduce(context);
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
+    final targetIndex = visible ? widget.selectedIndex : _lastVisibleIndex;
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
         final t = _controller.value;
-        final from = _topOf(_fromIndex < 0 ? widget.selectedIndex : _fromIndex);
-        final to = _topOf(widget.selectedIndex);
+        final from = _topOf(_fromIndex);
+        final to = _topOf(targetIndex);
         final lead = Curves.easeOutCubic.transform(math.min(1.0, t / 0.60));
         final trail = Curves.easeInOutCubic.transform(
           math.max(0.0, (t - 0.32) / 0.68),
@@ -974,10 +983,21 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
         );
       },
       child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: color,
-            shape: const StadiumBorder(),
+        child: AnimatedOpacity(
+          opacity: visible ? 1.0 : 0.0,
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          child: AnimatedScale(
+            scale: visible ? 1.0 : 0.35,
+            duration:
+                reduced ? Duration.zero : const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: color,
+                shape: const StadiumBorder(),
+              ),
+            ),
           ),
         ),
       ),

@@ -44,8 +44,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   final Set<String> _selected = {};
   late DocumentCoverCache _coverCache;
+  String? _lastLoadedDestKey;
+  int _lastLoadedDestOrdinal = 0;
+  int _destDirection = 1;
+  bool _lastListView = false;
 
   WorkspaceController get workspace => widget.workspace;
+
+  String get _loadedDestKey =>
+      '${workspace.loadedFilter.name}:${workspace.loadedFolderId ?? ''}';
+
+  int _destinationOrdinal(LibraryFilter filter, String? folderId) {
+    if (folderId != null) {
+      final flat = _LocationList._flatten(workspace.folders, null, 0);
+      for (var i = 0; i < flat.length; i++) {
+        if (flat[i].folder.id == folderId) return 3 + i;
+      }
+      return 3;
+    }
+    return switch (filter) {
+      LibraryFilter.all => 0,
+      LibraryFilter.favorites => 1,
+      LibraryFilter.trash => 2,
+    };
+  }
+
+  void _syncDestinationMotion() {
+    final key = _loadedDestKey;
+    final ordinal = _destinationOrdinal(
+      workspace.loadedFilter,
+      workspace.loadedFolderId,
+    );
+    if (_lastLoadedDestKey == null) {
+      _lastLoadedDestKey = key;
+      _lastLoadedDestOrdinal = ordinal;
+      _destDirection = 1;
+      _lastListView = _listView;
+      return;
+    }
+    if (key != _lastLoadedDestKey) {
+      _destDirection = ordinal >= _lastLoadedDestOrdinal ? 1 : -1;
+      _lastLoadedDestKey = key;
+      _lastLoadedDestOrdinal = ordinal;
+      _lastListView = _listView;
+    } else if (_listView != _lastListView) {
+      // Neutral fade-through for Grid <-> List layout swaps on the same page.
+      _destDirection = 0;
+      _lastListView = _listView;
+    }
+  }
 
   @override
   void initState() {
@@ -154,6 +201,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return ListenableBuilder(
       listenable: workspace,
       builder: (context, _) {
+        _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 900;
         final content = Stack(
@@ -340,7 +388,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _buildTrashAction(BuildContext context, {required bool wide}) {
     final l10n = context.l10n;
-    if (workspace.filter != LibraryFilter.trash ||
+    if (workspace.loadedFilter != LibraryFilter.trash ||
         _selecting ||
         workspace.readOnly ||
         workspace.documents.isEmpty) {
@@ -403,9 +451,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final searching = workspace.query.trim().isNotEmpty;
-    final trash = workspace.filter == LibraryFilter.trash;
-    final favorites = workspace.filter == LibraryFilter.favorites;
-    final inFolder = workspace.selectedFolderId != null;
+    final trash = workspace.loadedFilter == LibraryFilter.trash;
+    final favorites = workspace.loadedFilter == LibraryFilter.favorites;
+    final inFolder = workspace.loadedFolderId != null;
     final title = searching ? l10n.noSearchResults : (trash ? l10n.noTrash : l10n.noDocuments);
     final body = searching
         ? l10n.noSearchResultsBody
@@ -417,42 +465,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : (inFolder
                     ? Icons.folder_open_outlined
                     : Icons.auto_stories_outlined));
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 60, color: scheme.outline),
-        const SizedBox(height: 14),
-        Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 6),
-        Text(
-          body,
-          textAlign: TextAlign.center,
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
-        if (!searching && favorites && !_selecting) ...[
-          const SizedBox(height: 16),
-          FilledButton.tonalIcon(
-            onPressed: () {
-              _clearSelection();
-              unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
-            },
-            icon: const Icon(Icons.auto_stories_outlined, size: 18),
-            label: Text(l10n.allDocuments),
+    return _LibraryEmptyEntrance(
+      direction: _destDirection,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 60, color: scheme.outline),
+          const SizedBox(height: 14),
+          Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+          const SizedBox(height: 6),
+          Text(
+            body,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: scheme.onSurfaceVariant),
           ),
-        ] else if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: () => _createDialog(DocumentKind.paged),
-            icon: const Icon(Icons.note_add_outlined),
-            label: Text(l10n.newPaged),
-          ),
+          if (!searching && favorites && !_selecting) ...[
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              onPressed: () {
+                _clearSelection();
+                unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
+              },
+              icon: const Icon(Icons.auto_stories_outlined, size: 18),
+              label: Text(l10n.allDocuments),
+            ),
+          ] else if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => _createDialog(DocumentKind.paged),
+              icon: const Icon(Icons.note_add_outlined),
+              label: Text(l10n.newPaged),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 
   Widget _buildFolderHeaderBar(BuildContext context, {bool wide = true}) {
-    final folder = workspace.folderById(workspace.selectedFolderId);
+    final folder = workspace.folderById(workspace.loadedFolderId);
     if (folder == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
@@ -573,6 +624,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final scheme = Theme.of(context).colorScheme;
     final title = _currentLocationTitle(context);
     final count = workspace.documents.length;
+    final destKey = _loadedDestKey;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -583,47 +635,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AnimatedSwitcher(
-                      duration: MeowoMotion.reduce(context)
-                          ? Duration.zero
-                          : MeowoMotion.enterFast,
-                      reverseDuration: MeowoMotion.reduce(context)
-                          ? Duration.zero
-                          : MeowoMotion.exitFast,
-                      switchInCurve: MeowoMotion.standard,
-                      switchOutCurve: MeowoMotion.exit,
-                      layoutBuilder: (currentChild, previousChildren) => Stack(
-                        alignment: AlignmentDirectional.centerStart,
-                        children: [
-                          ...previousChildren,
-                          ?currentChild,
-                        ],
-                      ),
-                      transitionBuilder: (child, anim) =>
-                          FadeTransition(opacity: anim, child: child),
-                      child: Text(
+                child: _LibraryHeaderAxisSwitcher(
+                  valueKey: 'wide-hdr-$destKey-$title',
+                  direction: _destDirection,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
                         title,
-                        key: ValueKey('wide-title-$title'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      docCountText(l10n, count),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                      const SizedBox(height: 2),
+                      Text(
+                        docCountText(l10n, count),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               SizedBox(width: 250, child: _searchField(context)),
@@ -642,23 +678,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
         MeowoReveal(
-          visible: workspace.selectedFolderId != null && !_selecting,
+          visible: workspace.loadedFolderId != null && !_selecting,
           slideOffset: const Offset(0, -0.15),
           alignment: Alignment.topCenter,
-          child: (workspace.selectedFolderId != null && !_selecting)
+          child: (workspace.loadedFolderId != null && !_selecting)
               ? _buildFolderHeaderBar(context)
               : const SizedBox.shrink(),
         ),
         MeowoReveal(
           visible:
-              workspace.filter == LibraryFilter.trash &&
+              workspace.loadedFilter == LibraryFilter.trash &&
               !_selecting &&
               !workspace.readOnly &&
               workspace.documents.isNotEmpty,
           slideOffset: const Offset(0, -0.15),
           alignment: Alignment.topCenter,
           child:
-              (workspace.filter == LibraryFilter.trash &&
+              (workspace.loadedFilter == LibraryFilter.trash &&
                   !_selecting &&
                   !workspace.readOnly &&
                   workspace.documents.isNotEmpty)
@@ -692,12 +728,160 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final scheme = Theme.of(context).colorScheme;
     final count = workspace.documents.length;
     final title = _currentLocationTitle(context);
-    final header = <Widget>[
-      if (workspace.readOnly)
-        SliverToBoxAdapter(child: _buildReadOnlyBanner(context, l10n, scheme)),
+    final destKey = _loadedDestKey;
+    final docs = workspace.documents;
+
+    final destinationSlivers = <Widget>[
+      if (workspace.loadedFolderId != null && !_selecting)
+        SliverToBoxAdapter(
+          child: _buildFolderHeaderBar(context, wide: false),
+        ),
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: _LibraryHeaderAxisSwitcher(
+                  valueKey: 'narrow-hdr-$destKey-$title',
+                  direction: _destDirection,
+                  child: Text(
+                    '$title · ${docCountText(l10n, count)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              _sortButton(context),
+              _viewToggleButton(context),
+              _selectButton(context),
+              if (!workspace.readOnly) ...[
+                const SizedBox(width: 4),
+                _newButton(context, compact: true),
+                const SizedBox(width: 4),
+                _importButton(context, compact: true),
+              ],
+            ],
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible:
+              workspace.loadedFilter == LibraryFilter.trash &&
+              !_selecting &&
+              !workspace.readOnly &&
+              docs.isNotEmpty,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildTrashAction(context, wide: false),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible: _selecting,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildSelectionSection(context, wide: false),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible: workspace.error != null,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildErrorBanner(context, wide: false),
+        ),
+      ),
+      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+    ];
+
+    Widget scrollBody;
+    if (workspace.loading && docs.isEmpty && !workspace.catalogInitialized) {
+      scrollBody = CustomScrollView(
+        key: const ValueKey('narrow-loading'),
+        slivers: [
+          ...destinationSlivers,
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    } else if (docs.isEmpty) {
+      scrollBody = CustomScrollView(
+        key: ValueKey('narrow-empty-$destKey'),
+        slivers: [
+          ...destinationSlivers,
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: _buildEmptyStateContent(context),
+            ),
+          ),
+        ],
+      );
+    } else {
+      scrollBody = LayoutBuilder(
+        key: ValueKey('narrow-dest-$destKey-$_listView'),
+        builder: (context, constraints) {
+          final availW = constraints.maxWidth - 28;
+          final delegate = _gridDelegate(context, availableWidth: availW);
+          return CustomScrollView(
+            slivers: [
+              ...destinationSlivers,
+              if (_listView)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) => Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _wrapCardEntrance(
+                          index: index,
+                          child: _buildDocumentCard(
+                            context,
+                            docs[index],
+                            compactRow: true,
+                          ),
+                        ),
+                      ),
+                      childCount: docs.length,
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                  sliver: SliverGrid(
+                    gridDelegate: delegate,
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) => _wrapCardEntrance(
+                        index: index,
+                        child: _buildDocumentCard(context, docs[index]),
+                      ),
+                      childCount: docs.length,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
           child: Row(
             children: [
               IconButton(
@@ -727,161 +911,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ],
           ),
         ),
-      ),
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
           child: _searchField(context),
         ),
-      ),
-      if (workspace.selectedFolderId != null && !_selecting)
-        SliverToBoxAdapter(
-          child: _buildFolderHeaderBar(context, wide: false),
-        ),
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: MeowoMotion.reduce(context)
-                      ? Duration.zero
-                      : MeowoMotion.enterFast,
-                  reverseDuration: MeowoMotion.reduce(context)
-                      ? Duration.zero
-                      : MeowoMotion.exitFast,
-                  switchInCurve: MeowoMotion.standard,
-                  switchOutCurve: MeowoMotion.exit,
-                  layoutBuilder: (currentChild, previousChildren) => Stack(
-                    alignment: AlignmentDirectional.centerStart,
-                    children: [
-                      ...previousChildren,
-                      ?currentChild,
-                    ],
-                  ),
-                  transitionBuilder: (child, anim) =>
-                      FadeTransition(opacity: anim, child: child),
-                  child: Text(
-                    '$title · ${docCountText(l10n, count)}',
-                    key: ValueKey('narrow-title-$title'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ),
-              _sortButton(context),
-              _viewToggleButton(context),
-              _selectButton(context),
-              if (!workspace.readOnly) ...[
-                const SizedBox(width: 4),
-                _newButton(context, compact: true),
-                const SizedBox(width: 4),
-                _importButton(context, compact: true),
-              ],
-            ],
+        Expanded(
+          child: _LibraryDestinationSwitcher(
+            direction: _destDirection,
+            child: scrollBody,
           ),
         ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible:
-              workspace.filter == LibraryFilter.trash &&
-              !_selecting &&
-              !workspace.readOnly &&
-              workspace.documents.isNotEmpty,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildTrashAction(context, wide: false),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible: _selecting,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildSelectionSection(context, wide: false),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: MeowoReveal(
-          visible: workspace.error != null,
-          slideOffset: const Offset(0, -0.12),
-          alignment: Alignment.topCenter,
-          child: _buildErrorBanner(context, wide: false),
-        ),
-      ),
-      const SliverToBoxAdapter(child: SizedBox(height: 8)),
-    ];
-    final docs = workspace.documents;
-    if (workspace.loading && docs.isEmpty) {
-      return CustomScrollView(
-        slivers: [
-          ...header,
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(child: CircularProgressIndicator()),
-          ),
-        ],
-      );
-    }
-    if (docs.isEmpty) {
-      return CustomScrollView(
-        slivers: [
-          ...header,
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: _buildEmptyStateContent(context),
-            ),
-          ),
-        ],
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availW = constraints.maxWidth - 28;
-        final delegate = _gridDelegate(context, availableWidth: availW);
-        return CustomScrollView(
-          slivers: [
-            ...header,
-            if (_listView)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _buildDocumentCard(
-                        context,
-                        docs[index],
-                        compactRow: true,
-                      ),
-                    ),
-                    childCount: docs.length,
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
-                sliver: SliverGrid(
-                  gridDelegate: delegate,
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) => _buildDocumentCard(context, docs[index]),
-                    childCount: docs.length,
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
+      ],
     );
   }
 
@@ -992,19 +1032,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Widget _wrapCardEntrance({required int index, required Widget child}) {
+    if (index >= 8) return child;
+    return _LibraryCardEntrance(
+      index: index,
+      direction: _destDirection,
+      child: child,
+    );
+  }
+
   Widget _buildList(BuildContext context, {required bool wide}) {
+    final destKey = _loadedDestKey;
     final viewKey = ValueKey(
-      '${workspace.filter.name}-${workspace.selectedFolderId ?? ''}-$_listView-${workspace.documents.isEmpty}',
+      'dest-$destKey-$_listView-${workspace.documents.isEmpty}',
     );
     Widget content;
-    if (workspace.loading && workspace.documents.isEmpty) {
+    if (workspace.loading &&
+        workspace.documents.isEmpty &&
+        !workspace.catalogInitialized) {
       content = const Center(
         key: ValueKey('lib-loading'),
         child: CircularProgressIndicator(),
       );
     } else if (workspace.documents.isEmpty) {
       content = Center(
-        key: const ValueKey('lib-empty'),
+        key: ValueKey('lib-empty-$destKey'),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: _buildEmptyStateContent(context),
@@ -1016,10 +1068,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
         itemCount: workspace.documents.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) => _buildDocumentCard(
-          context,
-          workspace.documents[index],
-          compactRow: true,
+        itemBuilder: (context, index) => _wrapCardEntrance(
+          index: index,
+          child: _buildDocumentCard(
+            context,
+            workspace.documents[index],
+            compactRow: true,
+          ),
         ),
       );
     } else {
@@ -1029,8 +1084,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final showHero =
               wide &&
               !_selecting &&
-              workspace.filter == LibraryFilter.all &&
-              workspace.selectedFolderId == null &&
+              workspace.loadedFilter == LibraryFilter.all &&
+              workspace.loadedFolderId == null &&
               workspace.query.trim().isEmpty &&
               workspace.documents.length >= 2 &&
               constraints.maxWidth >= 660;
@@ -1043,8 +1098,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
               gridDelegate: delegate,
               itemCount: workspace.documents.length,
-              itemBuilder: (context, index) =>
-                  _buildDocumentCard(context, workspace.documents[index]),
+              itemBuilder: (context, index) => _wrapCardEntrance(
+                index: index,
+                child: _buildDocumentCard(context, workspace.documents[index]),
+              ),
             );
           }
           final heroDoc = workspace.documents.first;
@@ -1054,47 +1111,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
                 sliver: SliverToBoxAdapter(
-                  child: _DocumentCard(
-                    key: const ValueKey('library-hero-card'),
-                    document: heroDoc,
-                    coverCache: _coverCache,
-                    heroSpotlight: true,
-                    readingPosition: workspace.readingPositionFor(heroDoc.id),
-                    readOnly: workspace.readOnly,
-                    selectionMode: _selecting,
-                    selected: _selected.contains(heroDoc.id),
-                    snippet: _visibleSnippetFor(heroDoc),
-                    folderName: workspace.folderById(heroDoc.folderId)?.name,
-                    onOpenFolder: workspace.folderById(heroDoc.folderId) == null
-                        ? null
-                        : () {
-                            _clearSelection();
-                            unawaited(
-                              _guard(
-                                () => workspace.setFolder(heroDoc.folderId),
-                              ),
-                            );
-                          },
-                    onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
-                        ? () {
-                            unawaited(HapticFeedback.selectionClick());
-                            unawaited(
-                              _guard(() => workspace.toggleFavorite(heroDoc.id)),
-                            );
-                          }
-                        : null,
-                    onTap: () {
-                      if (!heroDoc.isDeleted) {
-                        unawaited(
-                          _guard(() => workspace.openDocument(heroDoc.id)),
-                        );
-                      }
-                    },
-                    onLongPress: workspace.readOnly
-                        ? null
-                        : () => _startSelection(heroDoc.id),
-                    onToggleSelection: () => _toggleSelection(heroDoc.id),
-                    onMenu: (value) => _handleDocumentMenu(heroDoc, value),
+                  child: _wrapCardEntrance(
+                    index: 0,
+                    child: _DocumentCard(
+                      key: const ValueKey('library-hero-card'),
+                      document: heroDoc,
+                      coverCache: _coverCache,
+                      heroSpotlight: true,
+                      readingPosition: workspace.readingPositionFor(heroDoc.id),
+                      readOnly: workspace.readOnly,
+                      selectionMode: _selecting,
+                      selected: _selected.contains(heroDoc.id),
+                      snippet: _visibleSnippetFor(heroDoc),
+                      folderName: workspace.folderById(heroDoc.folderId)?.name,
+                      onOpenFolder: workspace.folderById(heroDoc.folderId) == null
+                          ? null
+                          : () {
+                              _clearSelection();
+                              unawaited(
+                                _guard(
+                                  () => workspace.setFolder(heroDoc.folderId),
+                                ),
+                              );
+                            },
+                      onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
+                          ? () {
+                              unawaited(HapticFeedback.selectionClick());
+                              unawaited(
+                                _guard(() => workspace.toggleFavorite(heroDoc.id)),
+                              );
+                            }
+                          : null,
+                      onTap: () {
+                        if (!heroDoc.isDeleted) {
+                          unawaited(
+                            _guard(() => workspace.openDocument(heroDoc.id)),
+                          );
+                        }
+                      },
+                      onLongPress: workspace.readOnly
+                          ? null
+                          : () => _startSelection(heroDoc.id),
+                      onToggleSelection: () => _toggleSelection(heroDoc.id),
+                      onMenu: (value) => _handleDocumentMenu(heroDoc, value),
+                    ),
                   ),
                 ),
               ),
@@ -1103,8 +1163,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 sliver: SliverGrid(
                   gridDelegate: delegate,
                   delegate: SliverChildBuilderDelegate(
-                    (context, index) =>
-                        _buildDocumentCard(context, restDocs[index]),
+                    (context, index) => _wrapCardEntrance(
+                      index: index + 1,
+                      child: _buildDocumentCard(context, restDocs[index]),
+                    ),
                     childCount: restDocs.length,
                   ),
                 ),
@@ -1114,7 +1176,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         },
       );
     }
-    return MeowoFadeThrough(
+    return _LibraryDestinationSwitcher(
+      direction: _destDirection,
       child: content,
     );
   }
@@ -1429,8 +1492,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   String _currentLocationTitle(BuildContext context) {
     final l10n = context.l10n;
-    if (workspace.selectedFolderId != null) return _folderName(workspace.selectedFolderId!);
-    return switch (workspace.filter) {
+    if (workspace.loadedFolderId != null) {
+      return _folderName(workspace.loadedFolderId!);
+    }
+    return switch (workspace.loadedFilter) {
       LibraryFilter.all => l10n.allDocuments,
       LibraryFilter.favorites => l10n.favorites,
       LibraryFilter.trash => l10n.trash,
@@ -2057,53 +2122,59 @@ class _LocationTile extends StatelessWidget {
       height: height,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
-        child: AnimatedContainer(
-          duration: reduced ? Duration.zero : MeowoMotion.exitFast,
-          curve: MeowoMotion.standard,
-          decoration: ShapeDecoration(
-            color: selected
-                ? scheme.onSurface.withValues(alpha: 0.075)
-                : Colors.transparent,
-            shape: shape,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              customBorder: shape,
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 12, 0),
-                child: Row(
-                  children: [
-                    Icon(
-                      selected ? (activeIcon ?? icon) : icon,
-                      size: MeowoIconSize.md,
-                      color: selected
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MeowoType.labelStyle(
-                          scheme.onSurface,
-                          weight: selected ? FontWeight.w600 : FontWeight.w500,
+        child: MeowoPressScale(
+          child: AnimatedContainer(
+            duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+            curve: MeowoMotion.standard,
+            decoration: ShapeDecoration(
+              color: selected
+                  ? scheme.onSurface.withValues(alpha: 0.075)
+                  : Colors.transparent,
+              shape: shape,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: shape,
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 12, 0),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected ? (activeIcon ?? icon) : icon,
+                        size: MeowoIconSize.md,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: MeowoType.labelStyle(
+                            scheme.onSurface,
+                            weight:
+                                selected ? FontWeight.w600 : FontWeight.w500,
+                          ),
                         ),
                       ),
-                    ),
-                    if (showCount)
-                      Text(
-                        '$count',
-                        style: MeowoType.captionStyle(
-                          selected ? scheme.primary : scheme.onSurfaceVariant,
-                          weight: selected ? FontWeight.w600 : FontWeight.w500,
-                          tabularFigures: true,
+                      if (showCount)
+                        Text(
+                          '$count',
+                          style: MeowoType.captionStyle(
+                            selected
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                            weight:
+                                selected ? FontWeight.w600 : FontWeight.w500,
+                            tabularFigures: true,
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2247,20 +2318,33 @@ class _FolderTile extends StatelessWidget {
               ),
             ),
           ),
-          if (selected)
-            PositionedDirectional(
-              start: 0,
-              child: IgnorePointer(
-                child: Container(
-                  width: 3,
-                  height: 16,
-                  decoration: ShapeDecoration(
-                    color: scheme.primary,
-                    shape: const StadiumBorder(),
+          PositionedDirectional(
+            start: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: selected ? 1.0 : 0.0,
+                duration: reduced
+                    ? Duration.zero
+                    : const Duration(milliseconds: 150),
+                curve: Curves.easeOutCubic,
+                child: AnimatedScale(
+                  scale: selected ? 1.0 : 0.35,
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  child: Container(
+                    width: 3,
+                    height: 16,
+                    decoration: ShapeDecoration(
+                      color: scheme.primary,
+                      shape: const StadiumBorder(),
+                    ),
                   ),
                 ),
               ),
             ),
+          ),
         ],
       ),
     );
@@ -3351,6 +3435,307 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
           child: Text(l10n.create),
         ),
       ],
+    );
+  }
+}
+
+/// GPU-composited directional Shared-Axis Y transition for switching between
+/// Library sidebar destinations (All, Favorites, Trash, Folders).
+///
+/// Moving down the sidebar glides outgoing content slightly up and lifts the
+/// incoming destination gently from below; moving up reverses the axis; layout
+/// toggles (`direction == 0`) use a neutral fade-through with subtle scale lift.
+class _LibraryDestinationSwitcher extends StatelessWidget {
+  const _LibraryDestinationSwitcher({
+    required this.direction,
+    required this.child,
+  });
+
+  final int direction;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MeowoMotion.reduce(context)) {
+      return child;
+    }
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 210),
+        reverseDuration: const Duration(milliseconds: 145),
+        layoutBuilder: (currentChild, previousChildren) => Stack(
+          alignment: Alignment.topCenter,
+          fit: StackFit.expand,
+          children: [
+            ...previousChildren,
+            ?currentChild,
+          ],
+        ),
+        transitionBuilder: (widget, animation) {
+          final isIncoming = widget.key == child.key;
+          final dir = direction.toDouble();
+          if (isIncoming) {
+            final opacity = CurvedAnimation(
+              parent: animation,
+              curve: const Interval(0.14, 1.0, curve: Curves.easeOutCubic),
+            );
+            final move = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            );
+            Widget inner = ScaleTransition(
+              scale: Tween<double>(begin: 0.988, end: 1.0).animate(move),
+              child: RepaintBoundary(child: widget),
+            );
+            if (dir != 0.0) {
+              inner = SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, 0.022 * dir),
+                  end: Offset.zero,
+                ).animate(move),
+                child: inner,
+              );
+            }
+            return FadeTransition(opacity: opacity, child: inner);
+          }
+          final outOpacity = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.45, 1.0, curve: Curves.easeInCubic),
+          );
+          Widget outInner = RepaintBoundary(child: widget);
+          if (dir != 0.0) {
+            outInner = SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0, -0.014 * dir),
+                end: Offset.zero,
+              ).animate(
+                CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeInCubic,
+                ),
+              ),
+              child: outInner,
+            );
+          }
+          return IgnorePointer(
+            child: FadeTransition(opacity: outOpacity, child: outInner),
+          );
+        },
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Synchronized vertical axis transition for the Library header title + count
+/// so the heading tracks the exact sidebar travel direction alongside the grid.
+class _LibraryHeaderAxisSwitcher extends StatelessWidget {
+  const _LibraryHeaderAxisSwitcher({
+    required this.valueKey,
+    required this.direction,
+    required this.child,
+  });
+
+  final String valueKey;
+  final int direction;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MeowoMotion.reduce(context)) {
+      return child;
+    }
+    final key = ValueKey(valueKey);
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 190),
+        reverseDuration: const Duration(milliseconds: 130),
+        layoutBuilder: (currentChild, previousChildren) => Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [
+            ...previousChildren,
+            ?currentChild,
+          ],
+        ),
+        transitionBuilder: (widget, animation) {
+          final isIncoming = widget.key == key;
+          final dir = direction == 0 ? 1.0 : direction.toDouble();
+          if (isIncoming) {
+            final curve = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            );
+            return FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: const Interval(0.15, 1.0, curve: Curves.easeOut),
+              ),
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, 0.24 * dir),
+                  end: Offset.zero,
+                ).animate(curve),
+                child: widget,
+              ),
+            );
+          }
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: const Interval(0.45, 1.0, curve: Curves.easeIn),
+            ),
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0, -0.18 * dir),
+                end: Offset.zero,
+              ).animate(
+                CurvedAnimation(parent: animation, curve: Curves.easeInCubic),
+              ),
+              child: widget,
+            ),
+          );
+        },
+        child: KeyedSubtree(key: key, child: child),
+      ),
+    );
+  }
+}
+
+/// Tight GPU-composited micro-stagger wave for the top visible cards when a
+/// Library destination mounts (initial launch or sidebar switch). Cards past
+/// index 7 bypass this widget so scrolling stays 100% immediate.
+class _LibraryCardEntrance extends StatefulWidget {
+  const _LibraryCardEntrance({
+    required this.index,
+    required this.direction,
+    required this.child,
+  });
+
+  final int index;
+  final int direction;
+  final Widget child;
+
+  @override
+  State<_LibraryCardEntrance> createState() => _LibraryCardEntranceState();
+}
+
+class _LibraryCardEntranceState extends State<_LibraryCardEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 175),
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  Timer? _delayTimer;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MeowoMotion.reduce(context)) {
+      _controller.value = 1.0;
+      return;
+    }
+    final delayMs = (widget.index * 16).clamp(0, 96);
+    if (delayMs == 0) {
+      _controller.forward();
+    } else {
+      _delayTimer = Timer(Duration(milliseconds: delayMs), () {
+        if (mounted) _controller.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dir = widget.direction == 0 ? 1.0 : widget.direction.toDouble();
+    return FadeTransition(
+      opacity: _curve,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: Offset(0, 0.045 * dir),
+          end: Offset.zero,
+        ).animate(_curve),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Gentle GPU-composited entrance for Library empty-state views so switching
+/// into Favorites, Trash, or an empty Folder feels alive and deliberate.
+class _LibraryEmptyEntrance extends StatefulWidget {
+  const _LibraryEmptyEntrance({
+    required this.direction,
+    required this.child,
+  });
+
+  final int direction;
+  final Widget child;
+
+  @override
+  State<_LibraryEmptyEntrance> createState() => _LibraryEmptyEntranceState();
+}
+
+class _LibraryEmptyEntranceState extends State<_LibraryEmptyEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MeowoMotion.reduce(context)) {
+      _controller.value = 1.0;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dir = widget.direction == 0 ? 1.0 : widget.direction.toDouble();
+    return FadeTransition(
+      opacity: _curve,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: Offset(0, 0.06 * dir),
+          end: Offset.zero,
+        ).animate(_curve),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(_curve),
+          child: widget.child,
+        ),
+      ),
     );
   }
 }
