@@ -953,6 +953,16 @@
       "count": { "type": "int" }
     }
   },
+  "clipRegionToStudyBoard": "Clip region to Study Board",
+  "regionSnapshotTitle": "Clip region",
+  "regionSnapshotHint": "Drag corners to frame a diagram, equation, or passage",
+  "autoArrangeCards": "Auto-arrange",
+  "autoArrangedNotice": "Arranged {count} card(s)",
+  "@autoArrangedNotice": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

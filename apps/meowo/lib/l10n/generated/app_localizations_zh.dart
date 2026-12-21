@@ -2528,4 +2528,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String flashcardsCreatedFromCards(int count) {
     return '已生成 $count 张闪卡';
   }
+
+  @override
+  String get clipRegionToStudyBoard => '框选截图到学习白板';
+
+  @override
+  String get regionSnapshotTitle => '框选内容';
+
+  @override
+  String get regionSnapshotHint => '拖动四角框选插图、公式或段落';
+
+  @override
+  String get autoArrangeCards => '自动排布';
+
+  @override
+  String autoArrangedNotice(int count) {
+    return '已自动排布 $count 张卡片';
+  }
 }

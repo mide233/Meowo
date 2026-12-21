@@ -2577,4 +2577,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String flashcardsCreatedFromCards(int count) {
     return 'Created $count flashcard(s)';
   }
+
+  @override
+  String get clipRegionToStudyBoard => 'Clip region to Study Board';
+
+  @override
+  String get regionSnapshotTitle => 'Clip region';
+
+  @override
+  String get regionSnapshotHint =>
+      'Drag corners to frame a diagram, equation, or passage';
+
+  @override
+  String get autoArrangeCards => 'Auto-arrange';
+
+  @override
+  String autoArrangedNotice(int count) {
+    return 'Arranged $count card(s)';
+  }
 }

@@ -1834,7 +1834,7 @@ class CanvasViewState extends State<CanvasView>
     final actionCount =
         3 + // duplicate + bringToFront + delete
         (hasTextEdit ? 1 : 0) +
-        (canConnect ? 1 : 0) +
+        (canConnect ? 2 : 0) + // connect + auto-arrange
         (showOutline ? 1 : 0) +
         (showFlashcards ? 1 : 0);
     final maxPillWidth = math.max(144.0, viewport.width - 24.0);
@@ -1912,7 +1912,7 @@ class CanvasViewState extends State<CanvasView>
                         controller.beginInlineEditText(singleEl.id);
                       },
                     ),
-                  if (canConnect)
+                  if (canConnect) ...[
                     pillAction(
                       key: const ValueKey('selection-pill-connect'),
                       semanticLabel: l10n.connectSelectedCards,
@@ -1928,6 +1928,19 @@ class CanvasViewState extends State<CanvasView>
                         }
                       },
                     ),
+                    pillAction(
+                      key: const ValueKey('selection-pill-auto-arrange'),
+                      semanticLabel: l10n.autoArrangeCards,
+                      icon: Icons.auto_awesome_mosaic_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        final n = controller.autoArrangeSelectedCards();
+                        if (n > 0) {
+                          _showFeedbackBadge(l10n.autoArrangedNotice(n));
+                        }
+                      },
+                    ),
+                  ],
                   if (showOutline)
                     pillAction(
                       key: const ValueKey('selection-pill-outline'),

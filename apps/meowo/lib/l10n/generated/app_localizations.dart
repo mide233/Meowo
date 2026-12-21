@@ -4831,6 +4831,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Created {count} flashcard(s)'**
   String flashcardsCreatedFromCards(int count);
+
+  /// No description provided for @clipRegionToStudyBoard.
+  ///
+  /// In en, this message translates to:
+  /// **'Clip region to Study Board'**
+  String get clipRegionToStudyBoard;
+
+  /// No description provided for @regionSnapshotTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clip region'**
+  String get regionSnapshotTitle;
+
+  /// No description provided for @regionSnapshotHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag corners to frame a diagram, equation, or passage'**
+  String get regionSnapshotHint;
+
+  /// No description provided for @autoArrangeCards.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-arrange'**
+  String get autoArrangeCards;
+
+  /// No description provided for @autoArrangedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Arranged {count} card(s)'**
+  String autoArrangedNotice(int count);
 }
 
 class _AppLocalizationsDelegate

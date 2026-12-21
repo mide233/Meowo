@@ -29,6 +29,7 @@ import 'reader_text_selection.dart';
 import 'reading_pace.dart';
 import 'stamp_library.dart';
 import 'study_board_logic.dart';
+import 'wiki_link_parser.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape, laser }
 
@@ -5037,22 +5038,41 @@ class EditorController extends ChangeNotifier {
     return out;
   }
 
-  /// Number of selected non-stroke cards that can be linked with live
-  /// auto-routing connector arrows.
+  /// Number of selected logical card units that can be linked or auto-arranged
+  /// (treating docked visual excerpt Image+Caption pairs as a single unit so
+  /// pinning one visual card never offers bogus self-connect).
   int get selectedConnectableCount {
     final page = _page;
     if (page == null || _selectedIds.length < 2) return 0;
-    var count = 0;
+    final selectedCards = <CanvasElement>[];
+    final connectors = <StrokeElement>[];
     for (final layer in page.layers) {
       if (!layer.visible) continue;
       for (final el in layer.elements) {
-        if (_selectedIds.contains(el.id) &&
+        if (el is StrokeElement && el.isConnector) {
+          connectors.add(el);
+        } else if (_selectedIds.contains(el.id) &&
             (el is TextElement || el is ImageElement || el is AttachmentElement)) {
-          count++;
+          selectedCards.add(el);
         }
       }
     }
-    return count;
+    if (selectedCards.length < 2) return selectedCards.length;
+    final captionPairs = detectVisualExcerptCaptionPairs(
+      selectedCards,
+      connectors,
+    );
+    return selectedCards.length - captionPairs.length;
+  }
+
+  /// Whether this page currently has at least one visible unlocked layer
+  /// capable of receiving a newly pinned Study Board card.
+  bool get hasEditableLayer {
+    if (_disposed || readOnly) return false;
+    final page = _page;
+    if (page == null) return false;
+    if (_editableLayer() != null) return true;
+    return page.layers.any((l) => l.visible && !l.locked);
   }
 
   /// Pins a linked PDF/EPUB/Note excerpt card onto this page in a clean,
@@ -5145,11 +5165,13 @@ class EditorController extends ChangeNotifier {
     if (page == null || layer == null || _selectedIds.length < 2) return 0;
 
     final cards = <CanvasElement>[];
+    final connectors = <StrokeElement>[];
     final existingPairs = <String>{};
     for (final l in page.layers) {
       if (!l.visible) continue;
       for (final el in l.elements) {
         if (el is StrokeElement && el.isConnector) {
+          connectors.add(el);
           existingPairs.add('${el.fromElementId}->${el.toElementId}');
         } else if (_selectedIds.contains(el.id) &&
             (el is TextElement || el is ImageElement || el is AttachmentElement)) {
@@ -5157,8 +5179,15 @@ class EditorController extends ChangeNotifier {
         }
       }
     }
-    if (cards.length < 2) return 0;
-    final ordered = sortCardsInReadingOrder(cards);
+    // Skip docked [[Book#pN]] captions paired with a selected visual image so
+    // we connect card-to-card rather than image-to-its-own-caption.
+    final captionPairs = detectVisualExcerptCaptionPairs(cards, connectors);
+    final connectable = [
+      for (final c in cards)
+        if (!captionPairs.containsKey(c.id)) c,
+    ];
+    if (connectable.length < 2) return 0;
+    final ordered = sortCardsInReadingOrder(connectable);
     final strokeColor = color ?? const ui.Color(0xFF9A5218);
     final created = <StrokeElement>[];
     for (var i = 0; i + 1 < ordered.length; i++) {
@@ -5191,6 +5220,156 @@ class EditorController extends ChangeNotifier {
     );
     _applyPageChange(after, label: 'connect_cards');
     return created.length;
+  }
+
+  /// Auto-arranges 2+ selected cards into a clean layered Mindmap/DAG (when
+  /// connected by arrows) or crisp masonry grid, automatically re-routing all
+  /// live Bézier connector arrows in ONE atomic undoable step.
+  int autoArrangeSelectedCards() {
+    if (!_requireWritable()) return 0;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.length < 2) return 0;
+    final cards = <CanvasElement>[];
+    final connectors = <StrokeElement>[];
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement && el.isConnector) {
+          connectors.add(el);
+        } else if (!layer.locked &&
+            _selectedIds.contains(el.id) &&
+            (el is TextElement || el is ImageElement || el is AttachmentElement)) {
+          cards.add(el);
+        }
+      }
+    }
+    if (cards.length < 2) return 0;
+    final pageBounds = _meta.isInfinite
+        ? null
+        : ui.Rect.fromLTWH(
+            16.0,
+            16.0,
+            math.max(64.0, page.width - 32.0),
+            math.max(64.0, page.height - 32.0),
+          );
+    final deltas = computeAutoArrangeDeltas(
+      cards,
+      connectors,
+      pageBounds: pageBounds,
+    );
+    if (deltas.isEmpty) return 0;
+    final byId = {for (final c in cards) c.id: c};
+    final replacements = <String, CanvasElement>{
+      for (final entry in deltas.entries)
+        if (byId.containsKey(entry.key))
+          entry.key: byId[entry.key]!.translated(entry.value),
+    };
+    if (replacements.isEmpty) return 0;
+    _applyPageChange(
+      _replaceElements(page, replacements),
+      label: 'auto_arrange',
+    );
+    final captionPairs = detectVisualExcerptCaptionPairs(cards, connectors);
+    return math.max(1, cards.length - captionPairs.length);
+  }
+
+  /// Pins a crisp cropped PDF/EPUB figure snapshot onto this Study Board as a
+  /// framed [ImageElement] paired with a clickable `[[SourceTitle#pN]]` caption
+  /// below it in one atomic undoable batch.
+  ({ImageElement image, TextElement caption})? addVisualExcerptCard({
+    required String assetId,
+    required double aspectRatio,
+    required String sourceTitle,
+    required int sourcePageIndex,
+  }) {
+    if (!_requireWritable() || assetId.isEmpty) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    var layer = _editableLayer();
+    if (layer == null) {
+      for (final candidate in page.layers) {
+        if (candidate.visible && !candidate.locked) {
+          layer = candidate;
+          break;
+        }
+      }
+    }
+    if (layer == null) return null;
+    final safeAspect = (aspectRatio.isFinite && aspectRatio > 0.05)
+        ? aspectRatio.clamp(0.15, 8.0).toDouble()
+        : 1.4;
+    final cardWidth = _meta.isInfinite
+        ? 300.0
+        : math.min(280.0, math.max(180.0, page.width - 72.0));
+    final imgHeight = (cardWidth / safeAspect).clamp(72.0, 380.0).toDouble();
+    final imgWidth = (imgHeight * safeAspect).clamp(96.0, cardWidth).toDouble();
+    const captionGap = 6.0;
+    final captionWidth = _meta.isInfinite
+        ? math.max(imgWidth, 220.0)
+        : math.min(math.max(imgWidth, 220.0), math.max(120.0, page.width - 48.0));
+    final captionMd = formatPageWikiLink(sourceTitle, sourcePageIndex);
+    final captionText = captionMd.isEmpty ? sourceTitle : captionMd;
+    final inkColor =
+        _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
+    final captionMetrics = measureMarkdownText(
+      markdown: captionText,
+      maxWidth: captionWidth,
+      fontSize: 13.5,
+      lineHeight: 1.35,
+      color: inkColor,
+      align: TextAlignment.left,
+    );
+    final captionHeight = (captionMetrics.height + 8.0).clamp(28.0, 96.0).toDouble();
+    final unitWidth = math.max(imgWidth, captionWidth);
+    final totalHeight = imgHeight + captionGap + captionHeight;
+    final origin = computeNextStudyBoardCardOrigin(
+      page,
+      cardWidth: unitWidth,
+      cardHeight: totalHeight,
+      columns: _meta.isInfinite ? 3 : 2,
+    );
+    final x = _meta.isInfinite
+        ? origin.dx
+        : origin.dx.clamp(24.0, math.max(24.0, page.width - unitWidth - 24.0));
+    final y = _meta.isInfinite
+        ? origin.dy
+        : origin.dy.clamp(24.0, math.max(24.0, page.height - totalHeight - 24.0));
+
+    final image = ImageElement(
+      id: IdGenerator.next(),
+      x: x.toDouble(),
+      y: y.toDouble(),
+      w: imgWidth,
+      h: imgHeight,
+      assetId: assetId,
+    );
+    final caption = TextElement(
+      id: IdGenerator.next(),
+      x: x.toDouble(),
+      y: y.toDouble() + imgHeight + captionGap,
+      w: captionWidth,
+      h: captionHeight,
+      markdown: captionText,
+      fontSize: 13.5,
+      lineHeight: 1.35,
+      color: inkColor,
+      align: TextAlignment.left,
+      opacity: 1.0,
+    );
+    final nextLayer = layer.copyWith(
+      elements: [...layer.elements, image, caption],
+    );
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds
+      ..clear()
+      ..add(image.id)
+      ..add(caption.id);
+    _applyPageChange(after, label: 'pin_visual_excerpt');
+    return (image: image, caption: caption);
   }
 
   /// Builds a topologically sorted Markdown synthesis outline from the

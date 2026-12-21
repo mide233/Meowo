@@ -436,6 +436,8 @@ class ReaderTopChrome extends StatelessWidget {
                       actions.onExportMarkdown();
                     case 'copyPageLink':
                       actions.onCopyPageLink?.call();
+                    case 'clipRegion':
+                      actions.onClipRegionToStudyBoard?.call();
                     case 'annotate':
                       onExitReadingMode();
                   }
@@ -564,6 +566,20 @@ class ReaderTopChrome extends StatelessWidget {
                       ),
                     ),
                     const PopupMenuDivider(),
+                    if (actions.onClipRegionToStudyBoard != null &&
+                        controller.meta.isBook &&
+                        !(controller.meta.book?.encrypted ?? false) &&
+                        controller.repository.supportsNativeRgbaRender &&
+                        !controller.readOnly &&
+                        !(controller.page?.isNotePage ?? true))
+                      PopupMenuItem(
+                        key: const ValueKey('reader-clip-region'),
+                        value: 'clipRegion',
+                        child: _ReaderMenuRow(
+                          icon: Icons.crop_free_rounded,
+                          label: l10n.clipRegionToStudyBoard,
+                        ),
+                      ),
                     if (actions.onCopyPageLink != null)
                       PopupMenuItem(
                         key: const ValueKey('reader-copy-page-link'),

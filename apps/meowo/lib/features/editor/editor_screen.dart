@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
+import 'book_region_snapshot.dart';
 import 'document_nav_sheet.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
@@ -392,6 +394,7 @@ class EditorScreenState extends State<EditorScreen>
       onExportPdf: _exportPdf,
       onExportMarkdown: _exportMarkdown,
       onCopyPageLink: () => unawaited(_copyPageLink()),
+      onClipRegionToStudyBoard: () => unawaited(_clipRegionToStudyBoard()),
       onOpenAttachments: _openAttachments,
       onPickColor: _pickColor,
       onPickWidth: _pickWidth,
@@ -1742,6 +1745,131 @@ class EditorScreenState extends State<EditorScreen>
       context.l10n.studyFlashcardAdded,
       bottomMargin: controller.readerMode ? 118.0 : null,
     );
+  }
+
+  bool _clippingRegion = false;
+
+  Future<void> _clipRegionToStudyBoard() async {
+    final activeController = controller;
+    if (_clippingRegion ||
+        activeController.isDisposed ||
+        activeController.readOnly ||
+        !activeController.meta.isBook ||
+        (activeController.meta.book?.encrypted ?? false) ||
+        !widget.workspace.repository.supportsNativeRgbaRender) {
+      return;
+    }
+    final liveIndex = _readerScrollActive
+        ? (_readerScrollKey.currentState?.currentAnchorIndex ??
+              activeController.pageIndex)
+        : activeController.pageIndex;
+    if (liveIndex < 0 || liveIndex >= activeController.pages.length) return;
+    final summary = activeController.pages[liveIndex];
+    final bookSourceIndex = summary.sourceIndex;
+    if (summary.isNotePage || bookSourceIndex == null || bookSourceIndex < 0) {
+      return;
+    }
+
+    final sourceDocId = activeController.documentId;
+    final sourceTitle = activeController.meta.title;
+    final pageLabel = activeController.pageLabelOrNumber(liveIndex);
+    final l10n = context.l10n;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    // Cap preview long edge <= 1600px so oversized A0/poster PDFs never breach
+    // native MuPDF kMaxTileDimension (4096px).
+    final maxDim = math.max(1.0, math.max(summary.width, summary.height));
+    final previewScale = (1600.0 / maxDim).clamp(0.1, 1.8).toDouble();
+
+    _clippingRegion = true;
+    ui.Image? ownedPreview;
+    try {
+      final rendered = await widget.workspace.repository.renderBookPageRgba(
+        sourceDocId,
+        bookSourceIndex,
+        scale: previewScale,
+      );
+      if (rendered == null || rendered.width <= 0 || rendered.height <= 0) {
+        if (mounted) _showSnack(l10n.errorGeneric);
+        return;
+      }
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        rendered.pixels,
+        rendered.width,
+        rendered.height,
+        ui.PixelFormat.rgba8888,
+        completer.complete,
+      );
+      ownedPreview = await completer.future;
+      if (!mounted ||
+          activeController.isDisposed ||
+          !identical(controller, activeController)) {
+        return;
+      }
+
+      // Use exact MuPDF-rendered page dimensions (immune to CropBox/rotation drift).
+      final exactPageWidth = rendered.width / previewScale;
+      final exactPageHeight = rendered.height / previewScale;
+
+      final crop = await showBookRegionSnapshotDialog(
+        context,
+        pageImage: ownedPreview,
+        pageLabel: pageLabel,
+      );
+      if (crop == null ||
+          !mounted ||
+          activeController.isDisposed ||
+          !identical(controller, activeController)) {
+        return;
+      }
+
+      final pinned = await widget.workspace.pinBookRegionToStudyBoard(
+        sourceDocId: sourceDocId,
+        sourceTitle: sourceTitle,
+        sourceDocumentPageIndex: liveIndex,
+        bookSourceIndex: bookSourceIndex,
+        normalizedCrop: crop,
+        pageWidth: exactPageWidth,
+        pageHeight: exactPageHeight,
+        viewportWidth: viewportWidth,
+        boardSuffix: l10n.studyBoardSuffix,
+      );
+      if (pinned == null ||
+          !mounted ||
+          activeController.isDisposed ||
+          !identical(controller, activeController)) {
+        return;
+      }
+      final bottomMargin = activeController.readerMode
+          ? _readerSearchNoticeBottomMargin(
+              searchBarWillBeVisible: _readerSearchBarVisible,
+            )
+          : null;
+      final action = pinned.openedInSplit
+          ? null
+          : SnackBarAction(
+              label: l10n.knowledgeGraphOpenNode,
+              onPressed: () {
+                unawaited(
+                  _runGuarded(() async {
+                    await widget.workspace.openDocument(pinned.board.documentId);
+                  }),
+                );
+              },
+            );
+      _showSnack(
+        l10n.pinnedToStudyBoard,
+        action: action,
+        duration: const Duration(seconds: 3),
+        bottomMargin: bottomMargin,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnack(describeError(l10n, error));
+    } finally {
+      ownedPreview?.dispose();
+      _clippingRegion = false;
+    }
   }
 
   Future<void> _pinSelectedTextToStudyBoard() async {

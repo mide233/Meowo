@@ -31,6 +31,7 @@ class EditorScreenActions {
     required this.onExportPdf,
     required this.onExportMarkdown,
     this.onCopyPageLink,
+    this.onClipRegionToStudyBoard,
     required this.onOpenAttachments,
     required this.onPickColor,
     required this.onPickWidth,
@@ -70,6 +71,7 @@ class EditorScreenActions {
   final VoidCallback onExportPdf;
   final VoidCallback onExportMarkdown;
   final VoidCallback? onCopyPageLink;
+  final VoidCallback? onClipRegionToStudyBoard;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
   final VoidCallback onPickWidth;
@@ -134,6 +136,8 @@ class EditorTopBar extends StatelessWidget {
         actions.onExportMarkdown();
       case 'copyPageLink':
         actions.onCopyPageLink?.call();
+      case 'clipRegion':
+        actions.onClipRegionToStudyBoard?.call();
       case 'png':
         actions.onExportPng();
       case 'pdf':
@@ -369,6 +373,21 @@ class EditorTopBar extends StatelessWidget {
                             : Icons.fullscreen,
                         label: focusMode ? l10n.exitFocusMode : l10n.focusMode,
                         selected: focusMode,
+                      ),
+                    ),
+                  if (actions.onClipRegionToStudyBoard != null &&
+                      controller.meta.isBook &&
+                      !(controller.meta.book?.encrypted ?? false) &&
+                      controller.repository.supportsNativeRgbaRender &&
+                      !controller.readOnly &&
+                      !(controller.page?.isNotePage ?? true))
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('editor-clip-region'),
+                      value: 'clipRegion',
+                      child: _EditorMenuRow(
+                        icon: Icons.crop_free_rounded,
+                        label: l10n.clipRegionToStudyBoard,
                       ),
                     ),
                   if (actions.onCopyPageLink != null)

@@ -953,6 +953,16 @@
       "count": { "type": "int" }
     }
   },
+  "clipRegionToStudyBoard": "框选截图到学习白板",
+  "regionSnapshotTitle": "框选内容",
+  "regionSnapshotHint": "拖动四角框选插图、公式或段落",
+  "autoArrangeCards": "自动排布",
+  "autoArrangedNotice": "已自动排布 {count} 张卡片",
+  "@autoArrangedNotice": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
