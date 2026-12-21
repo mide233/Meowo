@@ -678,30 +678,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
         MeowoReveal(
-          visible: workspace.loadedFolderId != null && !_selecting,
-          slideOffset: const Offset(0, -0.15),
-          alignment: Alignment.topCenter,
-          child: (workspace.loadedFolderId != null && !_selecting)
-              ? _buildFolderHeaderBar(context)
-              : const SizedBox.shrink(),
-        ),
-        MeowoReveal(
-          visible:
-              workspace.loadedFilter == LibraryFilter.trash &&
-              !_selecting &&
-              !workspace.readOnly &&
-              workspace.documents.isNotEmpty,
-          slideOffset: const Offset(0, -0.15),
-          alignment: Alignment.topCenter,
-          child:
-              (workspace.loadedFilter == LibraryFilter.trash &&
-                  !_selecting &&
-                  !workspace.readOnly &&
-                  workspace.documents.isNotEmpty)
-              ? _buildTrashAction(context, wide: true)
-              : const SizedBox.shrink(),
-        ),
-        MeowoReveal(
           visible: _selecting,
           slideOffset: const Offset(0, -0.15),
           alignment: Alignment.topCenter,
@@ -717,7 +693,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? _buildErrorBanner(context, wide: true)
               : const SizedBox.shrink(),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Expanded(child: _buildList(context, wide: true)),
       ],
     );
@@ -1176,9 +1152,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
         },
       );
     }
+    final Widget destinationBody;
+    final showFolderBar =
+        wide && workspace.loadedFolderId != null && !_selecting;
+    final showTrashBar =
+        wide &&
+        workspace.loadedFilter == LibraryFilter.trash &&
+        !_selecting &&
+        !workspace.readOnly &&
+        workspace.documents.isNotEmpty;
+    if (showFolderBar || showTrashBar) {
+      destinationBody = Column(
+        key: ValueKey('dest-wrap-$destKey-$_listView-${workspace.documents.isEmpty}'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showFolderBar) _buildFolderHeaderBar(context),
+          if (showTrashBar) _buildTrashAction(context, wide: true),
+          Expanded(child: content),
+        ],
+      );
+    } else {
+      destinationBody = content;
+    }
     return _LibraryDestinationSwitcher(
       direction: _destDirection,
-      child: content,
+      child: destinationBody,
     );
   }
 
@@ -3380,18 +3378,75 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
               decoration: InputDecoration(labelText: l10n.titleLabel),
             ),
             if (paged) ...[
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                initialValue: _preset,
-                decoration: InputDecoration(labelText: l10n.paperPreset),
-                items: [
-                  for (final name in PaperSpec.presetNames)
-                    DropdownMenuItem(value: name, child: Text(name)),
-                ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _preset = value);
-                },
+              const SizedBox(height: 10),
+              Text(
+                l10n.paperPreset,
+                style: Theme.of(context).textTheme.labelLarge,
               ),
+              const SizedBox(height: 6),
+              MeowoAnchoredMenuButton<String>(
+                key: const ValueKey('new-doc-paper-preset'),
+                tooltip: l10n.paperPreset,
+                placement: MeowoMenuPlacement.belowStart,
+                constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
+                onSelected: (value) {
+                  if (value != _preset) setState(() => _preset = value);
+                },
+                itemBuilder: (context) => [
+                  for (final name in PaperSpec.presetNames)
+                    CheckedPopupMenuItem<String>(
+                      value: name,
+                      checked: name == _preset,
+                      child: Text(name),
+                    ),
+                ],
+                child: Builder(
+                  builder: (context) {
+                    final scheme = Theme.of(context).colorScheme;
+                    return DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: MeowoSurface.blockColor(scheme),
+                        shape: MeowoSurface.superellipse(
+                          12,
+                          side: BorderSide(
+                            color: MeowoSurface.dividerColor(scheme),
+                            width: 0.9,
+                          ),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.description_outlined,
+                              size: MeowoIconSize.sm,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _preset,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                            Icon(
+                              Icons.unfold_more,
+                              size: MeowoIconSize.sm,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 6),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.paperLandscape),
@@ -3723,18 +3778,11 @@ class _LibraryEmptyEntranceState extends State<_LibraryEmptyEntrance>
 
   @override
   Widget build(BuildContext context) {
-    final dir = widget.direction == 0 ? 1.0 : widget.direction.toDouble();
     return FadeTransition(
       opacity: _curve,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: Offset(0, 0.06 * dir),
-          end: Offset.zero,
-        ).animate(_curve),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(_curve),
-          child: widget.child,
-        ),
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.96, end: 1.0).animate(_curve),
+        child: widget.child,
       ),
     );
   }

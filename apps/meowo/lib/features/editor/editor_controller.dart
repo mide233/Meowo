@@ -2969,6 +2969,8 @@ class EditorController extends ChangeNotifier {
   Future<AssetImageLease> loadImagesLeaseForPage(PageModel page) =>
       assetCache.loadManyLease(_assetIdsFor(page));
 
+  Uint8List? peekThumbnail(PageSummary summary) => _thumbnails.peek(summary.id);
+
   Future<Uint8List?> thumbnailFor(PageSummary summary) {
     return _thumbnails.load(summary.id, () async {
       final model = _pageModelFor(summary);

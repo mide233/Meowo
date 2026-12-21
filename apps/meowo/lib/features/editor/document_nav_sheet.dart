@@ -363,46 +363,51 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
     final isOutgoing = index == _outgoingIndex;
     final visible = isCurrent || isOutgoing;
 
-    Widget content = RepaintBoundary(child: child);
+    // Keep the exact same widget tree topology (TickerMode -> Offstage ->
+    // IgnorePointer -> FadeTransition -> SlideTransition -> RepaintBoundary ->
+    // child) across idle & animating states so PagePickerSheet / OutlineSheet
+    // NEVER remount and thumbnails NEVER flicker on tab switch.
+    final Animation<double> opacity;
+    final Animation<Offset> position;
     if (isCurrent && _outgoingIndex != null) {
-      content = FadeTransition(
-        opacity: CurvedAnimation(
-          parent: _controller,
-          curve: const Interval(0.12, 1.0, curve: Curves.easeOut),
-        ),
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: Offset(0.14 * dir, 0),
-            end: Offset.zero,
-          ).animate(curved),
-          child: content,
-        ),
+      opacity = CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.12, 1.0, curve: Curves.easeOut),
       );
+      position = Tween<Offset>(
+        begin: Offset(0.14 * dir, 0),
+        end: Offset.zero,
+      ).animate(curved);
     } else if (isOutgoing) {
-      content = IgnorePointer(
-        child: FadeTransition(
-          opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
-            CurvedAnimation(
-              parent: _controller,
-              curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
-            ),
-          ),
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: Offset.zero,
-              end: Offset(-0.10 * dir, 0),
-            ).animate(curved),
-            child: content,
-          ),
+      opacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+        CurvedAnimation(
+          parent: _controller,
+          curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
         ),
       );
+      position = Tween<Offset>(
+        begin: Offset.zero,
+        end: Offset(-0.10 * dir, 0),
+      ).animate(curved);
+    } else {
+      opacity = kAlwaysCompleteAnimation;
+      position = const AlwaysStoppedAnimation<Offset>(Offset.zero);
     }
 
     return TickerMode(
       enabled: visible,
       child: Offstage(
         offstage: !visible,
-        child: content,
+        child: IgnorePointer(
+          ignoring: !isCurrent,
+          child: FadeTransition(
+            opacity: opacity,
+            child: SlideTransition(
+              position: position,
+              child: RepaintBoundary(child: child),
+            ),
+          ),
+        ),
       ),
     );
   }

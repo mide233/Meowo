@@ -1220,6 +1220,7 @@ class _PageTileState extends State<_PageTile> {
     final canWrite = !widget.controller.readOnly;
     Widget buildThumbnail({required double placeholderSize}) {
       return FutureBuilder<Uint8List?>(
+        initialData: widget.controller.peekThumbnail(summary),
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.hasData && snapshot.data != null) {
