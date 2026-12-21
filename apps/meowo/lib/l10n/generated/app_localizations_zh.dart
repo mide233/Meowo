@@ -2000,4 +2000,28 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get todoSuggestionsEmpty => '暂无可推荐任务';
+
+  @override
+  String get paperTone => '纸张色调';
+
+  @override
+  String get paperTonePaper => '暖白';
+
+  @override
+  String get paperToneIvory => '象牙黄';
+
+  @override
+  String get paperToneSage => '青苔绿';
+
+  @override
+  String get paperToneSlate => '深岩黑';
+
+  @override
+  String get pageMultiSelect => '批量选择页面';
+
+  @override
+  String get pageBulkDuplicate => '批量复制';
+
+  @override
+  String get pageBulkDelete => '批量删除';
 }

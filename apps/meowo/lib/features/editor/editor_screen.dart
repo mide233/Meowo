@@ -2419,6 +2419,8 @@ class EditorScreenState extends State<EditorScreen>
     final result = await showPageBackgroundDialog(
       context,
       initial: page.background,
+      initialTone: controller.paperTone,
+      onToneChanged: controller.setPaperTone,
     );
     if (result == null ||
         !mounted ||

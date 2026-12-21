@@ -2041,4 +2041,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get todoSuggestionsEmpty => 'You\'re all caught up!';
+
+  @override
+  String get paperTone => 'Paper tone';
+
+  @override
+  String get paperTonePaper => 'Warm white';
+
+  @override
+  String get paperToneIvory => 'Ivory';
+
+  @override
+  String get paperToneSage => 'Sage';
+
+  @override
+  String get paperToneSlate => 'Dark slate';
+
+  @override
+  String get pageMultiSelect => 'Select pages';
+
+  @override
+  String get pageBulkDuplicate => 'Duplicate';
+
+  @override
+  String get pageBulkDelete => 'Delete';
 }

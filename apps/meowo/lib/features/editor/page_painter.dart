@@ -27,11 +27,14 @@ void paintPaperBackground(
   Rect rect,
   PageBackground background, {
   Offset worldOffset = Offset.zero,
+  PaperTone paperTone = PaperTone.paper,
 }) {
-  canvas.drawRect(rect, Paint()..color = AppColors.paper);
+  canvas.drawRect(rect, Paint()..color = paperTone.fillColor);
   if (background == PageBackground.blank) return;
   final linePaint = Paint()
-    ..color = AppColors.ruledLine.withValues(alpha: 0.42)
+    ..color = paperTone.lineColor.withValues(
+      alpha: paperTone.isDark ? 0.36 : 0.42,
+    )
     ..strokeWidth = 0.7;
 
   if (background == PageBackground.ruled) {
@@ -166,16 +169,19 @@ void paintInfiniteBackdrop(
   Size size,
   PageBackground background,
   Offset viewOffset,
-  double scale,
-) {
-  canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.paper);
+  double scale, {
+  PaperTone paperTone = PaperTone.paper,
+}) {
+  canvas.drawRect(Offset.zero & size, Paint()..color = paperTone.fillColor);
   if (background == PageBackground.blank) return;
   final spacing = background == PageBackground.ruled ? 28.0 : 24.0;
   final step = spacing * scale;
   if (step < 6) return;
   final fade = ((step - 6) / 10).clamp(0.0, 1.0);
   final linePaint = Paint()
-    ..color = AppColors.ruledLine.withValues(alpha: 0.42 * fade)
+    ..color = paperTone.lineColor.withValues(
+      alpha: (paperTone.isDark ? 0.36 : 0.42) * fade,
+    )
     ..strokeWidth = 0.7;
   final startX = _positiveModulo(viewOffset.dx, step);
   final startY = _positiveModulo(viewOffset.dy, step);
@@ -716,6 +722,7 @@ void paintPagedContent(
   required bool paintBackground,
   required bool paintStrokes,
   ReadingTheme readingTheme = ReadingTheme.paper,
+  PaperTone paperTone = PaperTone.paper,
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
   final expandedRect = page.expandedRect;
@@ -785,6 +792,7 @@ void paintPagedContent(
         expandedRect,
         page.background,
         worldOffset: expandedRect.topLeft,
+        paperTone: paperTone,
       );
     }
   }
@@ -794,7 +802,7 @@ void paintPagedContent(
     page: page,
     images: images,
     paintStrokes: paintStrokes,
-    darkSurface: activeTheme.isDark,
+    darkSurface: isBookSource ? activeTheme.isDark : paperTone.isDark,
   );
   canvas.restore();
 }

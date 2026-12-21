@@ -664,6 +664,14 @@
   "todoSuggestions": "今日建议",
   "todoSuggestionsEmpty": "暂无可推荐任务",
   "todoAddedToMyDay": "已加入我的一天",
+  "paperTone": "纸张色调",
+  "paperTonePaper": "暖白",
+  "paperToneIvory": "象牙黄",
+  "paperToneSage": "青苔绿",
+  "paperToneSlate": "深岩黑",
+  "pageMultiSelect": "批量选择页面",
+  "pageBulkDuplicate": "批量复制",
+  "pageBulkDelete": "批量删除",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

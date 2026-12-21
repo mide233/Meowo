@@ -664,6 +664,14 @@
   "todoSuggestions": "Suggestions",
   "todoSuggestionsEmpty": "You're all caught up!",
   "todoAddedToMyDay": "Added to My Day",
+  "paperTone": "Paper tone",
+  "paperTonePaper": "Warm white",
+  "paperToneIvory": "Ivory",
+  "paperToneSage": "Sage",
+  "paperToneSlate": "Dark slate",
+  "pageMultiSelect": "Select pages",
+  "pageBulkDuplicate": "Duplicate",
+  "pageBulkDelete": "Delete",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

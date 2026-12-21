@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show CustomPainter;
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/models.dart' show TextAlignment;
+import 'math_box_painter.dart';
 import 'math_text.dart';
 
 /// Maximum UTF-16 code units rendered through the rich Markdown layout.
@@ -269,6 +270,16 @@ final class MarkdownTableRowBlock extends MarkdownBlock {
 
 final class MarkdownHorizontalRuleBlock extends MarkdownBlock {
   const MarkdownHorizontalRuleBlock({super.quoteDepth, super.indentLevel});
+}
+
+final class MarkdownMathBlock extends MarkdownBlock {
+  const MarkdownMathBlock(
+    this.latex, {
+    super.quoteDepth,
+    super.indentLevel,
+  });
+
+  final String latex;
 }
 
 enum MarkdownFallbackReason {
@@ -631,6 +642,22 @@ class _MarkdownModelBuilder {
     final children = element.children ?? const <md.Node>[];
     switch (element.tag) {
       case 'p':
+        final rawText = element.textContent.trim();
+        if (rawText.length > 4 &&
+            rawText.startsWith(r'$$') &&
+            rawText.endsWith(r'$$')) {
+          final expr = rawText.substring(2, rawText.length - 2).trim();
+          if (expr.isNotEmpty) {
+            _addBlock(
+              MarkdownMathBlock(
+                expr,
+                quoteDepth: quoteDepth,
+                indentLevel: indentLevel,
+              ),
+            );
+            break;
+          }
+        }
         _addBlock(
           MarkdownParagraphBlock(
             _convertInlineNodes(children, depth: depth + 1),
@@ -1185,6 +1212,7 @@ String plainTextForSemantics(String markdown) {
       MarkdownCodeBlock() => block.code,
       MarkdownTableRowBlock() => block.cellTexts.join(' | '),
       MarkdownHorizontalRuleBlock() => '',
+      MarkdownMathBlock() => renderLatexToUnicode(block.latex),
     };
     if (text.isNotEmpty) parts.add(text);
   }
@@ -1264,12 +1292,16 @@ class _PlacedMarkdownBlock {
     required this.height,
     required this.paint,
     required this.dispose,
+    this.taskCheckboxRect,
+    this.taskIndex,
   });
 
   final double top;
   final double height;
   final void Function(Canvas canvas) paint;
   final void Function() dispose;
+  final Rect? taskCheckboxRect;
+  final int? taskIndex;
 }
 
 TextPainter _layoutLegacyText({
@@ -1432,6 +1464,7 @@ _MarkdownLayout _layoutRichDocument({
   final placed = <_PlacedMarkdownBlock>[];
   var y = 0.0;
   var overflow = false;
+  var taskCounter = 0;
   MarkdownBlock? previous;
 
   for (final block in document.blocks) {
@@ -1441,6 +1474,10 @@ _MarkdownLayout _layoutRichDocument({
       break;
     }
     final blockTop = y + spacing;
+    final currentTaskIndex =
+        block is MarkdownListItemBlock && block.kind == MarkdownListKind.task
+        ? taskCounter++
+        : null;
     final placedBlock = _layoutRichBlock(
       block: block,
       top: blockTop,
@@ -1453,6 +1490,7 @@ _MarkdownLayout _layoutRichDocument({
       listBaseGutter: listBaseGutter,
       listIndentPrefix: listIndentPrefix,
       quoteBarWidth: quoteBarWidth,
+      taskIndex: currentTaskIndex,
     );
     if (placedBlock == null) {
       previous = block;
@@ -1488,6 +1526,7 @@ double _spacingBefore(
   if (current is MarkdownHorizontalRuleBlock) return lineUnit * 0.55;
   if (current is MarkdownHeadingBlock) return lineUnit * 0.55;
   if (current is MarkdownCodeBlock) return lineUnit * 0.45;
+  if (current is MarkdownMathBlock) return lineUnit * 0.5;
   if (current is MarkdownTableRowBlock && previous is MarkdownTableRowBlock) {
     return 0;
   }
@@ -1659,6 +1698,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
   required double listBaseGutter,
   required List<double> listIndentPrefix,
   required double quoteBarWidth,
+  int? taskIndex,
 }) {
   final quoteIndent = block.quoteDepth * quoteGutter;
 
@@ -1688,6 +1728,82 @@ _PlacedMarkdownBlock? _layoutRichBlock({
         quoteIndent + listIndentFor(block.indentLevel + 1);
     final contentWidth = maxWidth - contentLeft;
     if (contentWidth <= 0) return null;
+    if (block.kind == MarkdownListKind.task) {
+      final isChecked = block.checked ?? false;
+      final itemColor = isChecked
+          ? effectiveColor.withValues(alpha: (effectiveColor.a * 0.58).clamp(0.0, 1.0))
+          : effectiveColor;
+      final inlines = isChecked
+          ? [
+              for (final span in block.inlines)
+                MarkdownInline(
+                  span.text,
+                  bold: span.bold,
+                  italic: span.italic,
+                  strikethrough: true,
+                  code: span.code,
+                  underline: span.underline,
+                  math: span.math,
+                ),
+            ]
+          : block.inlines;
+      final contentPainter = _layoutInlinePainter(
+        inlines: inlines,
+        maxWidth: contentWidth,
+        fontSize: baseFontSize,
+        lineHeight: lineHeight,
+        color: itemColor,
+        align: align,
+      );
+      final boxSize = (baseFontSize * 0.88).clamp(11.0, 22.0).toDouble();
+      final boxTop = math.max(0.0, (baseFontSize * lineHeight - boxSize) * 0.46);
+      final boxRect = Rect.fromLTWH(markerLeft, boxTop, boxSize, boxSize);
+      final height = math.max(contentPainter.height, boxTop + boxSize + 2.0);
+      return _PlacedMarkdownBlock(
+        top: top,
+        height: height,
+        taskCheckboxRect: boxRect,
+        taskIndex: taskIndex,
+        paint: (canvas) {
+          paintQuoteBars(canvas, height);
+          final rrect = RRect.fromRectAndRadius(
+            boxRect,
+            Radius.circular(boxSize * 0.24),
+          );
+          if (isChecked) {
+            canvas.drawRRect(
+              rrect,
+              Paint()..color = kMarkdownOverflowAccent,
+            );
+            final check = Path()
+              ..moveTo(boxRect.left + boxSize * 0.24, boxRect.top + boxSize * 0.53)
+              ..lineTo(boxRect.left + boxSize * 0.44, boxRect.top + boxSize * 0.72)
+              ..lineTo(boxRect.left + boxSize * 0.77, boxRect.top + boxSize * 0.30);
+            canvas.drawPath(
+              check,
+              Paint()
+                ..color = const Color(0xFFFFFFFF)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = math.max(1.5, boxSize * 0.14)
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round,
+            );
+          } else {
+            canvas.drawRRect(
+              rrect,
+              Paint()
+                ..color = effectiveColor.withValues(
+                  alpha: (effectiveColor.a * 0.55).clamp(0.0, 1.0),
+                )
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = math.max(1.2, boxSize * 0.10),
+            );
+          }
+          contentPainter.paint(canvas, Offset(contentLeft, 0));
+        },
+        dispose: contentPainter.dispose,
+      );
+    }
     final markerPainter = TextPainter(
       text: TextSpan(
         text: block.marker,
@@ -1721,6 +1837,44 @@ _PlacedMarkdownBlock? _layoutRichBlock({
         markerPainter.dispose();
         contentPainter.dispose();
       },
+    );
+  }
+
+  if (block is MarkdownMathBlock) {
+    final contentLeft = quoteIndent + listIndentFor(block.indentLevel);
+    final contentWidth = maxWidth - contentLeft;
+    if (contentWidth <= 0) return null;
+    final padX = baseFontSize * 0.65;
+    final padY = baseFontSize * 0.45;
+    final innerWidth = math.max(16.0, contentWidth - padX * 2);
+    final mathBox = layoutMathBox(
+      block.latex,
+      fontSize: baseFontSize * 1.12,
+      color: effectiveColor,
+      maxWidth: innerWidth,
+    );
+    final height = mathBox.height + padY * 2;
+    final radius = math.min(8.0, baseFontSize * 0.4);
+    final bg = RRect.fromRectAndRadius(
+      Rect.fromLTWH(contentLeft, 0, contentWidth, height),
+      Radius.circular(radius),
+    );
+    final bgPaint = Paint()
+      ..color = effectiveColor.withValues(
+        alpha: (effectiveColor.a * 0.06).clamp(0.0, 1.0),
+      );
+    return _PlacedMarkdownBlock(
+      top: top,
+      height: height,
+      paint: (canvas) {
+        paintQuoteBars(canvas, height);
+        canvas.drawRRect(bg, bgPaint);
+        final drawX = contentLeft +
+            padX +
+            math.max(0.0, (innerWidth - mathBox.width) * 0.5);
+        mathBox.paint(canvas, Offset(drawX, padY));
+      },
+      dispose: mathBox.dispose,
     );
   }
 
@@ -2013,6 +2167,72 @@ void paintMarkdownText(
   } finally {
     layout.dispose();
   }
+}
+
+/// Returns the 0-based task item index if [point] hits a rendered Markdown task
+/// checkbox inside [rect], or `null` otherwise.
+int? hitTestMarkdownTaskCheckbox({
+  required Rect rect,
+  required String markdown,
+  required double fontSize,
+  required double lineHeight,
+  required TextAlignment align,
+  required Offset point,
+  double hitPadding = 8.0,
+}) {
+  if (!rect.contains(point) || rect.width <= 0 || rect.height <= 0) return null;
+  final layout = _layoutMarkdown(
+    markdown: markdown,
+    maxWidth: rect.width,
+    fontSize: fontSize,
+    lineHeight: lineHeight,
+    color: const Color(0xFF000000),
+    align: align,
+    opacity: 1.0,
+    maxHeight: rect.height,
+  );
+  try {
+    final local = point - rect.topLeft;
+    for (final block in layout.blocks) {
+      final box = block.taskCheckboxRect;
+      final idx = block.taskIndex;
+      if (box == null || idx == null) continue;
+      final shifted = box.shift(Offset(0, block.top)).inflate(hitPadding);
+      if (shifted.contains(local)) return idx;
+    }
+    return null;
+  } finally {
+    layout.dispose();
+  }
+}
+
+/// Deterministically flips the [taskIndex]-th GFM task list checkbox (`[ ]` <-> `[x]`)
+/// in [markdown] while preserving all other bytes, indentation, and formatting.
+String toggleMarkdownTaskAt(String markdown, int taskIndex) {
+  if (taskIndex < 0) return markdown;
+  final lines = markdown.split('\n');
+  final regex = RegExp(r'^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])');
+  var seen = 0;
+  var inFence = false;
+  for (var i = 0; i < lines.length; i++) {
+    final trimmed = lines[i].trimLeft();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    final match = regex.firstMatch(lines[i]);
+    if (match == null) continue;
+    if (seen == taskIndex) {
+      final checked = match.group(2)!.toLowerCase() == 'x';
+      final nextMark = checked ? ' ' : 'x';
+      lines[i] =
+          '${match.group(1)}$nextMark${match.group(3)}${lines[i].substring(match.end)}';
+      return lines.join('\n');
+    }
+    seen++;
+  }
+  return markdown;
 }
 
 /// A reusable [CustomPainter] for dialogs/previews of rich Markdown.

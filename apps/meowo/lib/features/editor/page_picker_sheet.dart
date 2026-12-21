@@ -27,6 +27,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   final Map<String, GlobalKey> _tileKeys = {};
   String _filter = 'all';
   bool _listView = false;
+  bool _multiSelect = false;
+  bool _bulkBusy = false;
+  final Set<String> _selectedPageIds = <String>{};
   String? _jumpError;
   String? _errorText;
   Timer? _autoScrollTimer;
@@ -142,6 +145,52 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     final max = _scrollController.position.maxScrollExtent;
     _scrollController.jumpTo(target.clamp(0.0, max).toDouble());
     _scrolledToCurrent = true;
+  }
+
+  void _toggleMultiSelect() {
+    setState(() {
+      _multiSelect = !_multiSelect;
+      _selectedPageIds.clear();
+    });
+  }
+
+  void _togglePageSelection(PageSummary summary) {
+    if (controller.meta.isBook && !summary.isNotePage) return;
+    setState(() {
+      if (!_selectedPageIds.add(summary.id)) {
+        _selectedPageIds.remove(summary.id);
+      }
+    });
+  }
+
+  Future<void> _runBulkDuplicate() async {
+    if (_bulkBusy || _selectedPageIds.isEmpty) return;
+    setState(() => _bulkBusy = true);
+    try {
+      await controller.bulkDuplicatePages(Set<String>.of(_selectedPageIds));
+      if (!mounted) return;
+      setState(() {
+        _selectedPageIds.clear();
+        _multiSelect = false;
+      });
+    } finally {
+      if (mounted) setState(() => _bulkBusy = false);
+    }
+  }
+
+  Future<void> _runBulkDelete() async {
+    if (_bulkBusy || _selectedPageIds.isEmpty) return;
+    setState(() => _bulkBusy = true);
+    try {
+      await controller.bulkDeletePages(Set<String>.of(_selectedPageIds));
+      if (!mounted) return;
+      setState(() {
+        _selectedPageIds.clear();
+        _multiSelect = false;
+      });
+    } finally {
+      if (mounted) setState(() => _bulkBusy = false);
+    }
   }
 
   GlobalKey _tileKeyFor(String pageId, {required bool listMode}) =>
@@ -571,29 +620,73 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                 final canReorder = controller.canReorderPage(
                                   entry.index,
                                 );
-                                final selected =
-                                    summary.id == controller.page?.id;
-                                final Widget tile = _PageTile(
-                                  key: _tileKeyFor(
-                                    summary.id,
-                                    listMode: listMode,
-                                  ),
-                                  controller: controller,
-                                  summary: summary,
-                                  displayIndex: entry.index,
-                                  totalPages: pages.length,
-                                  selected: selected,
-                                  bookmarked: controller.isPageBookmarked(
-                                    summary.id,
-                                  ),
-                                  listLayout: listMode,
-                                  canReorder: canReorder,
-                                  onTap: () => _selectPage(entry.index),
-                                  onAction: (action) => _runPageAction(
-                                    action,
-                                    summary,
-                                    entry.index,
-                                  ),
+                                final selected = _multiSelect
+                                    ? _selectedPageIds.contains(summary.id)
+                                    : summary.id == controller.page?.id;
+                                final selectableInBulk =
+                                    !controller.meta.isBook || summary.isNotePage;
+                                final Widget tile = Stack(
+                                  children: [
+                                    _PageTile(
+                                      key: _tileKeyFor(
+                                        summary.id,
+                                        listMode: listMode,
+                                      ),
+                                      controller: controller,
+                                      summary: summary,
+                                      displayIndex: entry.index,
+                                      totalPages: pages.length,
+                                      selected: selected,
+                                      bookmarked: controller.isPageBookmarked(
+                                        summary.id,
+                                      ),
+                                      listLayout: listMode,
+                                      canReorder: canReorder && !_multiSelect,
+                                      onTap: () {
+                                        if (_multiSelect) {
+                                          _togglePageSelection(summary);
+                                        } else {
+                                          _selectPage(entry.index);
+                                        }
+                                      },
+                                      onAction: (action) => _runPageAction(
+                                        action,
+                                        summary,
+                                        entry.index,
+                                      ),
+                                    ),
+                                    if (_multiSelect && selectableInBulk)
+                                      Positioned(
+                                        top: 6,
+                                        right: 6,
+                                        child: IgnorePointer(
+                                          child: Container(
+                                            width: 22,
+                                            height: 22,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: selected
+                                                  ? scheme.primary
+                                                  : scheme.surface
+                                                      .withValues(alpha: 0.90),
+                                              border: Border.all(
+                                                color: selected
+                                                    ? scheme.primary
+                                                    : scheme.outline,
+                                                width: 1.5,
+                                              ),
+                                            ),
+                                            child: selected
+                                                ? Icon(
+                                                    Icons.check,
+                                                    size: 14,
+                                                    color: scheme.onPrimary,
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 );
                                 Widget keyedTile = KeyedSubtree(
                                   key: ValueKey(summary.id),
@@ -740,6 +833,67 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                             },
                           ),
                   ),
+                  if (_multiSelect && !controller.readOnly)
+                    Material(
+                      key: const ValueKey('page-picker-bulk-bar'),
+                      color: MeowoSurface.chromeColor(scheme),
+                      child: SafeArea(
+                        top: false,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border(
+                              top: BorderSide(
+                                color: MeowoSurface.dividerColor(scheme),
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '${_selectedPageIds.length}',
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              const Spacer(),
+                              TextButton.icon(
+                                key: const ValueKey('page-bulk-duplicate'),
+                                onPressed:
+                                    _bulkBusy || _selectedPageIds.isEmpty
+                                    ? null
+                                    : () => unawaited(_runBulkDuplicate()),
+                                icon: const Icon(
+                                  Icons.copy_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(l10n.pageBulkDuplicate),
+                              ),
+                              const SizedBox(width: 4),
+                              FilledButton.tonalIcon(
+                                key: const ValueKey('page-bulk-delete'),
+                                style: FilledButton.styleFrom(
+                                  foregroundColor: scheme.error,
+                                ),
+                                onPressed:
+                                    _bulkBusy ||
+                                        _selectedPageIds.isEmpty ||
+                                        pages.length <= 1
+                                    ? null
+                                    : () => unawaited(_runBulkDelete()),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 16,
+                                ),
+                                label: Text(l10n.pageBulkDelete),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               );
             },
@@ -858,6 +1012,23 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     ),
                   ),
                 ),
+                if (!controller.readOnly && !controller.meta.isInfinite)
+                  IconButton(
+                    key: const ValueKey('page-picker-multiselect'),
+                    tooltip: l10n.pageMultiSelect,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    isSelected: _multiSelect,
+                    onPressed: _toggleMultiSelect,
+                    icon: Icon(
+                      _multiSelect
+                          ? Icons.checklist_rtl
+                          : Icons.checklist_outlined,
+                      size: MeowoIconSize.md,
+                      color: _multiSelect ? scheme.primary : null,
+                    ),
+                  ),
                 IconButton(
                   key: const ValueKey('page-picker-view-toggle'),
                   tooltip: _listView ? l10n.viewGrid : l10n.viewList,

@@ -83,6 +83,38 @@ ReadingTheme decodeReadingTheme(String? raw) => switch (raw) {
 
 String encodeReadingTheme(ReadingTheme theme) => theme.name;
 
+/// Persisted paper tone for notebook pages & infinite canvases (Paper Studio).
+const String paperToneSettingKey = 'editor.paperTone';
+
+enum PaperTone { paper, ivory, sage, slate }
+
+PaperTone decodePaperTone(String? raw) => switch (raw) {
+  'ivory' => PaperTone.ivory,
+  'sage' => PaperTone.sage,
+  'slate' => PaperTone.slate,
+  _ => PaperTone.paper,
+};
+
+String encodePaperTone(PaperTone tone) => tone.name;
+
+extension PaperToneStyle on PaperTone {
+  Color get fillColor => switch (this) {
+    PaperTone.paper => const Color(0xFFFFFCF7),
+    PaperTone.ivory => const Color(0xFFF6EEDC),
+    PaperTone.sage => const Color(0xFFEAF2EC),
+    PaperTone.slate => const Color(0xFF1F2125),
+  };
+
+  Color get lineColor => switch (this) {
+    PaperTone.paper => const Color(0xFFB9CEDB),
+    PaperTone.ivory => const Color(0xFFCBB99C),
+    PaperTone.sage => const Color(0xFFA7C2AE),
+    PaperTone.slate => const Color(0xFF5C6370),
+  };
+
+  bool get isDark => this == PaperTone.slate;
+}
+
 const int maxReadingPositionBytes = 128;
 const int maxBookmarkCount = 40;
 const int maxBookmarkLabelScalars = 40;

@@ -3859,6 +3859,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You\'re all caught up!'**
   String get todoSuggestionsEmpty;
+
+  /// No description provided for @paperTone.
+  ///
+  /// In en, this message translates to:
+  /// **'Paper tone'**
+  String get paperTone;
+
+  /// No description provided for @paperTonePaper.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm white'**
+  String get paperTonePaper;
+
+  /// No description provided for @paperToneIvory.
+  ///
+  /// In en, this message translates to:
+  /// **'Ivory'**
+  String get paperToneIvory;
+
+  /// No description provided for @paperToneSage.
+  ///
+  /// In en, this message translates to:
+  /// **'Sage'**
+  String get paperToneSage;
+
+  /// No description provided for @paperToneSlate.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark slate'**
+  String get paperToneSlate;
+
+  /// No description provided for @pageMultiSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Select pages'**
+  String get pageMultiSelect;
+
+  /// No description provided for @pageBulkDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate'**
+  String get pageBulkDuplicate;
+
+  /// No description provided for @pageBulkDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get pageBulkDelete;
 }
 
 class _AppLocalizationsDelegate

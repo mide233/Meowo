@@ -603,6 +603,7 @@ class EditorController extends ChangeNotifier {
     }
     _loadReaderLayoutFromStorage();
     _loadReadingThemeFromStorage();
+    _loadPaperToneFromStorage();
     _loadBookmarksFromStorage();
     _loadRecentColorsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
@@ -1197,6 +1198,137 @@ class EditorController extends ChangeNotifier {
 
   ReadingTheme _readingTheme = ReadingTheme.paper;
   ReadingTheme get readingTheme => _readingTheme;
+
+  PaperTone _paperTone = PaperTone.paper;
+  PaperTone get paperTone => _paperTone;
+
+  void _loadPaperToneFromStorage() {
+    try {
+      _paperTone = decodePaperTone(repository.getSetting(paperToneSettingKey));
+    } catch (_) {
+      _paperTone = PaperTone.paper;
+    }
+  }
+
+  void setPaperTone(PaperTone next) {
+    if (_disposed || _paperTone == next) return;
+    _paperTone = next;
+    if (!readOnly) {
+      try {
+        repository.setSetting(paperToneSettingKey, encodePaperTone(next));
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  /// Toggles a GFM task checkbox (`- [ ]` <-> `- [x]`) directly on the canvas
+  /// when [pagePoint] lands on a checkbox inside a visible [TextElement] or the
+  /// paged [PageBody]. Returns `true` when toggled (with full Undo/Redo).
+  bool tryToggleTaskCheckboxAt(ui.Offset pagePoint) {
+    if (_disposed || readOnly) return false;
+    final page = _page;
+    if (page == null) return false;
+    for (var li = page.layers.length - 1; li >= 0; li--) {
+      final layer = page.layers[li];
+      if (!layer.visible || layer.locked) continue;
+      for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
+        final el = layer.elements[ei];
+        if (el is! TextElement) continue;
+        final rect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        final hitIdx = hitTestMarkdownTaskCheckbox(
+          rect: rect,
+          markdown: el.markdown,
+          fontSize: el.fontSize,
+          lineHeight: el.lineHeight,
+          align: el.align,
+          point: pagePoint,
+        );
+        if (hitIdx != null) {
+          final nextMd = toggleMarkdownTaskAt(el.markdown, hitIdx);
+          if (nextMd == el.markdown) return false;
+          final nextEl = el.copyWith(markdown: nextMd);
+          final nextLayer = layer.copyWith(
+            elements: [
+              for (var k = 0; k < layer.elements.length; k++)
+                k == ei ? nextEl : layer.elements[k],
+            ],
+          );
+          final after = page.copyWith(
+            layers: [
+              for (var k = 0; k < page.layers.length; k++)
+                k == li ? nextLayer : page.layers[k],
+            ],
+          );
+          _applyPageChange(after, label: 'toggle_task');
+          return true;
+        }
+      }
+    }
+    final body = page.body;
+    if (body != null && body.markdown.isNotEmpty) {
+      final rect = ui.Rect.fromLTWH(body.x, body.y, body.w, body.h);
+      final hitIdx = hitTestMarkdownTaskCheckbox(
+        rect: rect,
+        markdown: body.markdown,
+        fontSize: body.fontSize,
+        lineHeight: body.lineHeight,
+        align: body.align,
+        point: pagePoint,
+      );
+      if (hitIdx != null) {
+        final nextMd = toggleMarkdownTaskAt(body.markdown, hitIdx);
+        if (nextMd == body.markdown) return false;
+        final after = page.copyWith(body: body.copyWith(markdown: nextMd));
+        _applyPageChange(after, label: 'toggle_task');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Bulk duplicates all selected non-source pages in ascending order.
+  Future<int> bulkDuplicatePages(Set<String> pageIds) async {
+    if (_disposed || readOnly || _meta.isInfinite || pageIds.isEmpty) return 0;
+    final targets = [
+      for (final p in _pages)
+        if (pageIds.contains(p.id) && (!_meta.isBook || p.isNotePage)) p.id,
+    ];
+    var count = 0;
+    for (final id in targets) {
+      if (_disposed) break;
+      final idx = _pages.indexWhere((p) => p.id == id);
+      if (idx < 0) continue;
+      if (await goToPage(idx) && duplicateCurrentPage()) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Bulk deletes selected removable pages while guaranteeing at least 1 page
+  /// remains and never touching immutable book source pages.
+  Future<int> bulkDeletePages(Set<String> pageIds) async {
+    if (_disposed || readOnly || _meta.isInfinite || pageIds.isEmpty) return 0;
+    final removable = [
+      for (final p in _pages)
+        if (pageIds.contains(p.id) && (!_meta.isBook || p.isNotePage)) p.id,
+    ];
+    final maxAllowed = _pages.length - 1;
+    if (maxAllowed <= 0 || removable.isEmpty) return 0;
+    final toDelete = removable.length > maxAllowed
+        ? removable.sublist(0, maxAllowed)
+        : removable;
+    var count = 0;
+    for (final id in toDelete.reversed) {
+      if (_disposed || _pages.length <= 1) break;
+      final idx = _pages.indexWhere((p) => p.id == id);
+      if (idx < 0) continue;
+      if (await goToPage(idx) && deleteCurrentPage()) {
+        count++;
+      }
+    }
+    return count;
+  }
 
   void _loadReadingThemeFromStorage() {
     if (!_meta.isBook) {

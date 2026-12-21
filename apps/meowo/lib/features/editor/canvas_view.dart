@@ -1335,6 +1335,7 @@ class CanvasViewState extends State<CanvasView>
                                   offset: _offset,
                                   scale: _lastScale,
                                   staticPicture: picture,
+                                  paperTone: controller.paperTone,
                                   staticBackingImage:
                                       (!_isInfinite &&
                                           _zoom <= 1.35 &&
@@ -1491,6 +1492,7 @@ class CanvasViewState extends State<CanvasView>
       vector: vector,
       imageTokens: imageTokens,
       readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -1529,6 +1531,7 @@ class CanvasViewState extends State<CanvasView>
         paintBackground: true,
         paintStrokes: true,
         readingTheme: controller.readingTheme,
+        paperTone: controller.paperTone,
       );
     }
     _staticPicture = recorder.endRecording();
@@ -2539,6 +2542,11 @@ class CanvasViewState extends State<CanvasView>
       }
     }
     if (!controller.readerMode) {
+      if (!controller.readOnly &&
+          controller.tryToggleTaskCheckboxAt(pagePoint)) {
+        unawaited(HapticFeedback.selectionClick());
+        return;
+      }
       final now = DateTime.now();
       final prevTime = _lastHandTapTime;
       final prevPos = _lastHandTapPos;
@@ -3015,6 +3023,7 @@ class _StaticSceneKey {
     required this.vector,
     required this.imageTokens,
     this.readingTheme = ReadingTheme.paper,
+    this.paperTone = PaperTone.paper,
   });
 
   final DocumentKind kind;
@@ -3026,6 +3035,7 @@ class _StaticSceneKey {
   final BookVectorPage? vector;
   final List<String> imageTokens;
   final ReadingTheme readingTheme;
+  final PaperTone paperTone;
 
   @override
   bool operator ==(Object other) {
@@ -3033,6 +3043,7 @@ class _StaticSceneKey {
     if (other is! _StaticSceneKey) return false;
     if (kind != other.kind ||
         readingTheme != other.readingTheme ||
+        paperTone != other.paperTone ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -3059,6 +3070,7 @@ class _StaticSceneKey {
     identityHashCode(vector),
     Object.hashAll(imageTokens),
     readingTheme,
+    paperTone,
   );
 }
 
@@ -3316,6 +3328,7 @@ class _CanvasStaticPainter extends CustomPainter {
     required this.offset,
     required this.scale,
     required this.staticPicture,
+    this.paperTone = PaperTone.paper,
     this.staticBackingImage,
   });
 
@@ -3324,12 +3337,20 @@ class _CanvasStaticPainter extends CustomPainter {
   final Offset offset;
   final double scale;
   final ui.Picture staticPicture;
+  final PaperTone paperTone;
   final ui.Image? staticBackingImage;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (isInfinite) {
-      paintInfiniteBackdrop(canvas, size, page.background, offset, scale);
+      paintInfiniteBackdrop(
+        canvas,
+        size,
+        page.background,
+        offset,
+        scale,
+        paperTone: paperTone,
+      );
       canvas.save();
       canvas.clipRect(Offset.zero & size);
       canvas.translate(offset.dx, offset.dy);
@@ -3385,6 +3406,7 @@ class _CanvasStaticPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CanvasStaticPainter oldDelegate) =>
       isInfinite != oldDelegate.isInfinite ||
+      paperTone != oldDelegate.paperTone ||
       offset != oldDelegate.offset ||
       scale != oldDelegate.scale ||
       !identical(page, oldDelegate.page) ||
