@@ -151,12 +151,15 @@ class MeowoShell extends StatefulWidget {
   State<MeowoShell> createState() => _MeowoShellState();
 }
 
+enum _ShellTransitionKind { enterDocument, returnToLibrary, closeDocument }
+
 class _MeowoShellState extends State<MeowoShell> {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   String _lastShellKey = 'shell-library';
   String? _lastActiveDocId;
-  bool _returningToLibrary = false;
+  _ShellTransitionKind _shellTransition = _ShellTransitionKind.enterDocument;
+  bool _pendingCloseToLibrary = false;
   bool _legacyNoticeScheduled = false;
   Timer? _openTempCleanupTimer;
   bool _openTempCleanupInFlight = false;
@@ -322,14 +325,18 @@ class _MeowoShellState extends State<MeowoShell> {
             showLibraryTab: showLibraryTab,
             onShowLibrary: () => _guard(workspace.showLibrary),
             onActivate: (tab) => _guard(() async {
+              final current = workspace.activeTab;
               final willSwitch =
-                  tab != workspace.activeTab &&
+                  current != null &&
+                  tab != current &&
                   !identical(tab, workspace.secondaryTab);
-              final sameMode =
-                  workspace.activeTab != null &&
-                  workspace.activeTab!.readerMode == tab.readerMode;
-              if (willSwitch && sameMode) {
-                _editorKey.currentState?.captureOutgoingTabSnapshot();
+              if (willSwitch) {
+                final oldIdx = workspace.tabs.indexOf(current);
+                final newIdx = workspace.tabs.indexOf(tab);
+                final kind = newIdx < oldIdx
+                    ? TabViewportTransitionKind.switchPrev
+                    : TabViewportTransitionKind.switchNext;
+                _editorKey.currentState?.captureOutgoingTabSnapshot(kind: kind);
               }
               try {
                 await workspace.activateTab(tab);
@@ -340,15 +347,24 @@ class _MeowoShellState extends State<MeowoShell> {
               }
             }),
             onClose: (tab) => _guard(() async {
+              final isClosingActive = identical(tab, workspace.activeTab);
               final closingActiveWithRemaining =
-                  identical(tab, workspace.activeTab) &&
-                  workspace.tabs.length > 1;
+                  isClosingActive && workspace.tabs.length > 1;
+              final closingLastActive =
+                  isClosingActive && workspace.tabs.length == 1;
               if (closingActiveWithRemaining) {
-                _editorKey.currentState?.captureOutgoingTabSnapshot();
+                _editorKey.currentState?.captureOutgoingTabSnapshot(
+                  kind: TabViewportTransitionKind.closeActive,
+                );
+              } else if (closingLastActive) {
+                _pendingCloseToLibrary = true;
               }
               try {
                 await workspace.closeTab(tab);
               } finally {
+                if (workspace.activeTab != null) {
+                  _pendingCloseToLibrary = false;
+                }
                 if (workspace.activeTab == null ||
                     workspace.activeTab?.documentId == _lastActiveDocId) {
                   _editorKey.currentState?.clearOutgoingTabSnapshot();
@@ -463,7 +479,15 @@ class _MeowoShellState extends State<MeowoShell> {
               ? 'shell-library'
               : 'shell-workspace';
           if (shellViewKey != _lastShellKey) {
-            _returningToLibrary = shellViewKey == 'shell-library';
+            if (shellViewKey == 'shell-workspace') {
+              _shellTransition = _ShellTransitionKind.enterDocument;
+              _pendingCloseToLibrary = false;
+            } else {
+              _shellTransition = _pendingCloseToLibrary
+                  ? _ShellTransitionKind.closeDocument
+                  : _ShellTransitionKind.returnToLibrary;
+              _pendingCloseToLibrary = false;
+            }
             _lastShellKey = shellViewKey;
           }
           return PopScope(
@@ -493,43 +517,150 @@ class _MeowoShellState extends State<MeowoShell> {
                       child: Builder(
                         builder: (context) {
                           final reduced = MeowoMotion.reduce(context);
-                          final returning = _returningToLibrary;
+                          final transition = _shellTransition;
+                          final outgoingOnTop =
+                              transition != _ShellTransitionKind.enterDocument;
+                          final duration = reduced
+                              ? MeowoMotion.exitFast
+                              : switch (transition) {
+                                  _ShellTransitionKind.enterDocument =>
+                                    const Duration(milliseconds: 320),
+                                  _ShellTransitionKind.returnToLibrary =>
+                                    const Duration(milliseconds: 260),
+                                  _ShellTransitionKind.closeDocument =>
+                                    const Duration(milliseconds: 250),
+                                };
                           return AnimatedSwitcher(
-                            duration: reduced
-                                ? MeowoMotion.exitFast
-                                : MeowoMotion.enterMedium,
-                            reverseDuration: MeowoMotion.exitFast,
+                            duration: duration,
+                            reverseDuration: duration,
                             switchInCurve: MeowoMotion.standard,
-                            switchOutCurve: MeowoMotion.exit,
+                            switchOutCurve: MeowoMotion.standard,
+                            layoutBuilder: (currentChild, previousChildren) {
+                              return Stack(
+                                fit: StackFit.expand,
+                                children: outgoingOnTop
+                                    ? [?currentChild, ...previousChildren]
+                                    : [...previousChildren, ?currentChild],
+                              );
+                            },
                             transitionBuilder: (child, animation) {
-                              if (reduced) {
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: child,
-                                );
-                              }
                               final isIncoming =
                                   child.key == ValueKey(shellViewKey);
-                              final beginScale = returning
-                                  ? (isIncoming ? 1.008 : 0.992)
-                                  : (isIncoming ? 0.99 : 1.006);
-                              final beginDy = returning
-                                  ? (isIncoming ? -0.008 : 0.01)
-                                  : (isIncoming ? 0.01 : -0.006);
-                              return FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween<Offset>(
-                                    begin: Offset(0, beginDy),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: beginScale,
-                                      end: 1.0,
-                                    ).animate(animation),
+                              if (reduced) {
+                                return IgnorePointer(
+                                  ignoring: !isIncoming,
+                                  child: FadeTransition(
+                                    opacity: animation,
                                     child: child,
                                   ),
+                                );
+                              }
+                              return IgnorePointer(
+                                ignoring: !isIncoming,
+                                child: AnimatedBuilder(
+                                  animation: animation,
+                                  child: child,
+                                  builder: (context, content) {
+                                    final t = animation.value.clamp(0.0, 1.0);
+                                    if (transition ==
+                                        _ShellTransitionKind.enterDocument) {
+                                      if (isIncoming) {
+                                        // Document lifts forward & expands out
+                                        // of a soft rounded frame into full view.
+                                        final scale = 0.91 + 0.09 * t;
+                                        final dy = (1.0 - t) * 32.0;
+                                        final opacity = (t / 0.50).clamp(
+                                          0.0,
+                                          1.0,
+                                        );
+                                        final radius = (1.0 - t) * 26.0;
+                                        return Opacity(
+                                          opacity: opacity,
+                                          child: Transform.translate(
+                                            offset: Offset(0, dy),
+                                            child: Transform.scale(
+                                              scale: scale,
+                                              child: radius > 0.5
+                                                  ? ClipRSuperellipse(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            radius,
+                                                          ),
+                                                      child: content,
+                                                    )
+                                                  : content,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      // Library gently recedes behind.
+                                      final scale = 0.955 + 0.045 * t;
+                                      return Opacity(
+                                        opacity: (t / 0.65).clamp(0.0, 1.0),
+                                        child: Transform.scale(
+                                          scale: scale,
+                                          child: content,
+                                        ),
+                                      );
+                                    }
+
+                                    // Returning to Library OR Closing the last
+                                    // document tab: outgoing document stays on
+                                    // top and visibly tucks/contracts away.
+                                    final isClose =
+                                        transition ==
+                                        _ShellTransitionKind.closeDocument;
+                                    if (!isIncoming) {
+                                      // `t` goes 1.0 -> 0.0 for outgoing child.
+                                      final progress = 1.0 - t;
+                                      final minScale = isClose ? 0.85 : 0.90;
+                                      final maxDrop = isClose ? 48.0 : 28.0;
+                                      final scale =
+                                          1.0 - (1.0 - minScale) * progress;
+                                      final dy = maxDrop * progress;
+                                      final radius =
+                                          (isClose ? 30.0 : 24.0) * progress;
+                                      final opacity =
+                                          (1.0 -
+                                                  (progress /
+                                                          (isClose
+                                                              ? 0.65
+                                                              : 0.72))
+                                                      .clamp(0.0, 1.0))
+                                              .clamp(0.0, 1.0);
+                                      return Opacity(
+                                        opacity: opacity,
+                                        child: Transform.translate(
+                                          offset: Offset(0, dy),
+                                          child: Transform.scale(
+                                            scale: scale,
+                                            child: radius > 0.5
+                                                ? ClipRSuperellipse(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          radius,
+                                                        ),
+                                                    child: content,
+                                                  )
+                                                : content,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    // Library rises forward from behind.
+                                    final scale = 0.955 + 0.045 * t;
+                                    final opacity = (0.25 + 0.75 * t).clamp(
+                                      0.0,
+                                      1.0,
+                                    );
+                                    return Opacity(
+                                      opacity: opacity,
+                                      child: Transform.scale(
+                                        scale: scale,
+                                        child: content,
+                                      ),
+                                    );
+                                  },
                                 ),
                               );
                             },

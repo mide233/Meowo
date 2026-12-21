@@ -40,6 +40,10 @@ import 'brush_presets.dart';
 import 'text_style_dialog.dart';
 import 'zoom_window.dart';
 
+/// Visual transition style used when swapping or closing tabs inside the
+/// anchored [EditorScreen] viewport.
+enum TabViewportTransitionKind { switchNext, switchPrev, closeActive }
+
 class EditorScreen extends StatefulWidget {
   const EditorScreen({
     super.key,
@@ -68,9 +72,14 @@ class EditorScreenState extends State<EditorScreen>
   late final AnimationController _tabTransitionController;
   String? _lastTransitionDocId;
   ui.Image? _outgoingSnapshot;
+  TabViewportTransitionKind _tabTransitionKind =
+      TabViewportTransitionKind.switchNext;
 
-  void captureOutgoingTabSnapshot() {
+  void captureOutgoingTabSnapshot({
+    TabViewportTransitionKind kind = TabViewportTransitionKind.switchNext,
+  }) {
     if (!mounted || MeowoMotion.reduce(context)) return;
+    _tabTransitionKind = kind;
     final renderObject = _tabSnapshotKey.currentContext?.findRenderObject();
     if (renderObject is! RenderRepaintBoundary ||
         !renderObject.hasSize ||
@@ -120,7 +129,7 @@ class EditorScreenState extends State<EditorScreen>
     _lastTransitionDocId = widget.controller.documentId;
     _tabTransitionController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 165),
+      duration: const Duration(milliseconds: 280),
       value: 1.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && _outgoingSnapshot != null) {
@@ -154,6 +163,10 @@ class EditorScreenState extends State<EditorScreen>
           _outgoingSnapshot = null;
           _tabTransitionController.value = 1.0;
         } else {
+          _tabTransitionController.duration =
+              _tabTransitionKind == TabViewportTransitionKind.closeActive
+              ? const Duration(milliseconds: 250)
+              : const Duration(milliseconds: 280);
           _tabTransitionController.forward(from: 0.0);
         }
       } else {
@@ -532,55 +545,103 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
-  /// Applies a clean cross-dissolve + subtle depth settle ONLY to the document
-  /// viewport so the top header and tab strip stay 100% anchored and steady.
+  /// Applies directional spatial slide (for tab switching) or downward dismiss
+  /// contraction (for closing an active tab) strictly inside the document
+  /// viewport so the top 48dp tab bar stays 100% anchored and steady.
   Widget _wrapTabViewportTransition(Widget child) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        RepaintBoundary(
-          key: _tabSnapshotKey,
-          child: AnimatedBuilder(
-            animation: _tabTransitionController,
-            builder: (context, inner) {
-              final raw = _tabTransitionController.value;
-              final t = raw >= 1.0
-                  ? 1.0
-                  : MeowoMotion.standard.transform(raw);
-              final scale = raw >= 1.0 ? 1.0 : (0.992 + 0.008 * t);
-              final opacity = raw >= 1.0
-                  ? 1.0
-                  : (_outgoingSnapshot != null
-                        ? (0.22 + 0.78 * t).clamp(0.0, 1.0)
-                        : (0.78 + 0.22 * t).clamp(0.0, 1.0));
-              return Opacity(
-                opacity: opacity,
-                child: Transform.scale(scale: scale, child: inner),
-              );
-            },
-            child: child,
-          ),
-        ),
-        if (_outgoingSnapshot != null)
-          Positioned.fill(
+    final isClose = _tabTransitionKind == TabViewportTransitionKind.closeActive;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final dirSign =
+        (_tabTransitionKind == TabViewportTransitionKind.switchPrev ? -1.0 : 1.0) *
+        (isRtl ? -1.0 : 1.0);
+
+    final incomingLayer = RepaintBoundary(
+      key: _tabSnapshotKey,
+      child: AnimatedBuilder(
+        animation: _tabTransitionController,
+        builder: (context, inner) {
+          final raw = _tabTransitionController.value;
+          if (raw >= 1.0) return inner!;
+          final t = MeowoMotion.standard.transform(raw);
+          if (isClose) {
+            final scale = 0.955 + 0.045 * t;
+            final opacity = (0.30 + 0.70 * t).clamp(0.0, 1.0);
+            return Opacity(
+              opacity: opacity,
+              child: Transform.scale(scale: scale, child: inner),
+            );
+          }
+          final dx = (1.0 - t) * 56.0 * dirSign;
+          final scale = 0.975 + 0.025 * t;
+          final opacity = ((raw - 0.05) / 0.75).clamp(0.0, 1.0);
+          return Opacity(
+            opacity: _outgoingSnapshot != null ? opacity : (0.35 + 0.65 * t),
+            child: Transform.translate(
+              offset: Offset(dx, 0),
+              child: Transform.scale(scale: scale, child: inner),
+            ),
+          );
+        },
+        child: child,
+      ),
+    );
+
+    final Widget? outgoingLayer = _outgoingSnapshot == null
+        ? null
+        : Positioned.fill(
             child: IgnorePointer(
               child: AnimatedBuilder(
                 animation: _tabTransitionController,
                 builder: (context, inner) {
                   final raw = _tabTransitionController.value;
-                  final outOpacity = (1.0 - (raw * 1.6).clamp(0.0, 1.0));
-                  return Opacity(opacity: outOpacity, child: inner);
+                  final t = MeowoMotion.standard.transform(raw);
+                  if (isClose) {
+                    final outOpacity = (1.0 - (raw / 0.72).clamp(0.0, 1.0));
+                    final scale = 1.0 - 0.12 * t;
+                    final dy = 40.0 * t;
+                    final radius = 24.0 * t;
+                    return Opacity(
+                      opacity: outOpacity,
+                      child: Transform.translate(
+                        offset: Offset(0, dy),
+                        child: Transform.scale(
+                          scale: scale,
+                          child: ClipRSuperellipse(
+                            borderRadius: BorderRadius.circular(radius),
+                            child: inner,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final outOpacity = (1.0 - (raw / 0.65).clamp(0.0, 1.0));
+                  final dx = -44.0 * t * dirSign;
+                  final scale = 1.0 - 0.025 * t;
+                  return Opacity(
+                    opacity: outOpacity,
+                    child: Transform.translate(
+                      offset: Offset(dx, 0),
+                      child: Transform.scale(scale: scale, child: inner),
+                    ),
+                  );
                 },
                 child: RawImage(
                   image: _outgoingSnapshot,
                   fit: BoxFit.cover,
                   alignment: Alignment.topCenter,
-                  filterQuality: FilterQuality.low,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
             ),
-          ),
-      ],
+          );
+
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: isClose
+            ? [incomingLayer, ?outgoingLayer]
+            : [?outgoingLayer, incomingLayer],
+      ),
     );
   }
 
