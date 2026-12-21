@@ -10,7 +10,7 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
-  String get appTitle => '喵记 Meowo';
+  String get appTitle => '喵记';
 
   @override
   String get appTagline => '本地优先的手写与阅读笔记';

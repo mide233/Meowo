@@ -43,23 +43,30 @@ class EditorScreen extends StatefulWidget {
     required this.controller,
     required this.workspace,
     this.leadingTabsSlot,
+    this.tabSwitchDirection = 1,
   });
 
   final EditorController controller;
   final WorkspaceController workspace;
   final Widget? leadingTabsSlot;
+  final int tabSwitchDirection;
 
   @override
   State<EditorScreen> createState() => EditorScreenState();
 }
 
-class EditorScreenState extends State<EditorScreen> {
+class EditorScreenState extends State<EditorScreen>
+    with SingleTickerProviderStateMixin {
   final _canvasKey = GlobalKey<CanvasViewState>();
   final _canvasFocusNode = FocusNode(debugLabel: 'meowo-canvas-focus');
   final _readerScrollKey = GlobalKey<ReaderScrollViewState>();
   final _readerScrollFocusNode = FocusNode(
     debugLabel: 'meowo-reader-scroll-focus',
   );
+  late final AnimationController _tabTransitionController;
+  int _activeTabSlideDir = 1;
+
+  CanvasViewState? get _canvasState => _canvasKey.currentState;
   final _zoomNotifier = ValueNotifier<double>(1.0);
   final _readerBottomStackKey = GlobalKey();
   bool _layersPanelOpen = true;
@@ -80,6 +87,11 @@ class EditorScreenState extends State<EditorScreen> {
   @override
   void initState() {
     super.initState();
+    _tabTransitionController = AnimationController(
+      vsync: this,
+      duration: MeowoMotion.enterMedium,
+      value: 1.0,
+    );
     controller.notice.addListener(_onNotice);
   }
 
@@ -95,11 +107,18 @@ class EditorScreenState extends State<EditorScreen> {
       _focusMode = false;
       _layersPanelOpen = true;
       _zoomNotifier.value = 1.0;
+      if (oldWidget.controller.documentId != widget.controller.documentId) {
+        _activeTabSlideDir = widget.tabSwitchDirection >= 0 ? 1 : -1;
+        if (!MeowoMotion.reduce(context)) {
+          _tabTransitionController.forward(from: 0.0);
+        }
+      }
     }
   }
 
   @override
   void dispose() {
+    _tabTransitionController.dispose();
     controller.notice.removeListener(_onNotice);
     _canvasFocusNode.dispose();
     _readerScrollFocusNode.dispose();
@@ -266,7 +285,7 @@ class EditorScreenState extends State<EditorScreen> {
       onDeletePage: _deletePage,
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
-      onFitPage: () => _canvasKey.currentState?.animateResetToFit(),
+      onFitPage: () => _canvasState?.animateResetToFit(),
       onToggleLayers: _toggleLayers,
       onEditSelection: _editSelection,
       onFitTextSelection: _fitSelectionTextToContent,
@@ -397,92 +416,126 @@ class EditorScreenState extends State<EditorScreen> {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
-              _canvasKey.currentState?.zoomBy(1.25);
+              _canvasState?.zoomBy(1.25);
             }
           },
           const SingleActivator(LogicalKeyboardKey.equal, shift: true): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
-              _canvasKey.currentState?.zoomBy(1.25);
+              _canvasState?.zoomBy(1.25);
             }
           },
           const SingleActivator(LogicalKeyboardKey.add): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
-              _canvasKey.currentState?.zoomBy(1.25);
+              _canvasState?.zoomBy(1.25);
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpadAdd): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
-              _canvasKey.currentState?.zoomBy(1.25);
+              _canvasState?.zoomBy(1.25);
             }
           },
           const SingleActivator(LogicalKeyboardKey.minus): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(0.8);
             } else {
-              _canvasKey.currentState?.zoomBy(0.8);
+              _canvasState?.zoomBy(0.8);
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpadSubtract): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(0.8);
             } else {
-              _canvasKey.currentState?.zoomBy(0.8);
+              _canvasState?.zoomBy(0.8);
             }
           },
           const SingleActivator(LogicalKeyboardKey.digit0): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.resetZoom();
             } else {
-              _canvasKey.currentState?.resetToFit();
+              _canvasState?.resetToFit();
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpad0): () {
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.resetZoom();
             } else {
-              _canvasKey.currentState?.resetToFit();
+              _canvasState?.resetToFit();
             }
           },
         };
-        if (controller.readerMode) {
-          return CallbackShortcuts(
-            bindings: shortcuts,
-            child: _buildReaderMode(context, actions),
-          );
-        }
+        final modeContent = controller.readerMode
+            ? _buildReaderMode(context, actions)
+            : _buildAnnotateMode(context, actions, l10n);
         return CallbackShortcuts(
           bindings: shortcuts,
-          child: Column(
-            children: [
-              ClipRect(
-                child: AnimatedSize(
-                  duration: MeowoMotion.reduce(context)
-                      ? Duration.zero
-                      : (_focusMode
-                            ? MeowoMotion.exitFast
-                            : MeowoMotion.enterMedium),
-                  curve: _focusMode
-                      ? MeowoMotion.exit
-                      : MeowoMotion.standard,
-                  alignment: Alignment.topCenter,
-                  child: _focusMode
-                      ? const SizedBox.shrink()
-                      : EditorTopBar(
-                          controller: controller,
-                          actions: actions,
-                          leadingTabsSlot: widget.leadingTabsSlot,
-                          focusMode: _focusMode,
-                          onToggleFocus: () =>
-                              setState(() => _focusMode = !_focusMode),
-                        ),
+          child: AnimatedBuilder(
+            animation: _tabTransitionController,
+            builder: (context, child) {
+              if (_tabTransitionController.isCompleted) {
+                return child!;
+              }
+              final t = MeowoMotion.standard.transform(
+                _tabTransitionController.value,
+              );
+              return Opacity(
+                opacity: (0.72 + 0.28 * t).clamp(0.0, 1.0),
+                child: Transform.translate(
+                  offset: Offset((1.0 - t) * 26.0 * _activeTabSlideDir, 0),
+                  child: child,
                 ),
-              ),
+              );
+            },
+            child: modeContent,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAnnotateMode(
+    BuildContext context,
+    EditorScreenActions actions,
+    AppLocalizations l10n,
+  ) {
+    final reduced = MeowoMotion.reduce(context);
+    return Column(
+      children: [
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+          curve: MeowoMotion.standard,
+          builder: (context, t, child) => Transform.translate(
+            offset: Offset(0, (1 - t) * -14),
+            child: Opacity(opacity: t, child: child),
+          ),
+          child: ClipRect(
+            child: AnimatedSize(
+              duration: reduced
+                  ? Duration.zero
+                  : (_focusMode
+                        ? MeowoMotion.exitFast
+                        : MeowoMotion.enterMedium),
+              curve: _focusMode ? MeowoMotion.exit : MeowoMotion.standard,
+              alignment: Alignment.topCenter,
+              child: _focusMode
+                  ? const SizedBox.shrink()
+                  : EditorTopBar(
+                      controller: controller,
+                      actions: actions,
+                      leadingTabsSlot: widget.leadingTabsSlot,
+                      focusMode: _focusMode,
+                      onToggleFocus: () =>
+                          setState(() => _focusMode = !_focusMode),
+                    ),
+            ),
+          ),
+        ),
               if (controller.readOnly && !_focusMode)
                 Material(
                   color: Theme.of(context).colorScheme.tertiaryContainer,
@@ -618,7 +671,6 @@ class EditorScreenState extends State<EditorScreen> {
                     );
 
                     final Widget workspacePane;
-                    final reduced = MeowoMotion.reduce(context);
                     if (floatingChrome) {
                       workspacePane = Stack(
                         children: [
@@ -627,29 +679,41 @@ class EditorScreenState extends State<EditorScreen> {
                             top: 10,
                             left: 14,
                             right: 14,
-                            child: IgnorePointer(
-                              ignoring: _focusMode,
-                              child: AnimatedSlide(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : (_focusMode
-                                          ? MeowoMotion.exitFast
-                                          : MeowoMotion.enterMedium),
-                                curve: _focusMode
-                                    ? MeowoMotion.exit
-                                    : MeowoMotion.standard,
-                                offset: (_focusMode && !reduced)
-                                    ? const Offset(0, -1.2)
-                                    : Offset.zero,
-                                child: AnimatedOpacity(
-                                  duration: _focusMode
-                                      ? MeowoMotion.exitFast
-                                      : MeowoMotion.enterFast,
-                                  opacity: _focusMode ? 0.0 : 1.0,
-                                  child: EditorFloatingCornerPills(
-                                    controller: controller,
-                                    actions: actions,
-                                    zoomNotifier: _zoomNotifier,
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: 0.0, end: 1.0),
+                              duration: reduced
+                                  ? Duration.zero
+                                  : MeowoMotion.enterMedium,
+                              curve: MeowoMotion.standard,
+                              builder: (context, t, child) =>
+                                  Transform.translate(
+                                    offset: Offset(0, (1 - t) * -10),
+                                    child: Opacity(opacity: t, child: child),
+                                  ),
+                              child: IgnorePointer(
+                                ignoring: _focusMode,
+                                child: AnimatedSlide(
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : (_focusMode
+                                            ? MeowoMotion.exitFast
+                                            : MeowoMotion.enterMedium),
+                                  curve: _focusMode
+                                      ? MeowoMotion.exit
+                                      : MeowoMotion.standard,
+                                  offset: (_focusMode && !reduced)
+                                      ? const Offset(0, -1.2)
+                                      : Offset.zero,
+                                  child: AnimatedOpacity(
+                                    duration: _focusMode
+                                        ? MeowoMotion.exitFast
+                                        : MeowoMotion.enterFast,
+                                    opacity: _focusMode ? 0.0 : 1.0,
+                                    child: EditorFloatingCornerPills(
+                                      controller: controller,
+                                      actions: actions,
+                                      zoomNotifier: _zoomNotifier,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -659,26 +723,38 @@ class EditorScreenState extends State<EditorScreen> {
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            child: IgnorePointer(
-                              ignoring: _focusMode,
-                              child: AnimatedSlide(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : (_focusMode
-                                          ? MeowoMotion.exitFast
-                                          : MeowoMotion.enterMedium),
-                                curve: _focusMode
-                                    ? MeowoMotion.exit
-                                    : MeowoMotion.standard,
-                                offset: (_focusMode && !reduced)
-                                    ? const Offset(0, 1.1)
-                                    : Offset.zero,
-                                child: AnimatedOpacity(
-                                  duration: _focusMode
-                                      ? MeowoMotion.exitFast
-                                      : MeowoMotion.enterFast,
-                                  opacity: _focusMode ? 0.0 : 1.0,
-                                  child: bottomChromeWidgets,
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: 0.0, end: 1.0),
+                              duration: reduced
+                                  ? Duration.zero
+                                  : MeowoMotion.enterMedium,
+                              curve: MeowoMotion.standard,
+                              builder: (context, t, child) =>
+                                  Transform.translate(
+                                    offset: Offset(0, (1 - t) * 20),
+                                    child: Opacity(opacity: t, child: child),
+                                  ),
+                              child: IgnorePointer(
+                                ignoring: _focusMode,
+                                child: AnimatedSlide(
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : (_focusMode
+                                            ? MeowoMotion.exitFast
+                                            : MeowoMotion.enterMedium),
+                                  curve: _focusMode
+                                      ? MeowoMotion.exit
+                                      : MeowoMotion.standard,
+                                  offset: (_focusMode && !reduced)
+                                      ? const Offset(0, 1.1)
+                                      : Offset.zero,
+                                  child: AnimatedOpacity(
+                                    duration: _focusMode
+                                        ? MeowoMotion.exitFast
+                                        : MeowoMotion.enterFast,
+                                    opacity: _focusMode ? 0.0 : 1.0,
+                                    child: bottomChromeWidgets,
+                                  ),
                                 ),
                               ),
                             ),
@@ -778,20 +854,39 @@ class EditorScreenState extends State<EditorScreen> {
                                       ? 1.0
                                       : 0.0,
                                   child: (_layersPanelOpen && !_focusMode)
-                                      ? Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const VerticalDivider(width: 1),
-                                            SizedBox(
-                                              width: 248,
-                                              child: LayersPanel(
-                                                controller: controller,
-                                                onClose: () => setState(
-                                                  () => _layersPanelOpen = false,
+                                      ? TweenAnimationBuilder<double>(
+                                          tween: Tween<double>(
+                                            begin: 0.0,
+                                            end: 1.0,
+                                          ),
+                                          duration: reduced
+                                              ? Duration.zero
+                                              : MeowoMotion.enterMedium,
+                                          curve: MeowoMotion.standard,
+                                          builder: (context, t, child) =>
+                                              Transform.translate(
+                                                offset: Offset((1 - t) * 24, 0),
+                                                child: Opacity(
+                                                  opacity: t,
+                                                  child: child,
                                                 ),
                                               ),
-                                            ),
-                                          ],
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const VerticalDivider(width: 1),
+                                              SizedBox(
+                                                width: 248,
+                                                child: LayersPanel(
+                                                  controller: controller,
+                                                  onClose: () => setState(
+                                                    () =>
+                                                        _layersPanelOpen = false,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         )
                                       : const SizedBox.shrink(),
                                 ),
@@ -804,10 +899,7 @@ class EditorScreenState extends State<EditorScreen> {
                 ),
               ),
             ],
-          ),
-        );
-      },
-    );
+          );
   }
 
   Widget _buildReaderMode(BuildContext context, EditorScreenActions actions) {
@@ -858,32 +950,44 @@ class EditorScreenState extends State<EditorScreen> {
           top: 0,
           left: 0,
           right: 0,
-          child: _chromeVisibility(
-            visible: visible,
-            hiddenOffset: const Offset(0, -0.35),
-            child: ReaderTopChrome(
-              controller: controller,
-              actions: actions,
-              onExitReadingMode: () {
-                unawaited(_exitReaderMode());
-              },
-              onSelectText: () {
-                unawaited(_selectReaderText());
-              },
-              onToggleReaderLayout: () {
-                unawaited(_toggleReaderLayout());
-              },
-              onToggleEpubReflow: () {
-                if (controller.meta.book?.format == 'epub') {
-                  setState(() => _epubReflowActive = true);
-                }
-              },
-              onScrollAnnotate: () {
-                if (!controller.readOnly && _readerScrollActive) {
-                  controller.setTool(EditorTool.pen);
-                }
-              },
-              onPickPageMargins: _pickPageMargins,
+          child: TweenAnimationBuilder<double>(
+            key: const ValueKey('reader-top-enter'),
+            tween: Tween<double>(begin: 0.0, end: 1.0),
+            duration: MeowoMotion.reduce(context)
+                ? Duration.zero
+                : MeowoMotion.enterMedium,
+            curve: MeowoMotion.standard,
+            builder: (context, t, child) => Transform.translate(
+              offset: Offset(0, (1 - t) * -14),
+              child: Opacity(opacity: t, child: child),
+            ),
+            child: _chromeVisibility(
+              visible: visible,
+              hiddenOffset: const Offset(0, -0.35),
+              child: ReaderTopChrome(
+                controller: controller,
+                actions: actions,
+                onExitReadingMode: () {
+                  unawaited(_exitReaderMode());
+                },
+                onSelectText: () {
+                  unawaited(_selectReaderText());
+                },
+                onToggleReaderLayout: () {
+                  unawaited(_toggleReaderLayout());
+                },
+                onToggleEpubReflow: () {
+                  if (controller.meta.book?.format == 'epub') {
+                    setState(() => _epubReflowActive = true);
+                  }
+                },
+                onScrollAnnotate: () {
+                  if (!controller.readOnly && _readerScrollActive) {
+                    controller.setTool(EditorTool.pen);
+                  }
+                },
+                onPickPageMargins: _pickPageMargins,
+              ),
             ),
           ),
         ),
@@ -891,30 +995,41 @@ class EditorScreenState extends State<EditorScreen> {
           left: 0,
           right: 0,
           bottom: 0,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (controller.hasTextSelection)
-                TextSelectionBar(
-                  controller: controller,
-                  onCopy: () => unawaited(_copySelectedText()),
-                  onClear: controller.clearTextSelection,
-                  onHighlight: controller.readOnly
-                      ? null
-                      : _highlightSelectedText,
-                  onQuote: controller.readOnly
-                      ? null
-                      : _quoteSelectedText,
-                ),
-              _chromeVisibility(
-                visible: visible,
-                hiddenOffset: const Offset(0, 0.35),
-                child: Column(
-                  key: _readerBottomStackKey,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_readerSearchBarVisible)
-                      ReaderSearchMatchBar(
+          child: TweenAnimationBuilder<double>(
+            key: const ValueKey('reader-bottom-enter'),
+            tween: Tween<double>(begin: 0.0, end: 1.0),
+            duration: MeowoMotion.reduce(context)
+                ? Duration.zero
+                : MeowoMotion.enterMedium,
+            curve: MeowoMotion.standard,
+            builder: (context, t, child) => Transform.translate(
+              offset: Offset(0, (1 - t) * 18),
+              child: Opacity(opacity: t, child: child),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (controller.hasTextSelection)
+                  TextSelectionBar(
+                    controller: controller,
+                    onCopy: () => unawaited(_copySelectedText()),
+                    onClear: controller.clearTextSelection,
+                    onHighlight: controller.readOnly
+                        ? null
+                        : _highlightSelectedText,
+                    onQuote: controller.readOnly
+                        ? null
+                        : _quoteSelectedText,
+                  ),
+                _chromeVisibility(
+                  visible: visible,
+                  hiddenOffset: const Offset(0, 0.35),
+                  child: Column(
+                    key: _readerBottomStackKey,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_readerSearchBarVisible)
+                        ReaderSearchMatchBar(
                         controller: controller,
                         onPrevious: () =>
                             unawaited(_stepReaderSearchMatch(forward: false)),
@@ -939,6 +1054,7 @@ class EditorScreenState extends State<EditorScreen> {
               ),
             ],
           ),
+        ),
         ),
       ],
     );
@@ -1401,7 +1517,7 @@ class EditorScreenState extends State<EditorScreen> {
       return KeyEventResult.ignored;
     }
     final scrollView = _readerScrollActive ? _readerScrollKey.currentState : null;
-    final canvas = scrollView == null ? _canvasKey.currentState : null;
+    final canvas = scrollView == null ? _canvasState : null;
     if (scrollView == null && canvas == null) {
       return KeyEventResult.ignored;
     }
@@ -1767,7 +1883,7 @@ class EditorScreenState extends State<EditorScreen> {
   }
 
   Offset get _insertionCenter =>
-      _canvasKey.currentState?.visibleWorldCenter ?? Offset.zero;
+      _canvasState?.visibleWorldCenter ?? Offset.zero;
 
   Future<void> _insertText() async {
     final l10n = context.l10n;
@@ -1965,7 +2081,7 @@ class EditorScreenState extends State<EditorScreen> {
   Future<void> _addPage() async {
     if (controller.addPageAfterCurrent()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _canvasKey.currentState?.resetToFit();
+        _canvasState?.resetToFit();
       });
     }
   }
@@ -1994,10 +2110,10 @@ class EditorScreenState extends State<EditorScreen> {
     controller.deleteCurrentPage();
   }
 
-  void _resetInfiniteOrigin() => _canvasKey.currentState?.resetInfiniteOrigin();
+  void _resetInfiniteOrigin() => _canvasState?.resetInfiniteOrigin();
 
   void _fitInfiniteContent() {
-    final fitted = _canvasKey.currentState?.fitInfiniteContent() ?? false;
+    final fitted = _canvasState?.fitInfiniteContent() ?? false;
     if (!fitted && mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()

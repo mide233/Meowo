@@ -33,6 +33,11 @@ class WorkspaceController extends ChangeNotifier {
   final List<EditorController> _tabs = [];
   final Map<String, ReadingPosition> _readingPositions = {};
   final Set<String> _purgedDocumentIds = {};
+  final Map<String, DocumentSummary> _knownActiveDocs = {};
+  int _allDocumentCount = 0;
+  int _favoriteDocumentCount = 0;
+  int _trashDocumentCount = 0;
+  final Map<String, int> _folderDocumentCounts = {};
   int _readingProgressGeneration = 0;
   int _catalogGeneration = 0;
   String? _catalogQuery;
@@ -42,6 +47,31 @@ class WorkspaceController extends ChangeNotifier {
   List<EditorController> get tabs => UnmodifiableListView(_tabs);
   Map<String, ReadingPosition> get readingPositions =>
       UnmodifiableMapView(_readingPositions);
+  int get allDocumentCount => _allDocumentCount;
+  int get favoriteDocumentCount => _favoriteDocumentCount;
+  int get trashDocumentCount => _trashDocumentCount;
+  int folderDocumentCount(String folderId) =>
+      _folderDocumentCounts[folderId] ?? 0;
+
+  FolderInfo? folderById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final folder in _folders) {
+      if (folder.id == id) return folder;
+    }
+    return null;
+  }
+
+  /// Returns the folder path from root ancestor down to [folderId] (inclusive).
+  List<FolderInfo> folderAncestors(String? folderId) {
+    final chain = <FolderInfo>[];
+    final visited = <String>{};
+    var current = folderById(folderId);
+    while (current != null && visited.add(current.id)) {
+      chain.add(current);
+      current = folderById(current.parentId);
+    }
+    return chain.reversed.toList();
+  }
 
   LibraryFilter filter = LibraryFilter.all;
   String? selectedFolderId;
@@ -227,6 +257,11 @@ class WorkspaceController extends ChangeNotifier {
     // apply them together only if this is still the latest catalog request.
     // Previous results stay visible while loading to avoid empty flashes.
     List<DocumentSummary>? documents;
+    final isFullActiveQuery =
+        !trash &&
+        !favorites &&
+        folderId == null &&
+        requestQuery.trim().isEmpty;
     List<FolderInfo>? folders;
     Object? failure;
     try {
@@ -261,6 +296,11 @@ class WorkspaceController extends ChangeNotifier {
           ..clear()
           ..addAll(folders);
       }
+      _updateCatalogCounts(
+        isFullActiveQuery: isFullActiveQuery,
+        isFullTrashQuery: trash && requestQuery.trim().isEmpty,
+        reloadSummary: reloadFolders,
+      );
     }
     if (!reloadReadingProgress) {
       loading = false;
@@ -317,6 +357,52 @@ class WorkspaceController extends ChangeNotifier {
       if (_readingPositions.isNotEmpty) {
         _readingPositions.clear();
         _notify();
+      }
+    }
+  }
+
+  void _recomputeActiveCountsFromCache() {
+    _allDocumentCount = _knownActiveDocs.length;
+    var favCount = 0;
+    final counts = <String, int>{};
+    for (final doc in _knownActiveDocs.values) {
+      if (doc.favorite) favCount++;
+      final fid = doc.folderId;
+      if (fid != null && fid.isNotEmpty) {
+        counts[fid] = (counts[fid] ?? 0) + 1;
+      }
+    }
+    _favoriteDocumentCount = favCount;
+    _folderDocumentCounts
+      ..clear()
+      ..addAll(counts);
+  }
+
+  void _updateCatalogCounts({
+    required bool isFullActiveQuery,
+    required bool isFullTrashQuery,
+    required bool reloadSummary,
+  }) {
+    if (isFullActiveQuery) {
+      _knownActiveDocs
+        ..clear()
+        ..addEntries(_documents.map((doc) => MapEntry(doc.id, doc)));
+      _recomputeActiveCountsFromCache();
+    } else if (!isFullTrashQuery && _knownActiveDocs.isNotEmpty) {
+      for (final doc in _documents) {
+        if (!doc.isDeleted) {
+          _knownActiveDocs[doc.id] = doc;
+        }
+      }
+      _recomputeActiveCountsFromCache();
+    }
+    if (isFullTrashQuery) {
+      _trashDocumentCount = _documents.length;
+      for (final doc in _documents) {
+        _knownActiveDocs.remove(doc.id);
+      }
+      if (_knownActiveDocs.isNotEmpty) {
+        _recomputeActiveCountsFromCache();
       }
     }
   }
@@ -693,6 +779,25 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> toggleFavorite(String id) async {
     repository.toggleFavorite(id);
+    final cached = _knownActiveDocs[id];
+    if (cached != null) {
+      _knownActiveDocs[id] = DocumentSummary(
+        id: cached.id,
+        title: cached.title,
+        kind: cached.kind,
+        folderId: cached.folderId,
+        favorite: !cached.favorite,
+        createdAt: cached.createdAt,
+        updatedAt: cached.updatedAt,
+        lastOpened: cached.lastOpened,
+        deletedAt: cached.deletedAt,
+        pageCount: cached.pageCount,
+        bookFormat: cached.bookFormat,
+        author: cached.author,
+        snippets: cached.snippets,
+      );
+      _recomputeActiveCountsFromCache();
+    }
     await refresh(reloadReadingProgress: false);
   }
 
@@ -700,11 +805,16 @@ class WorkspaceController extends ChangeNotifier {
     await _flushTabs([id]);
     repository.deleteDocument(id);
     _dropTabs([id]);
+    if (_knownActiveDocs.remove(id) != null) {
+      _trashDocumentCount++;
+      _recomputeActiveCountsFromCache();
+    }
     await refresh(reloadReadingProgress: false);
   }
 
   Future<void> restoreDocument(String id) async {
     repository.restoreDocument(id);
+    if (_trashDocumentCount > 0) _trashDocumentCount--;
     await refresh(reloadReadingProgress: false);
   }
 
@@ -713,6 +823,7 @@ class WorkspaceController extends ChangeNotifier {
     repository.purgeDocument(id);
     _cleanupPurgedDocumentSettings([id]);
     _dropTabs([id]);
+    if (_trashDocumentCount > 0) _trashDocumentCount--;
     await refresh(reloadReadingProgress: false);
   }
 
@@ -759,6 +870,25 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> moveDocument(String id, String? folderId) async {
     repository.moveDocument(id, folderId);
+    final cached = _knownActiveDocs[id];
+    if (cached != null) {
+      _knownActiveDocs[id] = DocumentSummary(
+        id: cached.id,
+        title: cached.title,
+        kind: cached.kind,
+        folderId: folderId,
+        favorite: cached.favorite,
+        createdAt: cached.createdAt,
+        updatedAt: cached.updatedAt,
+        lastOpened: cached.lastOpened,
+        deletedAt: cached.deletedAt,
+        pageCount: cached.pageCount,
+        bookFormat: cached.bookFormat,
+        author: cached.author,
+        snippets: cached.snippets,
+      );
+      _recomputeActiveCountsFromCache();
+    }
     await refresh(reloadReadingProgress: false);
   }
 

@@ -153,6 +153,11 @@ class MeowoShell extends StatefulWidget {
 class _MeowoShellState extends State<MeowoShell> {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
+  String _lastShellKey = 'shell-library';
+  String? _lastActiveDocId;
+  int _lastTabIndex = -1;
+  int _tabSwitchDirection = 1;
+  bool _returningToLibrary = false;
   bool _legacyNoticeScheduled = false;
   Timer? _openTempCleanupTimer;
   bool _openTempCleanupInFlight = false;
@@ -314,6 +319,21 @@ class _MeowoShellState extends State<MeowoShell> {
             ),
             onSwapSplit: workspace.swapSplitPanes,
           );
+          final currentTabIndex = currentTab == null
+              ? -1
+              : workspace.tabs.indexOf(currentTab);
+          if (currentTab != null && currentTab.documentId != _lastActiveDocId) {
+            if (_lastActiveDocId != null &&
+                currentTabIndex >= 0 &&
+                _lastTabIndex >= 0) {
+              _tabSwitchDirection = currentTabIndex >= _lastTabIndex ? 1 : -1;
+            }
+            _lastActiveDocId = currentTab.documentId;
+            _lastTabIndex = currentTabIndex;
+          } else if (currentTab == null) {
+            _lastActiveDocId = null;
+            _lastTabIndex = -1;
+          }
           Widget body;
           if (currentTab == null) {
             body = LibraryScreen(workspace: workspace);
@@ -334,6 +354,7 @@ class _MeowoShellState extends State<MeowoShell> {
                         key: _editorKey,
                         controller: currentTab,
                         workspace: workspace,
+                        tabSwitchDirection: _tabSwitchDirection,
                       ),
                     ),
                     MouseRegion(
@@ -385,6 +406,7 @@ class _MeowoShellState extends State<MeowoShell> {
               key: _editorKey,
               controller: currentTab,
               workspace: workspace,
+              tabSwitchDirection: _tabSwitchDirection,
               leadingTabsSlot: inlineTabsInEditor
                   ? buildTabsBar(inline: true)
                   : null,
@@ -395,12 +417,26 @@ class _MeowoShellState extends State<MeowoShell> {
               currentTab != null &&
               workspace.tabs.length == 1 &&
               !workspace.isSplitScreen;
+          final showOuterTabsBar =
+              workspace.tabs.isNotEmpty &&
+              !hideTabs &&
+              !hideRedundantSinglePhoneTab &&
+              !inlineTabsInEditor;
+          final shellViewKey = currentTab == null
+              ? 'shell-library'
+              : 'shell-workspace';
+          if (shellViewKey != _lastShellKey) {
+            _returningToLibrary = shellViewKey == 'shell-library';
+            _lastShellKey = shellViewKey;
+          }
           return PopScope(
             canPop: currentTab == null && !importing,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
-                if (_editorKey.currentState?.handleBack() ?? false) return;
+                if (_editorKey.currentState?.handleBack() ?? false) {
+                  return;
+                }
                 unawaited(_guard(workspace.showLibrary));
               }
             },
@@ -408,15 +444,19 @@ class _MeowoShellState extends State<MeowoShell> {
               body: SafeArea(
                 child: Column(
                   children: [
-                    if (workspace.tabs.isNotEmpty &&
-                        !hideTabs &&
-                        !hideRedundantSinglePhoneTab &&
-                        !inlineTabsInEditor)
-                      buildTabsBar(inline: false),
+                    MeowoReveal(
+                      visible: showOuterTabsBar,
+                      slideOffset: const Offset(0, -0.35),
+                      alignment: Alignment.topCenter,
+                      child: showOuterTabsBar
+                          ? buildTabsBar(inline: false)
+                          : const SizedBox.shrink(),
+                    ),
                     Expanded(
                       child: Builder(
                         builder: (context) {
                           final reduced = MeowoMotion.reduce(context);
+                          final returning = _returningToLibrary;
                           return AnimatedSwitcher(
                             duration: reduced
                                 ? MeowoMotion.exitFast
@@ -431,24 +471,33 @@ class _MeowoShellState extends State<MeowoShell> {
                                   child: child,
                                 );
                               }
-                              final scale = Tween<double>(
-                                begin: 0.985,
-                                end: 1.0,
-                              ).animate(animation);
+                              final isIncoming =
+                                  child.key == ValueKey(shellViewKey);
+                              final beginScale = returning
+                                  ? (isIncoming ? 1.02 : 0.97)
+                                  : (isIncoming ? 0.965 : 1.015);
+                              final beginDy = returning
+                                  ? (isIncoming ? -0.015 : 0.02)
+                                  : (isIncoming ? 0.025 : -0.01);
                               return FadeTransition(
                                 opacity: animation,
-                                child: ScaleTransition(
-                                  scale: scale,
-                                  child: child,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: Offset(0, beginDy),
+                                    end: Offset.zero,
+                                  ).animate(animation),
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(
+                                      begin: beginScale,
+                                      end: 1.0,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
                                 ),
                               );
                             },
                             child: KeyedSubtree(
-                              key: ValueKey(
-                                currentTab == null
-                                    ? 'shell-library'
-                                    : 'shell-workspace',
-                              ),
+                              key: ValueKey(shellViewKey),
                               child: body,
                             ),
                           );

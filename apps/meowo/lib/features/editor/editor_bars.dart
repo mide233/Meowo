@@ -942,6 +942,7 @@ class EditorBottomBar extends StatelessWidget {
     }
 
     Widget buildToolRow() {
+      final reduced = MeowoMotion.reduce(context);
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.fromLTRB(
@@ -950,11 +951,12 @@ class EditorBottomBar extends StatelessWidget {
           wideDock ? 12 : 20,
           2,
         ),
-        child: AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.centerLeft,
-          child: Row(
+        child: ClipRect(
+          child: AnimatedSize(
+            duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+            curve: MeowoMotion.standard,
+            alignment: AlignmentDirectional.centerStart,
+            child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListenableBuilder(
@@ -1600,28 +1602,32 @@ class EditorBottomBar extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
             );
     }
 
     Widget buildSculpturalDock() {
-      // Concentric corner geometry: outer 22 = inner tool pill 18 + 4px inset.
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            key: const ValueKey('editor-floating-dock'),
-            decoration: MeowoSurface.floatingGlassDecoration(
-              context,
-              radius: 22,
-              lightAlpha: 0.90,
+      // RepaintBoundary-isolated sculpted floating dock (NO per-frame resizing
+      // BackdropFilter blur) so width morphing runs at locked 144Hz without GPU
+      // texture re-allocation stutter. Concentric corner geometry: 22 = 18 + 4.
+      final isLight = Theme.of(context).brightness == Brightness.light;
+      return RepaintBoundary(
+        child: Container(
+          key: const ValueKey('editor-floating-dock'),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLowest.withValues(
+              alpha: isLight ? 0.96 : 0.94,
             ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 58),
-                child: buildToolRow(),
-              ),
+            borderRadius: BorderRadius.circular(22),
+            border: MeowoSurface.hairlineBorder(context),
+            boxShadow: MeowoSurface.elevatedShadows(context, floating: true),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            type: MaterialType.transparency,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 58),
+              child: buildToolRow(),
             ),
           ),
         ),

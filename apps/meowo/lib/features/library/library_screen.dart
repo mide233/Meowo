@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/errors.dart';
@@ -315,18 +316,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final scheme = Theme.of(context).colorScheme;
     final searching = workspace.query.trim().isNotEmpty;
     final trash = workspace.filter == LibraryFilter.trash;
+    final favorites = workspace.filter == LibraryFilter.favorites;
+    final inFolder = workspace.selectedFolderId != null;
     final title = searching ? l10n.noSearchResults : (trash ? l10n.noTrash : l10n.noDocuments);
     final body = searching
         ? l10n.noSearchResultsBody
         : (trash ? l10n.noTrashBody : l10n.noDocumentsBody);
+    final icon = trash
+        ? Icons.delete_outline
+        : (favorites
+              ? Icons.star_outline_rounded
+              : (inFolder
+                    ? Icons.folder_open_outlined
+                    : Icons.auto_stories_outlined));
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          trash ? Icons.delete_outline : Icons.auto_stories_outlined,
-          size: 60,
-          color: scheme.outline,
-        ),
+        Icon(icon, size: 60, color: scheme.outline),
         const SizedBox(height: 14),
         Text(title, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
         const SizedBox(height: 6),
@@ -335,7 +341,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
           textAlign: TextAlign.center,
           style: TextStyle(color: scheme.onSurfaceVariant),
         ),
-        if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
+        if (!searching && favorites && !_selecting) ...[
+          const SizedBox(height: 16),
+          FilledButton.tonalIcon(
+            onPressed: () {
+              _clearSelection();
+              unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
+            },
+            icon: const Icon(Icons.auto_stories_outlined, size: 18),
+            label: Text(l10n.allDocuments),
+          ),
+        ] else if (!searching && !trash && !workspace.readOnly && !_selecting) ...[
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: () => _createDialog(DocumentKind.paged),
@@ -344,6 +360,120 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildFolderHeaderBar(BuildContext context) {
+    final folder = workspace.folderById(workspace.selectedFolderId);
+    if (folder == null) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final ancestors = workspace.folderAncestors(folder.id);
+    final depth = ancestors.length;
+    return Padding(
+      key: const ValueKey('folder-header-bar'),
+      padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              _clearSelection();
+              unawaited(_guard(() => workspace.setFilter(LibraryFilter.all)));
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Text(
+                l10n.allDocuments,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          for (var i = 0; i < ancestors.length; i++) ...[
+            Icon(Icons.chevron_right, size: 15, color: scheme.outline),
+            if (i < ancestors.length - 1)
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  _clearSelection();
+                  unawaited(_guard(() => workspace.setFolder(ancestors[i].id)));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Text(
+                    ancestors[i].name,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                child: Text(
+                  ancestors[i].name,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+          if (!workspace.readOnly) ...[
+            const SizedBox(width: 8),
+            if (depth < 3)
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                avatar: const Icon(Icons.create_new_folder_outlined, size: 15),
+                label: Text(l10n.newFolder, style: const TextStyle(fontSize: 12)),
+                onPressed: () => _LocationList._showFolderDialog(
+                  context,
+                  workspace,
+                  parentId: folder.id,
+                  existing: null,
+                ),
+              ),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              avatar: const Icon(Icons.drive_file_rename_outline, size: 15),
+              label: Text(l10n.rename, style: const TextStyle(fontSize: 12)),
+              onPressed: () => _LocationList._showFolderDialog(
+                context,
+                workspace,
+                parentId: null,
+                existing: folder,
+              ),
+            ),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              avatar: const Icon(Icons.delete_outline, size: 15),
+              label: Text(l10n.delete, style: const TextStyle(fontSize: 12)),
+              onPressed: () async {
+                final ok = await _confirm(
+                  l10n.deleteFolder,
+                  l10n.deleteFolderBody,
+                );
+                if (!ok || !mounted) return;
+                await _guard(() => workspace.deleteFolder(folder.id));
+              },
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -397,6 +527,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ],
             ],
           ),
+        ),
+        MeowoReveal(
+          visible: workspace.selectedFolderId != null && !_selecting,
+          slideOffset: const Offset(0, -0.15),
+          alignment: Alignment.topCenter,
+          child: (workspace.selectedFolderId != null && !_selecting)
+              ? _buildFolderHeaderBar(context)
+              : const SizedBox.shrink(),
         ),
         MeowoReveal(
           visible:
@@ -675,6 +813,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     DocumentSummary document, {
     bool compactRow = false,
   }) {
+    final folder = workspace.selectedFolderId == null
+        ? workspace.folderById(document.folderId)
+        : null;
     return _DocumentCard(
       document: document,
       coverCache: _coverCache,
@@ -684,6 +825,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       selectionMode: _selecting,
       selected: _selected.contains(document.id),
       snippet: _visibleSnippetFor(document),
+      folderName: folder?.name,
+      onOpenFolder: folder == null
+          ? null
+          : () {
+              _clearSelection();
+              unawaited(_guard(() => workspace.setFolder(folder.id)));
+            },
+      onToggleFavorite: (!workspace.readOnly && !document.isDeleted)
+          ? () {
+              unawaited(HapticFeedback.selectionClick());
+              unawaited(_guard(() => workspace.toggleFavorite(document.id)));
+            }
+          : null,
       onTap: () {
         if (_selecting) {
           _toggleSelection(document.id);
@@ -794,6 +948,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       selectionMode: _selecting,
                       selected: _selected.contains(heroDoc.id),
                       snippet: _visibleSnippetFor(heroDoc),
+                      folderName: workspace.folderById(heroDoc.folderId)?.name,
+                      onOpenFolder: workspace.folderById(heroDoc.folderId) == null
+                          ? null
+                          : () {
+                              _clearSelection();
+                              unawaited(
+                                _guard(
+                                  () => workspace.setFolder(heroDoc.folderId),
+                                ),
+                              );
+                            },
+                      onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
+                          ? () {
+                              unawaited(HapticFeedback.selectionClick());
+                              unawaited(
+                                _guard(() => workspace.toggleFavorite(heroDoc.id)),
+                              );
+                            }
+                          : null,
                       onTap: () {
                         if (!heroDoc.isDeleted) {
                           unawaited(
@@ -1582,7 +1755,9 @@ class _LocationList extends StatelessWidget {
       children: [
         _LocationTile(
           icon: Icons.auto_stories_outlined,
+          activeIcon: Icons.auto_stories_rounded,
           label: l10n.allDocuments,
+          count: workspace.allDocumentCount,
           selected: workspace.filter == LibraryFilter.all && workspace.selectedFolderId == null,
           onTap: () {
             onChanged();
@@ -1590,8 +1765,10 @@ class _LocationList extends StatelessWidget {
           },
         ),
         _LocationTile(
-          icon: Icons.star_outline,
+          icon: Icons.star_outline_rounded,
+          activeIcon: Icons.star_rounded,
           label: l10n.favorites,
+          count: workspace.favoriteDocumentCount,
           selected: workspace.filter == LibraryFilter.favorites,
           onTap: () {
             onChanged();
@@ -1600,7 +1777,9 @@ class _LocationList extends StatelessWidget {
         ),
         _LocationTile(
           icon: Icons.delete_outline,
+          activeIcon: Icons.delete_rounded,
           label: l10n.trash,
+          count: workspace.trashDocumentCount,
           selected: workspace.filter == LibraryFilter.trash,
           onTap: () {
             onChanged();
@@ -1702,48 +1881,75 @@ class _LocationList extends StatelessWidget {
 class _LocationTile extends StatelessWidget {
   const _LocationTile({
     required this.icon,
+    this.activeIcon,
     required this.label,
+    this.count,
     required this.selected,
     required this.onTap,
   });
 
   final IconData icon;
+  final IconData? activeIcon;
   final String label;
+  final int? count;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final showCount = count != null && count! > 0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        decoration: ShapeDecoration(
-          color: selected ? scheme.secondaryContainer : Colors.transparent,
-          shape: const StadiumBorder(),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListTile(
-            dense: true,
-            selected: selected,
+      child: MeowoPressScale(
+        child: AnimatedContainer(
+          duration: MeowoMotion.exitFast,
+          curve: MeowoMotion.standard,
+          decoration: ShapeDecoration(
+            color: selected ? scheme.secondaryContainer : Colors.transparent,
             shape: const StadiumBorder(),
-            leading: Icon(
-              icon,
-              size: 20,
-              color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
-            ),
-            title: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              dense: true,
+              selected: selected,
+              shape: const StadiumBorder(),
+              leading: MeowoIconSwap(
+                child: Icon(
+                  selected ? (activeIcon ?? icon) : icon,
+                  key: ValueKey(selected),
+                  size: 20,
+                  color: selected
+                      ? scheme.onSecondaryContainer
+                      : scheme.onSurfaceVariant,
+                ),
               ),
+              title: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? scheme.onSecondaryContainer
+                      : scheme.onSurface,
+                ),
+              ),
+              trailing: showCount
+                  ? Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    )
+                  : null,
+              onTap: onTap,
             ),
-            onTap: onTap,
           ),
         ),
       ),
@@ -1791,10 +1997,15 @@ class _FolderTile extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(12.0 + depth * 16, 4, 4, 4),
             child: Row(
               children: [
-                Icon(
-                  Icons.folder_outlined,
-                  size: 19,
-                  color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+                MeowoIconSwap(
+                  child: Icon(
+                    selected ? Icons.folder_rounded : Icons.folder_outlined,
+                    key: ValueKey(selected),
+                    size: 19,
+                    color: selected
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1809,6 +2020,21 @@ class _FolderTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (workspace.folderDocumentCount(folder.id) > 0)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 2),
+                    child: Text(
+                      '${workspace.folderDocumentCount(folder.id)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
                 PopupMenuButton<String>(
                   tooltip: l10n.more,
                   padding: EdgeInsets.zero,
@@ -1909,6 +2135,9 @@ class _DocumentCard extends StatelessWidget {
     required this.selectionMode,
     required this.selected,
     this.snippet,
+    this.folderName,
+    this.onOpenFolder,
+    this.onToggleFavorite,
     required this.onTap,
     required this.onLongPress,
     required this.onToggleSelection,
@@ -1924,10 +2153,81 @@ class _DocumentCard extends StatelessWidget {
   final bool selectionMode;
   final bool selected;
   final DocumentSearchSnippet? snippet;
+  final String? folderName;
+  final VoidCallback? onOpenFolder;
+  final VoidCallback? onToggleFavorite;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback onToggleSelection;
   final ValueChanged<String> onMenu;
+
+  Widget _buildFavoriteButton(BuildContext context, {bool compact = false}) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final fav = document.favorite;
+    return IconButton(
+      key: ValueKey('doc-favorite-${document.id}'),
+      tooltip: fav ? l10n.unfavorite : l10n.favorite,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: BoxConstraints(
+        minWidth: compact ? 32 : 36,
+        minHeight: compact ? 32 : 36,
+      ),
+      onPressed: onToggleFavorite,
+      icon: MeowoIconSwap(
+        child: Icon(
+          fav ? Icons.star : Icons.star_border,
+          key: ValueKey(fav),
+          size: compact ? 18 : 20,
+          color: fav
+              ? scheme.primary
+              : scheme.onSurfaceVariant.withValues(alpha: 0.72),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFolderChip(BuildContext context) {
+    final name = folderName;
+    if (name == null || name.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      key: ValueKey('doc-folder-chip-${document.id}'),
+      borderRadius: BorderRadius.circular(6),
+      onTap: onOpenFolder,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.folder_outlined,
+              size: 11,
+              color: scheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 3),
+            Flexible(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   String? _distinctFormatBadge() {
     if (document.kind == DocumentKind.book) {
@@ -2208,6 +2508,8 @@ class _DocumentCard extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
+            if (folderName != null && folderName!.isNotEmpty)
+              _buildFolderChip(context),
           ],
         ),
         if (hasProgress) ...[
@@ -2329,9 +2631,10 @@ class _DocumentCard extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              if (document.favorite) ...[
-                                const SizedBox(width: 6),
-                                Icon(Icons.star, size: 15, color: scheme.primary),
+                              if (folderName != null &&
+                                  folderName!.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                _buildFolderChip(context),
                               ],
                             ],
                           ),
@@ -2432,6 +2735,8 @@ class _DocumentCard extends StatelessWidget {
                                 ),
                               ),
                               const Spacer(),
+                              if (onToggleFavorite != null)
+                                _buildFavoriteButton(context),
                               if (!(deleted && readOnly))
                                 _buildMoreMenu(context, deleted),
                             ],
@@ -2478,7 +2783,9 @@ class _DocumentCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 12),
                   Expanded(child: buildMetaSection()),
-                  if (document.favorite && !selectionMode)
+                  if (!selectionMode && onToggleFavorite != null)
+                    _buildFavoriteButton(context, compact: true)
+                  else if (document.favorite && !selectionMode)
                     Padding(
                       padding: const EdgeInsets.only(right: 2),
                       child: Icon(Icons.star, size: 17, color: scheme.primary),
@@ -2535,7 +2842,9 @@ class _DocumentCard extends StatelessWidget {
                           visualDensity: VisualDensity.compact,
                         ),
                       ),
-                    if (!selectionMode && (badgeLabel != null || document.favorite))
+                    if (!selectionMode &&
+                        (badgeLabel != null ||
+                            (document.favorite && onToggleFavorite == null)))
                       PositionedDirectional(
                         start: 8,
                         top: 8,
@@ -2556,9 +2865,15 @@ class _DocumentCard extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (document.favorite) ...[
-                                  Icon(Icons.star, size: 11, color: scheme.primary),
-                                  if (badgeLabel != null) const SizedBox(width: 3),
+                                if (document.favorite &&
+                                    onToggleFavorite == null) ...[
+                                  Icon(
+                                    Icons.star,
+                                    size: 11,
+                                    color: scheme.primary,
+                                  ),
+                                  if (badgeLabel != null)
+                                    const SizedBox(width: 3),
                                 ],
                                 if (badgeLabel != null)
                                   Text(
@@ -2575,11 +2890,20 @@ class _DocumentCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (!selectionMode && !(deleted && readOnly))
-                      Positioned(
-                        right: 2,
+                    if (!selectionMode &&
+                        (onToggleFavorite != null || !(deleted && readOnly)))
+                      PositionedDirectional(
+                        end: 2,
                         top: 2,
-                        child: _buildMoreMenu(context, deleted),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (onToggleFavorite != null)
+                              _buildFavoriteButton(context, compact: true),
+                            if (!(deleted && readOnly))
+                              _buildMoreMenu(context, deleted),
+                          ],
+                        ),
                       ),
                   ],
                 ),

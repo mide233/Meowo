@@ -766,6 +766,51 @@ void main() {
     );
     expect(find.byType(AnimatedScale), findsNothing);
   });
+
+  testWidgets('Library supports 1-tap favorite star, folder chip navigation, breadcrumbs and localized single appTitle', (tester) async {
+    _setPhoneSurface(tester, const Size(1200, 820));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String docId;
+    late String folderId;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final folder = harness.repository.createFolder('Research');
+      folderId = folder.id;
+      docId = harness.repository
+          .createDocument(title: 'Paper Note', kind: DocumentKind.paged)
+          .document
+          .id;
+      harness.repository.moveDocument(docId, folderId);
+      harness.repository.createDocument(title: 'Other Note', kind: DocumentKind.paged);
+      await workspace.setLocale('zh');
+      await workspace.refresh();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Chinese locale displays ONLY '喵记' (not '喵记 Meowo').
+    expect(find.text('喵记'), findsOneWidget);
+    expect(find.text('喵记 Meowo'), findsNothing);
+
+    // 1-tap favorite star toggles favorite state and updates live workspace count.
+    expect(workspace.favoriteDocumentCount, 0);
+    await tester.tap(find.byKey(ValueKey('doc-favorite-$docId')));
+    await tester.pumpAndSettle();
+    expect(workspace.favoriteDocumentCount, 1);
+
+    // Tapping folder chip jumps directly into the folder and reveals breadcrumb bar.
+    await tester.tap(find.byKey(ValueKey('doc-folder-chip-$docId')));
+    await tester.pumpAndSettle();
+    expect(workspace.selectedFolderId, folderId);
+    expect(find.byKey(const ValueKey('folder-header-bar')), findsOneWidget);
+  });
 }
 
 class _SnapshotOnlyCoverRepo extends MeowoRepository {
