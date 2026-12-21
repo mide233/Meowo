@@ -2969,6 +2969,30 @@ class EditorController extends ChangeNotifier {
   Future<AssetImageLease> loadImagesLeaseForPage(PageModel page) =>
       assetCache.loadManyLease(_assetIdsFor(page));
 
+  /// Releases heavy GPU raster, vector, and thumbnail caches when this tab is
+  /// inactive in the background or under OS memory pressure. Preserves unsaved
+  /// edits, undo history, and the current page model.
+  void releaseBackgroundResources() {
+    if (_disposed) return;
+    _rasters.clear();
+    _scrollRasters.clear();
+    _vectors.retain(const {});
+    _scrollVectors.retain(const {});
+    _thumbnails.clear();
+    _zoomTileGeneration++;
+    _zoomTileTimer?.cancel();
+    _zoomTileTimer = null;
+    _zoomTile?.dispose();
+    _zoomTile = null;
+    _scrollZoomTileGeneration++;
+    _scrollZoomTileTimer?.cancel();
+    _scrollZoomTileTimer = null;
+    for (final tile in _scrollZoomTiles.values) {
+      tile.dispose();
+    }
+    _scrollZoomTiles.clear();
+  }
+
   Uint8List? peekThumbnail(PageSummary summary) => _thumbnails.peek(summary.id);
 
   Future<Uint8List?> thumbnailFor(PageSummary summary) {

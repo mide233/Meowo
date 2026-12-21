@@ -162,8 +162,10 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
   }
 
+  bool _togglingSplit = false;
+
   Future<void> toggleSplitScreen({String notesSuffix = 'Notes'}) async {
-    if (_disposed) return;
+    if (_disposed || _togglingSplit) return;
     if (isSplitScreen) {
       closeSplitScreen();
       return;
@@ -177,23 +179,43 @@ class WorkspaceController extends ChangeNotifier {
       return;
     }
     if (readOnly) return;
-    final companionTitle = '${primary.meta.title} — $notesSuffix';
-    final opened = repository.createDocument(
-      title: companionTitle,
-      kind: DocumentKind.paged,
-      background: PageBackground.cornell,
-    );
-    if (_disposed) return;
-    final controller = _makeController(opened);
-    await controller.initialize();
-    if (_disposed) {
-      controller.dispose();
-      return;
+    _togglingSplit = true;
+    try {
+      final companionTitle = '${primary.meta.title} — $notesSuffix';
+      final opened = repository.createDocument(
+        title: companionTitle,
+        kind: DocumentKind.paged,
+        background: PageBackground.cornell,
+      );
+      if (_disposed) return;
+      final controller = _makeController(opened);
+      await controller.initialize();
+      if (_disposed) {
+        controller.dispose();
+        return;
+      }
+      _tabs.add(controller);
+      if (identical(activeTab, primary)) {
+        secondaryTab = controller;
+      }
+      _notify();
+      unawaited(refresh(reloadReadingProgress: false));
+    } finally {
+      _togglingSplit = false;
     }
-    _tabs.add(controller);
-    secondaryTab = controller;
-    _notify();
-    unawaited(refresh(reloadReadingProgress: false));
+  }
+
+  /// Releases heavy GPU raster/vector/thumbnail caches on tabs that are not
+  /// currently displayed onscreen (used on tab switches and OS memory pressure).
+  void releaseBackgroundTabResources({bool includeAll = false}) {
+    for (final tab in _tabs) {
+      if (tab.isDisposed) continue;
+      if (!includeAll &&
+          (identical(tab, activeTab) || identical(tab, secondaryTab))) {
+        continue;
+      }
+      tab.releaseBackgroundResources();
+    }
   }
 
   bool importing = false;
@@ -431,7 +453,11 @@ class WorkspaceController extends ChangeNotifier {
   bool _sameFolders(List<FolderInfo> a, List<FolderInfo> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].id != b[i].id || a[i].name != b[i].name) return false;
+      if (a[i].id != b[i].id ||
+          a[i].name != b[i].name ||
+          a[i].parentId != b[i].parentId) {
+        return false;
+      }
     }
     return true;
   }
@@ -538,7 +564,13 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> setFilter(LibraryFilter value) async {
-    if (filter == value && selectedFolderId == null) return;
+    if (filter == value &&
+        selectedFolderId == null &&
+        error == null &&
+        _loadedFilter == value &&
+        _loadedFolderId == null) {
+      return;
+    }
     filter = value;
     selectedFolderId = null;
     _notify();
@@ -550,7 +582,10 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> setFolder(String? id) async {
-    if (selectedFolderId == id && (id == null || filter == LibraryFilter.all)) {
+    if (selectedFolderId == id &&
+        (id == null || filter == LibraryFilter.all) &&
+        error == null &&
+        _loadedFolderId == id) {
       return;
     }
     selectedFolderId = id;
@@ -767,17 +802,18 @@ class WorkspaceController extends ChangeNotifier {
     await _activateController(tab, touchOpened: true);
   }
 
-  /// Flushes every open tab (used before app exit). Returns false if any tab
-  /// fails to save.
+  /// Flushes every open tab (used before app exit). Always attempts to flush
+  /// every tab even if an earlier tab fails so unrelated edits are never lost.
   Future<bool> flushAllTabs() async {
     if (_disposed) return true;
     final snapshot = List<EditorController>.of(_tabs);
+    var allSaved = true;
     for (final tab in snapshot) {
       if (tab.isDisposed) continue;
       final saved = await tab.flush();
-      if (!saved) return false;
+      if (!saved) allSaved = false;
     }
-    return true;
+    return allSaved;
   }
 
   Future<void> showLibrary() async {
@@ -793,6 +829,10 @@ class WorkspaceController extends ChangeNotifier {
       if (!saved) throw MeowoException('save_failed', 'Unable to save the split document.');
     }
     if (_disposed) return;
+    // Another tab may have been activated while flushing; do not discard it.
+    if (!identical(activeTab, current) || !identical(secondaryTab, companion)) {
+      return;
+    }
     final syncIds = <String>{
       for (final tab in _tabs) tab.documentId,
       if (current != null) current.documentId,
@@ -802,6 +842,7 @@ class WorkspaceController extends ChangeNotifier {
     secondaryTab = null;
     _syncReadingPositions(syncIds);
     _notify();
+    releaseBackgroundTabResources();
     await refresh(
       awaitReadingProgress: false,
       syncReadingDocumentIds: syncIds,
@@ -959,6 +1000,30 @@ class WorkspaceController extends ChangeNotifier {
   Future<void> deleteFolder(String id) async {
     repository.deleteFolder(id);
     if (selectedFolderId == id) selectedFolderId = null;
+    if (_loadedFolderId == id) _loadedFolderId = null;
+    var updatedKnown = false;
+    for (final entry in _knownActiveDocs.entries.toList()) {
+      final doc = entry.value;
+      if (doc.folderId == id) {
+        _knownActiveDocs[entry.key] = DocumentSummary(
+          id: doc.id,
+          title: doc.title,
+          kind: doc.kind,
+          folderId: null,
+          favorite: doc.favorite,
+          createdAt: doc.createdAt,
+          updatedAt: doc.updatedAt,
+          lastOpened: doc.lastOpened,
+          deletedAt: doc.deletedAt,
+          pageCount: doc.pageCount,
+          bookFormat: doc.bookFormat,
+          author: doc.author,
+          snippets: doc.snippets,
+        );
+        updatedKnown = true;
+      }
+    }
+    if (updatedKnown) _recomputeActiveCountsFromCache();
     await refresh(reloadReadingProgress: false);
   }
 

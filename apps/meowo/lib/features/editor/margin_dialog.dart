@@ -24,33 +24,9 @@ Future<PageMargins?> showPageMarginsDialog(
   BuildContext context, {
   required PageMargins initial,
 }) {
-  final reduced = MeowoMotion.reduce(context);
-  return showGeneralDialog<PageMargins>(
+  return showMeowoDialog<PageMargins>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.36),
-    transitionDuration: reduced
-        ? MeowoMotion.exitFast
-        : const Duration(milliseconds: 210),
-    pageBuilder: (dialogContext, _, _) => _PageMarginsDialog(initial: initial),
-    transitionBuilder: (dialogContext, animation, _, child) {
-      if (reduced) {
-        return FadeTransition(opacity: animation, child: child);
-      }
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogContext) => _PageMarginsDialog(initial: initial),
   );
 }
 
@@ -343,31 +319,9 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
       contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
-      title: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: ShapeDecoration(
-              color: scheme.primaryContainer,
-              shape: MeowoSurface.superellipse(10),
-            ),
-            child: Icon(
-              Icons.crop_free,
-              size: MeowoIconSize.sm,
-              color: scheme.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              l10n.pageMargins,
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
+      title: MeowoDialogHeader(
+        icon: Icons.crop_free,
+        title: l10n.pageMargins,
       ),
       content: SizedBox(
         width: 388,
@@ -490,12 +444,20 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            if (ModalRoute.of(context)?.isCurrent ?? false) {
+              Navigator.pop(context);
+            }
+          },
           child: Text(l10n.cancel),
         ),
         FilledButton(
           key: kPageMarginsApplyKey,
-          onPressed: () => Navigator.pop(context, _current),
+          onPressed: () {
+            if (ModalRoute.of(context)?.isCurrent ?? false) {
+              Navigator.pop(context, _current);
+            }
+          },
           child: Text(l10n.save),
         ),
       ],

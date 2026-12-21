@@ -42,6 +42,13 @@ abstract final class MeowoSurface {
       ? scheme.surfaceContainerHigh
       : scheme.surfaceContainerLowest;
 
+  /// Nested tile / pill surface inside a floating menu or dock. Steps lighter
+  /// in dark mode so nested tiles never sink into recessed holes.
+  static Color floatingTileColor(ColorScheme scheme) =>
+      scheme.brightness == Brightness.dark
+      ? scheme.surfaceContainerHighest
+      : scheme.surfaceContainerLow;
+
   /// Translucent neutral divider that maintains equal perceived contrast on
   /// every surface and under every Monet wallpaper hue.
   static Color dividerColor(ColorScheme scheme) => scheme.onSurface.withValues(

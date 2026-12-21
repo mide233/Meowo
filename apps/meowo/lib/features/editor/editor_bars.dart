@@ -491,7 +491,7 @@ class _QuickTileButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = action.highlight
         ? scheme.primaryContainer
-        : scheme.surfaceContainerLow;
+        : MeowoSurface.floatingTileColor(scheme);
     final fg = action.highlight ? scheme.onPrimaryContainer : scheme.onSurface;
     final iconColor = action.highlight
         ? scheme.primary
@@ -560,7 +560,7 @@ class _ExportGridMenuEntryState extends State<_ExportGridMenuEntry> {
     Widget buildPill(_QuickMenuAction action) {
       return Expanded(
         child: Material(
-          color: scheme.surfaceContainerLow,
+          color: MeowoSurface.floatingTileColor(scheme),
           borderRadius: BorderRadius.circular(10),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -2070,8 +2070,8 @@ class EditorBottomBar extends StatelessWidget {
         child: Container(
           key: const ValueKey('editor-floating-dock'),
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerLowest.withValues(
-              alpha: isLight ? 0.96 : 0.94,
+            color: MeowoSurface.floatingColor(scheme).withValues(
+              alpha: isLight ? 0.96 : 0.95,
             ),
             borderRadius: BorderRadius.circular(22),
             border: MeowoSurface.hairlineBorder(context),
@@ -2291,7 +2291,9 @@ class _PhysicalToolButton extends StatelessWidget {
                     }
                   : null,
               child: AnimatedContainer(
-                duration: MeowoMotion.exitFast,
+                duration: MeowoMotion.reduce(context)
+                    ? Duration.zero
+                    : MeowoMotion.exitFast,
                 curve: MeowoMotion.standard,
                 width: 46,
                 height: 50,
@@ -2363,7 +2365,9 @@ class _ToolButton extends StatelessWidget {
                     }
                   : null,
               child: AnimatedContainer(
-                duration: MeowoMotion.exitFast,
+                duration: MeowoMotion.reduce(context)
+                    ? Duration.zero
+                    : MeowoMotion.exitFast,
                 curve: MeowoMotion.standard,
                 width: 44,
                 height: 46,

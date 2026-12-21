@@ -44,6 +44,18 @@ class _OutlineSheetState extends State<OutlineSheet> {
   }
 
   @override
+  void didUpdateWidget(covariant OutlineSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _expanded.clear();
+      _filterController.clear();
+      _filterQuery = '';
+      _actionError = null;
+      unawaited(controller.loadReaderInfo());
+    }
+  }
+
+  @override
   void dispose() {
     _filterController.dispose();
     super.dispose();
@@ -86,6 +98,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
     required int depth,
     required String lowerQuery,
     required int? currentSource,
+    required Map<int, int> sourceToDocIndex,
     required AppLocalizations l10n,
     required ColorScheme scheme,
     required bool reduced,
@@ -107,9 +120,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
     final title = node.title.trim().isEmpty ? l10n.untitled : node.title;
     final docIndex = node.pageIndex == null
         ? -1
-        : controller.pages.indexWhere(
-            (page) => !page.isNotePage && page.sourceIndex == node.pageIndex,
-          );
+        : (sourceToDocIndex[node.pageIndex!] ?? -1);
     final clampedDepth = math.min(depth, 6);
 
     final rowTile = Padding(
@@ -238,38 +249,41 @@ class _OutlineSheetState extends State<OutlineSheet> {
           slideOffset: const Offset(0, -0.05),
           enterDuration: const Duration(milliseconds: 210),
           exitDuration: const Duration(milliseconds: 160),
-          child: Stack(
-            children: [
-              PositionedDirectional(
-                start: guideStart,
-                top: 4,
-                bottom: 6,
-                width: 1,
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  ),
-                ),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final child in visibleChildren)
-                    _buildNodeSubtree(
-                      context,
-                      entry: child,
-                      depth: depth + 1,
-                      lowerQuery: lowerQuery,
-                      currentSource: currentSource,
-                      l10n: l10n,
-                      scheme: scheme,
-                      reduced: reduced,
+          child: expanded
+              ? Stack(
+                  children: [
+                    PositionedDirectional(
+                      start: guideStart,
+                      top: 4,
+                      bottom: 6,
+                      width: 1,
+                      child: IgnorePointer(
+                        child: ColoredBox(
+                          color: scheme.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                      ),
                     ),
-                ],
-              ),
-            ],
-          ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final child in visibleChildren)
+                          _buildNodeSubtree(
+                            context,
+                            entry: child,
+                            depth: depth + 1,
+                            lowerQuery: lowerQuery,
+                            currentSource: currentSource,
+                            sourceToDocIndex: sourceToDocIndex,
+                            l10n: l10n,
+                            scheme: scheme,
+                            reduced: reduced,
+                          ),
+                      ],
+                    ),
+                  ],
+                )
+              : const SizedBox.shrink(),
         ),
       ],
     );
@@ -285,7 +299,8 @@ class _OutlineSheetState extends State<OutlineSheet> {
         if (controller.pageIndex != origin) {
           controller.recordJumpOrigin(origin);
         }
-        if (!widget.keepOpenOnNavigate && Navigator.of(context).canPop()) {
+        if (!widget.keepOpenOnNavigate &&
+            (ModalRoute.of(context)?.isCurrent ?? false)) {
           Navigator.of(context).pop();
         }
       } else {
@@ -353,6 +368,13 @@ class _OutlineSheetState extends State<OutlineSheet> {
         final lowerQuery = _filterQuery.trim().toLowerCase();
         final roots = _visibleEntries(info.outline, lowerQuery: lowerQuery);
         final currentSource = controller.currentSourceIndex;
+        final sourceToDocIndex = <int, int>{};
+        for (var i = 0; i < controller.pages.length; i++) {
+          final page = controller.pages[i];
+          if (!page.isNotePage && page.sourceIndex != null) {
+            sourceToDocIndex.putIfAbsent(page.sourceIndex!, () => i);
+          }
+        }
         final reduced = MeowoMotion.reduce(context);
         return Column(
           children: [
@@ -416,6 +438,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
                           depth: 0,
                           lowerQuery: lowerQuery,
                           currentSource: currentSource,
+                          sourceToDocIndex: sourceToDocIndex,
                           l10n: l10n,
                           scheme: scheme,
                           reduced: reduced,

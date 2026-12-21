@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
+import '../../ui/motion.dart';
 import '../../ui/theme.dart';
 import 'markdown_text.dart';
 
@@ -87,7 +89,7 @@ Future<TextStyleSpec?> showTextStyleDialog(
   double? previewWidth,
   double? previewHeight,
 }) {
-  return showDialog<TextStyleSpec>(
+  return showMeowoDialog<TextStyleSpec>(
     context: context,
     builder: (dialogContext) => _TextStyleDialog(
       initial: initial,
@@ -261,56 +263,54 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _sliderLabel(context, l10n.fontSize, '${_fontSize.round()} pt'),
-            Semantics(
-              label: l10n.fontSize,
-              child: Slider(
-                key: const ValueKey('text-style-font-size'),
-                value: _fontSize.clamp(8.0, 72.0).toDouble(),
-                min: 8,
-                max: 72,
-                divisions: 64,
-                label: '${_fontSize.round()} pt',
-                semanticFormatterCallback: (value) => '${value.round()} pt',
-                onChanged: (value) => setState(() => _fontSize = value),
-              ),
+            MeowoExpressiveSlider(
+              key: const ValueKey('text-style-font-size'),
+              value: _fontSize.clamp(8.0, 72.0).toDouble(),
+              min: 8,
+              max: 72,
+              divisions: 64,
+              trackHeight: 8.0,
+              thumbHeight: 22.0,
+              semanticLabel: l10n.fontSize,
+              semanticFormatterCallback: (value) => '${value.round()} pt',
+              onChanged: (value) => setState(() => _fontSize = value),
             ),
+            const SizedBox(height: 6),
             _sliderLabel(
               context,
               l10n.lineHeight,
               _lineHeight.toStringAsFixed(1),
             ),
-            Semantics(
-              label: l10n.lineHeight,
-              child: Slider(
-                key: const ValueKey('text-style-line-height'),
-                value: _lineHeight.clamp(1.0, 3.0).toDouble(),
-                min: 1,
-                max: 3,
-                divisions: 20,
-                label: _lineHeight.toStringAsFixed(1),
-                semanticFormatterCallback: (value) =>
-                    value.toStringAsFixed(1),
-                onChanged: (value) => setState(() => _lineHeight = value),
-              ),
+            MeowoExpressiveSlider(
+              key: const ValueKey('text-style-line-height'),
+              value: _lineHeight.clamp(1.0, 3.0).toDouble(),
+              min: 1,
+              max: 3,
+              divisions: 20,
+              trackHeight: 8.0,
+              thumbHeight: 22.0,
+              semanticLabel: l10n.lineHeight,
+              semanticFormatterCallback: (value) => value.toStringAsFixed(1),
+              onChanged: (value) => setState(() => _lineHeight = value),
             ),
+            const SizedBox(height: 6),
             _sliderLabel(
               context,
               l10n.textOpacity,
               '${(_opacity * 100).round()}%',
             ),
-            Semantics(
-              label: l10n.textOpacity,
-              child: Slider(
-                key: const ValueKey('text-style-opacity'),
-                value: _opacity.clamp(0.0, 1.0).toDouble(),
-                min: 0,
-                max: 1,
-                divisions: 20,
-                label: '${(_opacity * 100).round()}%',
-                semanticFormatterCallback: (value) =>
-                    '${(value * 100).round()}%',
-                onChanged: (value) => setState(() => _opacity = value),
-              ),
+            MeowoExpressiveSlider(
+              key: const ValueKey('text-style-opacity'),
+              value: _opacity.clamp(0.0, 1.0).toDouble(),
+              min: 0,
+              max: 1,
+              divisions: 20,
+              trackHeight: 8.0,
+              thumbHeight: 22.0,
+              semanticLabel: l10n.textOpacity,
+              semanticFormatterCallback: (value) =>
+                  '${(value * 100).round()}%',
+              onChanged: (value) => setState(() => _opacity = value),
             ),
             const SizedBox(height: 4),
             Align(
@@ -366,7 +366,7 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
                 clipBehavior: Clip.antiAlias,
                 padding: const EdgeInsets.all(previewPadding),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLowest,
+                  color: AppColors.paper,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: scheme.outlineVariant),
                 ),
@@ -394,7 +394,7 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.warning_amber_rounded, size: 16, color: scheme.error),
+                      Icon(Icons.warning_amber_outlined, size: 16, color: scheme.error),
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(

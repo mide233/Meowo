@@ -723,14 +723,16 @@ class ReaderPageTileState extends State<ReaderPageTile> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            CustomPaint(
-              key: ValueKey(
-                'reader-page-static-${controller.documentId}-${widget.summary.id}',
-              ),
-              painter: _ReaderStaticPagePainter(
-                picture: picture,
-                scale: scale,
-                margins: model.margins,
+            RepaintBoundary(
+              child: CustomPaint(
+                key: ValueKey(
+                  'reader-page-static-${controller.documentId}-${widget.summary.id}',
+                ),
+                painter: _ReaderStaticPagePainter(
+                  picture: picture,
+                  scale: scale,
+                  margins: model.margins,
+                ),
               ),
             ),
             CustomPaint(

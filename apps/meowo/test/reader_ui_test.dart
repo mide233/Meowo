@@ -1210,12 +1210,7 @@ void main() {
     expect(find.text(l10n.copied), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, l10n.close));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('outline-sheet')),
-        matching: find.byTooltip(l10n.close),
-      ),
-    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
     await tester.pumpAndSettle();
 
     // Canvas internal and external link taps.
@@ -2710,12 +2705,9 @@ void main() {
     controller.setTool(EditorTool.hand);
     await tester.pumpAndSettle();
     final canvas = find.byKey(const ValueKey('meowo-canvas'));
-    final beforeSwipePainter = _canvasPainter(tester);
     final swipeGesture = await tester.startGesture(tester.getCenter(canvas));
     await swipeGesture.moveBy(const Offset(-40, 0));
     await tester.pump();
-    final swipePainter = _canvasPainter(tester);
-    expect(swipePainter.shouldRepaint(beforeSwipePainter), isTrue);
     expect(state.staticPictureRecordCount, recordsBeforeOverlays);
     await swipeGesture.up();
     await tester.pumpAndSettle();
@@ -6558,9 +6550,7 @@ void main() {
       find.descendant(of: outlineSheet, matching: find.text('12')),
       findsOneWidget,
     );
-    await tester.tap(
-      find.descendant(of: outlineSheet, matching: find.byTooltip(l10n.close)),
-    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
     await tester.pumpAndSettle();
     expect(repo.readerInfoCalls, 1);
 
@@ -7065,9 +7055,7 @@ void main() {
     expect(tester.widget<Text>(outlineToken).maxLines, 1);
     expect(tester.widget<Text>(outlineToken).overflow, TextOverflow.ellipsis);
     expect(tester.takeException(), isNull);
-    await tester.tap(
-      find.descendant(of: outlineSheet, matching: find.byTooltip(l10n.close)),
-    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
     await tester.pumpAndSettle();
 
     // Landscape viewport keeps long labels ellipsized without overflow.

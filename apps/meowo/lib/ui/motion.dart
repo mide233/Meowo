@@ -180,6 +180,7 @@ class MeowoReveal extends StatefulWidget {
 class _MeowoRevealState extends State<MeowoReveal>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final CurvedAnimation _curved;
   Widget? _cachedChild;
 
   @override
@@ -191,6 +192,11 @@ class _MeowoRevealState extends State<MeowoReveal>
       reverseDuration: widget.exitDuration,
       value: widget.visible ? 1.0 : 0.0,
     )..addStatusListener(_onStatus);
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.standard,
+      reverseCurve: MeowoMotion.exit,
+    );
     if (widget.visible) {
       _cachedChild = widget.child;
     }
@@ -231,6 +237,7 @@ class _MeowoRevealState extends State<MeowoReveal>
   @override
   void dispose() {
     _controller.removeStatusListener(_onStatus);
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -246,22 +253,17 @@ class _MeowoRevealState extends State<MeowoReveal>
     if (reduced) {
       return widget.visible ? activeChild : const SizedBox.shrink();
     }
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: MeowoMotion.standard,
-      reverseCurve: MeowoMotion.exit,
-    );
     Widget inner = activeChild;
     if (widget.slideOffset != Offset.zero) {
       inner = SlideTransition(
         position: Tween<Offset>(
           begin: widget.slideOffset,
           end: Offset.zero,
-        ).animate(curved),
+        ).animate(_curved),
         child: inner,
       );
     }
-    inner = FadeTransition(opacity: curved, child: inner);
+    inner = FadeTransition(opacity: _curved, child: inner);
     if (!widget.visible) {
       inner = ExcludeFocus(
         excluding: true,
@@ -276,7 +278,7 @@ class _MeowoRevealState extends State<MeowoReveal>
     }
     return ClipRect(
       child: SizeTransition(
-        sizeFactor: curved,
+        sizeFactor: _curved,
         axis: widget.axis,
         alignment: widget.alignment,
         child: inner,
@@ -410,14 +412,16 @@ class MeowoFadeThrough extends StatelessWidget {
       transitionBuilder: (widget, animation) {
         final isIncoming = widget.key == child.key;
         if (isIncoming) {
-          final opacity = CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
+          final opacity = animation.drive(
+            CurveTween(
+              curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
+            ),
           );
-          final scale = Tween<double>(begin: 0.965, end: 1.0).animate(
-            CurvedAnimation(
-              parent: animation,
-              curve: const Interval(0.30, 1.0, curve: MeowoMotion.standard),
+          final scale = animation.drive(
+            Tween<double>(begin: 0.965, end: 1.0).chain(
+              CurveTween(
+                curve: const Interval(0.30, 1.0, curve: MeowoMotion.standard),
+              ),
             ),
           );
           return FadeTransition(
@@ -425,9 +429,10 @@ class MeowoFadeThrough extends StatelessWidget {
             child: ScaleTransition(scale: scale, child: widget),
           );
         }
-        final outOpacity = CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0.68, 1.0, curve: Curves.easeInCubic),
+        final outOpacity = animation.drive(
+          CurveTween(
+            curve: const Interval(0.68, 1.0, curve: Curves.easeInCubic),
+          ),
         );
         return FadeTransition(opacity: outOpacity, child: widget);
       },
@@ -502,4 +507,48 @@ class _MeowoEntranceFadeSlideState extends State<MeowoEntranceFadeSlide>
       ),
     );
   }
+}
+
+/// Unified MD3 dialog route with subtle scale-fade (`0.94 -> 1.0`, 200ms) and
+/// automatic `IgnorePointer` during reverse dismissal so double-tapping a
+/// dialog action button can never accidentally pop the root route.
+Future<T?> showMeowoDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool useRootNavigator = true,
+}) {
+  final reduced = MeowoMotion.reduce(context);
+  return showGeneralDialog<T>(
+    context: context,
+    useRootNavigator: useRootNavigator,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: barrierDismissible
+        ? MaterialLocalizations.of(context).modalBarrierDismissLabel
+        : null,
+    barrierColor: Colors.black.withValues(alpha: 0.36),
+    transitionDuration: reduced
+        ? MeowoMotion.exitFast
+        : const Duration(milliseconds: 200),
+    pageBuilder: (dialogContext, _, _) => builder(dialogContext),
+    transitionBuilder: (dialogContext, animation, _, child) {
+      final isReversing = animation.status == AnimationStatus.reverse;
+      final guarded = IgnorePointer(ignoring: isReversing, child: child);
+      if (reduced) {
+        return FadeTransition(opacity: animation, child: guarded);
+      }
+      final curved = animation.drive(
+        CurveTween(
+          curve: isReversing ? Curves.easeInCubic : Curves.easeOutCubic,
+        ),
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: guarded,
+        ),
+      );
+    },
+  );
 }

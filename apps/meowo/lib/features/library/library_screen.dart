@@ -176,18 +176,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<bool> _confirm(String title, String body) async {
     final l10n = context.l10n;
-    final result = await showDialog<bool>(
+    final result = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(title),
         content: Text(body),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () {
+              if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+                Navigator.pop(dialogContext, false);
+              }
+            },
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () {
+              if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
             child: Text(l10n.confirm),
           ),
         ],
@@ -204,6 +212,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 900;
+        final reduced = MeowoMotion.reduce(context);
         final content = Stack(
           children: [
             ExcludeFocus(
@@ -213,7 +222,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: wide ? _wideLayout(context) : _narrowLayout(context),
               ),
             ),
-            if (workspace.importing) _ImportOverlay(workspace: workspace),
+            AnimatedSwitcher(
+              duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+              reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              child: workspace.importing
+                  ? _ImportOverlay(
+                      key: const ValueKey('library-import-overlay'),
+                      workspace: workspace,
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey('library-import-idle'),
+                    ),
+            ),
           ],
         );
         return content;
@@ -951,7 +973,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     DocumentSummary document, {
     bool compactRow = false,
   }) {
-    final folder = workspace.selectedFolderId == null
+    final folder = workspace.loadedFolderId == null
         ? workspace.folderById(document.folderId)
         : null;
     return _DocumentCard(
@@ -1193,14 +1215,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _debounce = Timer(const Duration(milliseconds: 260), () {
           unawaited(_guard(() => workspace.setQuery(value)));
         });
-        setState(() {});
       },
       onClear: () {
         _search.clear();
         _debounce?.cancel();
         _clearSelection();
         unawaited(_guard(() => workspace.setQuery('')));
-        setState(() {});
       },
     );
   }
@@ -1434,7 +1454,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _selectionBar(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final trash = workspace.filter == LibraryFilter.trash;
+    final trash = workspace.loadedFilter == LibraryFilter.trash;
     final docs = _selectedDocuments;
     final allFavorite = docs.isNotEmpty && docs.every((doc) => doc.favorite);
     final empty = docs.isEmpty;
@@ -2878,7 +2898,10 @@ class _DocumentCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (badgeLabel != null)
                               Container(
@@ -2900,7 +2923,6 @@ class _DocumentCard extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                            if (badgeLabel != null) const SizedBox(width: 8),
                             Text(
                               '$kindLabel · ${pageCountText(l10n, document.pageCount)} · $dateText',
                               style: TextStyle(
@@ -2911,11 +2933,8 @@ class _DocumentCard extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            if (folderName != null &&
-                                folderName!.isNotEmpty) ...[
-                              const SizedBox(width: 8),
+                            if (folderName != null && folderName!.isNotEmpty)
                               _buildFolderChip(context),
-                            ],
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -3228,7 +3247,7 @@ class _Logo extends StatelessWidget {
 }
 
 class _ImportOverlay extends StatelessWidget {
-  const _ImportOverlay({required this.workspace});
+  const _ImportOverlay({super.key, required this.workspace});
   final WorkspaceController workspace;
 
   @override
@@ -3530,13 +3549,13 @@ class _LibraryDestinationSwitcher extends StatelessWidget {
           final isIncoming = widget.key == child.key;
           final dir = direction.toDouble();
           if (isIncoming) {
-            final opacity = CurvedAnimation(
-              parent: animation,
-              curve: const Interval(0.14, 1.0, curve: Curves.easeOutCubic),
+            final opacity = animation.drive(
+              CurveTween(
+                curve: const Interval(0.14, 1.0, curve: Curves.easeOutCubic),
+              ),
             );
-            final move = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
+            final move = animation.drive(
+              CurveTween(curve: Curves.easeOutCubic),
             );
             Widget inner = ScaleTransition(
               scale: Tween<double>(begin: 0.988, end: 1.0).animate(move),
@@ -3553,9 +3572,10 @@ class _LibraryDestinationSwitcher extends StatelessWidget {
             }
             return FadeTransition(opacity: opacity, child: inner);
           }
-          final outOpacity = CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.45, 1.0, curve: Curves.easeInCubic),
+          final outOpacity = animation.drive(
+            CurveTween(
+              curve: const Interval(0.45, 1.0, curve: Curves.easeInCubic),
+            ),
           );
           Widget outInner = RepaintBoundary(child: widget);
           if (dir != 0.0) {
@@ -3564,10 +3584,7 @@ class _LibraryDestinationSwitcher extends StatelessWidget {
                 begin: Offset(0, -0.014 * dir),
                 end: Offset.zero,
               ).animate(
-                CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.easeInCubic,
-                ),
+                animation.drive(CurveTween(curve: Curves.easeInCubic)),
               ),
               child: outInner,
             );
@@ -3616,14 +3633,14 @@ class _LibraryHeaderAxisSwitcher extends StatelessWidget {
           final isIncoming = widget.key == key;
           final dir = direction == 0 ? 1.0 : direction.toDouble();
           if (isIncoming) {
-            final curve = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
+            final curve = animation.drive(
+              CurveTween(curve: Curves.easeOutCubic),
             );
             return FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: const Interval(0.15, 1.0, curve: Curves.easeOut),
+              opacity: animation.drive(
+                CurveTween(
+                  curve: const Interval(0.15, 1.0, curve: Curves.easeOut),
+                ),
               ),
               child: SlideTransition(
                 position: Tween<Offset>(
@@ -3635,16 +3652,17 @@ class _LibraryHeaderAxisSwitcher extends StatelessWidget {
             );
           }
           return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: const Interval(0.45, 1.0, curve: Curves.easeIn),
+            opacity: animation.drive(
+              CurveTween(
+                curve: const Interval(0.45, 1.0, curve: Curves.easeIn),
+              ),
             ),
             child: SlideTransition(
               position: Tween<Offset>(
                 begin: Offset(0, -0.18 * dir),
                 end: Offset.zero,
               ).animate(
-                CurvedAnimation(parent: animation, curve: Curves.easeInCubic),
+                animation.drive(CurveTween(curve: Curves.easeInCubic)),
               ),
               child: widget,
             ),

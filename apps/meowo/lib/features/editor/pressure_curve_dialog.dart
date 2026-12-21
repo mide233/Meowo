@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import 'ink_geometry.dart';
 
 Future<List<Offset>?> showPressureCurveDialog(
@@ -11,7 +13,7 @@ Future<List<Offset>?> showPressureCurveDialog(
   required Color color,
   required String title,
 }) {
-  return showDialog<List<Offset>>(
+  return showMeowoDialog<List<Offset>>(
     context: context,
     builder: (context) => _PressureCurveDialog(curve: curve, color: color, title: title),
   );
@@ -200,7 +202,7 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
               ),
               const SizedBox(height: 14),
               Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 child: TextButton(onPressed: _reset, child: Text(l10n.reset)),
               ),
             ],
@@ -208,9 +210,20 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
+        TextButton(
+          onPressed: () {
+            if (ModalRoute.of(context)?.isCurrent ?? false) {
+              Navigator.pop(context);
+            }
+          },
+          child: Text(l10n.cancel),
+        ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, normalizePressureCurve(_points)),
+          onPressed: () {
+            if (ModalRoute.of(context)?.isCurrent ?? false) {
+              Navigator.pop(context, normalizePressureCurve(_points));
+            }
+          },
           child: Text(l10n.apply),
         ),
       ],
@@ -233,15 +246,16 @@ class _CurvePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final bg = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14));
-    canvas.drawRRect(bg, Paint()..color = scheme.surfaceContainerLowest);
+    final isDark = scheme.brightness == Brightness.dark;
+    canvas.drawRRect(bg, Paint()..color = MeowoSurface.blockColor(scheme));
     canvas.drawRRect(
       bg,
       Paint()
         ..style = PaintingStyle.stroke
-        ..color = scheme.outlineVariant,
+        ..color = MeowoSurface.dividerColor(scheme),
     );
     final grid = Paint()
-      ..color = scheme.outlineVariant.withValues(alpha: 0.5)
+      ..color = scheme.outlineVariant.withValues(alpha: 0.45)
       ..strokeWidth = 1;
     for (var i = 1; i < 4; i++) {
       final x = size.width * i / 4;
@@ -249,6 +263,8 @@ class _CurvePainter extends CustomPainter {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
+    final curveColor =
+        (isDark && color.computeLuminance() < 0.25) ? scheme.primary : color;
     final path = Path();
     for (var i = 0; i < points.length; i++) {
       final x = points[i].dx * size.width;
@@ -260,7 +276,7 @@ class _CurvePainter extends CustomPainter {
       }
     }
     final stroke = Paint()
-      ..color = color
+      ..color = curveColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.4
       ..strokeCap = StrokeCap.round
@@ -280,7 +296,7 @@ class _CurvePainter extends CustomPainter {
       }
       canvas.drawCircle(center, 8, Paint()..color = scheme.surface);
       canvas.drawCircle(center, 8, stroke);
-      canvas.drawCircle(center, 3.5, Paint()..color = color);
+      canvas.drawCircle(center, 3.5, Paint()..color = curveColor);
     }
   }
 

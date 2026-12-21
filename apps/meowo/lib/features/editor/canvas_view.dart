@@ -1116,30 +1116,51 @@ class CanvasViewState extends State<CanvasView>
                         onPointerMove: _onMove,
                         onPointerUp: _onUp,
                         onPointerCancel: (event) => _cancelPointer(event.pointer),
-                        child: CustomPaint(
-                          key: const ValueKey('meowo-canvas'),
-                          size: viewport,
-                          painter: _CanvasPainter(
-                            liveInk: _liveInk,
-                            page: page,
-                            isInfinite: _isInfinite,
-                            offset: _offset,
-                            scale: _lastScale,
-                            swipeDx: 0,
-                            staticPicture: picture,
-                            selectionBounds: controller.selectionBounds,
-                            accentColor: Theme.of(context).colorScheme.primary,
-                            showRotateHandle:
-                                !controller.readOnly && controller.hasSelectedStroke,
-                            lassoRectangle: controller.lassoRectangle,
-                            brushes: document.brushes,
-                            textSelectionQuads: textSelectionQuads,
-                            textSelectionStart: textSelectionStart,
-                            textSelectionEnd: textSelectionEnd,
-                            searchHighlights: searchHighlights,
-                            bookLinks: bookLinks,
-                            showLinkOverlays: controller.meta.isBook && controller.readerMode,
-                          ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            RepaintBoundary(
+                              child: CustomPaint(
+                                size: viewport,
+                                painter: _CanvasStaticPainter(
+                                  page: page,
+                                  isInfinite: _isInfinite,
+                                  offset: _offset,
+                                  scale: _lastScale,
+                                  staticPicture: picture,
+                                ),
+                              ),
+                            ),
+                            CustomPaint(
+                              key: const ValueKey('meowo-canvas'),
+                              size: viewport,
+                              painter: _CanvasPainter(
+                                liveInk: _liveInk,
+                                page: page,
+                                isInfinite: _isInfinite,
+                                offset: _offset,
+                                scale: _lastScale,
+                                swipeDx: 0,
+                                staticPicture: picture,
+                                selectionBounds: controller.selectionBounds,
+                                accentColor:
+                                    Theme.of(context).colorScheme.primary,
+                                showRotateHandle:
+                                    !controller.readOnly &&
+                                    controller.hasSelectedStroke,
+                                lassoRectangle: controller.lassoRectangle,
+                                brushes: document.brushes,
+                                textSelectionQuads: textSelectionQuads,
+                                textSelectionStart: textSelectionStart,
+                                textSelectionEnd: textSelectionEnd,
+                                searchHighlights: searchHighlights,
+                                bookLinks: bookLinks,
+                                showLinkOverlays:
+                                    controller.meta.isBook &&
+                                    controller.readerMode,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -2763,7 +2784,6 @@ class _CanvasPainter extends CustomPainter {
       canvas.clipRect(Offset.zero & size);
       canvas.translate(offset.dx, offset.dy);
       canvas.scale(scale);
-      canvas.drawPicture(staticPicture);
       _paintLiveOverlay(canvas);
       canvas.restore();
       return;
@@ -2771,17 +2791,8 @@ class _CanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final pageOffset = Offset(offset.dx + swipeDx * 0.35, offset.dy);
-    final margins = page.margins;
-    final rect = Rect.fromLTRB(
-      pageOffset.dx - margins.left * scale,
-      pageOffset.dy - margins.top * scale,
-      pageOffset.dx + (page.width + margins.right) * scale,
-      pageOffset.dy + (page.height + margins.bottom) * scale,
-    );
-    canvas.drawShadow(Path()..addRect(rect), Colors.black, 12, false);
     canvas.translate(pageOffset.dx, pageOffset.dy);
     canvas.scale(scale);
-    canvas.drawPicture(staticPicture);
     _paintLiveOverlay(canvas);
     canvas.restore();
   }
@@ -2952,4 +2963,58 @@ class _CanvasPainter extends CustomPainter {
     }
     return false;
   }
+}
+
+/// RepaintBoundary-isolated static page painter (drop shadow + cached PDF/ink
+/// `ui.Picture`). Decoupled from 144Hz live stylus hover/ink repaints so
+/// active drawing never re-rasterizes the full page or blur shadow.
+class _CanvasStaticPainter extends CustomPainter {
+  _CanvasStaticPainter({
+    required this.page,
+    required this.isInfinite,
+    required this.offset,
+    required this.scale,
+    required this.staticPicture,
+  });
+
+  final PageModel page;
+  final bool isInfinite;
+  final Offset offset;
+  final double scale;
+  final ui.Picture staticPicture;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (isInfinite) {
+      canvas.save();
+      canvas.clipRect(Offset.zero & size);
+      canvas.translate(offset.dx, offset.dy);
+      canvas.scale(scale);
+      canvas.drawPicture(staticPicture);
+      canvas.restore();
+      return;
+    }
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    final margins = page.margins;
+    final rect = Rect.fromLTRB(
+      offset.dx - margins.left * scale,
+      offset.dy - margins.top * scale,
+      offset.dx + (page.width + margins.right) * scale,
+      offset.dy + (page.height + margins.bottom) * scale,
+    );
+    canvas.drawShadow(Path()..addRect(rect), Colors.black, 12, false);
+    canvas.translate(offset.dx, offset.dy);
+    canvas.scale(scale);
+    canvas.drawPicture(staticPicture);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanvasStaticPainter oldDelegate) =>
+      isInfinite != oldDelegate.isInfinite ||
+      offset != oldDelegate.offset ||
+      scale != oldDelegate.scale ||
+      !identical(page, oldDelegate.page) ||
+      !identical(staticPicture, oldDelegate.staticPicture);
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
+import 'motion.dart';
 import 'text_limits.dart';
 
 /// Simple single-field dialog that owns its TextEditingController for the full
@@ -19,7 +20,7 @@ Future<String?> showTextInputDialog(
   String? confirmLabel,
   bool selectAllOnFocus = false,
 }) {
-  return showDialog<String>(
+  return showMeowoDialog<String>(
     context: context,
     builder: (context) => _TextInputDialog(
       title: title,

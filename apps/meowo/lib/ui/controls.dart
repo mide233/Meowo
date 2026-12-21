@@ -725,17 +725,19 @@ class MeowoGappedTrackPainter extends CustomPainter {
     );
 
     if (divisions != null && divisions! > 0 && divisions! <= 20) {
+      final activeTickPaint = tickActiveColor != null
+          ? (Paint()..color = tickActiveColor!)
+          : null;
+      final inactiveTickPaint = tickInactiveColor != null
+          ? (Paint()..color = tickInactiveColor!)
+          : null;
       for (var i = 0; i <= divisions!; i++) {
         final tickX = inset + travel * (i / divisions!);
         if (tickX > leftEnd - 2 && tickX < rightStart + 2) continue;
         final isActive = (tickX < x) == ltr;
-        final color = isActive ? tickActiveColor : tickInactiveColor;
-        if (color != null) {
-          canvas.drawCircle(
-            Offset(tickX, size.height / 2),
-            1.6,
-            Paint()..color = color,
-          );
+        final paint = isActive ? activeTickPaint : inactiveTickPaint;
+        if (paint != null) {
+          canvas.drawCircle(Offset(tickX, size.height / 2), 1.6, paint);
         }
       }
     }
@@ -759,6 +761,9 @@ class MeowoGappedTrackPainter extends CustomPainter {
       oldDelegate.activeColor != activeColor ||
       oldDelegate.inactiveColor != inactiveColor ||
       oldDelegate.thumbColor != thumbColor ||
+      oldDelegate.tickActiveColor != tickActiveColor ||
+      oldDelegate.tickInactiveColor != tickInactiveColor ||
+      oldDelegate.activation != activation ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.trackHeight != trackHeight ||
       oldDelegate.thumbHeight != thumbHeight ||
@@ -800,7 +805,6 @@ class MeowoPillSearchField extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final reduced = MeowoMotion.reduce(context);
     final fill = fillColor ?? MeowoSurface.cardColor(scheme);
-    final hasText = controller.text.isNotEmpty;
     final pillBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(100),
       borderSide: BorderSide.none,
@@ -847,28 +851,78 @@ class MeowoPillSearchField extends StatelessWidget {
           ),
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-        suffixIcon: AnimatedSwitcher(
-          duration: reduced ? Duration.zero : MeowoMotion.exitFast,
-          child: !hasText
-              ? const SizedBox.shrink(key: ValueKey('pill-search-empty'))
-              : IconButton(
-                  key: clearButtonKey,
-                  tooltip: clearTooltip,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 34,
-                    minHeight: 34,
-                  ),
-                  icon: Icon(
-                    Icons.close,
-                    size: MeowoIconSize.xs,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  onPressed: onClear,
-                ),
+        suffixIcon: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) {
+            final hasText = value.text.isNotEmpty;
+            return AnimatedSwitcher(
+              duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+              child: !hasText
+                  ? const SizedBox.shrink(key: ValueKey('pill-search-empty'))
+                  : IconButton(
+                      key: clearButtonKey,
+                      tooltip: clearTooltip,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
+                      icon: Icon(
+                        Icons.close,
+                        size: MeowoIconSize.xs,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      onPressed: onClear,
+                    ),
+            );
+          },
         ),
       ),
+    );
+  }
+}
+
+/// Consistent MD3 dialog header pairing a `34x34` Monet primaryContainer
+/// superellipse icon badge with a calibrated `titleLarge` heading.
+class MeowoDialogHeader extends StatelessWidget {
+  const MeowoDialogHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+  });
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: ShapeDecoration(
+            color: scheme.primaryContainer,
+            shape: MeowoSurface.superellipse(10),
+          ),
+          child: Icon(
+            icon,
+            size: MeowoIconSize.sm,
+            color: scheme.onPrimaryContainer,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 }

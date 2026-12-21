@@ -629,10 +629,36 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
   VoidCallback? get onPrevious => widget.onPrevious;
   VoidCallback? get onNext => widget.onNext;
 
-  int _indexForLocalDx(double dx, double width, int total) {
+  int _indexForLocalDx(
+    double dx,
+    double width,
+    int total, {
+    required bool isRtl,
+  }) {
     if (total <= 1 || width <= 0) return 0;
-    final t = (dx / width).clamp(0.0, 1.0);
+    final raw = (dx / width).clamp(0.0, 1.0);
+    final t = isRtl ? 1.0 - raw : raw;
     return (t * (total - 1)).round().clamp(0, total - 1);
+  }
+
+  final List<ui.Image> _retiredScrubThumbs = [];
+  final List<Timer> _scrubRetireTimers = [];
+
+  void _retireScrubThumb(ui.Image? img) {
+    if (img == null) return;
+    if (_disposed) {
+      img.dispose();
+      return;
+    }
+    _retiredScrubThumbs.add(img);
+    late Timer timer;
+    timer = Timer(const Duration(milliseconds: 240), () {
+      _scrubRetireTimers.remove(timer);
+      if (_retiredScrubThumbs.remove(img)) {
+        img.dispose();
+      }
+    });
+    _scrubRetireTimers.add(timer);
   }
 
   void _clearScrubThumbCache() {
@@ -640,6 +666,14 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
     _scrubThumbPendingSourceIndex = null;
     _lastScrubThumb = null;
     _scrubThumbGeneration++;
+    for (final timer in _scrubRetireTimers) {
+      timer.cancel();
+    }
+    _scrubRetireTimers.clear();
+    for (final img in _retiredScrubThumbs) {
+      img.dispose();
+    }
+    _retiredScrubThumbs.clear();
     for (final img in _scrubThumbCache.values) {
       img.dispose();
     }
@@ -713,7 +747,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
         image.dispose();
         return;
       }
-      _scrubThumbCache.remove(sourcePageIndex)?.dispose();
+      _retireScrubThumb(_scrubThumbCache.remove(sourcePageIndex));
       _scrubThumbCache[sourcePageIndex] = image;
       _lastScrubThumb = image;
       while (_scrubThumbCache.length > 14) {
@@ -722,7 +756,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
         if (identical(_lastScrubThumb, evicted)) {
           _lastScrubThumb = null;
         }
-        evicted?.dispose();
+        _retireScrubThumb(evicted);
       }
       if (mounted && _scrubPageIndex != null) {
         setState(() {});
@@ -815,7 +849,10 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
     final scrubThumb =
         _cachedScrubThumb(scrubSourceIndex) ??
         (scrubSourceIndex != null ? _lastScrubThumb : null);
-    final scrubAlignX = (_scrubTrackFraction * 2.0 - 1.0).clamp(-0.86, 0.86);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final visualTrackFraction =
+        isRtl ? (1.0 - _scrubTrackFraction) : _scrubTrackFraction;
+    final scrubAlignX = (visualTrackFraction * 2.0 - 1.0).clamp(-0.86, 0.86);
 
     final reduced = MeowoMotion.reduce(context);
     return Column(
@@ -975,88 +1012,137 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                       // well clear of Android's bottom system gesture bar.
                       Padding(
                         padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final trackWidth = constraints.maxWidth;
-                            return GestureDetector(
-                              key: const ValueKey('reader-page-scrubber'),
-                              behavior: HitTestBehavior.opaque,
-                              onHorizontalDragStart: total > 1
-                                  ? (details) {
-                                      unawaited(
-                                        HapticFeedback.selectionClick(),
-                                      );
-                                      final next = _indexForLocalDx(
-                                        details.localPosition.dx,
-                                        trackWidth,
-                                        total,
-                                      );
-                                      final frac = trackWidth > 0
-                                          ? (details.localPosition.dx /
-                                                    trackWidth)
-                                                .clamp(0.0, 1.0)
-                                          : 0.5;
-                                      setState(() {
-                                        _scrubPageIndex = next;
-                                        _scrubTrackFraction = frac;
-                                      });
-                                      _scheduleScrubThumbLoad(next);
-                                    }
-                                  : null,
-                              onHorizontalDragUpdate: total > 1
-                                  ? (details) {
-                                      final next = _indexForLocalDx(
-                                        details.localPosition.dx,
-                                        trackWidth,
-                                        total,
-                                      );
-                                      final frac = trackWidth > 0
-                                          ? (details.localPosition.dx /
-                                                    trackWidth)
-                                                .clamp(0.0, 1.0)
-                                          : 0.5;
-                                      if (next != _scrubPageIndex) {
+                        child: Semantics(
+                          slider: true,
+                          enabled: total > 1,
+                          value: l10n.pageIndicator(pageToken, total),
+                          increasedValue: displayIndex + 1 < total
+                              ? l10n.pageIndicator(
+                                  controller.pageLabelOrNumber(displayIndex + 1),
+                                  total,
+                                )
+                              : l10n.pageIndicator(pageToken, total),
+                          decreasedValue: displayIndex > 0
+                              ? l10n.pageIndicator(
+                                  controller.pageLabelOrNumber(displayIndex - 1),
+                                  total,
+                                )
+                              : l10n.pageIndicator(pageToken, total),
+                          onIncrease: displayIndex + 1 < total
+                              ? () => onNext?.call()
+                              : null,
+                          onDecrease: displayIndex > 0
+                              ? () => onPrevious?.call()
+                              : null,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final trackWidth = constraints.maxWidth;
+                              double fracForDx(double dx) {
+                                if (trackWidth <= 0) return 0.5;
+                                final raw = (dx / trackWidth).clamp(0.0, 1.0);
+                                return isRtl ? 1.0 - raw : raw;
+                              }
+
+                              return GestureDetector(
+                                key: const ValueKey('reader-page-scrubber'),
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: total > 1
+                                    ? (details) {
+                                        final next = _indexForLocalDx(
+                                          details.localPosition.dx,
+                                          trackWidth,
+                                          total,
+                                          isRtl: isRtl,
+                                        );
+                                        if (next != controller.pageIndex) {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          if (widget.onJumpToPage != null) {
+                                            widget.onJumpToPage!(next);
+                                          } else {
+                                            unawaited(
+                                              controller.goToPage(next),
+                                            );
+                                          }
+                                        }
+                                      }
+                                    : null,
+                                onHorizontalDragStart: total > 1
+                                    ? (details) {
                                         unawaited(
                                           HapticFeedback.selectionClick(),
                                         );
+                                        final next = _indexForLocalDx(
+                                          details.localPosition.dx,
+                                          trackWidth,
+                                          total,
+                                          isRtl: isRtl,
+                                        );
+                                        final frac = fracForDx(
+                                          details.localPosition.dx,
+                                        );
+                                        setState(() {
+                                          _scrubPageIndex = next;
+                                          _scrubTrackFraction = frac;
+                                        });
                                         _scheduleScrubThumbLoad(next);
                                       }
-                                      setState(() {
-                                        _scrubPageIndex = next;
-                                        _scrubTrackFraction = frac;
-                                      });
-                                    }
-                                  : null,
-                              onHorizontalDragEnd: total > 1
-                                  ? (_) => _commitScrub()
-                                  : null,
-                              onHorizontalDragCancel: () {
-                                _scrubThumbPendingSourceIndex = null;
-                                if (_scrubPageIndex != null) {
-                                  setState(() => _scrubPageIndex = null);
-                                }
-                              },
-                              child: SizedBox(
-                                height: 26,
-                                child: Center(
-                                  child: TweenAnimationBuilder<double>(
-                                    tween: Tween<double>(end: fraction),
-                                    duration:
-                                        _scrubPageIndex != null || reduced
-                                        ? Duration.zero
-                                        : MeowoMotion.enterFast,
-                                    curve: MeowoMotion.standard,
-                                    builder: (context, animVal, _) {
-                                      return MeowoExpressiveScrubberTrack(
-                                        value: animVal,
-                                        active: _scrubPageIndex != null,
-                                      );
-                                    },
+                                    : null,
+                                onHorizontalDragUpdate: total > 1
+                                    ? (details) {
+                                        final next = _indexForLocalDx(
+                                          details.localPosition.dx,
+                                          trackWidth,
+                                          total,
+                                          isRtl: isRtl,
+                                        );
+                                        final frac = fracForDx(
+                                          details.localPosition.dx,
+                                        );
+                                        if (next != _scrubPageIndex) {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          _scheduleScrubThumbLoad(next);
+                                        }
+                                        setState(() {
+                                          _scrubPageIndex = next;
+                                          _scrubTrackFraction = frac;
+                                        });
+                                      }
+                                    : null,
+                                onHorizontalDragEnd: total > 1
+                                    ? (_) => _commitScrub()
+                                    : null,
+                                onHorizontalDragCancel: () {
+                                  _scrubThumbPendingSourceIndex = null;
+                                  if (_scrubPageIndex != null) {
+                                    setState(() => _scrubPageIndex = null);
+                                  }
+                                },
+                                child: SizedBox(
+                                  height: 26,
+                                  child: Center(
+                                    child: TweenAnimationBuilder<double>(
+                                      tween: Tween<double>(end: fraction),
+                                      duration:
+                                          _scrubPageIndex != null || reduced
+                                          ? Duration.zero
+                                          : MeowoMotion.enterFast,
+                                      curve: MeowoMotion.standard,
+                                      builder: (context, animVal, _) {
+                                        return MeowoExpressiveScrubberTrack(
+                                          value: animVal,
+                                          active: _scrubPageIndex != null,
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
                       ),
                       ConstrainedBox(

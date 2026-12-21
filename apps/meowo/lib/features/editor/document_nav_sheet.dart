@@ -188,21 +188,23 @@ Future<int?> showDocumentNavigationSideSheet(
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
+        final isReversing = animation.status == AnimationStatus.reverse;
+        final guarded = IgnorePointer(ignoring: isReversing, child: child);
         if (reduced) {
-          return FadeTransition(opacity: animation, child: child);
+          return FadeTransition(opacity: animation, child: guarded);
         }
         final isRtl = Directionality.of(dialogContext) == TextDirection.rtl;
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: MeowoMotion.standard,
-          reverseCurve: MeowoMotion.exit,
+        final curved = animation.drive(
+          CurveTween(
+            curve: isReversing ? MeowoMotion.exit : MeowoMotion.standard,
+          ),
         );
         return SlideTransition(
           position: Tween<Offset>(
             begin: Offset(isRtl ? 1.0 : -1.0, 0.0),
             end: Offset.zero,
           ).animate(curved),
-          child: child,
+          child: guarded,
         );
       },
     ),
@@ -257,7 +259,11 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 onTabChanged: (next) {
                   if (next != _tab) setState(() => _tab = next);
                 },
-                onClose: () => Navigator.of(context).pop(),
+                onClose: () {
+                  if (ModalRoute.of(context)?.isCurrent ?? false) {
+                    Navigator.of(context).pop();
+                  }
+                },
                 docked: false,
               ),
             ),
@@ -292,6 +298,18 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
     duration: const Duration(milliseconds: 210),
     value: 1.0,
   )..addStatusListener(_onStatus);
+  late final CurvedAnimation _slideCurve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  late final CurvedAnimation _inFadeCurve = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.12, 1.0, curve: Curves.easeOut),
+  );
+  late final CurvedAnimation _outFadeCurve = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+  );
 
   late int _currentIndex = widget.index;
   int? _outgoingIndex;
@@ -325,6 +343,9 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
   @override
   void dispose() {
     _controller.removeStatusListener(_onStatus);
+    _outFadeCurve.dispose();
+    _inFadeCurve.dispose();
+    _slideCurve.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -333,10 +354,6 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
   Widget build(BuildContext context) {
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final dir = _direction * (isRtl ? -1.0 : 1.0);
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
@@ -345,7 +362,6 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
             _buildPane(
               index: i,
               child: widget.children[i],
-              curved: curved,
               dir: dir,
             ),
         ],
@@ -356,39 +372,29 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
   Widget _buildPane({
     required int index,
     required Widget child,
-    required Animation<double> curved,
     required double dir,
   }) {
     final isCurrent = index == _currentIndex;
     final isOutgoing = index == _outgoingIndex;
     final visible = isCurrent || isOutgoing;
 
-    // Keep the exact same widget tree topology (TickerMode -> Offstage ->
-    // IgnorePointer -> FadeTransition -> SlideTransition -> RepaintBoundary ->
-    // child) across idle & animating states so PagePickerSheet / OutlineSheet
-    // NEVER remount and thumbnails NEVER flicker on tab switch.
+    // Keep the exact same widget tree topology across idle & animating states
+    // so PagePickerSheet / OutlineSheet NEVER remount and thumbnails NEVER
+    // flicker on tab switch, while excluding focus/semantics on inactive tabs.
     final Animation<double> opacity;
     final Animation<Offset> position;
     if (isCurrent && _outgoingIndex != null) {
-      opacity = CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.12, 1.0, curve: Curves.easeOut),
-      );
+      opacity = _inFadeCurve;
       position = Tween<Offset>(
         begin: Offset(0.14 * dir, 0),
         end: Offset.zero,
-      ).animate(curved);
+      ).animate(_slideCurve);
     } else if (isOutgoing) {
-      opacity = Tween<double>(begin: 1.0, end: 0.0).animate(
-        CurvedAnimation(
-          parent: _controller,
-          curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
-        ),
-      );
+      opacity = Tween<double>(begin: 1.0, end: 0.0).animate(_outFadeCurve);
       position = Tween<Offset>(
         begin: Offset.zero,
         end: Offset(-0.10 * dir, 0),
-      ).animate(curved);
+      ).animate(_slideCurve);
     } else {
       opacity = kAlwaysCompleteAnimation;
       position = const AlwaysStoppedAnimation<Offset>(Offset.zero);
@@ -396,15 +402,21 @@ class _AnimatedNavTabBodyState extends State<_AnimatedNavTabBody>
 
     return TickerMode(
       enabled: visible,
-      child: Offstage(
-        offstage: !visible,
-        child: IgnorePointer(
-          ignoring: !isCurrent,
-          child: FadeTransition(
-            opacity: opacity,
-            child: SlideTransition(
-              position: position,
-              child: RepaintBoundary(child: child),
+      child: ExcludeFocus(
+        excluding: !isCurrent,
+        child: ExcludeSemantics(
+          excluding: !isCurrent,
+          child: Offstage(
+            offstage: !visible,
+            child: IgnorePointer(
+              ignoring: !isCurrent,
+              child: FadeTransition(
+                opacity: opacity,
+                child: SlideTransition(
+                  position: position,
+                  child: RepaintBoundary(child: child),
+                ),
+              ),
             ),
           ),
         ),

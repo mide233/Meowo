@@ -30,12 +30,14 @@ import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
+import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/theme.dart';
+import '../../ui/tokens.dart';
 import 'brush_presets.dart';
 import 'text_style_dialog.dart';
 import 'zoom_window.dart';
@@ -70,10 +72,25 @@ class EditorScreenState extends State<EditorScreen>
   );
   final _tabSnapshotKey = GlobalKey();
   late final AnimationController _tabTransitionController;
+  late final CurvedAnimation _tabCurve;
+  late final CurvedAnimation _tabInFade;
+  late final CurvedAnimation _tabOutFadeClose;
+  late final CurvedAnimation _tabOutFadeSwitch;
   String? _lastTransitionDocId;
   ui.Image? _outgoingSnapshot;
+  final List<ui.Image> _retiredSnapshots = [];
   TabViewportTransitionKind _tabTransitionKind =
       TabViewportTransitionKind.switchNext;
+
+  void _retireOutgoingSnapshot(ui.Image? snapshot) {
+    if (snapshot == null) return;
+    _retiredSnapshots.add(snapshot);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredSnapshots.remove(snapshot)) {
+        snapshot.dispose();
+      }
+    });
+  }
 
   void captureOutgoingTabSnapshot({
     TabViewportTransitionKind kind = TabViewportTransitionKind.switchNext,
@@ -88,17 +105,22 @@ class EditorScreenState extends State<EditorScreen>
     }
     try {
       final image = renderObject.toImageSync(pixelRatio: 1.0);
-      _outgoingSnapshot?.dispose();
+      final previous = _outgoingSnapshot;
       _outgoingSnapshot = image;
+      if (previous != null) {
+        _retireOutgoingSnapshot(previous);
+        if (mounted) setState(() {});
+      }
     } catch (_) {
       // Safe fallback in headless tests or uncomposited frames.
     }
   }
 
   void clearOutgoingTabSnapshot() {
-    if (_outgoingSnapshot == null) return;
-    _outgoingSnapshot?.dispose();
+    final previous = _outgoingSnapshot;
+    if (previous == null) return;
     _outgoingSnapshot = null;
+    _retireOutgoingSnapshot(previous);
     if (mounted) setState(() {});
   }
 
@@ -133,11 +155,28 @@ class EditorScreenState extends State<EditorScreen>
       value: 1.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && _outgoingSnapshot != null) {
-          _outgoingSnapshot?.dispose();
+          final previous = _outgoingSnapshot;
           _outgoingSnapshot = null;
+          _retireOutgoingSnapshot(previous);
           if (mounted) setState(() {});
         }
       });
+    _tabCurve = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: MeowoMotion.standard,
+    );
+    _tabInFade = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: const Interval(0.05, 0.80),
+    );
+    _tabOutFadeClose = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: const Interval(0.0, 0.72),
+    );
+    _tabOutFadeSwitch = CurvedAnimation(
+      parent: _tabTransitionController,
+      curve: const Interval(0.0, 0.65),
+    );
     controller.notice.addListener(_onNotice);
   }
 
@@ -180,6 +219,14 @@ class EditorScreenState extends State<EditorScreen>
   void dispose() {
     _outgoingSnapshot?.dispose();
     _outgoingSnapshot = null;
+    for (final snapshot in _retiredSnapshots) {
+      snapshot.dispose();
+    }
+    _retiredSnapshots.clear();
+    _tabOutFadeSwitch.dispose();
+    _tabOutFadeClose.dispose();
+    _tabInFade.dispose();
+    _tabCurve.dispose();
     _tabTransitionController.dispose();
     controller.notice.removeListener(_onNotice);
     _canvasFocusNode.dispose();
@@ -200,6 +247,10 @@ class EditorScreenState extends State<EditorScreen>
   bool handleBack() {
     if (_epubReflowActive) {
       setState(() => _epubReflowActive = false);
+      return true;
+    }
+    if (_focusMode) {
+      setState(() => _focusMode = false);
       return true;
     }
     if (_navPanelOpen) {
@@ -246,11 +297,14 @@ class EditorScreenState extends State<EditorScreen>
       if (!mounted || controller.isDisposed) return;
       if (_readerScrollActive) {
         _readerScrollFocusNode.requestFocus();
-      } else if (controller.readerMode) {
+      } else {
         _canvasFocusNode.requestFocus();
       }
     });
   }
+
+  bool get _isTextInputFocused =>
+      FocusManager.instance.primaryFocus?.context?.widget is EditableText;
 
   void _onNotice() {
     final code = controller.notice.value;
@@ -440,11 +494,13 @@ class EditorScreenState extends State<EditorScreen>
             unawaited(controller.flush());
           },
           const SingleActivator(LogicalKeyboardKey.delete): () {
+            if (_isTextInputFocused) return;
             if (canEditShortcuts && controller.hasSelection) {
               controller.deleteSelection();
             }
           },
           const SingleActivator(LogicalKeyboardKey.backspace): () {
+            if (_isTextInputFocused) return;
             if (canEditShortcuts && controller.hasSelection) {
               controller.deleteSelection();
             }
@@ -452,18 +508,25 @@ class EditorScreenState extends State<EditorScreen>
           const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
               _handleEscape,
           const SingleActivator(LogicalKeyboardKey.keyP): () {
+            if (_isTextInputFocused) return;
             if (canEditShortcuts) controller.setTool(EditorTool.pen);
           },
           const SingleActivator(LogicalKeyboardKey.keyE): () {
+            if (_isTextInputFocused) return;
             if (canEditShortcuts) controller.setTool(EditorTool.eraser);
           },
           const SingleActivator(LogicalKeyboardKey.keyV): () {
+            if (_isTextInputFocused) return;
             if (!controller.readerMode) controller.setTool(EditorTool.select);
           },
           const SingleActivator(LogicalKeyboardKey.keyT): () {
+            if (_isTextInputFocused) return;
             if (controller.meta.isBook) unawaited(_selectReaderText());
           },
-          const SingleActivator(LogicalKeyboardKey.keyH): () => controller.setTool(EditorTool.hand),
+          const SingleActivator(LogicalKeyboardKey.keyH): () {
+            if (_isTextInputFocused) return;
+            controller.setTool(EditorTool.hand);
+          },
           const SingleActivator(
             LogicalKeyboardKey.keyF,
             control: true,
@@ -479,6 +542,7 @@ class EditorScreenState extends State<EditorScreen>
             if (controller.meta.isBook) unawaited(_openSearch());
           },
           const SingleActivator(LogicalKeyboardKey.equal): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
@@ -486,6 +550,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.equal, shift: true): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
@@ -493,6 +558,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.add): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
@@ -500,6 +566,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpadAdd): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(1.25);
             } else {
@@ -507,6 +574,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.minus): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(0.8);
             } else {
@@ -514,6 +582,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpadSubtract): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.zoomBy(0.8);
             } else {
@@ -521,6 +590,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.digit0): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.resetZoom();
             } else {
@@ -528,6 +598,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
           const SingleActivator(LogicalKeyboardKey.numpad0): () {
+            if (_isTextInputFocused) return;
             if (_readerScrollActive) {
               _readerScrollKey.currentState?.resetZoom();
             } else {
@@ -554,17 +625,13 @@ class EditorScreenState extends State<EditorScreen>
         (_tabTransitionKind == TabViewportTransitionKind.switchPrev ? -1.0 : 1.0) *
         (isRtl ? -1.0 : 1.0);
 
-    final curved = CurvedAnimation(
-      parent: _tabTransitionController,
-      curve: MeowoMotion.standard,
-    );
     final Widget incomingLayer = RepaintBoundary(
       key: _tabSnapshotKey,
       child: isClose
           ? FadeTransition(
-              opacity: Tween<double>(begin: 0.30, end: 1.0).animate(curved),
+              opacity: Tween<double>(begin: 0.30, end: 1.0).animate(_tabCurve),
               child: ScaleTransition(
-                scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+                scale: Tween<double>(begin: 0.96, end: 1.0).animate(_tabCurve),
                 child: child,
               ),
             )
@@ -572,19 +639,14 @@ class EditorScreenState extends State<EditorScreen>
               opacity: Tween<double>(
                 begin: _outgoingSnapshot != null ? 0.0 : 0.35,
                 end: 1.0,
-              ).animate(
-                CurvedAnimation(
-                  parent: _tabTransitionController,
-                  curve: const Interval(0.05, 0.80),
-                ),
-              ),
+              ).animate(_tabInFade),
               child: SlideTransition(
                 position: Tween<Offset>(
                   begin: Offset(0.045 * dirSign, 0),
                   end: Offset.zero,
-                ).animate(curved),
+                ).animate(_tabCurve),
                 child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.98, end: 1.0).animate(curved),
+                  scale: Tween<double>(begin: 0.98, end: 1.0).animate(_tabCurve),
                   child: child,
                 ),
               ),
@@ -598,22 +660,18 @@ class EditorScreenState extends State<EditorScreen>
               child: RepaintBoundary(
                 child: isClose
                     ? FadeTransition(
-                        opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
-                          CurvedAnimation(
-                            parent: _tabTransitionController,
-                            curve: const Interval(0.0, 0.72),
-                          ),
-                        ),
+                        opacity: Tween<double>(begin: 1.0, end: 0.0)
+                            .animate(_tabOutFadeClose),
                         child: SlideTransition(
                           position: Tween<Offset>(
                             begin: Offset.zero,
                             end: const Offset(0, 0.045),
-                          ).animate(curved),
+                          ).animate(_tabCurve),
                           child: ScaleTransition(
                             scale: Tween<double>(
                               begin: 1.0,
                               end: 0.90,
-                            ).animate(curved),
+                            ).animate(_tabCurve),
                             child: RawImage(
                               image: _outgoingSnapshot,
                               fit: BoxFit.cover,
@@ -624,22 +682,18 @@ class EditorScreenState extends State<EditorScreen>
                         ),
                       )
                     : FadeTransition(
-                        opacity: Tween<double>(begin: 1.0, end: 0.0).animate(
-                          CurvedAnimation(
-                            parent: _tabTransitionController,
-                            curve: const Interval(0.0, 0.65),
-                          ),
-                        ),
+                        opacity: Tween<double>(begin: 1.0, end: 0.0)
+                            .animate(_tabOutFadeSwitch),
                         child: SlideTransition(
                           position: Tween<Offset>(
                             begin: Offset.zero,
                             end: Offset(-0.035 * dirSign, 0),
-                          ).animate(curved),
+                          ).animate(_tabCurve),
                           child: ScaleTransition(
                             scale: Tween<double>(
                               begin: 1.0,
                               end: 0.975,
-                            ).animate(curved),
+                            ).animate(_tabCurve),
                             child: RawImage(
                               image: _outgoingSnapshot,
                               fit: BoxFit.cover,
@@ -721,12 +775,10 @@ class EditorScreenState extends State<EditorScreen>
     if (showEpubReflow) {
       workspaceBody = KeyedSubtree(
         key: const ValueKey('mode-epub-reflow'),
-        child: _wrapTabViewportTransition(
-          EpubReflowView(
-            controller: controller,
-            onExitReflow: () => setState(() => _epubReflowActive = false),
-            onChromeToggle: _toggleReaderChrome,
-          ),
+        child: EpubReflowView(
+          controller: controller,
+          onExitReflow: () => setState(() => _epubReflowActive = false),
+          onChromeToggle: _toggleReaderChrome,
         ),
       );
     } else {
@@ -786,27 +838,18 @@ class EditorScreenState extends State<EditorScreen>
               ),
             );
 
+      // Single-instance surface swap avoids duplicate GlobalKeys/FocusNodes
+      // during rapid Paged <-> Scroll toggling while giving each newly mounted
+      // surface a smooth GPU fade entrance.
       final documentSurface = AnimatedContainer(
         duration: reduced ? Duration.zero : const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         color: surfaceColor,
-        child: AnimatedSwitcher(
-          duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
-          reverseDuration: reduced
-              ? Duration.zero
-              : const Duration(milliseconds: 150),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, animation) {
-            if (reduced) return FadeTransition(opacity: animation, child: child);
-            return FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.988, end: 1.0).animate(animation),
-                child: child,
-              ),
-            );
-          },
+        child: MeowoEntranceFadeSlide(
+          key: ValueKey(useScroll ? 'surface-wrap-scroll' : 'surface-wrap-canvas'),
+          enabled: _hasToggledReaderMode,
+          offset: Offset.zero,
+          duration: const Duration(milliseconds: 180),
           child: activeSurfaceWidget,
         ),
       );
@@ -1034,87 +1077,82 @@ class EditorScreenState extends State<EditorScreen>
                             child: annotateBottomWidgets,
                           ),
                         ),
-                        PositionedDirectional(
-                          top: 12,
-                          end: 14,
-                          child: ExcludeFocus(
+                      ],
+                      PositionedDirectional(
+                        top: 12,
+                        end: 14,
+                        child: ExcludeFocus(
+                          excluding: isReader || !_focusMode,
+                          child: ExcludeSemantics(
                             excluding: isReader || !_focusMode,
-                            child: ExcludeSemantics(
-                              excluding: isReader || !_focusMode,
-                              child: IgnorePointer(
-                                ignoring: isReader || !_focusMode,
-                                child: AnimatedOpacity(
-                                  duration: (!isReader && _focusMode)
-                                      ? MeowoMotion.enterFast
-                                      : MeowoMotion.exitFast,
-                                  opacity: (!isReader && _focusMode)
+                            child: IgnorePointer(
+                              ignoring: isReader || !_focusMode,
+                              child: AnimatedOpacity(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : ((!isReader && _focusMode)
+                                          ? MeowoMotion.enterFast
+                                          : MeowoMotion.exitFast),
+                                opacity: (!isReader && _focusMode) ? 1.0 : 0.0,
+                                child: AnimatedScale(
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : ((!isReader && _focusMode)
+                                            ? MeowoMotion.enterFast
+                                            : MeowoMotion.exitFast),
+                                  curve: (!isReader && _focusMode)
+                                      ? MeowoMotion.standard
+                                      : MeowoMotion.exit,
+                                  alignment: AlignmentDirectional.topEnd
+                                      .resolve(Directionality.of(context)),
+                                  scale: ((!isReader && _focusMode) || reduced)
                                       ? 1.0
-                                      : 0.0,
-                                  child: AnimatedScale(
-                                    duration: reduced
-                                        ? Duration.zero
-                                        : ((!isReader && _focusMode)
-                                              ? MeowoMotion.enterFast
-                                              : MeowoMotion.exitFast),
-                                    curve: (!isReader && _focusMode)
-                                        ? MeowoMotion.standard
-                                        : MeowoMotion.exit,
-                                    alignment: AlignmentDirectional.topEnd
-                                        .resolve(Directionality.of(context)),
-                                    scale: ((!isReader && _focusMode) || reduced)
-                                        ? 1.0
-                                        : 0.94,
-                                    child: SafeArea(
-                                      bottom: false,
-                                      child: Tooltip(
-                                        message: l10n.exitFocusMode,
-                                        excludeFromSemantics: true,
-                                        child: Semantics(
-                                          button: true,
-                                          label: l10n.exitFocusMode,
-                                          child: (!isReader && _focusMode)
-                                              ? Container(
-                                                  key: const ValueKey(
-                                                    'editor-focus-exit',
-                                                  ),
-                                                  decoration:
-                                                      MeowoSurface.floatingGlassDecoration(
-                                                        context,
-                                                        radius: 999,
-                                                      ),
-                                                  child: Material(
-                                                    type: MaterialType
-                                                        .transparency,
-                                                    shape:
+                                      : 0.94,
+                                  child: SafeArea(
+                                    bottom: false,
+                                    child: Tooltip(
+                                      message: l10n.exitFocusMode,
+                                      excludeFromSemantics: true,
+                                      child: Semantics(
+                                        button: true,
+                                        label: l10n.exitFocusMode,
+                                        child: (!isReader && _focusMode)
+                                            ? Container(
+                                                key: const ValueKey(
+                                                  'editor-focus-exit',
+                                                ),
+                                                decoration:
+                                                    MeowoSurface.floatingGlassDecoration(
+                                                      context,
+                                                      radius: 999,
+                                                    ),
+                                                child: Material(
+                                                  type: MaterialType
+                                                      .transparency,
+                                                  shape: const StadiumBorder(),
+                                                  clipBehavior: Clip.antiAlias,
+                                                  child: InkWell(
+                                                    customBorder:
                                                         const StadiumBorder(),
-                                                    clipBehavior:
-                                                        Clip.antiAlias,
-                                                    child: InkWell(
-                                                      customBorder:
-                                                          const StadiumBorder(),
-                                                      onTap: () => setState(
-                                                        () =>
-                                                            _focusMode = false,
-                                                      ),
-                                                      child: Padding(
-                                                        padding:
-                                                            const EdgeInsets.symmetric(
-                                                              horizontal: 12,
-                                                              vertical: 8,
-                                                            ),
-                                                        child: Icon(
-                                                          Icons
-                                                              .fullscreen_exit_rounded,
-                                                          size: 20,
-                                                          color:
-                                                              scheme.onSurface,
-                                                        ),
+                                                    onTap: () => setState(
+                                                      () => _focusMode = false,
+                                                    ),
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 12,
+                                                            vertical: 8,
+                                                          ),
+                                                      child: Icon(
+                                                        Icons.fullscreen_exit,
+                                                        size: MeowoIconSize.md,
+                                                        color: scheme.onSurface,
                                                       ),
                                                     ),
                                                   ),
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(),
                                       ),
                                     ),
                                   ),
@@ -1123,7 +1161,7 @@ class EditorScreenState extends State<EditorScreen>
                             ),
                           ),
                         ),
-                      ],
+                      ),
                       Positioned(
                         left: 0,
                         right: 0,
@@ -1133,13 +1171,17 @@ class EditorScreenState extends State<EditorScreen>
                           children: [
                             if (isReader) textSelectionReveal,
                             MeowoReveal(
-                              visible: isReader && readerVisible,
+                              visible: isReader,
                               animateSize: false,
                               slideOffset: const Offset(0, 0.45),
                               alignment: Alignment.bottomCenter,
                               enterDuration: const Duration(milliseconds: 220),
                               exitDuration: const Duration(milliseconds: 150),
-                              child: readerBottomWidgets,
+                              child: _chromeVisibility(
+                                visible: readerVisible,
+                                hiddenOffset: const Offset(0, 0.35),
+                                child: readerBottomWidgets,
+                              ),
                             ),
                           ],
                         ),
@@ -1183,7 +1225,7 @@ class EditorScreenState extends State<EditorScreen>
                       ),
                       Expanded(
                         child: AnimatedPadding(
-                          duration: reduced
+                          duration: (reduced || useScroll)
                               ? Duration.zero
                               : const Duration(milliseconds: 210),
                           curve: Curves.easeOutCubic,
@@ -1271,7 +1313,7 @@ class EditorScreenState extends State<EditorScreen>
             curve: curve,
             child: AnimatedOpacity(
               opacity: visible ? 1 : 0,
-              duration: reduced ? MeowoMotion.exitFast : duration,
+              duration: reduced ? Duration.zero : duration,
               curve: curve,
               child: child,
             ),
@@ -1308,8 +1350,12 @@ class EditorScreenState extends State<EditorScreen>
       }
       controller.setReaderLayout(ReaderLayout.scroll);
     } else {
-      await _commitReaderScrollAnchor();
+      final committed = await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;
+      if (!committed && controller.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
       controller.setReaderLayout(ReaderLayout.paged);
     }
     _requestReaderSurfaceFocus();
@@ -1330,6 +1376,10 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   void _handleEscape() {
+    if (_focusMode) {
+      setState(() => _focusMode = false);
+      return;
+    }
     if (controller.hasTextSelection) {
       controller.clearTextSelection();
       return;
@@ -1810,8 +1860,12 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _back() async {
     if (_readerScrollActive) {
-      await _commitReaderScrollAnchor();
+      final committed = await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;
+      if (!committed && controller.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
     }
     await widget.workspace.showLibrary();
   }
@@ -2038,43 +2092,85 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _pickWidth() async {
     final l10n = context.l10n;
-    var value = controller.activeWidth;
-    final result = await showDialog<double>(
+    final activeController = controller;
+    var value = activeController.activeWidth.clamp(0.5, 32.0).toDouble();
+    final result = await showMeowoDialog<double>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text(l10n.strokeWidth),
-          content: SizedBox(
-            width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('${value.toStringAsFixed(1)} pt'),
-                Slider(
-                  value: value.clamp(0.5, 32.0),
-                  min: 0.5,
-                  max: 32,
-                  divisions: 63,
-                  semanticFormatterCallback: (next) => '${next.toStringAsFixed(1)} pt',
-                  onChanged: (next) => setDialogState(() => value = next),
-                ),
-              ],
+        builder: (dialogContext, setDialogState) {
+          final scheme = Theme.of(dialogContext).colorScheme;
+          return AlertDialog(
+            title: MeowoDialogHeader(
+              icon: Icons.line_weight,
+              title: l10n.strokeWidth,
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(l10n.cancel),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: MeowoSurface.blockColor(scheme),
+                      shape: MeowoSurface.superellipse(14),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${value.toStringAsFixed(1)} pt',
+                          style: MeowoType.labelStyle(
+                            scheme.primary,
+                            weight: FontWeight.w600,
+                            tabularFigures: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        MeowoExpressiveSlider(
+                          value: value,
+                          min: 0.5,
+                          max: 32,
+                          divisions: 63,
+                          semanticLabel:
+                              '${l10n.strokeWidth} ${value.toStringAsFixed(1)} pt',
+                          onChanged: (next) =>
+                              setDialogState(() => value = next),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, value),
-              child: Text(l10n.apply),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+                    Navigator.pop(dialogContext);
+                  }
+                },
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+                    Navigator.pop(dialogContext, value);
+                  }
+                },
+                child: Text(l10n.apply),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (result != null) controller.setActiveWidth(result);
+    if (result != null && mounted && !activeController.isDisposed) {
+      activeController.setActiveWidth(result);
+    }
   }
 
   Future<void> _pickPressureCurve() async {
@@ -2579,15 +2675,30 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   Future<void> _pickPageMargins() async {
-    if (controller.readOnly || controller.meta.isInfinite) return;
-    final page = controller.page;
+    final activeController = controller;
+    if (activeController.readOnly || activeController.meta.isInfinite) return;
+    if (_readerScrollActive) {
+      final committed = await _commitReaderScrollAnchor();
+      if (!mounted || activeController.isDisposed) return;
+      if (!committed && activeController.saveStatus == SaveStatus.failed) {
+        _notifySaveFailure();
+        return;
+      }
+    }
+    final page = activeController.page;
     if (page == null) return;
+    final pageId = page.id;
     final next = await showPageMarginsDialog(
       context,
       initial: page.margins,
     );
-    if (next == null || !mounted || controller.isDisposed) return;
-    controller.setPageMargins(next);
+    if (next == null ||
+        !mounted ||
+        activeController.isDisposed ||
+        activeController.page?.id != pageId) {
+      return;
+    }
+    activeController.setPageMargins(next);
   }
 
   Future<void> _exportPdf() => _runExport(_exportPdfImpl);

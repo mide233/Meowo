@@ -180,7 +180,7 @@ class _BinaryVisibilityAnimation extends Animation<double>
 }
 
 class _MeowoShellState extends State<MeowoShell>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   final GlobalKey _libraryRootKey = GlobalKey();
@@ -246,6 +246,7 @@ class _MeowoShellState extends State<MeowoShell>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final startsInDoc = workspace.activeTab != null;
     _lastShellKey = startsInDoc ? 'shell-workspace' : 'shell-library';
     _renderedEditorTab = workspace.activeTab;
@@ -347,7 +348,14 @@ class _MeowoShellState extends State<MeowoShell>
   }
 
   @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    workspace.releaseBackgroundTabResources();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _observedReaderModeTab?.removeListener(_onActiveTabChanged);
     _observedReaderModeTab = null;
     _closingEditorSnapshot?.dispose();
@@ -532,6 +540,7 @@ class _MeowoShellState extends State<MeowoShell>
             onShowLibrary: () => _guard(workspace.showLibrary),
             onActivate: (tab) => _guard(() async {
               final current = workspace.activeTab;
+              final previousDocId = current?.documentId;
               final willSwitch =
                   current != null &&
                   tab != current &&
@@ -547,12 +556,13 @@ class _MeowoShellState extends State<MeowoShell>
               try {
                 await workspace.activateTab(tab);
               } finally {
-                if (workspace.activeTab?.documentId == _lastActiveDocId) {
+                if (workspace.activeTab?.documentId == previousDocId) {
                   _editorKey.currentState?.clearOutgoingTabSnapshot();
                 }
               }
             }),
             onClose: (tab) => _guard(() async {
+              final previousDocId = workspace.activeTab?.documentId;
               final isClosingActive = identical(tab, workspace.activeTab);
               final closingActiveWithRemaining =
                   isClosingActive && workspace.tabs.length > 1;
@@ -575,7 +585,7 @@ class _MeowoShellState extends State<MeowoShell>
                   _closingEditorSnapshot = null;
                 }
                 if (workspace.activeTab == null ||
-                    workspace.activeTab?.documentId == _lastActiveDocId) {
+                    workspace.activeTab?.documentId == previousDocId) {
                   _editorKey.currentState?.clearOutgoingTabSnapshot();
                 }
               }
@@ -607,14 +617,24 @@ class _MeowoShellState extends State<MeowoShell>
               _closingEditorSnapshot?.dispose();
               _closingEditorSnapshot = null;
             }
-          } else if (_renderedEditorTab != null &&
-              _renderedEditorTab!.isDisposed) {
-            _renderedEditorTab = null;
-            _renderedSecondaryTab = null;
+          } else {
+            if (_renderedEditorTab != null && _renderedEditorTab!.isDisposed) {
+              _renderedEditorTab = null;
+            }
+            if (_renderedSecondaryTab != null &&
+                _renderedSecondaryTab!.isDisposed) {
+              _renderedSecondaryTab = null;
+            }
           }
 
+          final outgoingWasSplit =
+              currentTab == null &&
+              _renderedEditorTab != null &&
+              _renderedSecondaryTab != null &&
+              !identical(_renderedEditorTab, _renderedSecondaryTab) &&
+              viewportWidth >= 680;
           final hideRedundantSinglePhoneTab =
-              MediaQuery.sizeOf(context).width < 600 &&
+              viewportWidth < 600 &&
               currentTab != null &&
               workspace.tabs.length == 1 &&
               !workspace.isSplitScreen;
@@ -628,6 +648,11 @@ class _MeowoShellState extends State<MeowoShell>
               ? 'shell-library'
               : 'shell-workspace';
           final reducedNow = MeowoMotion.reduce(context);
+          if (_tabsFlightActive &&
+              (viewportWidth < 760 || splitActive || workspace.tabs.isEmpty)) {
+            _tabsFlightActive = false;
+            _tabsSlotVisibility.visible = true;
+          }
           if (shellViewKey != _lastShellKey) {
             final enteringDoc = shellViewKey == 'shell-workspace';
             if (enteringDoc) {
@@ -644,6 +669,7 @@ class _MeowoShellState extends State<MeowoShell>
             final connectTabs =
                 !reducedNow &&
                 !splitActive &&
+                !outgoingWasSplit &&
                 viewportWidth >= 760 &&
                 workspace.tabs.isNotEmpty &&
                 _hadTabsInPreviousBuild &&
@@ -757,6 +783,7 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth >= 680 &&
               displayTab != null &&
               displayCompanion != null &&
+              !displayCompanion.isDisposed &&
               !identical(displayTab, displayCompanion);
           final displayInlineTabs =
               displayTab != null && !displaySplitActive && viewportWidth >= 760;
@@ -895,26 +922,32 @@ class _MeowoShellState extends State<MeowoShell>
                         children: [
                           TickerMode(
                             enabled: showLibraryLayer,
-                            child: Offstage(
-                              offstage: !showLibraryLayer,
-                              child: IgnorePointer(
-                                ignoring: currentTab != null,
-                                child: FadeTransition(
-                                  opacity: Tween<double>(
-                                    begin: 1.0,
-                                    end: 0.45,
-                                  ).animate(_shellCurve),
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: 1.0,
-                                      end: 0.985,
-                                    ).animate(_shellCurve),
-                                    child: RepaintBoundary(
-                                      child: KeyedSubtree(
-                                        key: _libraryRootKey,
-                                        child: LibraryScreen(
-                                          workspace: workspace,
-                                          topTabsBar: libTabs,
+                            child: ExcludeFocus(
+                              excluding: currentTab != null,
+                              child: ExcludeSemantics(
+                                excluding: currentTab != null,
+                                child: Offstage(
+                                  offstage: !showLibraryLayer,
+                                  child: IgnorePointer(
+                                    ignoring: currentTab != null,
+                                    child: FadeTransition(
+                                      opacity: Tween<double>(
+                                        begin: 1.0,
+                                        end: 0.45,
+                                      ).animate(_shellCurve),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 1.0,
+                                          end: 0.985,
+                                        ).animate(_shellCurve),
+                                        child: RepaintBoundary(
+                                          child: KeyedSubtree(
+                                            key: _libraryRootKey,
+                                            child: LibraryScreen(
+                                              workspace: workspace,
+                                              topTabsBar: libTabs,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -924,28 +957,36 @@ class _MeowoShellState extends State<MeowoShell>
                             ),
                           ),
                           if (showEditorLayer)
-                            IgnorePointer(
-                              ignoring: currentTab == null,
-                              child: FadeTransition(
-                                opacity: isCloseTransition
-                                    ? _editorFadeClose
-                                    : _editorFadeEnter,
-                                child: SlideTransition(
-                                  position: Tween<Offset>(
-                                    begin: Offset(
-                                      0,
-                                      isCloseTransition ? 0.045 : 0.024,
-                                    ),
-                                    end: Offset.zero,
-                                  ).animate(_shellCurve),
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: isCloseTransition ? 0.93 : 0.968,
-                                      end: 1.0,
-                                    ).animate(_shellCurve),
-                                    child: RepaintBoundary(
-                                      key: _editorRepaintKey,
-                                      child: editorSurface,
+                            ExcludeFocus(
+                              excluding: currentTab == null,
+                              child: ExcludeSemantics(
+                                excluding: currentTab == null,
+                                child: IgnorePointer(
+                                  ignoring: currentTab == null,
+                                  child: FadeTransition(
+                                    opacity: isCloseTransition
+                                        ? _editorFadeClose
+                                        : _editorFadeEnter,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: Offset(
+                                          0,
+                                          isCloseTransition ? 0.045 : 0.024,
+                                        ),
+                                        end: Offset.zero,
+                                      ).animate(_shellCurve),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: isCloseTransition
+                                              ? 0.93
+                                              : 0.968,
+                                          end: 1.0,
+                                        ).animate(_shellCurve),
+                                        child: RepaintBoundary(
+                                          key: _editorRepaintKey,
+                                          child: editorSurface,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1546,6 +1587,7 @@ class _TabEntrance extends StatefulWidget {
 class _TabEntranceState extends State<_TabEntrance>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final CurvedAnimation _curved;
 
   @override
   void initState() {
@@ -1555,6 +1597,10 @@ class _TabEntranceState extends State<_TabEntrance>
       duration: widget.animateIn ? MeowoMotion.enterFast : Duration.zero,
       value: widget.animateIn ? 0.0 : 1.0,
     );
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.standard,
+    );
     if (widget.animateIn) {
       _controller.forward();
     }
@@ -1562,6 +1608,7 @@ class _TabEntranceState extends State<_TabEntrance>
 
   @override
   void dispose() {
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -1569,15 +1616,11 @@ class _TabEntranceState extends State<_TabEntrance>
   @override
   Widget build(BuildContext context) {
     if (!widget.animateIn && _controller.isCompleted) return widget.child;
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: MeowoMotion.standard,
-    );
     return SizeTransition(
-      sizeFactor: curved,
+      sizeFactor: _curved,
       axis: Axis.horizontal,
       alignment: AlignmentDirectional.centerStart,
-      child: FadeTransition(opacity: curved, child: widget.child),
+      child: FadeTransition(opacity: _curved, child: widget.child),
     );
   }
 }
@@ -1601,6 +1644,7 @@ class _ClosingTabPhantom extends StatefulWidget {
 class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final CurvedAnimation _curved;
 
   @override
   void initState() {
@@ -1614,11 +1658,17 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
           widget.onDone();
         }
       });
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.standard,
+      reverseCurve: MeowoMotion.exit,
+    );
     _controller.reverse();
   }
 
   @override
   void dispose() {
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -1631,19 +1681,14 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
       DocumentKind.infinite => Icons.open_with,
       DocumentKind.paged => Icons.description_outlined,
     };
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: MeowoMotion.standard,
-      reverseCurve: MeowoMotion.exit,
-    );
     return IgnorePointer(
       child: ExcludeSemantics(
         child: SizeTransition(
-          sizeFactor: curved,
+          sizeFactor: _curved,
           axis: Axis.horizontal,
           alignment: AlignmentDirectional.centerStart,
           child: FadeTransition(
-            opacity: curved,
+            opacity: _curved,
             child: Padding(
               padding: const EdgeInsetsDirectional.only(end: 4),
               child: Container(

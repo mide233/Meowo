@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
+import '../../ui/motion.dart';
+import '../../ui/tokens.dart';
 import 'ink_geometry.dart';
 import 'page_painter.dart';
 
@@ -26,7 +29,7 @@ Future<ImageEditResult?> showImageEditorDialog(
   required ui.Image image,
   required ImageElement element,
 }) {
-  return showDialog<ImageEditResult>(
+  return showMeowoDialog<ImageEditResult>(
     context: context,
     builder: (context) => _ImageEditDialog(image: image, element: element),
   );
@@ -176,39 +179,46 @@ class _CropSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 64,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12),
+    final scheme = Theme.of(context).colorScheme;
+    final pct = (value * 100).round();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: MeowoType.captionStyle(scheme.onSurface),
+            ),
           ),
-        ),
-        Expanded(
-          child: Semantics(
-            label: label,
-            child: Slider(
+          Expanded(
+            child: MeowoExpressiveSlider(
               value: value.clamp(0.0, 1.0),
               min: 0,
               max: 1,
-              semanticFormatterCallback: (next) => '${(next * 100).round()}%',
+              trackHeight: 8.0,
+              thumbHeight: 22.0,
+              semanticLabel: '$label $pct%',
               onChanged: onChanged,
             ),
           ),
-        ),
-        SizedBox(
-          width: 52,
-          child: Text(
-            '${(value * 100).round()}%',
-            textAlign: TextAlign.right,
-            maxLines: 1,
-            style: const TextStyle(fontSize: 12),
+          SizedBox(
+            width: 52,
+            child: Text(
+              '$pct%',
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              style: MeowoType.captionStyle(
+                pct > 0 ? scheme.primary : scheme.onSurfaceVariant,
+                tabularFigures: true,
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

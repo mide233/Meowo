@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
+import '../../ui/motion.dart';
 
 Future<String?> showMarkdownEditor(
   BuildContext context, {
   required String initial,
   required String title,
 }) {
-  return showDialog<String>(
+  return showMeowoDialog<String>(
     context: context,
     builder: (context) => _MarkdownEditorDialog(initial: initial, title: title),
   );
@@ -186,16 +188,23 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SegmentedButton<bool>(
+          MeowoSegmentedControl<bool>(
+            value: _showPreviewOnly,
+            onChanged: (value) => setState(() => _showPreviewOnly = value),
             segments: [
-              ButtonSegment(value: false, label: Text(l10n.markdownSource)),
-              ButtonSegment(value: true, label: Text(l10n.markdownPreview)),
+              MeowoSegment(value: false, label: l10n.markdownSource),
+              MeowoSegment(value: true, label: l10n.markdownPreview),
             ],
-            selected: {_showPreviewOnly},
-            onSelectionChanged: (value) => setState(() => _showPreviewOnly = value.first),
           ),
           const SizedBox(height: 10),
-          Expanded(child: _showPreviewOnly ? preview : source),
+          Expanded(
+            child: MeowoFadeThrough(
+              child: KeyedSubtree(
+                key: ValueKey(_showPreviewOnly),
+                child: _showPreviewOnly ? preview : source,
+              ),
+            ),
+          ),
         ],
       );
     }

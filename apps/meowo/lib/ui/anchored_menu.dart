@@ -101,7 +101,7 @@ class _MeowoAnchoredMenuButtonState<T>
     } finally {
       _opening = false;
     }
-    if (!mounted) return;
+    if (!mounted || !widget.enabled) return;
     if (result != null) {
       widget.onSelected?.call(result);
     } else {
@@ -207,6 +207,7 @@ class MeowoAnchoredMenuRoute<T> extends PopupRoute<T> {
       ),
     );
 
+    final safeInsets = MediaQuery.paddingOf(context);
     return MediaQuery.removePadding(
       context: context,
       removeTop: true,
@@ -215,7 +216,6 @@ class MeowoAnchoredMenuRoute<T> extends PopupRoute<T> {
       removeRight: true,
       child: Builder(
         builder: (context) {
-          final safeInsets = MediaQuery.paddingOf(context);
           final textDirection = Directionality.of(context);
           final reduced = MeowoMotion.reduce(context);
           return CustomSingleChildLayout(
@@ -410,69 +410,58 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
       );
     }
 
+    final shape = MeowoSurface.superellipse(
+      widget.menuRadius,
+      side: widget.borderSide,
+    );
+    final platter = RepaintBoundary(
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: widget.surfaceColor,
+          shape: shape,
+          shadows: widget.shadows,
+        ),
+        child: ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(widget.menuRadius),
+          child: widget.child,
+        ),
+      ),
+    );
     return _AnchorOriginMeasurer(
       anchor: widget.anchor,
       currentOrigin: () => _origin.value,
       onOrigin: _updateOrigin,
       child: AnimatedBuilder(
         animation: Listenable.merge([widget.animation, _origin]),
-        child: widget.child,
-        builder: (context, menuChild) {
+        child: platter,
+        builder: (context, cachedPlatter) {
           final rawT = widget.animation.value.clamp(0.0, 1.0);
           final isReversing =
               widget.animation.status == AnimationStatus.reverse;
 
           final double scale;
           final double platterOpacity;
-          final double contentOpacity;
-          final double cornerRadius;
 
           if (!isReversing) {
             final springVal = rawT >= 1.0
                 ? 1.0
                 : widget.openSpring.x(rawT * widget.openSeconds);
-            scale = lerpDouble(0.74, 1.0, springVal)!.clamp(0.70, 1.03);
-            platterOpacity = (rawT / 0.20).clamp(0.0, 1.0);
-            contentOpacity = ((rawT - 0.05) / 0.32).clamp(0.0, 1.0);
-            cornerRadius = lerpDouble(
-              28.0,
-              widget.menuRadius,
-              springVal.clamp(0.0, 1.0),
-            )!;
+            scale = lerpDouble(0.76, 1.0, springVal)!.clamp(0.72, 1.03);
+            platterOpacity = (rawT / 0.24).clamp(0.0, 1.0);
           } else {
             final dismissT = Curves.easeOutCubic.transform(rawT);
             scale = lerpDouble(0.84, 1.0, dismissT)!;
             platterOpacity = dismissT;
-            contentOpacity = Curves.easeIn.transform(rawT);
-            cornerRadius = lerpDouble(24.0, widget.menuRadius, dismissT)!;
           }
-
-          final shape = MeowoSurface.superellipse(
-            cornerRadius,
-            side: widget.borderSide,
-          );
 
           return IgnorePointer(
             ignoring: isReversing,
-            child: Opacity(
-              opacity: platterOpacity,
+            child: FadeTransition(
+              opacity: AlwaysStoppedAnimation<double>(platterOpacity),
               child: Transform.scale(
                 scale: scale,
                 alignment: _origin.value,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: widget.surfaceColor,
-                    shape: shape,
-                    shadows: widget.shadows,
-                  ),
-                  child: ClipRSuperellipse(
-                    borderRadius: BorderRadius.circular(cornerRadius),
-                    child: Opacity(
-                      opacity: contentOpacity,
-                      child: menuChild,
-                    ),
-                  ),
-                ),
+                child: cachedPlatter,
               ),
             ),
           );

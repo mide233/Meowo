@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
+import 'motion.dart';
 
 /// Shows an error SnackBar with a foreground color that matches the custom
 /// error container background in both light and dark themes.
@@ -20,13 +21,17 @@ void showErrorSnackBar(BuildContext context, String message) {
 /// Shows a simple modal message dialog. Useful above bottom sheets where a
 /// SnackBar attached to the underlying Scaffold would be hidden.
 Future<void> showMessageDialog(BuildContext context, String message) {
-  return showDialog<void>(
+  return showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       content: Text(message),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
+          onPressed: () {
+            if (ModalRoute.of(dialogContext)?.isCurrent ?? false) {
+              Navigator.pop(dialogContext);
+            }
+          },
           child: Text(dialogContext.l10n.close),
         ),
       ],

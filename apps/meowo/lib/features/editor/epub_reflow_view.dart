@@ -7,6 +7,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
+import '../../ui/motion.dart';
 import 'editor_controller.dart';
 
 enum EpubTheme { paper, sepia, mint, dark }
@@ -217,13 +219,18 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                       icon: const Icon(Icons.text_decrease, size: 20),
                     ),
                     Expanded(
-                      child: Slider(
-                        value: _fontSize,
-                        min: 10,
-                        max: 28,
-                        divisions: 9,
-                        label: '${_fontSize.round()} pt',
-                        onChanged: updateFont,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: MeowoExpressiveSlider(
+                          value: _fontSize,
+                          min: 10,
+                          max: 28,
+                          divisions: 9,
+                          trackHeight: 8.0,
+                          thumbHeight: 22.0,
+                          semanticLabel: '${l10n.fontSize} ${_fontSize.round()} pt',
+                          onChanged: updateFont,
+                        ),
                       ),
                     ),
                     IconButton.filledTonal(
@@ -352,8 +359,12 @@ class _EpubReflowViewState extends State<EpubReflowView> {
           });
         }
         final page = _page;
-        return ColoredBox(
+        return AnimatedContainer(
           key: const ValueKey('epub-reflow-view'),
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterFast,
+          curve: Curves.easeOutCubic,
           color: _bgColor,
           child: Column(
             children: [

@@ -24,6 +24,7 @@ import 'package:meowo/features/editor/ink_geometry.dart';
 import 'package:meowo/features/editor/markdown_text.dart';
 import 'package:meowo/features/editor/text_style_dialog.dart';
 import 'package:meowo/l10n/l10n.dart';
+import 'package:meowo/ui/controls.dart';
 import 'package:meowo/ui/theme.dart';
 
 import 'test_helpers.dart';
@@ -1393,20 +1394,20 @@ void main() {
     );
     final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
     expect(dialog.scrollable, isTrue);
-    final fontSlider = tester.widget<Slider>(
+    final fontSlider = tester.widget<MeowoExpressiveSlider>(
       find.byKey(const ValueKey('text-style-font-size')),
     );
     expect(fontSlider.min, 8);
     expect(fontSlider.max, 72);
     expect(fontSlider.semanticFormatterCallback, isNotNull);
     expect(fontSlider.semanticFormatterCallback!(24), '24 pt');
-    final lineSlider = tester.widget<Slider>(
+    final lineSlider = tester.widget<MeowoExpressiveSlider>(
       find.byKey(const ValueKey('text-style-line-height')),
     );
     expect(lineSlider.min, 1);
     expect(lineSlider.max, 3);
     expect(lineSlider.semanticFormatterCallback, isNotNull);
-    final opacitySlider = tester.widget<Slider>(
+    final opacitySlider = tester.widget<MeowoExpressiveSlider>(
       find.byKey(const ValueKey('text-style-opacity')),
     );
     expect(opacitySlider.min, 0);
@@ -1441,15 +1442,15 @@ void main() {
     );
 
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(24);
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-line-height')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-line-height')))
         .onChanged!(2.0);
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
         .onChanged!(0.5);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-align-center')));
@@ -1486,7 +1487,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('selection-text-style')));
     await tester.pumpAndSettle();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(30);
     await tester.pump();
     await tester.tap(find.widgetWithText(TextButton, l10n.cancel));
@@ -1501,7 +1502,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('selection-text-style')));
     await tester.pumpAndSettle();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
         .onChanged!(0);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-apply')));
@@ -1516,7 +1517,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+          .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
           .value,
       0,
     );
@@ -1552,15 +1553,15 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
     const blue = Color(0xFF275D8C);
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(20);
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-line-height')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-line-height')))
         .onChanged!(1.8);
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
         .onChanged!(0.8);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-align-right')));
@@ -1597,7 +1598,7 @@ void main() {
       findsOneWidget,
     );
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
         .onChanged!(0);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-apply')));
@@ -1611,7 +1612,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<Slider>(find.byKey(const ValueKey('text-style-opacity')))
+          .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-opacity')))
           .value,
       0,
     );
@@ -1902,7 +1903,7 @@ void main() {
     await tester.runAsync(() => controller.goToPage(1));
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(30);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-apply')));
@@ -1925,7 +1926,7 @@ void main() {
     await tester.runAsync(() => controller.goToPage(1));
     await tester.pump();
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(28);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('text-style-apply')));
@@ -2194,7 +2195,7 @@ void main() {
       ),
       isTrue,
     );
-    final opacitySlider = tester.widget<Slider>(
+    final opacitySlider = tester.widget<MeowoExpressiveSlider>(
       find.byKey(const ValueKey('text-style-opacity')),
     );
     expect(opacitySlider.min, 0);

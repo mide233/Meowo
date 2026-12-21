@@ -51,7 +51,13 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   void didUpdateWidget(covariant PagePickerSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _filter = 'all';
+      _jumpError = null;
+      _errorText = null;
+      _scrolledToCurrent = false;
+      _tileKeys.clear();
       _scheduleReaderInfoLoad();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
     }
   }
 
@@ -162,7 +168,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   void _selectPage(int index) {
     if (widget.onSelectPage != null) {
       widget.onSelectPage!(index);
-    } else if (Navigator.of(context).canPop()) {
+    } else if (ModalRoute.of(context)?.isCurrent ?? false) {
       Navigator.of(context).pop(index);
     }
   }
@@ -222,7 +228,8 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       setState(() => _errorText = context.l10n.insertPageFailed);
       return;
     }
-    if (!widget.keepOpenOnInsert && Navigator.of(context).canPop()) {
+    if (!widget.keepOpenOnInsert &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
       Navigator.of(context).pop();
     }
   }

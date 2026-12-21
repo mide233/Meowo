@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../ui/motion.dart';
+import '../../ui/theme.dart';
 
 /// Custom-painted physical writing instruments (Pen, Chisel Highlighter,
 /// Architectural Eraser) that rise out of the dock with spring motion when
@@ -416,7 +417,7 @@ class LiveInkPreviewRibbon extends StatelessWidget {
     return Container(
       height: 58,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
+        color: AppColors.paper,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: 0.65),

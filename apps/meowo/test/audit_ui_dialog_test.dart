@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/image_edit_dialog.dart';
 import 'package:meowo/features/editor/markdown_dialog.dart';
+import 'package:meowo/ui/controls.dart';
 import 'package:meowo/features/editor/markdown_text.dart';
 import 'package:meowo/features/editor/pressure_curve_dialog.dart';
 import 'package:meowo/features/editor/text_style_dialog.dart';
@@ -266,7 +267,7 @@ void main() {
     expect(richPixels.any((value) => value != 0), isTrue);
 
     tester
-        .widget<Slider>(find.byKey(const ValueKey('text-style-font-size')))
+        .widget<MeowoExpressiveSlider>(find.byKey(const ValueKey('text-style-font-size')))
         .onChanged!(24);
     await tester.pump();
     await tester.ensureVisible(find.byKey(const ValueKey('text-style-align-center')));

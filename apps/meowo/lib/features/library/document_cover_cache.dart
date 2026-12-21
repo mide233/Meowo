@@ -33,11 +33,30 @@ class DocumentCoverCache extends ChangeNotifier {
   final int maxConcurrent;
 
   final LinkedHashMap<String, ui.Image> _cache = LinkedHashMap();
+  final List<ui.Image> _retired = [];
+  final List<Timer> _retireTimers = [];
   final Set<String> _inFlight = {};
   final Set<String> _failed = {};
   final Queue<DocumentSummary> _queue = Queue();
   int _active = 0;
   bool _disposed = false;
+
+  void _retireImage(ui.Image? img) {
+    if (img == null) return;
+    if (_disposed) {
+      img.dispose();
+      return;
+    }
+    _retired.add(img);
+    late Timer timer;
+    timer = Timer(const Duration(milliseconds: 260), () {
+      _retireTimers.remove(timer);
+      if (_retired.remove(img)) {
+        img.dispose();
+      }
+    });
+    _retireTimers.add(timer);
+  }
 
   static String cacheKeyFor(DocumentSummary doc) =>
       '${doc.id}:${doc.updatedAt}:${doc.pageCount}';
@@ -119,12 +138,12 @@ class DocumentCoverCache extends ChangeNotifier {
             if (existing.startsWith('${doc.id}:') && existing != key) existing,
         ];
         for (final stale in staleKeys) {
-          _cache.remove(stale)?.dispose();
+          _retireImage(_cache.remove(stale));
         }
         _cache[key] = image;
         while (_cache.length > maxEntries) {
           final oldestKey = _cache.keys.first;
-          _cache.remove(oldestKey)?.dispose();
+          _retireImage(_cache.remove(oldestKey));
         }
         notifyListeners();
       } else {
@@ -263,6 +282,14 @@ class DocumentCoverCache extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _queue.clear();
+    for (final timer in _retireTimers) {
+      timer.cancel();
+    }
+    _retireTimers.clear();
+    for (final img in _retired) {
+      img.dispose();
+    }
+    _retired.clear();
     for (final img in _cache.values) {
       img.dispose();
     }
