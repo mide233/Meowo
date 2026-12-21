@@ -162,7 +162,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   void _selectPage(int index) {
     if (widget.onSelectPage != null) {
       widget.onSelectPage!(index);
-    } else {
+    } else if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop(index);
     }
   }
@@ -222,7 +222,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       setState(() => _errorText = context.l10n.insertPageFailed);
       return;
     }
-    if (!widget.keepOpenOnInsert) {
+    if (!widget.keepOpenOnInsert && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
   }
@@ -393,7 +393,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         final ok = controller.addPageAfterCurrent();
         if (!mounted) return;
         if (ok) {
-          Navigator.of(context).pop();
+          if (!widget.keepOpenOnInsert && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
         } else {
           setState(() => _errorText = context.l10n.insertPageFailed);
         }
@@ -982,7 +984,11 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
               IconButton(
                 key: const ValueKey('page-picker-close'),
                 tooltip: l10n.close,
-                onPressed: () => Navigator.of(context).pop(),
+                onPressed: () {
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  }
+                },
                 icon: const Icon(Icons.close),
               ),
             ],

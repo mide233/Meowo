@@ -489,7 +489,11 @@ class _QuickTileButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => Navigator.of(context).pop(action.value),
+        onTap: () {
+          if (ModalRoute.of(context)?.isCurrent ?? false) {
+            Navigator.of(context).pop(action.value);
+          }
+        },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
           child: Column(
@@ -548,7 +552,11 @@ class _ExportGridMenuEntryState extends State<_ExportGridMenuEntry> {
           borderRadius: BorderRadius.circular(10),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => Navigator.of(context).pop(action.value),
+            onTap: () {
+              if (ModalRoute.of(context)?.isCurrent ?? false) {
+                Navigator.of(context).pop(action.value);
+              }
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               child: Row(

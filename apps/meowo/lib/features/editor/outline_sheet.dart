@@ -110,7 +110,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
         if (controller.pageIndex != origin) {
           controller.recordJumpOrigin(origin);
         }
-        if (!widget.keepOpenOnNavigate) {
+        if (!widget.keepOpenOnNavigate && Navigator.of(context).canPop()) {
           Navigator.of(context).pop();
         }
       } else {

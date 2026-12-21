@@ -68,8 +68,10 @@ class MeowoAnchoredMenuButton<T> extends StatefulWidget {
 
 class _MeowoAnchoredMenuButtonState<T>
     extends State<MeowoAnchoredMenuButton<T>> {
+  bool _opening = false;
+
   Future<void> _showMenu() async {
-    if (!widget.enabled) return;
+    if (!widget.enabled || _opening) return;
     final items = widget.itemBuilder(context);
     if (items.isEmpty) return;
 
@@ -84,15 +86,21 @@ class _MeowoAnchoredMenuButtonState<T>
       context,
     ).modalBarrierDismissLabel;
 
-    final result = await Navigator.of(context).push<T>(
-      MeowoAnchoredMenuRoute<T>(
-        anchor: anchor,
-        items: items,
-        constraints: widget.constraints,
-        placement: widget.placement,
-        barrierLabel: barrierLabel,
-      ),
-    );
+    _opening = true;
+    T? result;
+    try {
+      result = await Navigator.of(context).push<T>(
+        MeowoAnchoredMenuRoute<T>(
+          anchor: anchor,
+          items: items,
+          constraints: widget.constraints,
+          placement: widget.placement,
+          barrierLabel: barrierLabel,
+        ),
+      );
+    } finally {
+      _opening = false;
+    }
     if (!mounted) return;
     if (result != null) {
       widget.onSelected?.call(result);
@@ -379,8 +387,12 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
   @override
   Widget build(BuildContext context) {
     if (widget.reduced) {
-      return FadeTransition(
-        opacity: widget.animation,
+      return ListenableBuilder(
+        listenable: widget.animation,
+        builder: (context, child) => IgnorePointer(
+          ignoring: widget.animation.status == AnimationStatus.reverse,
+          child: FadeTransition(opacity: widget.animation, child: child),
+        ),
         child: DecoratedBox(
           decoration: ShapeDecoration(
             color: widget.surfaceColor,
@@ -440,22 +452,25 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
             side: widget.borderSide,
           );
 
-          return Opacity(
-            opacity: platterOpacity,
-            child: Transform.scale(
-              scale: scale,
-              alignment: _origin.value,
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: widget.surfaceColor,
-                  shape: shape,
-                  shadows: widget.shadows,
-                ),
-                child: ClipRSuperellipse(
-                  borderRadius: BorderRadius.circular(cornerRadius),
-                  child: Opacity(
-                    opacity: contentOpacity,
-                    child: menuChild,
+          return IgnorePointer(
+            ignoring: isReversing,
+            child: Opacity(
+              opacity: platterOpacity,
+              child: Transform.scale(
+                scale: scale,
+                alignment: _origin.value,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: widget.surfaceColor,
+                    shape: shape,
+                    shadows: widget.shadows,
+                  ),
+                  child: ClipRSuperellipse(
+                    borderRadius: BorderRadius.circular(cornerRadius),
+                    child: Opacity(
+                      opacity: contentOpacity,
+                      child: menuChild,
+                    ),
                   ),
                 ),
               ),
