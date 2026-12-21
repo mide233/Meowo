@@ -6356,10 +6356,10 @@ void main() {
     expect(find.text(l10n.readingProgressFormat(1, 2)), findsNothing);
     final bottomProgress = find.descendant(
       of: find.byKey(const ValueKey('reader-bottom-bar')),
-      matching: find.byType(LinearProgressIndicator),
+      matching: find.byType(MeowoExpressiveScrubberTrack),
     );
     expect(
-      tester.widget<LinearProgressIndicator>(bottomProgress).value,
+      tester.widget<MeowoExpressiveScrubberTrack>(bottomProgress).value,
       closeTo(0.5, 1e-6),
     );
 
@@ -6368,7 +6368,7 @@ void main() {
     expect(controller.pageIndex, 1);
     expect(find.text(l10n.readingProgressFormat('12', 2)), findsOneWidget);
     expect(
-      tester.widget<LinearProgressIndicator>(bottomProgress).value,
+      tester.widget<MeowoExpressiveScrubberTrack>(bottomProgress).value,
       closeTo(1.0, 1e-6),
     );
     await tester.tap(find.byKey(const ValueKey('reader-prev')));

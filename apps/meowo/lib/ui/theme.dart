@@ -15,8 +15,8 @@ abstract final class AppColors {
   static const Color paperShadow = Color(0x1A241E16);
   static const Color ink = Color(0xFF2B2A27);
   static const Color ruledLine = Color(0xFFB9CEDB);
-  static const Color lightBackground = Color(0xFFFAF8F4);
-  static const Color darkBackground = Color(0xFF161513);
+  static const Color lightBackground = Color(0xFFF3F2EE);
+  static const Color darkBackground = Color(0xFF111112);
 
   static const List<Color> penPalette = [
     Color(0xFF2B2A27),
@@ -40,6 +40,9 @@ abstract final class AppColors {
 }
 
 abstract final class MeowoTheme {
+  static Color _calmNeutral(Color raw, Color anchor, double blend) =>
+      Color.lerp(raw, anchor, blend) ?? raw;
+
   static ThemeData light({DynamicPalette? dynamicPalette}) {
     if (dynamicPalette != null) {
       return _dynamicLight(dynamicPalette);
@@ -62,19 +65,19 @@ abstract final class MeowoTheme {
       tertiaryContainer: const Color(0xFFD7EBE0),
       onTertiaryContainer: const Color(0xFF0E291E),
       surface: AppColors.lightBackground,
-      onSurface: const Color(0xFF1E1C19),
-      onSurfaceVariant: const Color(0xFF5C5750),
+      onSurface: const Color(0xFF1B1A18),
+      onSurfaceVariant: const Color(0xFF5D5953),
       surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFF4F1EB),
-      surfaceContainer: const Color(0xFFEEEAE2),
-      surfaceContainerHigh: const Color(0xFFE7E2D8),
-      surfaceContainerHighest: const Color(0xFFDFD9CD),
+      surfaceContainerLow: const Color(0xFFECEAE5),
+      surfaceContainer: AppColors.lightBackground,
+      surfaceContainerHigh: const Color(0xFFE6E3DC),
+      surfaceContainerHighest: const Color(0xFFDCD8CF),
       outline: const Color(0xFF8C857B),
-      outlineVariant: const Color(0xFFE0DAD0),
-      shadow: const Color(0xFF241E16),
+      outlineVariant: const Color(0xFFDDD8CE),
+      shadow: const Color(0xFF1A1713),
       scrim: const Color(0xFF000000),
-      inverseSurface: const Color(0xFF2E2B27),
-      onInverseSurface: const Color(0xFFF7F4EE),
+      inverseSurface: const Color(0xFF2C2A27),
+      onInverseSurface: const Color(0xFFF7F5F0),
       inversePrimary: const Color(0xFFEAB27E),
     );
     return _base(scheme, AppColors.lightBackground);
@@ -102,27 +105,27 @@ abstract final class MeowoTheme {
       tertiaryContainer: const Color(0xFF244D3B),
       onTertiaryContainer: const Color(0xFFD3EFE0),
       surface: AppColors.darkBackground,
-      onSurface: const Color(0xFFEBE7DF),
-      onSurfaceVariant: const Color(0xFFB3ACA1),
-      surfaceContainerLowest: const Color(0xFF11100E),
-      surfaceContainerLow: const Color(0xFF1D1B18),
-      surfaceContainer: const Color(0xFF24211D),
-      surfaceContainerHigh: const Color(0xFF2E2A25),
-      surfaceContainerHighest: const Color(0xFF38342E),
-      outline: const Color(0xFF8A8277),
-      outlineVariant: const Color(0xFF3C3730),
+      onSurface: const Color(0xFFF3F1EC),
+      onSurfaceVariant: const Color(0xFFB3AEA6),
+      surfaceContainerLowest: const Color(0xFF0B0B0C),
+      surfaceContainerLow: const Color(0xFF171719),
+      surfaceContainer: const Color(0xFF1F1F22),
+      surfaceContainerHigh: const Color(0xFF29292D),
+      surfaceContainerHighest: const Color(0xFF35353A),
+      outline: const Color(0xFF8A857E),
+      outlineVariant: const Color(0xFF3A3835),
       shadow: const Color(0xFF000000),
       scrim: const Color(0xFF000000),
-      inverseSurface: const Color(0xFFEBE7DF),
-      onInverseSurface: const Color(0xFF23201C),
+      inverseSurface: const Color(0xFFF0EEE9),
+      onInverseSurface: const Color(0xFF1E1D1B),
       inversePrimary: AppColors.accent,
     );
     return _base(scheme, AppColors.darkBackground);
   }
 
-  /// Material You (Monet) light theme: adopts wallpaper-derived HCT primary,
-  /// secondary, and tertiary palettes while keeping surfaces ultra-clean and
-  /// eye-friendly for long reading and handwriting sessions.
+  /// Material You (Monet) light theme: keeps wallpaper-derived accents vivid
+  /// while calibrating neutral surfaces to crisp paper-gray lightness steps so
+  /// structure reads through surface fills rather than wireframe borders.
   static ThemeData _dynamicLight(DynamicPalette palette) {
     final base = ColorScheme.fromSeed(
       seedColor: palette.accent1,
@@ -143,6 +146,11 @@ abstract final class MeowoTheme {
             dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
           )
         : null;
+    final pageTone = _calmNeutral(
+      base.surfaceContainer,
+      const Color(0xFFF2F2F5),
+      0.55,
+    );
     final scheme = base.copyWith(
       secondary: secondaryScheme?.primary ?? base.secondary,
       onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
@@ -156,13 +164,31 @@ abstract final class MeowoTheme {
           tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
       onTertiaryContainer:
           tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+      surface: _calmNeutral(base.surface, const Color(0xFFF8F8FA), 0.55),
       surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: _calmNeutral(
+        base.surfaceContainerLow,
+        const Color(0xFFECECF0),
+        0.55,
+      ),
+      surfaceContainer: pageTone,
+      surfaceContainerHigh: _calmNeutral(
+        base.surfaceContainerHigh,
+        const Color(0xFFE5E6EB),
+        0.55,
+      ),
+      surfaceContainerHighest: _calmNeutral(
+        base.surfaceContainerHighest,
+        const Color(0xFFDCDDE4),
+        0.55,
+      ),
     );
-    return _base(scheme, scheme.surface);
+    return _base(scheme, pageTone);
   }
 
-  /// Material You (Monet) dark theme: deep Monet-tinted obsidian surfaces with
-  /// luminous wallpaper-matched accents and crisp contrast.
+  /// Material You (Monet) dark theme: deep obsidian page with wider dark
+  /// container tone steps (matching modern dark-surface legibility) and crisp
+  /// lifted titles.
   static ThemeData _dynamicDark(DynamicPalette palette) {
     final base = ColorScheme.fromSeed(
       seedColor: palette.accent1,
@@ -183,6 +209,7 @@ abstract final class MeowoTheme {
             dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
           )
         : null;
+    final darkPage = _calmNeutral(base.surface, const Color(0xFF101012), 0.6);
     final scheme = base.copyWith(
       secondary: secondaryScheme?.primary ?? base.secondary,
       onSecondary: secondaryScheme?.onPrimary ?? base.onSecondary,
@@ -196,99 +223,144 @@ abstract final class MeowoTheme {
           tertiaryScheme?.primaryContainer ?? base.tertiaryContainer,
       onTertiaryContainer:
           tertiaryScheme?.onPrimaryContainer ?? base.onTertiaryContainer,
+      onSurface: _calmNeutral(base.onSurface, const Color(0xFFF5F5F7), 0.55),
+      surface: darkPage,
+      surfaceContainerLowest: const Color(0xFF0A0A0C),
+      surfaceContainerLow: _calmNeutral(
+        base.surfaceContainerLow,
+        const Color(0xFF17171A),
+        0.65,
+      ),
+      surfaceContainer: _calmNeutral(
+        base.surfaceContainer,
+        const Color(0xFF1F1F24),
+        0.65,
+      ),
+      surfaceContainerHigh: _calmNeutral(
+        base.surfaceContainerHigh,
+        const Color(0xFF292930),
+        0.65,
+      ),
+      surfaceContainerHighest: _calmNeutral(
+        base.surfaceContainerHighest,
+        const Color(0xFF35353E),
+        0.65,
+      ),
     );
-    return _base(scheme, scheme.surface);
+    return _base(scheme, darkPage);
   }
 
   static ThemeData _base(ColorScheme scheme, Color background) {
     final isLight = scheme.brightness == Brightness.light;
+    final dividerColor = scheme.onSurface.withValues(
+      alpha: isLight ? 0.10 : 0.12,
+    );
+    final cardFill = isLight
+        ? scheme.surfaceContainerLowest
+        : scheme.surfaceContainer;
+    final floatingFill = isLight
+        ? scheme.surfaceContainerLowest
+        : scheme.surfaceContainerHigh;
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       visualDensity: VisualDensity.standard,
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
+        backgroundColor: background,
         foregroundColor: scheme.onSurface,
         elevation: 0,
-        scrolledUnderElevation: 1,
+        scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
       ),
       cardTheme: CardThemeData(
-        color: scheme.surfaceContainerLowest,
+        color: cardFill,
         surfaceTintColor: Colors.transparent,
-        elevation: isLight ? 0.5 : 0,
-        shadowColor: scheme.shadow.withValues(alpha: isLight ? 0.14 : 0.3),
+        elevation: 0,
+        shadowColor: Colors.transparent,
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: isLight ? 0.72 : 0.85),
-            width: 0.9,
-          ),
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(18)),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: scheme.surfaceContainerLowest,
+        color: floatingFill,
         surfaceTintColor: Colors.transparent,
-        elevation: 2,
-        shadowColor: scheme.shadow.withValues(alpha: 0.14),
+        elevation: isLight ? 4 : 8,
+        shadowColor: scheme.shadow.withValues(alpha: isLight ? 0.14 : 0.42),
         menuPadding: const EdgeInsets.symmetric(vertical: 6),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.72)),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(20)),
+          side: isLight
+              ? BorderSide.none
+              : BorderSide(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  width: 0.8,
+                ),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: isLight
+            ? scheme.surfaceContainer
+            : scheme.surfaceContainer,
         surfaceTintColor: Colors.transparent,
-        dragHandleColor: scheme.outlineVariant,
-        shape: const RoundedRectangleBorder(
+        dragHandleColor: scheme.onSurface.withValues(alpha: 0.22),
+        shape: const RoundedSuperellipseBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: floatingFill,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(28)),
+        ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          side: BorderSide(color: scheme.outlineVariant),
+          shape: const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+          ),
+          side: BorderSide(color: dividerColor),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surfaceContainerLowest,
+        fillColor: isLight
+            ? scheme.surfaceContainerLowest
+            : scheme.surfaceContainerHigh,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderSide: BorderSide(color: dividerColor),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.85)),
+          borderSide: BorderSide(color: dividerColor),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          borderSide: BorderSide(color: scheme.primary, width: 1.6),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: scheme.surfaceContainerHigh,
         selectedColor: scheme.primaryContainer,
         checkmarkColor: scheme.onPrimaryContainer,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.8)),
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+        ),
+        side: BorderSide.none,
         labelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w500,
@@ -299,17 +371,19 @@ abstract final class MeowoTheme {
         behavior: SnackBarBehavior.floating,
         backgroundColor: scheme.inverseSurface,
         contentTextStyle: TextStyle(color: scheme.onInverseSurface, fontSize: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
       ),
       dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant.withValues(alpha: 0.7),
+        color: dividerColor,
         space: 1,
         thickness: 0.8,
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: scheme.inverseSurface,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
         ),
         textStyle: TextStyle(color: scheme.onInverseSurface, fontSize: 12),
       ),

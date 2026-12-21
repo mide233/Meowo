@@ -786,22 +786,25 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     decoration: InputDecoration(
                       isDense: true,
                       filled: true,
-                      fillColor: scheme.surfaceContainerLow,
+                      fillColor: MeowoSurface.blockColor(scheme),
                       hintText: l10n.jumpToPage,
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
+                        horizontal: 12,
                         vertical: 8,
                       ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: 0.6),
-                        ),
+                        borderRadius: BorderRadius.circular(100),
+                        borderSide: BorderSide.none,
                       ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(100),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(100),
                         borderSide: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: 0.55),
+                          color: scheme.primary.withValues(alpha: 0.72),
+                          width: 1.5,
                         ),
                       ),
                       suffixIconConstraints: const BoxConstraints(
@@ -833,9 +836,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                       minimumSize: const Size(36, 36),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                      backgroundColor: MeowoSurface.blockColor(scheme),
+                      side: BorderSide.none,
+                      shape: MeowoSurface.superellipse(12),
                     ),
                     child: const Icon(Icons.note_add_outlined, size: 18),
                   ),
@@ -899,10 +902,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   ChoiceChip(
                     key: ValueKey('page-filter-${item.$1}'),
                     showCheckmark: false,
+                    side: BorderSide.none,
+                    backgroundColor: MeowoSurface.blockColor(scheme),
+                    selectedColor: scheme.primary,
+                    shape: MeowoSurface.superellipse(100),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
+                      horizontal: 7,
                       vertical: 0,
                     ),
                     labelPadding: const EdgeInsets.symmetric(horizontal: 2),
@@ -910,6 +917,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                       item.$2,
                       style: TextStyle(
                         fontSize: 11.5,
+                        color: _filter == item.$1
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
                         fontWeight: _filter == item.$1
                             ? FontWeight.w600
                             : FontWeight.w500,
@@ -1281,14 +1291,15 @@ class _PageTileState extends State<_PageTile> {
         child: AnimatedContainer(
           duration: reduced ? Duration.zero : MeowoMotion.exitFast,
           curve: MeowoMotion.standard,
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: widget.selected
-                ? scheme.primaryContainer.withValues(alpha: 0.22)
-                : scheme.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: widget.selected ? scheme.primary : scheme.outlineVariant,
-              width: widget.selected ? 2 : 1,
+                ? scheme.onSurface.withValues(alpha: 0.07)
+                : MeowoSurface.cardColor(scheme),
+            shape: MeowoSurface.superellipse(
+              15,
+              side: widget.selected
+                  ? BorderSide(color: scheme.primary, width: 1.8)
+                  : BorderSide.none,
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -1478,12 +1489,16 @@ class _PageTileState extends State<_PageTile> {
       child: AnimatedContainer(
         duration: reducedGrid ? Duration.zero : MeowoMotion.exitFast,
         curve: MeowoMotion.standard,
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: widget.selected ? scheme.primary : scheme.outlineVariant,
-            width: widget.selected ? 2 : 1,
+        decoration: ShapeDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          shape: MeowoSurface.superellipse(
+            15,
+            side: widget.selected
+                ? BorderSide(color: scheme.primary, width: 1.8)
+                : BorderSide(
+                    color: MeowoSurface.dividerColor(scheme),
+                    width: 0.7,
+                  ),
           ),
         ),
         clipBehavior: Clip.antiAlias,

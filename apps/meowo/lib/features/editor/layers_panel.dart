@@ -34,7 +34,7 @@ class LayersPanel extends StatelessWidget {
         final layers = page?.layers ?? const <PageLayer>[];
         final ordered = layers.reversed.toList();
         return Material(
-          color: scheme.surface,
+          color: MeowoSurface.chromeColor(scheme),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -78,11 +78,11 @@ class LayersPanel extends StatelessWidget {
                           : MeowoMotion.enterFast,
                       curve: MeowoMotion.standard,
                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
+                      decoration: ShapeDecoration(
                         color: active
-                            ? scheme.secondaryContainer.withValues(alpha: 0.65)
+                            ? scheme.onSurface.withValues(alpha: 0.075)
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
+                        shape: MeowoSurface.superellipse(14),
                       ),
                       child: Column(
                         children: [
@@ -238,28 +238,29 @@ class _LayerOpacitySliderState extends State<_LayerOpacitySlider> {
     return Row(
       children: [
         const Icon(Icons.opacity, size: 15),
+        const SizedBox(width: 8),
         Expanded(
-          child: Semantics(
-            label: l10n.layerOpacity,
-            child: Slider(
-              value: _value.clamp(0.0, 1.0),
-              min: 0.05,
-              max: 1,
-              semanticFormatterCallback: (value) => '${(value * 100).round()}%',
-              onChanged: widget.controller.readOnly
-                  ? null
-                  : (value) => setState(() {
-                      _dragging = true;
-                      _value = value;
-                    }),
-              onChangeEnd: (value) {
-                setState(() {
-                  _dragging = false;
-                  _value = value;
-                });
-                widget.controller.setLayerOpacity(widget.layer.id, value);
-              },
-            ),
+          child: MeowoExpressiveSlider(
+            value: _value.clamp(0.05, 1.0),
+            min: 0.05,
+            max: 1.0,
+            trackHeight: 8,
+            thumbHeight: 22,
+            semanticLabel: l10n.layerOpacity,
+            semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+            onChanged: widget.controller.readOnly
+                ? null
+                : (value) => setState(() {
+                    _dragging = true;
+                    _value = value;
+                  }),
+            onChangeEnd: (value) {
+              setState(() {
+                _dragging = false;
+                _value = value;
+              });
+              widget.controller.setLayerOpacity(widget.layer.id, value);
+            },
           ),
         ),
         SizedBox(

@@ -1,33 +1,63 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
-/// Shared motion tokens and reusable primitives calibrated for crisp,
-/// zero-bounce tactile interaction that honors system reduced-motion settings.
+/// Shared motion tokens, spring curves, and reusable primitives calibrated for
+/// responsive, physically grounded interaction that honors system
+/// reduced-motion settings.
 abstract final class MeowoMotion {
   /// Critically damped ease-out curve (zero overshoot / bounce: 0).
   static const Curve standard = Cubic(0.2, 0.0, 0.0, 1.0);
   static const Curve exit = Curves.easeOut;
+
+  /// Spring descriptions calibrated for tactile native feel.
+  static final SpringDescription springSnappy =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 420, ratio: 0.86);
+  static final SpringDescription springFluid =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 280, ratio: 0.82);
+  static final SpringDescription springGentle =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 220, ratio: 0.90);
+
+  /// Curve adapter that evaluates [springSnappy] smoothly to an exact 1.0 end.
+  static final Curve springCurve = MeowoSpringCurve(
+    springSnappy,
+    seconds: 0.28,
+  );
 
   static const Duration enterFast = Duration(milliseconds: 160);
   static const Duration enterMedium = Duration(milliseconds: 240);
   static const Duration enterPanel = Duration(milliseconds: 300);
 
   /// Exits always run shorter and subtler than enters.
-  static const Duration exitFast = Duration(milliseconds: 140);
+  static const Duration exitFast = Duration(milliseconds: 135);
 
-  static const Duration pressDuration = Duration(milliseconds: 150);
+  static const Duration pressDuration = Duration(milliseconds: 140);
   static const double pressScale = 0.96;
 
-  /// Snappy popup menu transition (95ms open / 70ms dismiss) so Flutter's
-  /// internal staggered PopupMenuRoute opens immediately without sluggishness.
+  /// Snappy popup menu transition so menus open crisply without sluggishness.
   static const AnimationStyle menuAnimationStyle = AnimationStyle(
-    duration: Duration(milliseconds: 95),
-    reverseDuration: Duration(milliseconds: 70),
+    duration: Duration(milliseconds: 120),
+    reverseDuration: Duration(milliseconds: 80),
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeIn,
   );
 
   static bool reduce(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context);
+}
+
+/// Evaluates a [SpringSimulation] over [seconds] and smoothly blends any tiny
+/// tail residual so `transform(1.0)` always lands cleanly at `1.0`.
+class MeowoSpringCurve extends Curve {
+  MeowoSpringCurve(SpringDescription spring, {required this.seconds})
+    : _simulation = SpringSimulation(spring, 0, 1, 0);
+
+  final double seconds;
+  final SpringSimulation _simulation;
+  late final double _residual = 1.0 - _simulation.x(seconds);
+
+  @override
+  double transformInternal(double t) =>
+      _simulation.x(t * seconds) + _residual * t;
 }
 
 /// Tactile press scale (`0.96` over `150ms` ease-out). Disabled controls never
@@ -341,6 +371,67 @@ class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
           child: widget.child,
         ),
       ),
+    );
+  }
+}
+
+/// Two-phase Material 3 Fade-Through transition for switching peer views
+/// (e.g., Library categories or folders) without muddy text-on-text overlap:
+/// the outgoing child fades cleanly out in the first 30% of the timeline while
+/// the incoming child fades in and lifts subtly (`0.96 -> 1.0`) across the
+/// remaining 70%.
+class MeowoFadeThrough extends StatelessWidget {
+  const MeowoFadeThrough({
+    super.key,
+    required this.child,
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final Widget child;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MeowoMotion.reduce(context);
+    if (reduced) {
+      return child;
+    }
+    return AnimatedSwitcher(
+      duration: duration,
+      reverseDuration: Duration(milliseconds: (duration.inMilliseconds * 0.7).round()),
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.topCenter,
+        fit: StackFit.passthrough,
+        children: [
+          ...previousChildren,
+          ?currentChild,
+        ],
+      ),
+      transitionBuilder: (widget, animation) {
+        final isIncoming = widget.key == child.key;
+        if (isIncoming) {
+          final opacity = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
+          );
+          final scale = Tween<double>(begin: 0.965, end: 1.0).animate(
+            CurvedAnimation(
+              parent: animation,
+              curve: const Interval(0.30, 1.0, curve: MeowoMotion.standard),
+            ),
+          );
+          return FadeTransition(
+            opacity: opacity,
+            child: ScaleTransition(scale: scale, child: widget),
+          );
+        }
+        final outOpacity = CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0.68, 1.0, curve: Curves.easeInCubic),
+        );
+        return FadeTransition(opacity: outOpacity, child: widget);
+      },
+      child: child,
     );
   }
 }

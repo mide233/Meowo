@@ -10,6 +10,7 @@ import '../../core/models.dart';
 import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import 'editor_bars.dart';
@@ -250,7 +251,7 @@ class ReaderTopChrome extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  color: MeowoSurface.dividerColor(scheme),
                   width: 0.8,
                 ),
               ),
@@ -810,11 +811,10 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                     alignment: Alignment(scrubAlignX, 1.0),
                     child: Container(
                       width: controller.meta.isBook ? 132 : null,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerLowest,
-                        borderRadius: BorderRadius.circular(14),
-                        border: MeowoSurface.hairlineBorder(context),
-                        boxShadow: MeowoSurface.elevatedShadows(
+                      decoration: ShapeDecoration(
+                        color: MeowoSurface.floatingColor(scheme),
+                        shape: MeowoSurface.superellipse(16),
+                        shadows: MeowoSurface.elevatedShadows(
                           context,
                           floating: true,
                         ),
@@ -898,7 +898,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                 decoration: BoxDecoration(
                   border: Border(
                     top: BorderSide(
-                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      color: MeowoSurface.dividerColor(scheme),
                       width: 0.8,
                     ),
                   ),
@@ -1003,7 +1003,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                 }
                               },
                               child: SizedBox(
-                                height: 22,
+                                height: 26,
                                 child: Center(
                                   child: TweenAnimationBuilder<double>(
                                     tween: Tween<double>(end: fraction),
@@ -1013,22 +1013,9 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                         : MeowoMotion.enterFast,
                                     curve: MeowoMotion.standard,
                                     builder: (context, animVal, _) {
-                                      final active = _scrubPageIndex != null;
-                                      return AnimatedContainer(
-                                        duration: reduced
-                                            ? Duration.zero
-                                            : MeowoMotion.exitFast,
-                                        curve: MeowoMotion.standard,
-                                        height: active ? 7 : 4,
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                          child: LinearProgressIndicator(
-                                            value: animVal,
-                                            minHeight: 7,
-                                          ),
-                                        ),
+                                      return MeowoExpressiveScrubberTrack(
+                                        value: animVal,
+                                        active: _scrubPageIndex != null,
                                       );
                                     },
                                   ),
@@ -1110,6 +1097,74 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Expressive gapped-track superellipse progress scrubber used inside
+/// [ReaderBottomChrome], matching [MeowoExpressiveSlider]'s visual grammar.
+class MeowoExpressiveScrubberTrack extends StatefulWidget {
+  const MeowoExpressiveScrubberTrack({
+    super.key,
+    required this.value,
+    required this.active,
+  });
+
+  final double value;
+  final bool active;
+
+  @override
+  State<MeowoExpressiveScrubberTrack> createState() =>
+      _MeowoExpressiveScrubberTrackState();
+}
+
+class _MeowoExpressiveScrubberTrackState
+    extends State<MeowoExpressiveScrubberTrack>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _activation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 110),
+    value: widget.active ? 1.0 : 0.0,
+  );
+
+  @override
+  void didUpdateWidget(covariant MeowoExpressiveScrubberTrack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active != oldWidget.active) {
+      if (MeowoMotion.reduce(context)) {
+        _activation.value = widget.active ? 1.0 : 0.0;
+      } else if (widget.active) {
+        _activation.forward();
+      } else {
+        _activation.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _activation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: const Size(double.infinity, 24),
+        painter: MeowoGappedTrackPainter(
+          value: widget.value,
+          activation: _activation,
+          activeColor: scheme.primary,
+          inactiveColor: scheme.surfaceContainerHighest,
+          thumbColor: scheme.primary,
+          textDirection: Directionality.of(context),
+          trackHeight: 7.0,
+          thumbHeight: 18.0,
+          gap: 5.0,
+        ),
+      ),
     );
   }
 }

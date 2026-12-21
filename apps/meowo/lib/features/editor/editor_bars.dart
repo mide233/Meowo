@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
@@ -2594,12 +2595,15 @@ Future<void> _showQuickBrushSheet(
                     ),
                   ],
                 ),
-                Slider(
+                MeowoExpressiveSlider(
                   value: width.clamp(0.5, isHighlighter ? 40.0 : 20.0),
                   min: isHighlighter ? 6.0 : 0.5,
                   max: isHighlighter ? 40.0 : 20.0,
+                  semanticLabel: l10n.strokeWidth,
+                  semanticFormatterCallback: (v) => '${v.toStringAsFixed(1)} pt',
                   onChanged: controller.setActiveWidth,
                 ),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Text(
@@ -2615,11 +2619,12 @@ Future<void> _showQuickBrushSheet(
                     ),
                   ],
                 ),
-                Slider(
+                MeowoExpressiveSlider(
                   key: const ValueKey('ink-smoothing-slider'),
                   value: smoothing,
                   min: 0.0,
                   max: 1.0,
+                  semanticLabel: l10n.inkSmoothing,
                   onChanged: controller.brushState.setInkSmoothing,
                 ),
               ],

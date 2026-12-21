@@ -3,8 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
 import 'reader_sheets.dart';
@@ -41,7 +43,9 @@ class DocumentNavPanel extends StatelessWidget {
     final effectiveTab = isBook ? tab : DocumentNavTab.pages;
 
     return Material(
-      color: docked ? scheme.surface : scheme.surfaceContainerLowest,
+      color: docked
+          ? MeowoSurface.chromeColor(scheme)
+          : MeowoSurface.floatingColor(scheme),
       surfaceTintColor: Colors.transparent,
       child: Column(
         key: ValueKey(
@@ -57,11 +61,24 @@ class DocumentNavPanel extends StatelessWidget {
               children: [
                 if (isBook)
                   Expanded(
-                    child: _NavSegmentBar(
-                      selected: effectiveTab,
-                      pagesLabel: l10n.pagePickerTitle,
-                      outlineLabel: l10n.readerOutline,
+                    child: MeowoSegmentedControl<DocumentNavTab>(
+                      value: effectiveTab,
                       onChanged: onTabChanged,
+                      height: 36,
+                      segments: [
+                        MeowoSegment(
+                          key: const ValueKey('nav-tab-pages'),
+                          value: DocumentNavTab.pages,
+                          icon: Icons.grid_view_outlined,
+                          label: l10n.pagePickerTitle,
+                        ),
+                        MeowoSegment(
+                          key: const ValueKey('nav-tab-outline'),
+                          value: DocumentNavTab.outline,
+                          icon: Icons.toc,
+                          label: l10n.readerOutline,
+                        ),
+                      ],
                     ),
                   )
                 else
@@ -106,7 +123,7 @@ class DocumentNavPanel extends StatelessWidget {
           ),
           Divider(
             height: 1,
-            color: scheme.outlineVariant.withValues(alpha: 0.55),
+            color: MeowoSurface.dividerColor(scheme),
           ),
           Expanded(
             child: isBook
@@ -218,18 +235,14 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: Material(
-        color: scheme.surfaceContainerLowest,
+        color: MeowoSurface.floatingColor(scheme),
         surfaceTintColor: Colors.transparent,
-        elevation: 6,
-        shadowColor: scheme.shadow.withValues(alpha: 0.20),
+        elevation: 8,
+        shadowColor: scheme.shadow.withValues(alpha: 0.22),
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadiusDirectional.horizontal(
-            end: Radius.circular(24),
-          ),
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.65),
-            width: 0.9,
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadiusDirectional.horizontal(
+            end: Radius.circular(26),
           ),
         ),
         child: SizedBox(
@@ -250,130 +263,6 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _NavSegmentBar extends StatelessWidget {
-  const _NavSegmentBar({
-    required this.selected,
-    required this.pagesLabel,
-    required this.outlineLabel,
-    required this.onChanged,
-  });
-
-  final DocumentNavTab selected;
-  final String pagesLabel;
-  final String outlineLabel;
-  final ValueChanged<DocumentNavTab> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final reduced = MeowoMotion.reduce(context);
-    Widget buildLabel({
-      required Key key,
-      required DocumentNavTab tab,
-      required IconData icon,
-      required String label,
-    }) {
-      final active = selected == tab;
-      return Expanded(
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: key,
-            onTap: () => onChanged(tab),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 15,
-                    color: active ? scheme.primary : scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                        color: active
-                            ? scheme.onSurface
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.5),
-          width: 0.8,
-        ),
-      ),
-      child: Stack(
-        children: [
-          AnimatedAlign(
-            duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-            curve: MeowoMotion.standard,
-            alignment: selected == DocumentNavTab.pages
-                ? AlignmentDirectional.centerStart
-                : AlignmentDirectional.centerEnd,
-            child: FractionallySizedBox(
-              widthFactor: 0.5,
-              heightFactor: 1.0,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(9),
-                  boxShadow: [
-                    BoxShadow(
-                      color: scheme.shadow.withValues(alpha: 0.08),
-                      blurRadius: 5,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              buildLabel(
-                key: const ValueKey('nav-tab-pages'),
-                tab: DocumentNavTab.pages,
-                icon: Icons.grid_view_outlined,
-                label: pagesLabel,
-              ),
-              buildLabel(
-                key: const ValueKey('nav-tab-outline'),
-                tab: DocumentNavTab.outline,
-                icon: Icons.toc,
-                label: outlineLabel,
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

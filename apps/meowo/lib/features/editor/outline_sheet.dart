@@ -182,54 +182,21 @@ class _OutlineSheetState extends State<OutlineSheet> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: TextField(
-                key: const ValueKey('outline-filter-field'),
+              child: MeowoPillSearchField(
+                fieldKey: const ValueKey('outline-filter-field'),
                 controller: _filterController,
-                textInputAction: TextInputAction.search,
-                style: const TextStyle(fontSize: 13),
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: true,
-                  fillColor: scheme.surfaceContainerLow,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(
-                      color: scheme.outlineVariant.withValues(alpha: 0.55),
-                    ),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(
-                      color: scheme.outlineVariant.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  prefixIcon: const Icon(Icons.search, size: 17),
-                  hintText: l10n.outlineFilterHint,
-                  suffixIcon: AnimatedSwitcher(
-                    duration: MeowoMotion.reduce(context)
-                        ? Duration.zero
-                        : MeowoMotion.exitFast,
-                    child: _filterQuery.isEmpty
-                        ? const SizedBox.shrink(
-                            key: ValueKey('outline-filter-empty'),
-                          )
-                        : IconButton(
-                            key: const ValueKey('outline-filter-clear'),
-                            tooltip: l10n.searchClear,
-                            onPressed: () {
-                              _filterController.clear();
-                              setState(() => _filterQuery = '');
-                            },
-                            icon: const Icon(Icons.clear, size: 17),
-                          ),
-                  ),
-                ),
+                hintText: l10n.outlineFilterHint,
+                clearTooltip: l10n.searchClear,
+                clearButtonKey: const ValueKey('outline-filter-clear'),
+                fillColor: MeowoSurface.blockColor(scheme),
+                height: 36,
+                fontSize: 13,
                 onChanged: (value) {
                   setState(() => _filterQuery = value);
+                },
+                onClear: () {
+                  _filterController.clear();
+                  setState(() => _filterQuery = '');
                 },
               ),
             ),
