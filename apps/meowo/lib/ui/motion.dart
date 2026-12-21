@@ -435,3 +435,71 @@ class MeowoFadeThrough extends StatelessWidget {
     );
   }
 }
+
+/// Lightweight one-shot GPU entrance (`FadeTransition` + `SlideTransition`)
+/// used when mode-specific toolbar action clusters swap in while keeping the
+/// shared leading tabs & navigation buttons anchored in place.
+class MeowoEntranceFadeSlide extends StatefulWidget {
+  const MeowoEntranceFadeSlide({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.offset = const Offset(0.06, 0),
+    this.duration = const Duration(milliseconds: 185),
+  });
+
+  final Widget child;
+  final bool enabled;
+  final Offset offset;
+  final Duration duration;
+
+  @override
+  State<MeowoEntranceFadeSlide> createState() => _MeowoEntranceFadeSlideState();
+}
+
+class _MeowoEntranceFadeSlideState extends State<MeowoEntranceFadeSlide>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!widget.enabled || MeowoMotion.reduce(context)) {
+      _controller.value = 1.0;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return FadeTransition(
+      opacity: _curve,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: widget.offset,
+          end: Offset.zero,
+        ).animate(_curve),
+        child: widget.child,
+      ),
+    );
+  }
+}

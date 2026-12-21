@@ -225,6 +225,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.onPickPageMargins,
     this.navPanelOpen = false,
     this.leadingTabsSlot,
+    this.animateTrailing = false,
   });
 
   final EditorController controller;
@@ -237,6 +238,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback? onPickPageMargins;
   final bool navPanelOpen;
   final Widget? leadingTabsSlot;
+  final bool animateTrailing;
 
   @override
   Widget build(BuildContext context) {
@@ -316,29 +318,35 @@ class ReaderTopChrome extends StatelessWidget {
                             ),
                           ),
                         ),
-              if (controller.saveStatus == SaveStatus.failed)
-                IconButton(
-                  key: const ValueKey('reader-save-failed'),
-                  tooltip: l10n.saveFailedBody,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: MeowoControl.toolbarIconConstraints,
-                  onPressed: controller.retrySave,
-                  icon: Icon(
-                    Icons.error_outline,
-                    size: MeowoIconSize.md,
-                    color: scheme.error,
-                  ),
-                ),
-              IconButton(
-                key: const ValueKey('reader-search'),
-                tooltip: l10n.readerSearch,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: MeowoControl.toolbarIconConstraints,
-                onPressed: actions.onOpenSearch,
-                icon: const Icon(Icons.search, size: MeowoIconSize.md),
-              ),
+              MeowoEntranceFadeSlide(
+                enabled: animateTrailing,
+                offset: const Offset(0.08, 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (controller.saveStatus == SaveStatus.failed)
+                      IconButton(
+                        key: const ValueKey('reader-save-failed'),
+                        tooltip: l10n.saveFailedBody,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        onPressed: controller.retrySave,
+                        icon: Icon(
+                          Icons.error_outline,
+                          size: MeowoIconSize.md,
+                          color: scheme.error,
+                        ),
+                      ),
+                    IconButton(
+                      key: const ValueKey('reader-search'),
+                      tooltip: l10n.readerSearch,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      onPressed: actions.onOpenSearch,
+                      icon: const Icon(Icons.search, size: MeowoIconSize.md),
+                    ),
               IconButton(
                 key: const ValueKey('reader-bookmark'),
                 tooltip: controller.isCurrentPageBookmarked
@@ -521,6 +529,9 @@ class ReaderTopChrome extends StatelessWidget {
                     ),
                   ];
                 },
+              ),
+                  ],
+                ),
               ),
             ],
           ),

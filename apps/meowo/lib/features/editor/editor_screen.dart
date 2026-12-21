@@ -113,6 +113,7 @@ class EditorScreenState extends State<EditorScreen>
   bool _searchSheetOpen = false;
   bool _epubReflowActive = false;
   bool _focusMode = false;
+  bool _hasToggledReaderMode = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -150,6 +151,7 @@ class EditorScreenState extends State<EditorScreen>
       _searchSheetOpen = false;
       _epubReflowActive = false;
       _focusMode = false;
+      _hasToggledReaderMode = false;
       _layersPanelOpen = true;
       _navPanelOpen = false;
       _navPanelTab = DocumentNavTab.pages;
@@ -533,9 +535,7 @@ class EditorScreenState extends State<EditorScreen>
             }
           },
         };
-        final modeContent = controller.readerMode
-            ? _buildReaderMode(context, actions)
-            : _buildAnnotateMode(context, actions, l10n);
+        final modeContent = _buildDocumentWorkspace(context, actions, l10n);
         return CallbackShortcuts(
           bindings: shortcuts,
           child: modeContent,
@@ -700,326 +700,64 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
-  Widget _buildAnnotateMode(
+  /// Unified document workspace shared seamlessly across Reader and Annotate
+  /// modes. Keeping [CanvasView], [DocumentNavPanel], and the 48dp top bar
+  /// shell continuously mounted prevents full-tree remount flashes while
+  /// choreographing all mode-specific chrome (tool dock, scrubber, floating
+  /// pills, layers sidebar, surface tone, and scroll/canvas swap).
+  Widget _buildDocumentWorkspace(
     BuildContext context,
     EditorScreenActions actions,
     AppLocalizations l10n,
   ) {
+    final isReader = controller.readerMode;
     final reduced = MeowoMotion.reduce(context);
-    return Column(
-      children: [
-        MeowoReveal(
-          visible: !_focusMode,
-          slideOffset: const Offset(0, -0.18),
-          alignment: Alignment.topCenter,
-          child: EditorTopBar(
+    final showEpubReflow =
+        isReader &&
+        _epubReflowActive &&
+        controller.meta.book?.format == 'epub';
+
+    final Widget workspaceBody;
+    if (showEpubReflow) {
+      workspaceBody = KeyedSubtree(
+        key: const ValueKey('mode-epub-reflow'),
+        child: _wrapTabViewportTransition(
+          EpubReflowView(
             controller: controller,
-            actions: actions,
-            leadingTabsSlot: widget.leadingTabsSlot,
-            focusMode: _focusMode,
-            onToggleFocus: () => setState(() => _focusMode = !_focusMode),
-            navPanelOpen: _navPanelOpen,
-            layersPanelOpen: _layersPanelOpen,
-            onToggleNavPanel: controller.meta.isInfinite
-                ? null
-                : () => unawaited(
-                    controller.meta.isBook
-                        ? _openOutline()
-                        : _openPagePicker(),
-                  ),
+            onExitReflow: () => setState(() => _epubReflowActive = false),
+            onChromeToggle: _toggleReaderChrome,
           ),
-        ),
-        MeowoReveal(
-          visible: controller.readOnly && !_focusMode,
-          slideOffset: const Offset(0, -0.15),
-          alignment: Alignment.topCenter,
-          child: Material(
-            color: Theme.of(context).colorScheme.tertiaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.lock_outline,
-                    size: 15,
-                    color: Theme.of(context).colorScheme.onTertiaryContainer,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      l10n.readOnlyBanner,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onTertiaryContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 1040;
-              final floatingChrome = constraints.maxWidth >= 760;
-              final canvasSurface = Container(
-                color: controller.kind == DocumentKind.infinite
-                    ? Theme.of(context).colorScheme.surfaceContainerLowest
-                    : Theme.of(context).colorScheme.surfaceContainerLow,
-                child: Focus(
-                  autofocus: true,
-                  focusNode: _canvasFocusNode,
-                  onKeyEvent: _handleCanvasKeyEvent,
-                  child: CanvasView(
-                    key: _canvasKey,
-                    controller: controller,
-                    zoomNotifier: _zoomNotifier,
-                    onExternalLinkTap: _openExternalLink,
-                    onSaveFailure: _notifySaveFailure,
-                  ),
-                ),
-              );
-              final bottomChromeWidgets = Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  MeowoReveal(
-                    visible: controller.hasTextSelection,
-                    enterDuration: MeowoMotion.enterFast,
-                    slideOffset: const Offset(0, 0.14),
-                    alignment: Alignment.bottomCenter,
-                    animateSize: false,
-                    child: TextSelectionBar(
-                      controller: controller,
-                      onCopy: () => unawaited(_copySelectedText()),
-                      onClear: controller.clearTextSelection,
-                      onHighlight: controller.readOnly
-                          ? null
-                          : _highlightSelectedText,
-                      onQuote: controller.readOnly ? null : _quoteSelectedText,
-                    ),
-                  ),
-                  MeowoReveal(
-                    visible: !controller.hasTextSelection && controller.hasSelection,
-                    enterDuration: MeowoMotion.enterFast,
-                    slideOffset: const Offset(0, 0.14),
-                    alignment: Alignment.bottomCenter,
-                    child: SelectionBar(
-                      controller: controller,
-                      actions: actions,
-                    ),
-                  ),
-                  if (!controller.meta.isInfinite && !controller.readOnly)
-                    ListenableBuilder(
-                      listenable: controller.brushState,
-                      builder: (context, _) => MeowoReveal(
-                        visible: controller.brushState.zoomWindowOpen,
-                        slideOffset: const Offset(0, 0.12),
-                        alignment: Alignment.bottomCenter,
-                        child: ZoomWindowPanel(controller: controller),
-                      ),
-                    ),
-                  EditorBottomBar(
-                    controller: controller,
-                    actions: actions,
-                    zoomNotifier: _zoomNotifier,
-                    floatingOverlay: floatingChrome,
-                  ),
-                ],
-              );
-
-              final Widget workspacePane;
-              if (floatingChrome) {
-                workspacePane = Stack(
-                  children: [
-                    Positioned.fill(
-                      child: _wrapTabViewportTransition(canvasSurface),
-                    ),
-                    Positioned(
-                      top: 10,
-                      left: 14,
-                      right: 14,
-                      child: _chromeVisibility(
-                        visible: !_focusMode,
-                        hiddenOffset: const Offset(0, -1.2),
-                        child: EditorFloatingCornerPills(
-                          controller: controller,
-                          actions: actions,
-                          zoomNotifier: _zoomNotifier,
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: _chromeVisibility(
-                        visible: !_focusMode,
-                        hiddenOffset: const Offset(0, 1.1),
-                        child: bottomChromeWidgets,
-                      ),
-                    ),
-                    PositionedDirectional(
-                      top: 12,
-                      end: 14,
-                      child: ExcludeFocus(
-                        excluding: !_focusMode,
-                        child: ExcludeSemantics(
-                          excluding: !_focusMode,
-                          child: IgnorePointer(
-                            ignoring: !_focusMode,
-                            child: AnimatedOpacity(
-                              duration: _focusMode
-                                  ? MeowoMotion.enterFast
-                                  : MeowoMotion.exitFast,
-                              opacity: _focusMode ? 1.0 : 0.0,
-                              child: AnimatedScale(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : (_focusMode
-                                          ? MeowoMotion.enterFast
-                                          : MeowoMotion.exitFast),
-                                curve: _focusMode
-                                    ? MeowoMotion.standard
-                                    : MeowoMotion.exit,
-                                alignment: AlignmentDirectional.topEnd.resolve(
-                                  Directionality.of(context),
-                                ),
-                                scale: (_focusMode || reduced) ? 1.0 : 0.94,
-                                child: SafeArea(
-                                  bottom: false,
-                                  child: Tooltip(
-                                    message: l10n.exitFocusMode,
-                                    excludeFromSemantics: true,
-                                    child: Semantics(
-                                      button: true,
-                                      label: l10n.exitFocusMode,
-                                      child: _focusMode
-                                          ? Container(
-                                              key: const ValueKey(
-                                                'editor-focus-exit',
-                                              ),
-                                              decoration:
-                                                  MeowoSurface.floatingGlassDecoration(
-                                                    context,
-                                                    radius: 999,
-                                                  ),
-                                              child: Material(
-                                                type: MaterialType.transparency,
-                                                shape: const StadiumBorder(),
-                                                clipBehavior: Clip.antiAlias,
-                                                child: InkWell(
-                                                  customBorder:
-                                                      const StadiumBorder(),
-                                                  onTap: () => setState(
-                                                    () => _focusMode = false,
-                                                  ),
-                                                  child: Padding(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 12,
-                                                          vertical: 8,
-                                                        ),
-                                                    child: Icon(
-                                                      Icons
-                                                          .fullscreen_exit_rounded,
-                                                      size: 20,
-                                                      color: Theme.of(
-                                                        context,
-                                                      ).colorScheme.onSurface,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            )
-                                          : const SizedBox.shrink(),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              } else {
-                workspacePane = Column(
-                  children: [
-                    Expanded(child: _wrapTabViewportTransition(canvasSurface)),
-                    bottomChromeWidgets,
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  _buildDockedNavPanel(context, allowShow: !_focusMode),
-                  Expanded(child: workspacePane),
-                  if (wide)
-                    MeowoReveal(
-                      visible: _layersPanelOpen && !_focusMode,
-                      axis: Axis.horizontal,
-                      slideOffset: const Offset(0.12, 0),
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const VerticalDivider(width: 1),
-                          SizedBox(
-                            width: 248,
-                            child: LayersPanel(
-                              controller: controller,
-                              onClose: () =>
-                                  setState(() => _layersPanelOpen = false),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildReaderMode(BuildContext context, EditorScreenActions actions) {
-    final visible = _readerChromeVisible;
-    final useScroll = _readerScrollActive;
-    if (_epubReflowActive && controller.meta.book?.format == 'epub') {
-      return _wrapTabViewportTransition(
-        EpubReflowView(
-          controller: controller,
-          onExitReflow: () => setState(() => _epubReflowActive = false),
-          onChromeToggle: _toggleReaderChrome,
         ),
       );
-    }
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final hasJumpBack =
-        controller.jumpBackPageIndex != null &&
-        controller.jumpBackPageIndex != controller.pageIndex;
-    final double scrollOverlayBottom;
-    if (!visible) {
-      scrollOverlayBottom = safeBottom + 20;
     } else {
-      final searchExtra = _readerSearchBarVisible ? 56.0 : 0.0;
-      final jumpBackExtra = hasJumpBack ? 40.0 : 0.0;
-      scrollOverlayBottom = safeBottom + 104.0 + searchExtra + jumpBackExtra;
-    }
-    final readerSurface = Container(
-      color: Theme.of(context).colorScheme.surface,
-      child: useScroll
+      final readerVisible = _readerChromeVisible;
+      final useScroll = _readerScrollActive;
+      final topBarVisible = isReader ? readerVisible : !_focusMode;
+      final topChromeHeight =
+          kMeowoWorkspaceTopBarHeight + MediaQuery.paddingOf(context).top;
+      final safeBottom = MediaQuery.paddingOf(context).bottom;
+      final hasJumpBack =
+          controller.jumpBackPageIndex != null &&
+          controller.jumpBackPageIndex != controller.pageIndex;
+      final double scrollOverlayBottom;
+      if (!readerVisible) {
+        scrollOverlayBottom = safeBottom + 20;
+      } else {
+        final searchExtra = _readerSearchBarVisible ? 56.0 : 0.0;
+        final jumpBackExtra = hasJumpBack ? 40.0 : 0.0;
+        scrollOverlayBottom = safeBottom + 104.0 + searchExtra + jumpBackExtra;
+      }
+
+      final scheme = Theme.of(context).colorScheme;
+      final surfaceColor = isReader
+          ? scheme.surface
+          : (controller.kind == DocumentKind.infinite
+                ? scheme.surfaceContainerLowest
+                : scheme.surfaceContainerLow);
+
+      final Widget activeSurfaceWidget = useScroll
           ? Focus(
+              key: const ValueKey('surface-reader-scroll'),
               autofocus: true,
               focusNode: _readerScrollFocusNode,
               onKeyEvent: _handleCanvasKeyEvent,
@@ -1034,6 +772,7 @@ class EditorScreenState extends State<EditorScreen>
               ),
             )
           : Focus(
+              key: const ValueKey('surface-canvas'),
               autofocus: true,
               focusNode: _canvasFocusNode,
               onKeyEvent: _handleCanvasKeyEvent,
@@ -1041,123 +780,90 @@ class EditorScreenState extends State<EditorScreen>
                 key: _canvasKey,
                 controller: controller,
                 zoomNotifier: _zoomNotifier,
-                onReaderChromeToggle: _toggleReaderChrome,
+                onReaderChromeToggle: isReader ? _toggleReaderChrome : null,
                 onExternalLinkTap: _openExternalLink,
                 onSaveFailure: _notifySaveFailure,
               ),
-            ),
-    );
-    final reduced = MeowoMotion.reduce(context);
-    final topChromeHeight =
-        kMeowoWorkspaceTopBarHeight + MediaQuery.paddingOf(context).top;
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Row(
-            children: [
-              AnimatedPadding(
-                duration: reduced
-                    ? Duration.zero
-                    : (visible ? MeowoMotion.enterMedium : MeowoMotion.exitFast),
-                curve: visible ? MeowoMotion.standard : MeowoMotion.exit,
-                padding: EdgeInsets.only(top: visible ? topChromeHeight : 0.0),
-                child: _buildDockedNavPanel(context, allowShow: true),
+            );
+
+      final documentSurface = AnimatedContainer(
+        duration: reduced ? Duration.zero : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        color: surfaceColor,
+        child: AnimatedSwitcher(
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
+          reverseDuration: reduced
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            if (reduced) return FadeTransition(opacity: animation, child: child);
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.988, end: 1.0).animate(animation),
+                child: child,
               ),
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: _wrapTabViewportTransition(readerSurface),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          MeowoReveal(
-                            visible: controller.hasTextSelection,
-                            enterDuration: MeowoMotion.enterFast,
-                            slideOffset: const Offset(0, 0.14),
-                            alignment: Alignment.bottomCenter,
-                            animateSize: false,
-                            child: TextSelectionBar(
-                              controller: controller,
-                              onCopy: () => unawaited(_copySelectedText()),
-                              onClear: controller.clearTextSelection,
-                              onHighlight: controller.readOnly
-                                  ? null
-                                  : _highlightSelectedText,
-                              onQuote: controller.readOnly
-                                  ? null
-                                  : _quoteSelectedText,
-                            ),
-                          ),
-                          _chromeVisibility(
-                            visible: visible,
-                            hiddenOffset: const Offset(0, 0.35),
-                            child: Column(
-                              key: _readerBottomStackKey,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                MeowoReveal(
-                                  visible: _readerSearchBarVisible,
-                                  enterDuration: MeowoMotion.enterFast,
-                                  slideOffset: const Offset(0, 0.14),
-                                  alignment: Alignment.bottomCenter,
-                                  child: ReaderSearchMatchBar(
-                                    controller: controller,
-                                    onPrevious: () => unawaited(
-                                      _stepReaderSearchMatch(forward: false),
-                                    ),
-                                    onNext: () => unawaited(
-                                      _stepReaderSearchMatch(forward: true),
-                                    ),
-                                    onClear: _clearReaderSearch,
-                                  ),
-                                ),
-                                ReaderBottomChrome(
-                                  controller: controller,
-                                  onOpenPages: () =>
-                                      unawaited(_openPagePicker()),
-                                  onAnnotate: () {
-                                    unawaited(_exitReaderMode());
-                                  },
-                                  onPrevious: () =>
-                                      unawaited(_turnPageWithFeedback(-1)),
-                                  onNext: () =>
-                                      unawaited(_turnPageWithFeedback(1)),
-                                  onJumpToPage: (index) => unawaited(
-                                    _navigateToPage(index, recordJump: true),
-                                  ),
-                                  onJumpBack: () =>
-                                      unawaited(_jumpBackWithFeedback()),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+            );
+          },
+          child: activeSurfaceWidget,
+        ),
+      );
+
+      final textSelectionReveal = MeowoReveal(
+        visible: controller.hasTextSelection,
+        enterDuration: MeowoMotion.enterFast,
+        slideOffset: const Offset(0, 0.14),
+        alignment: Alignment.bottomCenter,
+        animateSize: false,
+        child: TextSelectionBar(
+          controller: controller,
+          onCopy: () => unawaited(_copySelectedText()),
+          onClear: controller.clearTextSelection,
+          onHighlight: controller.readOnly ? null : _highlightSelectedText,
+          onQuote: controller.readOnly ? null : _quoteSelectedText,
+        ),
+      );
+
+      final readOnlyBanner = Material(
+        color: scheme.tertiaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.lock_outline,
+                size: 15,
+                color: scheme.onTertiaryContainer,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  l10n.readOnlyBanner,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onTertiaryContainer,
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: _chromeVisibility(
-            visible: visible,
-            hiddenOffset: const Offset(0, -0.35),
-            child: ReaderTopChrome(
+      );
+
+      final topBarChrome = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isReader)
+            ReaderTopChrome(
               controller: controller,
               actions: actions,
               navPanelOpen: _navPanelOpen,
               leadingTabsSlot: widget.leadingTabsSlot,
+              animateTrailing: _hasToggledReaderMode,
               onExitReadingMode: () {
                 unawaited(_exitReaderMode());
               },
@@ -1178,10 +884,370 @@ class EditorScreenState extends State<EditorScreen>
                 }
               },
               onPickPageMargins: _pickPageMargins,
+            )
+          else
+            EditorTopBar(
+              controller: controller,
+              actions: actions,
+              leadingTabsSlot: widget.leadingTabsSlot,
+              animateTrailing: _hasToggledReaderMode,
+              focusMode: _focusMode,
+              onToggleFocus: () => setState(() => _focusMode = !_focusMode),
+              navPanelOpen: _navPanelOpen,
+              layersPanelOpen: _layersPanelOpen,
+              onToggleNavPanel: controller.meta.isInfinite
+                  ? null
+                  : () => unawaited(
+                      controller.meta.isBook
+                          ? _openOutline()
+                          : _openPagePicker(),
+                    ),
             ),
+          MeowoReveal(
+            visible: !isReader && controller.readOnly && !_focusMode,
+            slideOffset: const Offset(0, -0.15),
+            alignment: Alignment.topCenter,
+            child: readOnlyBanner,
           ),
+        ],
+      );
+
+      final double annotateContentTopInset = (!isReader && !_focusMode)
+          ? (topChromeHeight + (controller.readOnly ? 30.0 : 0.0))
+          : 0.0;
+
+      workspaceBody = KeyedSubtree(
+        key: const ValueKey('mode-workspace-main'),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 1040;
+                  final floatingChrome = constraints.maxWidth >= 760;
+
+                  final annotateBottomWidgets = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      textSelectionReveal,
+                      MeowoReveal(
+                        visible:
+                            !controller.hasTextSelection &&
+                            controller.hasSelection,
+                        enterDuration: MeowoMotion.enterFast,
+                        slideOffset: const Offset(0, 0.14),
+                        alignment: Alignment.bottomCenter,
+                        child: SelectionBar(
+                          controller: controller,
+                          actions: actions,
+                        ),
+                      ),
+                      if (!controller.meta.isInfinite && !controller.readOnly)
+                        ListenableBuilder(
+                          listenable: controller.brushState,
+                          builder: (context, _) => MeowoReveal(
+                            visible: controller.brushState.zoomWindowOpen,
+                            slideOffset: const Offset(0, 0.12),
+                            alignment: Alignment.bottomCenter,
+                            child: ZoomWindowPanel(controller: controller),
+                          ),
+                        ),
+                      EditorBottomBar(
+                        controller: controller,
+                        actions: actions,
+                        zoomNotifier: _zoomNotifier,
+                        floatingOverlay: floatingChrome,
+                      ),
+                    ],
+                  );
+
+                  final readerBottomWidgets = Column(
+                    key: _readerBottomStackKey,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MeowoReveal(
+                        visible: _readerSearchBarVisible,
+                        enterDuration: MeowoMotion.enterFast,
+                        slideOffset: const Offset(0, 0.14),
+                        alignment: Alignment.bottomCenter,
+                        child: ReaderSearchMatchBar(
+                          controller: controller,
+                          onPrevious: () => unawaited(
+                            _stepReaderSearchMatch(forward: false),
+                          ),
+                          onNext: () => unawaited(
+                            _stepReaderSearchMatch(forward: true),
+                          ),
+                          onClear: _clearReaderSearch,
+                        ),
+                      ),
+                      ReaderBottomChrome(
+                        controller: controller,
+                        onOpenPages: () => unawaited(_openPagePicker()),
+                        onAnnotate: () {
+                          unawaited(_exitReaderMode());
+                        },
+                        onPrevious: () => unawaited(_turnPageWithFeedback(-1)),
+                        onNext: () => unawaited(_turnPageWithFeedback(1)),
+                        onJumpToPage: (index) =>
+                            unawaited(_navigateToPage(index, recordJump: true)),
+                        onJumpBack: () => unawaited(_jumpBackWithFeedback()),
+                      ),
+                    ],
+                  );
+
+                  final Widget viewportStack = Stack(
+                    children: [
+                      Positioned.fill(
+                        child: _wrapTabViewportTransition(documentSurface),
+                      ),
+                      if (floatingChrome) ...[
+                        Positioned(
+                          top: 10,
+                          left: 14,
+                          right: 14,
+                          child: MeowoReveal(
+                            visible: !isReader && !_focusMode,
+                            animateSize: false,
+                            slideOffset: const Offset(0, -0.75),
+                            alignment: Alignment.topCenter,
+                            enterDuration: const Duration(milliseconds: 220),
+                            exitDuration: const Duration(milliseconds: 150),
+                            child: EditorFloatingCornerPills(
+                              controller: controller,
+                              actions: actions,
+                              zoomNotifier: _zoomNotifier,
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: MeowoReveal(
+                            visible: !isReader && !_focusMode,
+                            animateSize: false,
+                            slideOffset: const Offset(0, 0.55),
+                            alignment: Alignment.bottomCenter,
+                            enterDuration: const Duration(milliseconds: 220),
+                            exitDuration: const Duration(milliseconds: 150),
+                            child: annotateBottomWidgets,
+                          ),
+                        ),
+                        PositionedDirectional(
+                          top: 12,
+                          end: 14,
+                          child: ExcludeFocus(
+                            excluding: isReader || !_focusMode,
+                            child: ExcludeSemantics(
+                              excluding: isReader || !_focusMode,
+                              child: IgnorePointer(
+                                ignoring: isReader || !_focusMode,
+                                child: AnimatedOpacity(
+                                  duration: (!isReader && _focusMode)
+                                      ? MeowoMotion.enterFast
+                                      : MeowoMotion.exitFast,
+                                  opacity: (!isReader && _focusMode)
+                                      ? 1.0
+                                      : 0.0,
+                                  child: AnimatedScale(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : ((!isReader && _focusMode)
+                                              ? MeowoMotion.enterFast
+                                              : MeowoMotion.exitFast),
+                                    curve: (!isReader && _focusMode)
+                                        ? MeowoMotion.standard
+                                        : MeowoMotion.exit,
+                                    alignment: AlignmentDirectional.topEnd
+                                        .resolve(Directionality.of(context)),
+                                    scale: ((!isReader && _focusMode) || reduced)
+                                        ? 1.0
+                                        : 0.94,
+                                    child: SafeArea(
+                                      bottom: false,
+                                      child: Tooltip(
+                                        message: l10n.exitFocusMode,
+                                        excludeFromSemantics: true,
+                                        child: Semantics(
+                                          button: true,
+                                          label: l10n.exitFocusMode,
+                                          child: (!isReader && _focusMode)
+                                              ? Container(
+                                                  key: const ValueKey(
+                                                    'editor-focus-exit',
+                                                  ),
+                                                  decoration:
+                                                      MeowoSurface.floatingGlassDecoration(
+                                                        context,
+                                                        radius: 999,
+                                                      ),
+                                                  child: Material(
+                                                    type: MaterialType
+                                                        .transparency,
+                                                    shape:
+                                                        const StadiumBorder(),
+                                                    clipBehavior:
+                                                        Clip.antiAlias,
+                                                    child: InkWell(
+                                                      customBorder:
+                                                          const StadiumBorder(),
+                                                      onTap: () => setState(
+                                                        () =>
+                                                            _focusMode = false,
+                                                      ),
+                                                      child: Padding(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 12,
+                                                              vertical: 8,
+                                                            ),
+                                                        child: Icon(
+                                                          Icons
+                                                              .fullscreen_exit_rounded,
+                                                          size: 20,
+                                                          color:
+                                                              scheme.onSurface,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isReader) textSelectionReveal,
+                            MeowoReveal(
+                              visible: isReader && readerVisible,
+                              animateSize: false,
+                              slideOffset: const Offset(0, 0.45),
+                              alignment: Alignment.bottomCenter,
+                              enterDuration: const Duration(milliseconds: 220),
+                              exitDuration: const Duration(milliseconds: 150),
+                              child: readerBottomWidgets,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+
+                  final Widget workspacePane = floatingChrome
+                      ? viewportStack
+                      : Column(
+                          children: [
+                            Expanded(child: viewportStack),
+                            MeowoReveal(
+                              visible: !isReader,
+                              slideOffset: const Offset(0, 0.35),
+                              alignment: Alignment.bottomCenter,
+                              enterDuration: const Duration(milliseconds: 220),
+                              exitDuration: const Duration(milliseconds: 150),
+                              child: annotateBottomWidgets,
+                            ),
+                          ],
+                        );
+
+                  final panelTopPad = topBarVisible
+                      ? (topChromeHeight +
+                            (!isReader && controller.readOnly ? 30.0 : 0.0))
+                      : 0.0;
+
+                  return Row(
+                    children: [
+                      AnimatedPadding(
+                        duration: reduced
+                            ? Duration.zero
+                            : const Duration(milliseconds: 210),
+                        curve: Curves.easeOutCubic,
+                        padding: EdgeInsets.only(top: panelTopPad),
+                        child: _buildDockedNavPanel(
+                          context,
+                          allowShow: isReader || !_focusMode,
+                        ),
+                      ),
+                      Expanded(
+                        child: AnimatedPadding(
+                          duration: reduced
+                              ? Duration.zero
+                              : const Duration(milliseconds: 210),
+                          curve: Curves.easeOutCubic,
+                          padding: EdgeInsets.only(top: annotateContentTopInset),
+                          child: workspacePane,
+                        ),
+                      ),
+                      if (wide)
+                        AnimatedPadding(
+                          duration: reduced
+                              ? Duration.zero
+                              : const Duration(milliseconds: 210),
+                          curve: Curves.easeOutCubic,
+                          padding: EdgeInsets.only(top: panelTopPad),
+                          child: MeowoReveal(
+                            visible: !isReader && _layersPanelOpen && !_focusMode,
+                            axis: Axis.horizontal,
+                            slideOffset: const Offset(0.14, 0),
+                            alignment: AlignmentDirectional.centerStart,
+                            enterDuration: const Duration(milliseconds: 220),
+                            exitDuration: const Duration(milliseconds: 150),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const VerticalDivider(width: 1),
+                                SizedBox(
+                                  width: 248,
+                                  child: LayersPanel(
+                                    controller: controller,
+                                    onClose: () =>
+                                        setState(() => _layersPanelOpen = false),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _chromeVisibility(
+                visible: topBarVisible,
+                hiddenOffset: const Offset(0, -0.35),
+                child: topBarChrome,
+              ),
+            ),
+          ],
         ),
-      ],
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
+      reverseDuration:
+          reduced ? Duration.zero : const Duration(milliseconds: 150),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: workspaceBody,
     );
   }
 
@@ -1414,7 +1480,10 @@ class EditorScreenState extends State<EditorScreen>
     controller.setReaderMode(true);
     controller.setTool(EditorTool.hand);
     if (!mounted) return;
-    setState(() => _readerChromeVisible = true);
+    setState(() {
+      _hasToggledReaderMode = true;
+      _readerChromeVisible = true;
+    });
     _requestReaderSurfaceFocus();
   }
 
@@ -1431,7 +1500,10 @@ class EditorScreenState extends State<EditorScreen>
     controller.setReaderMode(false);
     controller.setTool(controller.readOnly ? EditorTool.hand : EditorTool.pen);
     if (!mounted) return;
-    setState(() => _readerChromeVisible = true);
+    setState(() {
+      _hasToggledReaderMode = true;
+      _readerChromeVisible = true;
+    });
     _requestReaderSurfaceFocus();
   }
 

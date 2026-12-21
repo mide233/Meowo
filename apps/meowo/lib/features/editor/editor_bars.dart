@@ -106,6 +106,7 @@ class EditorTopBar extends StatelessWidget {
     this.navPanelOpen = false,
     this.layersPanelOpen = false,
     this.onToggleNavPanel,
+    this.animateTrailing = false,
   });
 
   final EditorController controller;
@@ -116,6 +117,7 @@ class EditorTopBar extends StatelessWidget {
   final bool navPanelOpen;
   final bool layersPanelOpen;
   final VoidCallback? onToggleNavPanel;
+  final bool animateTrailing;
 
   Future<void> _exportSelected(BuildContext context, String value) async {
     switch (value) {
@@ -236,43 +238,51 @@ class EditorTopBar extends StatelessWidget {
                     ),
                   ),
                 ),
-              _SaveIndicator(controller: controller, compact: compact),
-              IconButton(
-                tooltip: l10n.undo,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: MeowoControl.toolbarIconConstraints,
-                onPressed: controller.canUndo ? controller.undo : null,
-                icon: const Icon(Icons.undo, size: MeowoIconSize.md),
-              ),
-              IconButton(
-                tooltip: l10n.redo,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: MeowoControl.toolbarIconConstraints,
-                onPressed: controller.canRedo ? controller.redo : null,
-                icon: const Icon(Icons.redo, size: MeowoIconSize.md),
-              ),
-              IconButton(
-                tooltip: l10n.layers,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: MeowoControl.toolbarIconConstraints,
-                isSelected: layersPanelOpen,
-                onPressed: actions.onToggleLayers,
-                icon: Icon(
-                  layersPanelOpen ? Icons.layers : Icons.layers_outlined,
-                  size: MeowoIconSize.md,
-                  color: layersPanelOpen ? scheme.primary : null,
-                ),
-              ),
-              if (controller.meta.isBook && !compact)
-                IconButton(
-                  key: const ValueKey('editor-reading-mode'),
-                  tooltip: l10n.readingMode,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: MeowoControl.toolbarIconConstraints,
+              MeowoEntranceFadeSlide(
+                enabled: animateTrailing,
+                offset: const Offset(0.08, 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SaveIndicator(controller: controller, compact: compact),
+                    IconButton(
+                      tooltip: l10n.undo,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      onPressed: controller.canUndo ? controller.undo : null,
+                      icon: const Icon(Icons.undo, size: MeowoIconSize.md),
+                    ),
+                    IconButton(
+                      tooltip: l10n.redo,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      onPressed: controller.canRedo ? controller.redo : null,
+                      icon: const Icon(Icons.redo, size: MeowoIconSize.md),
+                    ),
+                    IconButton(
+                      tooltip: l10n.layers,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      isSelected: layersPanelOpen,
+                      onPressed: actions.onToggleLayers,
+                      icon: Icon(
+                        layersPanelOpen
+                            ? Icons.layers
+                            : Icons.layers_outlined,
+                        size: MeowoIconSize.md,
+                        color: layersPanelOpen ? scheme.primary : null,
+                      ),
+                    ),
+                    if (controller.meta.isBook && !compact)
+                      IconButton(
+                        key: const ValueKey('editor-reading-mode'),
+                        tooltip: l10n.readingMode,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: MeowoControl.toolbarIconConstraints,
                   onPressed: actions.onEnterReadingMode,
                   icon: const Icon(
                     Icons.chrome_reader_mode_outlined,
@@ -406,6 +416,9 @@ class EditorTopBar extends StatelessWidget {
                     ],
                   ),
                 ],
+              ),
+                  ],
+                ),
               ),
             ],
           ),
