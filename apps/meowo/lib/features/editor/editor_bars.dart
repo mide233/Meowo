@@ -2813,13 +2813,13 @@ class EditorFloatingCornerPills extends StatelessWidget {
                       ? () => controller.turnPage(1)
                       : null,
                 ),
-                if (controller.meta.isBook)
-                  compactIcon(
-                    tooltip: l10n.bookSourceHint,
-                    icon: Icons.info_outline,
-                    onPressed: () =>
-                        showMessageDialog(context, l10n.bookSourceHint),
-                  ),
+                compactIcon(
+                  key: const ValueKey('editor-doc-details-button'),
+                  tooltip: l10n.documentDetails,
+                  icon: Icons.info_outline,
+                  onPressed: () =>
+                      _showDocumentDetailsDialog(context, controller),
+                ),
               ],
             ),
     );
@@ -2829,11 +2829,16 @@ class EditorFloatingCornerPills extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (!infinite) ...[
-            PopupMenuButton<String>(
+            MeowoAnchoredMenuButton<String>(
               tooltip: l10n.more,
-              icon: const Icon(Icons.more_horiz, size: 19),
+              icon: const Icon(Icons.more_horiz, size: MeowoIconSize.sm),
+              iconSize: MeowoIconSize.sm,
+              iconConstraints: const BoxConstraints(
+                minWidth: 34,
+                minHeight: 34,
+              ),
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              constraints: const BoxConstraints(minWidth: 176, maxWidth: 240),
               onSelected: (value) {
                 switch (value) {
                   case 'add':
@@ -2884,7 +2889,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
             ),
           ],
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsetsDirectional.fromSTEB(2, 0, 8, 0),
             child: _ZoomLabel(notifier: zoomNotifier),
           ),
         ],
@@ -2901,6 +2906,152 @@ class EditorFloatingCornerPills extends StatelessWidget {
   }
 }
 
+Future<void> _showDocumentDetailsDialog(
+  BuildContext context,
+  EditorController controller,
+) {
+  final l10n = context.l10n;
+  final scheme = Theme.of(context).colorScheme;
+  final meta = controller.meta;
+  final book = meta.book;
+  final isBook = meta.isBook;
+  final format = book?.format.toUpperCase() ?? '';
+  final kindLabel = switch (meta.kind) {
+    DocumentKind.book =>
+      format.isNotEmpty ? '${l10n.kindBook} · $format' : l10n.kindBook,
+    DocumentKind.infinite => l10n.kindInfinite,
+    DocumentKind.paged => l10n.kindPaged,
+  };
+  final author = book?.author.trim() ?? '';
+  final totalPages = controller.pages.length;
+  final totalAnnotations = controller.pages.fold<int>(
+    0,
+    (sum, page) => sum + page.annotationCount,
+  );
+  String formatTimestamp(int ms) {
+    if (ms <= 0) return '—';
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+
+  Widget detailRow(String label, String value, {bool tabular = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 84,
+            child: Text(
+              label,
+              style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: MeowoType.labelStyle(
+                scheme.onSurface,
+                weight: FontWeight.w500,
+                tabularFigures: tabular,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Row(
+        children: [
+          Icon(
+            isBook
+                ? Icons.menu_book_outlined
+                : (meta.isInfinite
+                      ? Icons.open_with
+                      : Icons.description_outlined),
+            size: MeowoIconSize.md,
+            color: scheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              l10n.documentDetails,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              detailRow(l10n.titleLabel, meta.title),
+              detailRow(l10n.documentType, kindLabel),
+              if (author.isNotEmpty) detailRow(l10n.documentAuthor, author),
+              detailRow(
+                l10n.pageOverview,
+                l10n.pageIndicator(
+                  controller.pageLabelOrNumber(controller.pageIndex),
+                  totalPages,
+                ),
+                tabular: true,
+              ),
+              detailRow(
+                l10n.documentAnnotations,
+                '$totalAnnotations',
+                tabular: true,
+              ),
+              if (!isBook && !meta.isInfinite)
+                detailRow(
+                  l10n.paperPreset,
+                  meta.paper.preset.toUpperCase(),
+                ),
+              detailRow(
+                l10n.sortCreated,
+                formatTimestamp(meta.createdAt),
+                tabular: true,
+              ),
+              detailRow(
+                l10n.sortUpdated,
+                formatTimestamp(meta.updatedAt),
+                tabular: true,
+              ),
+              if (isBook) ...[
+                const SizedBox(height: 10),
+                Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+                const SizedBox(height: 10),
+                Text(
+                  l10n.bookSourceHint,
+                  style: MeowoType.captionStyle(
+                    scheme.onSurfaceVariant,
+                    weight: FontWeight.w400,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: Text(l10n.close),
+        ),
+      ],
+    ),
+  );
+}
+
 class _ZoomLabel extends StatelessWidget {
   const _ZoomLabel({required this.notifier});
   final ValueNotifier<double> notifier;
@@ -2910,18 +3061,18 @@ class _ZoomLabel extends StatelessWidget {
     return ValueListenableBuilder<double>(
       valueListenable: notifier,
       builder: (context, zoom, _) => ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 46, maxWidth: 96),
+        constraints: const BoxConstraints(minWidth: 40, maxWidth: 80),
         child: Text(
           '${(zoom * 100).round()}%',
           key: const ValueKey('zoom-percentage'),
-          textAlign: TextAlign.right,
+          textAlign: TextAlign.center,
           maxLines: 1,
           softWrap: false,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontFeatures: const [FontFeature.tabularFigures()],
+          style: MeowoType.captionStyle(
+            Theme.of(context).colorScheme.onSurfaceVariant,
+            weight: FontWeight.w600,
+            tabularFigures: true,
           ),
         ),
       ),

@@ -1667,4 +1667,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get exitFocusMode => '退出专注模式';
+
+  @override
+  String get documentDetails => '文档详情';
+
+  @override
+  String get documentType => '类型';
+
+  @override
+  String get documentAuthor => '作者';
+
+  @override
+  String get documentAnnotations => '批注数';
 }

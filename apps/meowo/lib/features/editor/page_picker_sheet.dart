@@ -1301,13 +1301,20 @@ class _PageTileState extends State<_PageTile> {
             color: widget.selected
                 ? scheme.onSurface.withValues(alpha: 0.07)
                 : MeowoSurface.cardColor(scheme),
-            shape: MeowoSurface.superellipse(
-              15,
-              side: widget.selected
-                  ? BorderSide(color: scheme.primary, width: 1.8)
-                  : BorderSide.none,
-            ),
+            shape: MeowoSurface.superellipse(15),
           ),
+          foregroundDecoration: widget.selected
+              ? ShapeDecoration(
+                  shape: MeowoSurface.superellipse(
+                    15,
+                    side: BorderSide(
+                      color: scheme.primary,
+                      width: 2.0,
+                      strokeAlign: BorderSide.strokeAlignInside,
+                    ),
+                  ),
+                )
+              : null,
           clipBehavior: Clip.antiAlias,
           child: Material(
             type: MaterialType.transparency,
@@ -1497,13 +1504,21 @@ class _PageTileState extends State<_PageTile> {
         curve: MeowoMotion.standard,
         decoration: ShapeDecoration(
           color: MeowoSurface.cardColor(scheme),
+          shape: MeowoSurface.superellipse(15),
+        ),
+        foregroundDecoration: ShapeDecoration(
           shape: MeowoSurface.superellipse(
             15,
             side: widget.selected
-                ? BorderSide(color: scheme.primary, width: 1.8)
+                ? BorderSide(
+                    color: scheme.primary,
+                    width: 2.0,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  )
                 : BorderSide(
                     color: MeowoSurface.dividerColor(scheme),
-                    width: 0.7,
+                    width: 0.75,
+                    strokeAlign: BorderSide.strokeAlignInside,
                   ),
           ),
         ),

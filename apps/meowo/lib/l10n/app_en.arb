@@ -535,6 +535,10 @@
   "splitNotesSuffix": "Notes",
   "focusMode": "Focus mode",
   "exitFocusMode": "Exit focus mode",
+  "documentDetails": "Document details",
+  "documentType": "Type",
+  "documentAuthor": "Author",
+  "documentAnnotations": "Annotations",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

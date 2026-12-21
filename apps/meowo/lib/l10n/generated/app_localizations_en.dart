@@ -1704,4 +1704,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exitFocusMode => 'Exit focus mode';
+
+  @override
+  String get documentDetails => 'Document details';
+
+  @override
+  String get documentType => 'Type';
+
+  @override
+  String get documentAuthor => 'Author';
+
+  @override
+  String get documentAnnotations => 'Annotations';
 }

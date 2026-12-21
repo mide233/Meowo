@@ -3211,6 +3211,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exit focus mode'**
   String get exitFocusMode;
+
+  /// No description provided for @documentDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Document details'**
+  String get documentDetails;
+
+  /// No description provided for @documentType.
+  ///
+  /// In en, this message translates to:
+  /// **'Type'**
+  String get documentType;
+
+  /// No description provided for @documentAuthor.
+  ///
+  /// In en, this message translates to:
+  /// **'Author'**
+  String get documentAuthor;
+
+  /// No description provided for @documentAnnotations.
+  ///
+  /// In en, this message translates to:
+  /// **'Annotations'**
+  String get documentAnnotations;
 }
 
 class _AppLocalizationsDelegate

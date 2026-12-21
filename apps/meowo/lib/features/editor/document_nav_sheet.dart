@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
-import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -103,19 +102,6 @@ class DocumentNavPanel extends StatelessWidget {
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                  if (isBook && effectiveTab == DocumentNavTab.pages)
-                    IconButton(
-                      tooltip: l10n.bookSourceHint,
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: MeowoControl.toolbarIconConstraints,
-                      onPressed: () =>
-                          showMessageDialog(context, l10n.bookSourceHint),
-                      icon: const Icon(
-                        Icons.info_outline,
-                        size: MeowoIconSize.sm,
                       ),
                     ),
                   IconButton(

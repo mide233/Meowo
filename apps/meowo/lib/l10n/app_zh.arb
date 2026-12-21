@@ -535,6 +535,10 @@
   "splitNotesSuffix": "笔记",
   "focusMode": "专注模式",
   "exitFocusMode": "退出专注模式",
+  "documentDetails": "文档详情",
+  "documentType": "类型",
+  "documentAuthor": "作者",
+  "documentAnnotations": "批注数",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
