@@ -638,9 +638,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                   builder: (context, candidates, rejects) {
                                     final active = candidates.isNotEmpty;
                                     return AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 120,
-                                      ),
+                                      duration: reduced
+                                          ? Duration.zero
+                                          : MeowoMotion.exitFast,
+                                      curve: MeowoMotion.standard,
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(16),
                                         border: Border.all(
@@ -756,6 +757,185 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     ColorScheme scheme,
     List<PageSummary> pages,
   ) {
+    if (widget.embedded) {
+      // Compact, calm inspector header that keeps ~82% of the sidebar for
+      // live page thumbnails & list rows instead of stacked form chrome.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('page-jump-field'),
+                    controller: _jumpController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textInputAction: TextInputAction.go,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                    onChanged: (_) {
+                      if (_jumpError != null) setState(() => _jumpError = null);
+                    },
+                    onSubmitted: (_) => _submitJump(),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: scheme.surfaceContainerLow,
+                      hintText: l10n.jumpToPage,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(
+                          color: scheme.outlineVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(
+                          color: scheme.outlineVariant.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 32,
+                      ),
+                      suffixIcon: IconButton(
+                        key: const ValueKey('page-jump-go'),
+                        tooltip: l10n.go,
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _submitJump,
+                        icon: Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 17,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: l10n.addNotePage,
+                  child: OutlinedButton(
+                    key: const ValueKey('page-picker-add-note'),
+                    onPressed: controller.readOnly ? null : _insertNotePage,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(36, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Icon(Icons.note_add_outlined, size: 18),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('page-picker-view-toggle'),
+                  tooltip: _listView ? l10n.viewGrid : l10n.viewList,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    setState(() {
+                      _listView = !_listView;
+                      _scrolledToCurrent = false;
+                    });
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => _scrollToCurrent(),
+                    );
+                  },
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      _listView
+                          ? Icons.grid_view_outlined
+                          : Icons.view_agenda_outlined,
+                      key: ValueKey(_listView),
+                      size: 19,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_jumpError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, left: 4),
+                child: Text(
+                  _jumpError!,
+                  style: TextStyle(color: scheme.error, fontSize: 11.5),
+                ),
+              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 3),
+                  child: Text(
+                    pageCountText(l10n, pages.length),
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 11.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                for (final item in [
+                  ('all', l10n.filterAllPages),
+                  ('notes', l10n.filterNotePages),
+                  ('annotated', l10n.filterAnnotated),
+                  ('bookmarked', l10n.filterBookmarked),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('page-filter-${item.$1}'),
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 0,
+                    ),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    label: Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: _filter == item.$1
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    selected: _filter == item.$1,
+                    onSelected: (_) => setState(() {
+                      _filter = item.$1;
+                      _errorText = null;
+                    }),
+                  ),
+              ],
+            ),
+            if (_errorText != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _errorText!,
+                  key: const ValueKey('page-picker-error'),
+                  style: TextStyle(color: scheme.error, fontSize: 12),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     final book = controller.meta.book;
     final bookLine = controller.meta.isBook
         ? [
@@ -764,34 +944,33 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           ].join(' · ')
         : null;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, widget.embedded ? 8 : 4, 12, 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!widget.embedded)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    l10n.pagePickerTitle,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.pagePickerTitle,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
-                if (controller.meta.isBook)
-                  IconButton(
-                    tooltip: l10n.bookSourceHint,
-                    onPressed: () =>
-                        showMessageDialog(context, l10n.bookSourceHint),
-                    icon: const Icon(Icons.info_outline),
-                  ),
+              ),
+              if (controller.meta.isBook)
                 IconButton(
-                  key: const ValueKey('page-picker-close'),
-                  tooltip: l10n.close,
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                  tooltip: l10n.bookSourceHint,
+                  onPressed: () =>
+                      showMessageDialog(context, l10n.bookSourceHint),
+                  icon: const Icon(Icons.info_outline),
                 ),
-              ],
-            ),
+              IconButton(
+                key: const ValueKey('page-picker-close'),
+                tooltip: l10n.close,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
           Text(
             pageCountText(l10n, pages.length),
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
@@ -842,10 +1021,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
             ],
           ),
           const SizedBox(height: 8),
-          if (widget.embedded)
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
               children: [
                 for (final item in [
                   ('all', l10n.filterAllPages),
@@ -853,45 +1031,21 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   ('annotated', l10n.filterAnnotated),
                   ('bookmarked', l10n.filterBookmarked),
                 ])
-                  ChoiceChip(
-                    key: ValueKey('page-filter-${item.$1}'),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    label: Text(item.$2, style: const TextStyle(fontSize: 12)),
-                    selected: _filter == item.$1,
-                    onSelected: (_) => setState(() {
-                      _filter = item.$1;
-                      _errorText = null;
-                    }),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      key: ValueKey('page-filter-${item.$1}'),
+                      label: Text(item.$2),
+                      selected: _filter == item.$1,
+                      onSelected: (_) => setState(() {
+                        _filter = item.$1;
+                        _errorText = null;
+                      }),
+                    ),
                   ),
               ],
-            )
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final item in [
-                    ('all', l10n.filterAllPages),
-                    ('notes', l10n.filterNotePages),
-                    ('annotated', l10n.filterAnnotated),
-                    ('bookmarked', l10n.filterBookmarked),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        key: ValueKey('page-filter-${item.$1}'),
-                        label: Text(item.$2),
-                        selected: _filter == item.$1,
-                        onSelected: (_) => setState(() {
-                          _filter = item.$1;
-                          _errorText = null;
-                        }),
-                      ),
-                    ),
-                ],
-              ),
             ),
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -1119,23 +1273,28 @@ class _PageTileState extends State<_PageTile> {
     }
 
     if (widget.listLayout) {
+      final reduced = MeowoMotion.reduce(context);
       return Semantics(
         button: true,
         selected: widget.selected,
         label: semanticLabel,
-        child: Material(
-          color: widget.selected
-              ? scheme.primaryContainer.withValues(alpha: 0.22)
-              : scheme.surface,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
+        child: AnimatedContainer(
+          duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+          curve: MeowoMotion.standard,
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? scheme.primaryContainer.withValues(alpha: 0.22)
+                : scheme.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(14),
-            side: BorderSide(
+            border: Border.all(
               color: widget.selected ? scheme.primary : scheme.outlineVariant,
               width: widget.selected ? 2 : 1,
             ),
           ),
-          child: InkWell(
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
             onTap: widget.onTap,
             child: SizedBox(
               height: 92,
@@ -1306,25 +1465,31 @@ class _PageTileState extends State<_PageTile> {
               ),
             ),
           ),
+          ),
         ),
       );
     }
 
+    final reducedGrid = MeowoMotion.reduce(context);
     return Semantics(
       button: true,
       selected: widget.selected,
       label: semanticLabel,
-      child: Material(
-        color: scheme.surface,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
+      child: AnimatedContainer(
+        duration: reducedGrid ? Duration.zero : MeowoMotion.exitFast,
+        curve: MeowoMotion.standard,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLowest,
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
+          border: Border.all(
             color: widget.selected ? scheme.primary : scheme.outlineVariant,
             width: widget.selected ? 2 : 1,
           ),
         ),
-        child: InkWell(
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
           onTap: widget.onTap,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1424,6 +1589,7 @@ class _PageTileState extends State<_PageTile> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

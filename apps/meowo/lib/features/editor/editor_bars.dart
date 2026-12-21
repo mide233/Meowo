@@ -174,15 +174,12 @@ class EditorTopBar extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   isSelected: navPanelOpen,
                   onPressed: onToggleNavPanel,
-                  icon: MeowoIconSwap(
-                    child: Icon(
-                      navPanelOpen
-                          ? Icons.view_sidebar
-                          : Icons.view_sidebar_outlined,
-                      key: ValueKey(navPanelOpen),
-                      size: 20,
-                      color: navPanelOpen ? scheme.primary : null,
-                    ),
+                  icon: Icon(
+                    navPanelOpen
+                        ? Icons.view_sidebar
+                        : Icons.view_sidebar_outlined,
+                    size: 20,
+                    color: navPanelOpen ? scheme.primary : null,
                   ),
                 ),
               if (leadingTabsSlot != null)
@@ -1368,7 +1365,8 @@ class EditorBottomBar extends StatelessWidget {
         ),
         child: ClipRect(
           child: AnimatedSize(
-            duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+            duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+            reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
             curve: MeowoMotion.standard,
             alignment: AlignmentDirectional.centerStart,
             child: Row(
@@ -2555,7 +2553,11 @@ Future<void> _showQuickBrushSheet(
                       InkWell(
                         borderRadius: BorderRadius.circular(20),
                         onTap: () => controller.setActiveColor(color),
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: MeowoMotion.reduce(context)
+                              ? Duration.zero
+                              : MeowoMotion.exitFast,
+                          curve: MeowoMotion.standard,
                           width: 34,
                           height: 34,
                           decoration: BoxDecoration(

@@ -73,7 +73,9 @@ class LayersPanel extends StatelessWidget {
                         ? l10n.layerDefault(layer.index + 1)
                         : layer.name;
                     return AnimatedContainer(
-                      duration: MeowoMotion.enterFast,
+                      duration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.enterFast,
                       curve: MeowoMotion.standard,
                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(

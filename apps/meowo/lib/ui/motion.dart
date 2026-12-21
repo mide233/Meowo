@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 /// Shared motion tokens and reusable primitives calibrated for crisp,
@@ -120,65 +118,161 @@ class MeowoIconSwap extends StatelessWidget {
   }
 }
 
-/// Smooth expand/collapse + directional glide + fade for contextual bars,
-/// sheets, and inline controls (SelectionBar, ZoomWindow, JumpBack chip,
-/// Layer opacity slider, Library bulk-action bar).
-class MeowoReveal extends StatelessWidget {
+/// Smooth expand/collapse + subtle glide + fade for contextual bars, side
+/// panels, and inline controls. Keeps the last visible child mounted until the
+/// exit animation finishes so exits never collapse an empty blank hole.
+class MeowoReveal extends StatefulWidget {
   const MeowoReveal({
     super.key,
     required this.visible,
     required this.child,
-    this.slideOffset = const Offset(0, 0.14),
+    this.axis = Axis.vertical,
+    this.slideOffset = const Offset(0, 0.12),
     this.alignment = Alignment.bottomCenter,
+    this.enterDuration = MeowoMotion.enterMedium,
+    this.exitDuration = MeowoMotion.exitFast,
+    this.animateSize = true,
   });
 
   final bool visible;
   final Widget child;
+  final Axis axis;
   final Offset slideOffset;
   final AlignmentGeometry alignment;
+  final Duration enterDuration;
+  final Duration exitDuration;
+  final bool animateSize;
+
+  @override
+  State<MeowoReveal> createState() => _MeowoRevealState();
+}
+
+class _MeowoRevealState extends State<MeowoReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  Widget? _cachedChild;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.enterDuration,
+      reverseDuration: widget.exitDuration,
+      value: widget.visible ? 1.0 : 0.0,
+    )..addStatusListener(_onStatus);
+    if (widget.visible) {
+      _cachedChild = widget.child;
+    }
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.visible) {
+      if (_cachedChild != null && mounted) {
+        setState(() => _cachedChild = null);
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MeowoReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _controller.duration = widget.enterDuration;
+    _controller.reverseDuration = widget.exitDuration;
+    if (widget.visible) {
+      _cachedChild = widget.child;
+      if (!oldWidget.visible) {
+        if (MeowoMotion.reduce(context)) {
+          _controller.value = 1.0;
+        } else {
+          _controller.forward();
+        }
+      }
+    } else if (oldWidget.visible) {
+      if (MeowoMotion.reduce(context)) {
+        _controller.value = 0.0;
+        _cachedChild = null;
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final activeChild = widget.visible ? widget.child : _cachedChild;
+    if (activeChild == null ||
+        (!widget.visible && _controller.isDismissed)) {
+      return const SizedBox.shrink();
+    }
     final reduced = MeowoMotion.reduce(context);
-    final duration = visible ? MeowoMotion.enterMedium : MeowoMotion.exitFast;
-    final curve = visible ? MeowoMotion.standard : MeowoMotion.exit;
-    return ClipRect(
-      child: AnimatedSize(
-        duration: reduced ? Duration.zero : duration,
-        curve: curve,
-        alignment: alignment,
-        child: AnimatedSlide(
-          duration: reduced ? Duration.zero : duration,
-          curve: curve,
-          offset: (visible || reduced) ? Offset.zero : slideOffset,
-          child: AnimatedOpacity(
-            duration: reduced ? MeowoMotion.exitFast : duration,
-            curve: curve,
-            opacity: visible ? 1.0 : 0.0,
-            child: visible ? child : const SizedBox.shrink(),
-          ),
+    if (reduced) {
+      return widget.visible ? activeChild : const SizedBox.shrink();
+    }
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.standard,
+      reverseCurve: MeowoMotion.exit,
+    );
+    Widget inner = activeChild;
+    if (widget.slideOffset != Offset.zero) {
+      inner = SlideTransition(
+        position: Tween<Offset>(
+          begin: widget.slideOffset,
+          end: Offset.zero,
+        ).animate(curved),
+        child: inner,
+      );
+    }
+    inner = FadeTransition(opacity: curved, child: inner);
+    if (!widget.visible) {
+      inner = ExcludeFocus(
+        excluding: true,
+        child: ExcludeSemantics(
+          excluding: true,
+          child: IgnorePointer(ignoring: true, child: inner),
         ),
+      );
+    }
+    if (!widget.animateSize) {
+      return inner;
+    }
+    return ClipRect(
+      child: SizeTransition(
+        sizeFactor: curved,
+        axis: widget.axis,
+        alignment: widget.alignment,
+        child: inner,
       ),
     );
   }
 }
 
 /// Directional ticker transition for changing numeric counters such as page
-/// indicators (`18 / 91` -> `19 / 91`). Supports horizontal (left/right page
-/// flow) and vertical slide axes.
+/// indicators (`18 / 91` -> `19 / 91`). Set [animate] to false while dragging
+/// a continuous scrubber to prevent overlapping ghost frames.
 class MeowoDirectionalTicker extends StatefulWidget {
   const MeowoDirectionalTicker({
     super.key,
     required this.valueKey,
     required this.numericOrder,
     required this.child,
-    this.axis = Axis.vertical,
+    this.axis = Axis.horizontal,
+    this.animate = true,
   });
 
   final Object valueKey;
   final int numericOrder;
   final Widget child;
   final Axis axis;
+  final bool animate;
 
   @override
   State<MeowoDirectionalTicker> createState() => _MeowoDirectionalTickerState();
@@ -187,6 +281,7 @@ class MeowoDirectionalTicker extends StatefulWidget {
 class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
   int _lastOrder = 0;
   int _direction = 1;
+  bool _orderChanged = false;
 
   @override
   void initState() {
@@ -200,28 +295,33 @@ class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
     if (widget.numericOrder != _lastOrder) {
       _direction = widget.numericOrder > _lastOrder ? 1 : -1;
       _lastOrder = widget.numericOrder;
+      _orderChanged = true;
+    } else if (widget.valueKey != oldWidget.valueKey) {
+      _orderChanged = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final reduced = MeowoMotion.reduce(context);
+    if (!widget.animate || reduced) {
+      return widget.child;
+    }
+    final useSlide = _orderChanged;
     return ClipRect(
       child: AnimatedSwitcher(
-        duration: reduced
-            ? MeowoMotion.exitFast
-            : const Duration(milliseconds: 175),
-        reverseDuration: const Duration(milliseconds: 115),
+        duration: const Duration(milliseconds: 160),
+        reverseDuration: const Duration(milliseconds: 105),
         switchInCurve: MeowoMotion.standard,
         switchOutCurve: MeowoMotion.exit,
         transitionBuilder: (child, animation) {
-          if (reduced) {
+          if (!useSlide) {
             return FadeTransition(opacity: animation, child: child);
           }
           final isIncoming = child.key == ValueKey(widget.valueKey);
           final delta = isIncoming
-              ? (0.34 * _direction)
-              : (-0.34 * _direction);
+              ? (0.18 * _direction)
+              : (-0.18 * _direction);
           final beginOffset = widget.axis == Axis.horizontal
               ? Offset(delta, 0)
               : Offset(0, delta);
@@ -238,72 +338,6 @@ class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
         },
         child: KeyedSubtree(
           key: ValueKey(widget.valueKey),
-          child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
-/// Staggered first-appearance entrance (`fade + 12px upward glide + 0.98->1.0
-/// scale`) for curated cards and grid items. Caps stagger index at 8 so long
-/// lists never feel sluggish, and renders immediately under reduced motion.
-class MeowoStaggeredEntrance extends StatefulWidget {
-  const MeowoStaggeredEntrance({
-    super.key,
-    required this.index,
-    required this.child,
-  });
-
-  final int index;
-  final Widget child;
-
-  @override
-  State<MeowoStaggeredEntrance> createState() => _MeowoStaggeredEntranceState();
-}
-
-class _MeowoStaggeredEntranceState extends State<MeowoStaggeredEntrance> {
-  bool _shown = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    final delayMs = (widget.index.clamp(0, 8)) * 28;
-    if (delayMs == 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _shown = true);
-      });
-    } else {
-      _timer = Timer(Duration(milliseconds: delayMs), () {
-        if (mounted) setState(() => _shown = true);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (MeowoMotion.reduce(context)) {
-      return widget.child;
-    }
-    return AnimatedOpacity(
-      opacity: _shown ? 1.0 : 0.0,
-      duration: MeowoMotion.enterMedium,
-      curve: MeowoMotion.standard,
-      child: AnimatedSlide(
-        offset: _shown ? Offset.zero : const Offset(0, 0.045),
-        duration: MeowoMotion.enterPanel,
-        curve: MeowoMotion.standard,
-        child: AnimatedScale(
-          scale: _shown ? 1.0 : 0.98,
-          duration: MeowoMotion.enterMedium,
-          curve: MeowoMotion.standard,
           child: widget.child,
         ),
       ),

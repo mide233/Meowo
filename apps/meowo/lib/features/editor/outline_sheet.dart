@@ -186,21 +186,47 @@ class _OutlineSheetState extends State<OutlineSheet> {
                 key: const ValueKey('outline-filter-field'),
                 controller: _filterController,
                 textInputAction: TextInputAction.search,
+                style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
                   isDense: true,
-                  prefixIcon: const Icon(Icons.search, size: 18),
+                  filled: true,
+                  fillColor: scheme.surfaceContainerLow,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  prefixIcon: const Icon(Icons.search, size: 17),
                   hintText: l10n.outlineFilterHint,
-                  suffixIcon: _filterQuery.isEmpty
-                      ? null
-                      : IconButton(
-                          key: const ValueKey('outline-filter-clear'),
-                          tooltip: l10n.searchClear,
-                          onPressed: () {
-                            _filterController.clear();
-                            setState(() => _filterQuery = '');
-                          },
-                          icon: const Icon(Icons.clear, size: 18),
-                        ),
+                  suffixIcon: AnimatedSwitcher(
+                    duration: MeowoMotion.reduce(context)
+                        ? Duration.zero
+                        : MeowoMotion.exitFast,
+                    child: _filterQuery.isEmpty
+                        ? const SizedBox.shrink(
+                            key: ValueKey('outline-filter-empty'),
+                          )
+                        : IconButton(
+                            key: const ValueKey('outline-filter-clear'),
+                            tooltip: l10n.searchClear,
+                            onPressed: () {
+                              _filterController.clear();
+                              setState(() => _filterQuery = '');
+                            },
+                            icon: const Icon(Icons.clear, size: 17),
+                          ),
+                  ),
                 ),
                 onChanged: (value) {
                   setState(() => _filterQuery = value);
@@ -223,7 +249,9 @@ class _OutlineSheetState extends State<OutlineSheet> {
                 duration: MeowoMotion.reduce(context)
                     ? Duration.zero
                     : MeowoMotion.enterFast,
-                reverseDuration: MeowoMotion.exitFast,
+                reverseDuration: MeowoMotion.reduce(context)
+                    ? Duration.zero
+                    : MeowoMotion.exitFast,
                 switchInCurve: MeowoMotion.standard,
                 switchOutCurve: MeowoMotion.exit,
                 child: rows.isEmpty && lowerQuery.isNotEmpty

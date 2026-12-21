@@ -155,8 +155,6 @@ class _MeowoShellState extends State<MeowoShell> {
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   String _lastShellKey = 'shell-library';
   String? _lastActiveDocId;
-  int _lastTabIndex = -1;
-  int _tabSwitchDirection = 1;
   bool _returningToLibrary = false;
   bool _legacyNoticeScheduled = false;
   Timer? _openTempCleanupTimer;
@@ -297,13 +295,17 @@ class _MeowoShellState extends State<MeowoShell> {
               currentTab != null &&
               companionTab != null &&
               !identical(currentTab, companionTab);
-          final hideTabs =
-              !splitActive && currentTab != null && currentTab.readerMode;
+          // Keep live tab control available in Reader mode too: inline inside
+          // the unified top bar on wide viewports (>= 760dp), and only hiding
+          // redundant single-tab chrome on narrow phones (< 760dp).
           final inlineTabsInEditor =
-              currentTab != null &&
-              !hideTabs &&
+              currentTab != null && !splitActive && viewportWidth >= 760;
+          final hideOuterTabsInNarrowReader =
               !splitActive &&
-              viewportWidth >= 760;
+              currentTab != null &&
+              currentTab.readerMode &&
+              viewportWidth < 760 &&
+              workspace.tabs.length <= 1;
           final tabsInsideLibrary =
               currentTab == null &&
               workspace.tabs.isNotEmpty &&
@@ -322,7 +324,10 @@ class _MeowoShellState extends State<MeowoShell> {
               final willSwitch =
                   tab != workspace.activeTab &&
                   !identical(tab, workspace.secondaryTab);
-              if (willSwitch) {
+              final sameMode =
+                  workspace.activeTab != null &&
+                  workspace.activeTab!.readerMode == tab.readerMode;
+              if (willSwitch && sameMode) {
                 _editorKey.currentState?.captureOutgoingTabSnapshot();
               }
               try {
@@ -356,20 +361,10 @@ class _MeowoShellState extends State<MeowoShell> {
             ),
             onSwapSplit: workspace.swapSplitPanes,
           );
-          final currentTabIndex = currentTab == null
-              ? -1
-              : workspace.tabs.indexOf(currentTab);
           if (currentTab != null && currentTab.documentId != _lastActiveDocId) {
-            if (_lastActiveDocId != null &&
-                currentTabIndex >= 0 &&
-                _lastTabIndex >= 0) {
-              _tabSwitchDirection = currentTabIndex >= _lastTabIndex ? 1 : -1;
-            }
             _lastActiveDocId = currentTab.documentId;
-            _lastTabIndex = currentTabIndex;
           } else if (currentTab == null) {
             _lastActiveDocId = null;
-            _lastTabIndex = -1;
           }
           Widget body;
           if (currentTab == null) {
@@ -396,7 +391,6 @@ class _MeowoShellState extends State<MeowoShell> {
                         key: _editorKey,
                         controller: currentTab,
                         workspace: workspace,
-                        tabSwitchDirection: _tabSwitchDirection,
                       ),
                     ),
                     MouseRegion(
@@ -448,7 +442,6 @@ class _MeowoShellState extends State<MeowoShell> {
               key: _editorKey,
               controller: currentTab,
               workspace: workspace,
-              tabSwitchDirection: _tabSwitchDirection,
               leadingTabsSlot: inlineTabsInEditor
                   ? buildTabsBar(inline: true)
                   : null,
@@ -461,7 +454,7 @@ class _MeowoShellState extends State<MeowoShell> {
               !workspace.isSplitScreen;
           final showOuterTabsBar =
               workspace.tabs.isNotEmpty &&
-              !hideTabs &&
+              !hideOuterTabsInNarrowReader &&
               !hideRedundantSinglePhoneTab &&
               !inlineTabsInEditor &&
               !tabsInsideLibrary;
@@ -517,11 +510,11 @@ class _MeowoShellState extends State<MeowoShell> {
                               final isIncoming =
                                   child.key == ValueKey(shellViewKey);
                               final beginScale = returning
-                                  ? (isIncoming ? 1.02 : 0.97)
-                                  : (isIncoming ? 0.965 : 1.015);
+                                  ? (isIncoming ? 1.008 : 0.992)
+                                  : (isIncoming ? 0.99 : 1.006);
                               final beginDy = returning
-                                  ? (isIncoming ? -0.015 : 0.02)
-                                  : (isIncoming ? 0.025 : -0.01);
+                                  ? (isIncoming ? -0.008 : 0.01)
+                                  : (isIncoming ? 0.01 : -0.006);
                               return FadeTransition(
                                 opacity: animation,
                                 child: SlideTransition(
@@ -619,18 +612,61 @@ class _TabsBarState extends State<_TabsBar> {
   final List<_ClosingTabSlot> _closingSlots = [];
   int _closingSeq = 0;
 
-  void _reconcileTabAnimations(List<EditorController> tabs) {
+  @override
+  void initState() {
+    super.initState();
+    _syncTabsFromWorkspace(initial: true);
+    widget.workspace.addListener(_onWorkspaceChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TabsBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.removeListener(_onWorkspaceChanged);
+      widget.workspace.addListener(_onWorkspaceChanged);
+      _closingSlots.clear();
+      _knownTabIds.clear();
+      _initializedTabs = false;
+      _syncTabsFromWorkspace(initial: true);
+    } else {
+      _syncTabsFromWorkspace(initial: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.workspace.removeListener(_onWorkspaceChanged);
+    super.dispose();
+  }
+
+  void _onWorkspaceChanged() {
+    if (!mounted) return;
+    setState(() {
+      _syncTabsFromWorkspace(initial: false);
+    });
+  }
+
+  void _syncTabsFromWorkspace({required bool initial}) {
+    final tabs = widget.workspace.tabs;
     final currentIds = {for (final t in tabs) t.documentId};
-    if (!_initializedTabs) {
+    if (initial || !_initializedTabs) {
       _initializedTabs = true;
-      _knownTabIds.addAll(currentIds);
+      _knownTabIds
+        ..clear()
+        ..addAll(currentIds);
       _prevSnapshots = [
         for (final t in tabs)
           (id: t.documentId, title: t.meta.title, kind: t.kind),
       ];
+      _lastActive = widget.workspace.activeTab;
+      _lastCount = tabs.length;
       return;
     }
-    if (_prevSnapshots.isNotEmpty) {
+    final reduced = mounted && MeowoMotion.reduce(context);
+    if (reduced) {
+      _closingSlots.clear();
+    } else if (_prevSnapshots.isNotEmpty) {
       for (var i = 0; i < _prevSnapshots.length; i++) {
         final prev = _prevSnapshots[i];
         if (!currentIds.contains(prev.id)) {
@@ -656,6 +692,11 @@ class _TabsBarState extends State<_TabsBar> {
       for (final t in tabs)
         (id: t.documentId, title: t.meta.title, kind: t.kind),
     ];
+    if (_lastActive != widget.workspace.activeTab || _lastCount != tabs.length) {
+      _lastActive = widget.workspace.activeTab;
+      _lastCount = tabs.length;
+      _scheduleEnsureActiveVisible();
+    }
   }
 
   void _scheduleEnsureActiveVisible() {
@@ -663,12 +704,13 @@ class _TabsBarState extends State<_TabsBar> {
       if (!mounted) return;
       final target = _activeTabKey.currentContext;
       if (target == null) return;
+      final reduced = MeowoMotion.reduce(context);
       unawaited(
         Scrollable.ensureVisible(
           target,
           alignment: 0.5,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 160),
+          curve: MeowoMotion.standard,
         ),
       );
     });
@@ -681,12 +723,6 @@ class _TabsBarState extends State<_TabsBar> {
     final scheme = Theme.of(context).colorScheme;
     final narrow = MediaQuery.sizeOf(context).width < 640;
     final importing = workspace.importing;
-    if (_lastActive != workspace.activeTab || _lastCount != workspace.tabs.length) {
-      _lastActive = workspace.activeTab;
-      _lastCount = workspace.tabs.length;
-      _scheduleEnsureActiveVisible();
-    }
-    _reconcileTabAnimations(workspace.tabs);
     final reduced = MeowoMotion.reduce(context);
     final row = Row(
       children: [
@@ -708,7 +744,7 @@ class _TabsBarState extends State<_TabsBar> {
                   child: InkWell(
                     onTap: importing ? null : widget.onShowLibrary,
                     child: AnimatedContainer(
-                      duration: MeowoMotion.exitFast,
+                      duration: reduced ? Duration.zero : MeowoMotion.exitFast,
                       curve: MeowoMotion.standard,
                       constraints: const BoxConstraints(
                         minWidth: 44,
@@ -805,7 +841,12 @@ class _TabsBarState extends State<_TabsBar> {
 
               appendClosingAfter(null);
               for (final tab in workspace.tabs) {
-                final isNewlyAdded = _knownTabIds.add(tab.documentId);
+                final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
+                if (isNewlyAdded) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _knownTabIds.add(tab.documentId);
+                  });
+                }
                 children.add(
                   _TabEntrance(
                     key: ValueKey('tab-slot-${tab.documentId}'),
@@ -838,8 +879,12 @@ class _TabsBarState extends State<_TabsBar> {
             workspace.activeTab != null &&
             (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
           const SizedBox(height: 20, child: VerticalDivider(width: 1)),
-          if (workspace.isSplitScreen)
-            IconButton(
+          MeowoReveal(
+            visible: workspace.isSplitScreen,
+            axis: Axis.horizontal,
+            slideOffset: const Offset(0.15, 0),
+            alignment: AlignmentDirectional.centerEnd,
+            child: IconButton(
               key: const ValueKey('tabs-split-swap'),
               tooltip: l10n.splitScreenSwap,
               visualDensity: VisualDensity.compact,
@@ -847,6 +892,7 @@ class _TabsBarState extends State<_TabsBar> {
               onPressed: importing ? null : widget.onSwapSplit,
               icon: const Icon(Icons.swap_horiz),
             ),
+          ),
           IconButton(
             key: const ValueKey('tabs-split-toggle'),
             tooltip: workspace.isSplitScreen
@@ -926,7 +972,9 @@ class _TabsBarState extends State<_TabsBar> {
         child: InkWell(
           onTap: importing ? null : () => widget.onActivate(tab),
           child: AnimatedContainer(
-            duration: MeowoMotion.exitFast,
+            duration: MeowoMotion.reduce(context)
+                ? Duration.zero
+                : MeowoMotion.exitFast,
             curve: MeowoMotion.standard,
             constraints: BoxConstraints(maxWidth: maxWidth, minHeight: 36),
             padding: const EdgeInsetsDirectional.only(start: 10, end: 2),
@@ -1093,7 +1141,8 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
     };
     final curved = CurvedAnimation(
       parent: _controller,
-      curve: MeowoMotion.exit,
+      curve: MeowoMotion.standard,
+      reverseCurve: MeowoMotion.exit,
     );
     return IgnorePointer(
       child: ExcludeSemantics(
@@ -1103,46 +1152,43 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
           alignment: AlignmentDirectional.centerStart,
           child: FadeTransition(
             opacity: curved,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxWidth: widget.maxWidth,
-                    minHeight: 36,
-                  ),
-                  padding: const EdgeInsetsDirectional.only(
-                    start: 10,
-                    end: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(12),
-                    border: MeowoSurface.hairlineBorder(context),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        kindIcon,
-                        size: 15,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          widget.snapshot.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: scheme.onSurfaceVariant,
-                          ),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: Container(
+                constraints: BoxConstraints(
+                  maxWidth: widget.maxWidth,
+                  minHeight: 36,
+                ),
+                padding: const EdgeInsetsDirectional.only(
+                  start: 10,
+                  end: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(12),
+                  border: MeowoSurface.hairlineBorder(context),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      kindIcon,
+                      size: 15,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        widget.snapshot.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

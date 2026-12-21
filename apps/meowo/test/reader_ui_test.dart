@@ -760,7 +760,8 @@ void main() {
 
     expect(controller.readerMode, isTrue);
     expect(controller.tool, EditorTool.hand);
-    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsNothing);
+    // Wide Reader mode retains inline tab control inside ReaderTopChrome.
+    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsOneWidget);
     expect(find.byType(EditorTopBar), findsNothing);
     expect(find.byType(EditorBottomBar), findsNothing);
     expect(find.byKey(const ValueKey('reader-top-bar')), findsOneWidget);
@@ -813,7 +814,16 @@ void main() {
     final canvas = find.byKey(const ValueKey('meowo-canvas'));
     await tester.tapAt(tester.getRect(canvas).center);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('meowo-tabs-bar')), findsNothing);
+    // Inline tab bar hides cleanly along with ReaderTopChrome during immersive reading.
+    final hiddenTabsPointer = tester.widget<IgnorePointer>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('meowo-tabs-bar')),
+            matching: find.byType(IgnorePointer),
+          )
+          .first,
+    );
+    expect(hiddenTabsPointer.ignoring, isTrue);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

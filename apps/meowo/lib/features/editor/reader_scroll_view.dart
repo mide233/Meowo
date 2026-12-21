@@ -2152,7 +2152,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           children: [
             Positioned.fill(child: scrollBody),
             AnimatedPositionedDirectional(
-              duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+              duration: reduced ? Duration.zero : MeowoMotion.exitFast,
               curve: MeowoMotion.standard,
               end: 14,
               bottom: widget.bottomOverlayInset,
@@ -2174,7 +2174,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                         begin: 0.96,
                         end: 1.0,
                       ).animate(animation),
-                      alignment: Alignment.bottomRight,
+                      alignment: AlignmentDirectional.bottomEnd.resolve(
+                        Directionality.of(context),
+                      ),
                       child: child,
                     ),
                   );

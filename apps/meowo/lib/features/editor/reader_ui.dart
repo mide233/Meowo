@@ -221,6 +221,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.onScrollAnnotate,
     this.onPickPageMargins,
     this.navPanelOpen = false,
+    this.leadingTabsSlot,
   });
 
   final EditorController controller;
@@ -232,6 +233,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback? onScrollAnnotate;
   final VoidCallback? onPickPageMargins;
   final bool navPanelOpen;
+  final Widget? leadingTabsSlot;
 
   @override
   Widget build(BuildContext context) {
@@ -272,38 +274,36 @@ class ReaderTopChrome extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       isSelected: navPanelOpen,
                       onPressed: actions.onOpenOutline,
-                      icon: MeowoIconSwap(
-                        child: Icon(
-                          navPanelOpen
-                              ? Icons.view_sidebar
-                              : Icons.view_sidebar_outlined,
-                          key: ValueKey(navPanelOpen),
-                          color: navPanelOpen ? scheme.primary : null,
+                      icon: Icon(
+                        navPanelOpen
+                            ? Icons.view_sidebar
+                            : Icons.view_sidebar_outlined,
+                        color: navPanelOpen ? scheme.primary : null,
+                      ),
+                    ),
+                    if (leadingTabsSlot != null)
+                      Expanded(child: leadingTabsSlot!)
+                    else
+                      Expanded(
+                        child: Text(
+                          controller.meta.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-                    ),
-                    Expanded(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        controller.meta.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
                     if (controller.readOnly)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
                         child: Semantics(
                           label: l10n.readOnlyBanner,
-                          child: Icon(Icons.lock_outline, size: 16, color: scheme.outline),
+                          child: Icon(
+                            Icons.lock_outline,
+                            size: 16,
+                            color: scheme.outline,
+                          ),
                         ),
                       ),
-                  ],
-                ),
-              ),
               if (controller.saveStatus == SaveStatus.failed)
                 IconButton(
                   key: const ValueKey('reader-save-failed'),
@@ -797,7 +797,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
               opacity: anim,
               child: ScaleTransition(
                 scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-                alignment: Alignment.bottomCenter,
+                alignment: Alignment(scrubAlignX, 1.0),
                 child: child,
               ),
             );
@@ -1015,7 +1015,9 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                     builder: (context, animVal, _) {
                                       final active = _scrubPageIndex != null;
                                       return AnimatedContainer(
-                                        duration: MeowoMotion.exitFast,
+                                        duration: reduced
+                                            ? Duration.zero
+                                            : MeowoMotion.exitFast,
                                         curve: MeowoMotion.standard,
                                         height: active ? 7 : 4,
                                         child: ClipRRect(
@@ -1063,10 +1065,10 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                       vertical: 8,
                                     ),
                                     child: MeowoDirectionalTicker(
-                                      valueKey:
-                                          '$pageToken-$total-${_scrubPageIndex != null}',
+                                      valueKey: '$pageToken-$total',
                                       numericOrder: displayIndex,
                                       axis: Axis.horizontal,
+                                      animate: _scrubPageIndex == null,
                                       child: Text(
                                         l10n.readingProgressFormat(
                                           pageToken,

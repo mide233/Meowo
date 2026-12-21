@@ -424,24 +424,19 @@ class LiveInkPreviewRibbon extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween<double>(end: strokeWidth),
+      child: TweenAnimationBuilder<Color?>(
+        tween: ColorTween(end: color),
         duration: animDuration,
         curve: MeowoMotion.standard,
-        builder: (context, animatedWidth, _) => TweenAnimationBuilder<Color?>(
-          tween: ColorTween(end: color),
-          duration: animDuration,
-          curve: MeowoMotion.standard,
-          builder: (context, animatedColor, _) => CustomPaint(
-            painter: _LiveInkRibbonPainter(
-              color: animatedColor ?? color,
-              strokeWidth: animatedWidth,
-              highlighter: highlighter,
-              brushKind: brushKind,
-              gridColor: scheme.outlineVariant.withValues(alpha: 0.25),
-            ),
-            child: const SizedBox.expand(),
+        builder: (context, animatedColor, _) => CustomPaint(
+          painter: _LiveInkRibbonPainter(
+            color: animatedColor ?? color,
+            strokeWidth: strokeWidth,
+            highlighter: highlighter,
+            brushKind: brushKind,
+            gridColor: scheme.outlineVariant.withValues(alpha: 0.25),
           ),
+          child: const SizedBox.expand(),
         ),
       ),
     );

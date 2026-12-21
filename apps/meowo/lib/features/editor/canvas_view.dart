@@ -91,6 +91,8 @@ class CanvasViewState extends State<CanvasView>
   late final AnimationController _zoomAnimController;
   late final AnimationController _pageTurnAnimController;
   int _lastAnimatedPageIndex = -1;
+  String? _lastAnimatedPageId;
+  bool _suppressNextPageTurnAnim = false;
   int _pageTurnDirection = 1;
   double _animStartZoom = 1.0;
   double _animEndZoom = 1.0;
@@ -300,7 +302,7 @@ class CanvasViewState extends State<CanvasView>
   /// Zooms around the viewport center by [factor] (used by keyboard shortcuts).
   void zoomBy(double factor) {
     if (_viewportSize.isEmpty || _lastScale <= 0) return;
-    _zoomAt(_viewportSize.center(Offset.zero), factor);
+    _animateZoomAt(_viewportSize.center(Offset.zero), factor);
   }
 
   @override
@@ -316,6 +318,7 @@ class CanvasViewState extends State<CanvasView>
       value: 1.0,
     );
     _lastAnimatedPageIndex = controller.pageIndex;
+    _lastAnimatedPageId = controller.page?.id;
     controller.addListener(_onControllerChanged);
     controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
@@ -330,7 +333,7 @@ class CanvasViewState extends State<CanvasView>
 
   void _onZoomAnimTick() {
     if (!mounted || _viewportSize.isEmpty) return;
-    final t = Curves.easeOutCubic.transform(_zoomAnimController.value);
+    final t = MeowoMotion.standard.transform(_zoomAnimController.value);
     final nextZoom = ui.lerpDouble(_animStartZoom, _animEndZoom, t) ?? _animEndZoom;
     final nextScale = _fitScale * nextZoom;
     final rawOffset = Offset.lerp(_animStartOffset, _animEndOffset, t) ?? _animEndOffset;
@@ -419,6 +422,7 @@ class CanvasViewState extends State<CanvasView>
       _resetWheelState();
       _imageIdsPage = null;
       _imageIds = const [];
+      _lastAnimatedPageId = widget.controller.page?.id;
       _lastAnimatedPageIndex = widget.controller.pageIndex;
       _pageTurnAnimController.value = 1.0;
       return;
@@ -430,14 +434,18 @@ class CanvasViewState extends State<CanvasView>
     }
     final currentIdx = controller.pageIndex;
     if (!_isInfinite &&
-        _lastAnimatedPageIndex >= 0 &&
-        currentIdx != _lastAnimatedPageIndex) {
-      _pageTurnDirection = currentIdx > _lastAnimatedPageIndex ? 1 : -1;
+        _lastAnimatedPageId != null &&
+        page.id != _lastAnimatedPageId) {
+      _pageTurnDirection = currentIdx >= _lastAnimatedPageIndex ? 1 : -1;
+      _lastAnimatedPageId = page.id;
       _lastAnimatedPageIndex = currentIdx;
-      if (!MeowoMotion.reduce(context)) {
+      final suppress = _suppressNextPageTurnAnim;
+      _suppressNextPageTurnAnim = false;
+      if (!suppress && !MeowoMotion.reduce(context)) {
         _pageTurnAnimController.forward(from: 0.0);
       }
     } else {
+      _lastAnimatedPageId = page.id;
       _lastAnimatedPageIndex = currentIdx;
     }
   }
@@ -1082,14 +1090,12 @@ class CanvasViewState extends State<CanvasView>
                       final t = MeowoMotion.standard.transform(
                         _pageTurnAnimController.value,
                       );
-                      final dx = (1.0 - t) * 22.0 * _pageTurnDirection;
-                      final opacity = 0.80 + 0.20 * t;
-                      return Opacity(
-                        opacity: opacity.clamp(0.0, 1.0),
-                        child: Transform.translate(
-                          offset: Offset(dx, 0),
-                          child: child,
-                        ),
+                      final dx = _pageTurnAnimController.isCompleted
+                          ? 0.0
+                          : (1.0 - t) * 16.0 * _pageTurnDirection;
+                      return Transform.translate(
+                        offset: Offset(dx, 0),
+                        child: child,
                       );
                     },
                     child: MouseRegion(
@@ -2255,6 +2261,7 @@ class CanvasViewState extends State<CanvasView>
         ? controller.nextSummary != null
         : controller.previousSummary != null;
     if ((dx.abs() >= threshold || (isFling && flingMatches)) && targetAvailable) {
+      _suppressNextPageTurnAnim = true;
       unawaited(_turnPageFromCanvas(direction));
     }
     _swipeSamples.clear();

@@ -562,53 +562,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: MeowoMotion.reduce(context)
-                      ? Duration.zero
-                      : MeowoMotion.enterFast,
-                  reverseDuration: MeowoMotion.exitFast,
-                  switchInCurve: MeowoMotion.standard,
-                  switchOutCurve: MeowoMotion.exit,
-                  layoutBuilder: (currentChild, previousChildren) => Stack(
-                    alignment: AlignmentDirectional.centerStart,
-                    children: [
-                      ...previousChildren,
-                      ?currentChild,
-                    ],
-                  ),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.14),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: Column(
-                    key: ValueKey('wide-title-$title-$count'),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.enterFast,
+                      reverseDuration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.exitFast,
+                      switchInCurve: MeowoMotion.standard,
+                      switchOutCurve: MeowoMotion.exit,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: AlignmentDirectional.centerStart,
+                        children: [
+                          ...previousChildren,
+                          ?currentChild,
+                        ],
+                      ),
+                      transitionBuilder: (child, anim) =>
+                          FadeTransition(opacity: anim, child: child),
+                      child: Text(
                         title,
+                        key: ValueKey('wide-title-$title'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        docCountText(l10n, count),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      docCountText(l10n, count),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
               SizedBox(width: 250, child: _searchField(context)),
@@ -733,7 +727,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   duration: MeowoMotion.reduce(context)
                       ? Duration.zero
                       : MeowoMotion.enterFast,
-                  reverseDuration: MeowoMotion.exitFast,
+                  reverseDuration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.exitFast,
                   switchInCurve: MeowoMotion.standard,
                   switchOutCurve: MeowoMotion.exit,
                   layoutBuilder: (currentChild, previousChildren) => Stack(
@@ -743,9 +739,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ?currentChild,
                     ],
                   ),
+                  transitionBuilder: (child, anim) =>
+                      FadeTransition(opacity: anim, child: child),
                   child: Text(
                     '$title · ${docCountText(l10n, count)}',
-                    key: ValueKey('narrow-title-$title-$count'),
+                    key: ValueKey('narrow-title-$title'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -770,9 +768,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
       ),
-      SliverToBoxAdapter(child: _buildTrashAction(context, wide: false)),
-      SliverToBoxAdapter(child: _buildSelectionSection(context, wide: false)),
-      SliverToBoxAdapter(child: _buildErrorBanner(context, wide: false)),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible:
+              workspace.filter == LibraryFilter.trash &&
+              !_selecting &&
+              !workspace.readOnly &&
+              workspace.documents.isNotEmpty,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildTrashAction(context, wide: false),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible: _selecting,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildSelectionSection(context, wide: false),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: MeowoReveal(
+          visible: workspace.error != null,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: _buildErrorBanner(context, wide: false),
+        ),
+      ),
       const SliverToBoxAdapter(child: SizedBox(height: 8)),
     ];
     final docs = workspace.documents;
@@ -971,13 +994,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
         itemCount: workspace.documents.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) => MeowoStaggeredEntrance(
-          index: index,
-          child: _buildDocumentCard(
-            context,
-            workspace.documents[index],
-            compactRow: true,
-          ),
+        itemBuilder: (context, index) => _buildDocumentCard(
+          context,
+          workspace.documents[index],
+          compactRow: true,
         ),
       );
     } else {
@@ -1001,10 +1021,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
               gridDelegate: delegate,
               itemCount: workspace.documents.length,
-              itemBuilder: (context, index) => MeowoStaggeredEntrance(
-                index: index,
-                child: _buildDocumentCard(context, workspace.documents[index]),
-              ),
+              itemBuilder: (context, index) =>
+                  _buildDocumentCard(context, workspace.documents[index]),
             );
           }
           final heroDoc = workspace.documents.first;
@@ -1014,50 +1032,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
                 sliver: SliverToBoxAdapter(
-                  child: MeowoStaggeredEntrance(
-                    index: 0,
-                    child: _DocumentCard(
-                      key: const ValueKey('library-hero-card'),
-                      document: heroDoc,
-                      coverCache: _coverCache,
-                      heroSpotlight: true,
-                      readingPosition: workspace.readingPositionFor(heroDoc.id),
-                      readOnly: workspace.readOnly,
-                      selectionMode: _selecting,
-                      selected: _selected.contains(heroDoc.id),
-                      snippet: _visibleSnippetFor(heroDoc),
-                      folderName: workspace.folderById(heroDoc.folderId)?.name,
-                      onOpenFolder: workspace.folderById(heroDoc.folderId) == null
-                          ? null
-                          : () {
-                              _clearSelection();
-                              unawaited(
-                                _guard(
-                                  () => workspace.setFolder(heroDoc.folderId),
-                                ),
-                              );
-                            },
-                      onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
-                          ? () {
-                              unawaited(HapticFeedback.selectionClick());
-                              unawaited(
-                                _guard(() => workspace.toggleFavorite(heroDoc.id)),
-                              );
-                            }
-                          : null,
-                      onTap: () {
-                        if (!heroDoc.isDeleted) {
-                          unawaited(
-                            _guard(() => workspace.openDocument(heroDoc.id)),
-                          );
-                        }
-                      },
-                      onLongPress: workspace.readOnly
-                          ? null
-                          : () => _startSelection(heroDoc.id),
-                      onToggleSelection: () => _toggleSelection(heroDoc.id),
-                      onMenu: (value) => _handleDocumentMenu(heroDoc, value),
-                    ),
+                  child: _DocumentCard(
+                    key: const ValueKey('library-hero-card'),
+                    document: heroDoc,
+                    coverCache: _coverCache,
+                    heroSpotlight: true,
+                    readingPosition: workspace.readingPositionFor(heroDoc.id),
+                    readOnly: workspace.readOnly,
+                    selectionMode: _selecting,
+                    selected: _selected.contains(heroDoc.id),
+                    snippet: _visibleSnippetFor(heroDoc),
+                    folderName: workspace.folderById(heroDoc.folderId)?.name,
+                    onOpenFolder: workspace.folderById(heroDoc.folderId) == null
+                        ? null
+                        : () {
+                            _clearSelection();
+                            unawaited(
+                              _guard(
+                                () => workspace.setFolder(heroDoc.folderId),
+                              ),
+                            );
+                          },
+                    onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
+                        ? () {
+                            unawaited(HapticFeedback.selectionClick());
+                            unawaited(
+                              _guard(() => workspace.toggleFavorite(heroDoc.id)),
+                            );
+                          }
+                        : null,
+                    onTap: () {
+                      if (!heroDoc.isDeleted) {
+                        unawaited(
+                          _guard(() => workspace.openDocument(heroDoc.id)),
+                        );
+                      }
+                    },
+                    onLongPress: workspace.readOnly
+                        ? null
+                        : () => _startSelection(heroDoc.id),
+                    onToggleSelection: () => _toggleSelection(heroDoc.id),
+                    onMenu: (value) => _handleDocumentMenu(heroDoc, value),
                   ),
                 ),
               ),
@@ -1066,10 +1081,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 sliver: SliverGrid(
                   gridDelegate: delegate,
                   delegate: SliverChildBuilderDelegate(
-                    (context, index) => MeowoStaggeredEntrance(
-                      index: index + 1,
-                      child: _buildDocumentCard(context, restDocs[index]),
-                    ),
+                    (context, index) =>
+                        _buildDocumentCard(context, restDocs[index]),
                     childCount: restDocs.length,
                   ),
                 ),
@@ -1080,22 +1093,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     return AnimatedSwitcher(
-      duration: reduced ? MeowoMotion.exitFast : MeowoMotion.enterMedium,
-      reverseDuration: MeowoMotion.exitFast,
+      duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+      reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
       switchInCurve: MeowoMotion.standard,
       switchOutCurve: MeowoMotion.exit,
-      transitionBuilder: (child, animation) {
-        if (reduced) {
-          return FadeTransition(opacity: animation, child: child);
-        }
-        return FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.988, end: 1.0).animate(animation),
-            child: child,
-          ),
-        );
-      },
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
       child: content,
     );
   }
@@ -1107,7 +1110,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       decoration: InputDecoration(
         hintText: l10n.searchHint,
         prefixIcon: const Icon(Icons.search, size: 20),
-        suffixIcon: MeowoIconSwap(
+        suffixIcon: AnimatedSwitcher(
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.exitFast,
           child: _search.text.isEmpty
               ? const SizedBox.shrink(key: ValueKey('search-clear-empty'))
               : IconButton(
@@ -1988,58 +1994,54 @@ class _LocationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
     final showCount = count != null && count! > 0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: MeowoPressScale(
-        child: AnimatedContainer(
-          duration: MeowoMotion.exitFast,
-          curve: MeowoMotion.standard,
-          decoration: ShapeDecoration(
-            color: selected ? scheme.secondaryContainer : Colors.transparent,
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        curve: MeowoMotion.standard,
+        decoration: ShapeDecoration(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          shape: const StadiumBorder(),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            dense: true,
+            selected: selected,
             shape: const StadiumBorder(),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: ListTile(
-              dense: true,
-              selected: selected,
-              shape: const StadiumBorder(),
-              leading: MeowoIconSwap(
-                child: Icon(
-                  selected ? (activeIcon ?? icon) : icon,
-                  key: ValueKey(selected),
-                  size: 20,
-                  color: selected
-                      ? scheme.onSecondaryContainer
-                      : scheme.onSurfaceVariant,
-                ),
-              ),
-              title: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected
-                      ? scheme.onSecondaryContainer
-                      : scheme.onSurface,
-                ),
-              ),
-              trailing: showCount
-                  ? Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected
-                            ? scheme.onSecondaryContainer
-                            : scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    )
-                  : null,
-              onTap: onTap,
+            leading: Icon(
+              selected ? (activeIcon ?? icon) : icon,
+              size: 20,
+              color: selected
+                  ? scheme.onSecondaryContainer
+                  : scheme.onSurfaceVariant,
             ),
+            title: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected
+                    ? scheme.onSecondaryContainer
+                    : scheme.onSurface,
+              ),
+            ),
+            trailing: showCount
+                ? Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? scheme.onSecondaryContainer
+                          : scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  )
+                : null,
+            onTap: onTap,
           ),
         ),
       ),
@@ -2064,13 +2066,14 @@ class _FolderTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
     final selected = workspace.selectedFolderId == folder.id;
     final depthOfFolder = depth + 1;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        curve: MeowoMotion.standard,
         decoration: ShapeDecoration(
           color: selected ? scheme.secondaryContainer : Colors.transparent,
           shape: const StadiumBorder(),
@@ -2083,20 +2086,17 @@ class _FolderTile extends StatelessWidget {
               onChanged();
               unawaited(workspace.setFolder(folder.id));
             },
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(12.0 + depth * 16, 4, 4, 4),
-            child: Row(
-              children: [
-                MeowoIconSwap(
-                  child: Icon(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(12.0 + depth * 16, 4, 4, 4),
+              child: Row(
+                children: [
+                  Icon(
                     selected ? Icons.folder_rounded : Icons.folder_outlined,
-                    key: ValueKey(selected),
                     size: 19,
                     color: selected
                         ? scheme.onSecondaryContainer
                         : scheme.onSurfaceVariant,
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -2427,9 +2427,10 @@ class _DocumentCard extends StatelessWidget {
             ),
           );
         }
+        final reduced = MeowoMotion.reduce(context);
         final Widget switched = AnimatedSwitcher(
-          duration: MeowoMotion.enterMedium,
-          reverseDuration: MeowoMotion.exitFast,
+          duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+          reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
           switchInCurve: MeowoMotion.standard,
           switchOutCurve: MeowoMotion.exit,
           child: coverWidget,
@@ -2512,15 +2513,23 @@ class _DocumentCard extends StatelessWidget {
     final dateText =
         '${updated.year}-${updated.month.toString().padLeft(2, '0')}-${updated.day.toString().padLeft(2, '0')}';
 
-    Widget buildMetaSection() => Column(
+    Widget buildMetaSection({Widget? trailingActions}) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          document.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleSmall,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                document.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            ?trailingActions,
+          ],
         ),
         if (author.isNotEmpty) ...[
           const SizedBox(height: 2),
@@ -2629,243 +2638,192 @@ class _DocumentCard extends StatelessWidget {
       final percent = hasProgress
           ? ((currentPage / pageCount) * 100).round().clamp(1, 100)
           : null;
-      return MeowoPressScale(
-        enabled: !deleted,
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                scheme.primaryContainer.withValues(alpha: 0.44),
-                scheme.surfaceContainerLowest,
-                scheme.surfaceContainerLow,
-              ],
-              stops: const [0.0, 0.56, 1.0],
-            ),
-            borderRadius: BorderRadius.circular(20),
-            border: MeowoSurface.hairlineBorder(context),
-            boxShadow: MeowoSurface.elevatedShadows(context),
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              scheme.primaryContainer.withValues(alpha: 0.44),
+              scheme.surfaceContainerLowest,
+              scheme.surfaceContainerLow,
+            ],
+            stops: const [0.0, 0.56, 1.0],
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: onTap,
-              onLongPress: onLongPress,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 18, 18, 18),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 112,
-                      height: 150,
-                      child: _buildCoverPreview(
-                        context,
-                        fallbackIcon: icon,
-                        isMiniature: false,
-                      ),
+          borderRadius: BorderRadius.circular(20),
+          border: MeowoSurface.hairlineBorder(context),
+          boxShadow: MeowoSurface.elevatedShadows(context),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 18, 18, 18),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 112,
+                    height: 150,
+                    child: _buildCoverPreview(
+                      context,
+                      fallbackIcon: icon,
+                      isMiniature: false,
                     ),
-                    const SizedBox(width: 24),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              if (badgeLabel != null)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.primary.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    badgeLabel,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.4,
-                                      color: scheme.primary,
-                                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            if (badgeLabel != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  badgeLabel,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                    color: scheme.primary,
                                   ),
                                 ),
-                              if (badgeLabel != null) const SizedBox(width: 8),
+                              ),
+                            if (badgeLabel != null) const SizedBox(width: 8),
+                            Text(
+                              '$kindLabel · ${pageCountText(l10n, document.pageCount)} · $dateText',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            if (folderName != null &&
+                                folderName!.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              _buildFolderChip(context),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          document.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        if (author.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        if (hasProgress) ...[
+                          Row(
+                            children: [
                               Text(
-                                '$kindLabel · ${pageCountText(l10n, document.pageCount)} · $dateText',
+                                progressLabel,
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.primary,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),
                                   ],
                                 ),
                               ),
-                              if (folderName != null &&
-                                  folderName!.isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                _buildFolderChip(context),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            document.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          if (author.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              author,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                          if (hasProgress) ...[
-                            Row(
-                              children: [
+                              const Spacer(),
+                              if (percent != null)
                                 Text(
-                                  progressLabel,
+                                  '$percent%',
                                   style: TextStyle(
                                     fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.w700,
                                     color: scheme.primary,
                                     fontFeatures: const [
                                       FontFeature.tabularFigures(),
                                     ],
                                   ),
                                 ),
-                                const Spacer(),
-                                if (percent != null)
-                                  Text(
-                                    '$percent%',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: scheme.primary,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            TweenAnimationBuilder<double>(
-                              tween: Tween<double>(
-                                begin: 0.0,
-                                end: currentPage / pageCount,
-                              ),
-                              duration: MeowoMotion.reduce(context)
-                                  ? Duration.zero
-                                  : MeowoMotion.enterPanel,
-                              curve: MeowoMotion.standard,
-                              builder: (context, val, _) => ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: val,
-                                  minHeight: 5,
-                                  backgroundColor:
-                                      scheme.surfaceContainerHighest,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                          Row(
-                            children: [
-                              FilledButton.tonalIcon(
-                                onPressed: onTap,
-                                style: FilledButton.styleFrom(
-                                  padding: const EdgeInsetsDirectional.fromSTEB(
-                                    14,
-                                    10,
-                                    16,
-                                    10,
-                                  ),
-                                ),
-                                icon: Icon(
-                                  isBook
-                                      ? Icons.auto_stories_outlined
-                                      : Icons.edit_outlined,
-                                  size: 17,
-                                ),
-                                label: Text(
-                                  hasProgress ? l10n.continueReading : l10n.open,
-                                ),
-                              ),
-                              const Spacer(),
-                              if (onToggleFavorite != null)
-                                _buildFavoriteButton(context),
-                              if (!(deleted && readOnly))
-                                _buildMoreMenu(context, deleted),
                             ],
                           ),
+                          const SizedBox(height: 6),
+                          TweenAnimationBuilder<double>(
+                            tween: Tween<double>(
+                              end: currentPage / pageCount,
+                            ),
+                            duration: MeowoMotion.reduce(context)
+                                ? Duration.zero
+                                : MeowoMotion.enterFast,
+                            curve: MeowoMotion.standard,
+                            builder: (context, val, _) => ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: val,
+                                minHeight: 5,
+                                backgroundColor:
+                                    scheme.surfaceContainerHighest,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
                         ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (compactRow) {
-      return MeowoPressScale(
-        enabled: !deleted || selectionMode,
-        child: Card(
-          color: selected ? scheme.secondaryContainer : null,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
-              child: Row(
-                children: [
-                  if (selectionMode)
-                    Checkbox(
-                      value: selected,
-                      semanticLabel: document.title,
-                      onChanged: (_) => onToggleSelection(),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  SizedBox(
-                    width: 54,
-                    height: 70,
-                    child: _buildCoverPreview(
-                      context,
-                      fallbackIcon: icon,
-                      isMiniature: true,
+                        Row(
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: onTap,
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsetsDirectional.fromSTEB(
+                                  14,
+                                  10,
+                                  16,
+                                  10,
+                                ),
+                              ),
+                              icon: Icon(
+                                isBook
+                                    ? Icons.auto_stories_outlined
+                                    : Icons.edit_outlined,
+                                size: 17,
+                              ),
+                              label: Text(
+                                hasProgress ? l10n.continueReading : l10n.open,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (onToggleFavorite != null)
+                              _buildFavoriteButton(context),
+                            if (!(deleted && readOnly))
+                              _buildMoreMenu(context, deleted),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(child: buildMetaSection()),
-                  if (!selectionMode && onToggleFavorite != null)
-                    _buildFavoriteButton(context, compact: true)
-                  else if (document.favorite && !selectionMode)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 2),
-                      child: Icon(Icons.star, size: 17, color: scheme.primary),
-                    ),
-                  if (!selectionMode && !(deleted && readOnly))
-                    _buildMoreMenu(context, deleted),
                 ],
               ),
             ),
@@ -2874,121 +2832,160 @@ class _DocumentCard extends StatelessWidget {
       );
     }
 
-    return MeowoPressScale(
-      enabled: !deleted || selectionMode,
-      child: Card(
+    if (compactRow) {
+      return Card(
         color: selected ? scheme.secondaryContainer : null,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+            child: Row(
+              children: [
+                MeowoReveal(
+                  visible: selectionMode,
+                  axis: Axis.horizontal,
+                  slideOffset: const Offset(-0.15, 0),
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Checkbox(
+                    value: selected,
+                    semanticLabel: document.title,
+                    onChanged: (_) => onToggleSelection(),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+                SizedBox(
+                  width: 54,
+                  height: 70,
+                  child: _buildCoverPreview(
+                    context,
+                    fallbackIcon: icon,
+                    isMiniature: true,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: buildMetaSection()),
+                if (!selectionMode && onToggleFavorite != null)
+                  _buildFavoriteButton(context, compact: true)
+                else if (document.favorite && !selectionMode)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: Icon(Icons.star, size: 17, color: scheme.primary),
+                  ),
+                if (!selectionMode && !(deleted && readOnly))
+                  _buildMoreMenu(context, deleted),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final Widget? footerActions = selectionMode
+        ? null
+        : Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ColoredBox(
-                        color: scheme.surfaceContainerLow,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                          child: Center(
-                            child: AspectRatio(
-                              aspectRatio: 0.75,
-                              child: _buildCoverPreview(
-                                context,
-                                fallbackIcon: icon,
-                                isMiniature: false,
-                              ),
+              if (onToggleFavorite != null)
+                _buildFavoriteButton(context, compact: true)
+              else if (document.favorite)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Icon(Icons.star, size: 15, color: scheme.primary),
+                ),
+              if (!(deleted && readOnly)) _buildMoreMenu(context, deleted),
+            ],
+          );
+
+    return Card(
+      color: selected ? scheme.secondaryContainer : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: selected
+              ? scheme.primary
+              : scheme.outlineVariant.withValues(alpha: 0.72),
+          width: selected ? 1.5 : 0.9,
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Pure, unobstructed cover stage (favorite & menu live cleanly in
+            // the bottom footer so they never collide with cover artwork).
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: scheme.surfaceContainerLow,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: 0.75,
+                            child: _buildCoverPreview(
+                              context,
+                              fallbackIcon: icon,
+                              isMiniature: false,
                             ),
                           ),
                         ),
                       ),
                     ),
-                    if (selectionMode)
-                      Positioned(
-                        left: 6,
-                        top: 6,
-                        child: Checkbox(
-                          value: selected,
-                          semanticLabel: document.title,
-                          onChanged: (_) => onToggleSelection(),
-                          visualDensity: VisualDensity.compact,
-                        ),
+                  ),
+                  if (selectionMode)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Checkbox(
+                        value: selected,
+                        semanticLabel: document.title,
+                        onChanged: (_) => onToggleSelection(),
+                        visualDensity: VisualDensity.compact,
                       ),
-                    if (!selectionMode &&
-                        (badgeLabel != null ||
-                            (document.favorite && onToggleFavorite == null)))
-                      PositionedDirectional(
-                        start: 8,
-                        top: 8,
-                        child: ExcludeSemantics(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2.5,
+                    ),
+                  if (!selectionMode && badgeLabel != null)
+                    PositionedDirectional(
+                      start: 8,
+                      top: 8,
+                      child: ExcludeSemantics(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLowest.withValues(
+                              alpha: 0.92,
                             ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerLowest.withValues(
-                                alpha: 0.92,
-                              ),
-                              // Concentric with 16px outer card radius at 8px inset.
-                              borderRadius: BorderRadius.circular(8),
-                              border: MeowoSurface.hairlineBorder(context),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (document.favorite &&
-                                    onToggleFavorite == null) ...[
-                                  Icon(
-                                    Icons.star,
-                                    size: 11,
-                                    color: scheme.primary,
-                                  ),
-                                  if (badgeLabel != null)
-                                    const SizedBox(width: 3),
-                                ],
-                                if (badgeLabel != null)
-                                  Text(
-                                    badgeLabel,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.3,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
+                            borderRadius: BorderRadius.circular(8),
+                            border: MeowoSurface.hairlineBorder(context),
+                          ),
+                          child: Text(
+                            badgeLabel,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.3,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
                         ),
                       ),
-                    if (!selectionMode &&
-                        (onToggleFavorite != null || !(deleted && readOnly)))
-                      PositionedDirectional(
-                        end: 2,
-                        top: 2,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (onToggleFavorite != null)
-                              _buildFavoriteButton(context, compact: true),
-                            if (!(deleted && readOnly))
-                              _buildMoreMenu(context, deleted),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
-                child: buildMetaSection(),
-              ),
-            ],
-          ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(11, 7, 4, 9),
+              child: buildMetaSection(trailingActions: footerActions),
+            ),
+          ],
         ),
       ),
     );
