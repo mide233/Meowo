@@ -154,6 +154,7 @@ class MeowoShell extends StatefulWidget {
 enum _ShellTransitionKind { enterDocument, returnToLibrary, closeDocument }
 
 class _MeowoShellState extends State<MeowoShell> {
+  static final Listenable _idleTabListenable = ChangeNotifier();
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   String _lastShellKey = 'shell-library';
@@ -679,12 +680,15 @@ class _MeowoShellState extends State<MeowoShell> {
           );
         }
 
+        final Listenable listenable;
         if (activeTab == null) {
-          return buildShell(context, null, null);
+          listenable = _idleTabListenable;
+        } else if (secondaryTab != null &&
+            !identical(activeTab, secondaryTab)) {
+          listenable = Listenable.merge([activeTab, secondaryTab]);
+        } else {
+          listenable = activeTab;
         }
-        final listenable = secondaryTab != null && !identical(activeTab, secondaryTab)
-            ? Listenable.merge([activeTab, secondaryTab])
-            : activeTab;
         return ListenableBuilder(
           listenable: listenable,
           builder: (context, _) =>

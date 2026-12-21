@@ -92,7 +92,6 @@ class CanvasViewState extends State<CanvasView>
   late final AnimationController _pageTurnAnimController;
   int _lastAnimatedPageIndex = -1;
   String? _lastAnimatedPageId;
-  bool _suppressNextPageTurnAnim = false;
   int _pageTurnDirection = 1;
   double _animStartZoom = 1.0;
   double _animEndZoom = 1.0;
@@ -314,7 +313,7 @@ class CanvasViewState extends State<CanvasView>
     )..addListener(_onZoomAnimTick);
     _pageTurnAnimController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 190),
+      duration: const Duration(milliseconds: 210),
       value: 1.0,
     );
     _lastAnimatedPageIndex = controller.pageIndex;
@@ -439,9 +438,7 @@ class CanvasViewState extends State<CanvasView>
       _pageTurnDirection = currentIdx >= _lastAnimatedPageIndex ? 1 : -1;
       _lastAnimatedPageId = page.id;
       _lastAnimatedPageIndex = currentIdx;
-      final suppress = _suppressNextPageTurnAnim;
-      _suppressNextPageTurnAnim = false;
-      if (!suppress && !MeowoMotion.reduce(context)) {
+      if (!MeowoMotion.reduce(context)) {
         _pageTurnAnimController.forward(from: 0.0);
       }
     } else {
@@ -1092,7 +1089,7 @@ class CanvasViewState extends State<CanvasView>
                       );
                       final dx = _pageTurnAnimController.isCompleted
                           ? 0.0
-                          : (1.0 - t) * 16.0 * _pageTurnDirection;
+                          : (1.0 - t) * 28.0 * _pageTurnDirection;
                       return Transform.translate(
                         offset: Offset(dx, 0),
                         child: child,
@@ -1128,7 +1125,7 @@ class CanvasViewState extends State<CanvasView>
                             isInfinite: _isInfinite,
                             offset: _offset,
                             scale: _lastScale,
-                            swipeDx: _swipeDx,
+                            swipeDx: 0,
                             staticPicture: picture,
                             selectionBounds: controller.selectionBounds,
                             accentColor: Theme.of(context).colorScheme.primary,
@@ -1877,7 +1874,7 @@ class CanvasViewState extends State<CanvasView>
           event.timeStamp - _swipeSamples.first.time > const Duration(milliseconds: 120)) {
         _swipeSamples.removeAt(0);
       }
-      setState(() => _swipeDx = delta.dx);
+      _swipeDx = delta.dx;
       return;
     }
     if (_panning) {
@@ -2261,7 +2258,6 @@ class CanvasViewState extends State<CanvasView>
         ? controller.nextSummary != null
         : controller.previousSummary != null;
     if ((dx.abs() >= threshold || (isFling && flingMatches)) && targetAvailable) {
-      _suppressNextPageTurnAnim = true;
       unawaited(_turnPageFromCanvas(direction));
     }
     _swipeSamples.clear();
