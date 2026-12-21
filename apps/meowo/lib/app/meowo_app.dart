@@ -304,11 +304,19 @@ class _MeowoShellState extends State<MeowoShell> {
               !hideTabs &&
               !splitActive &&
               viewportWidth >= 760;
+          final tabsInsideLibrary =
+              currentTab == null &&
+              workspace.tabs.isNotEmpty &&
+              viewportWidth >= 900;
           final l10n = context.l10n;
-          Widget buildTabsBar({required bool inline}) => _TabsBar(
+          Widget buildTabsBar({
+            required bool inline,
+            bool showLibraryTab = true,
+          }) => _TabsBar(
             key: const ValueKey('meowo-tabs-bar'),
             workspace: workspace,
             inline: inline,
+            showLibraryTab: showLibraryTab,
             onShowLibrary: () => _guard(workspace.showLibrary),
             onActivate: (tab) => _guard(() async {
               final willSwitch =
@@ -365,7 +373,12 @@ class _MeowoShellState extends State<MeowoShell> {
           }
           Widget body;
           if (currentTab == null) {
-            body = LibraryScreen(workspace: workspace);
+            body = LibraryScreen(
+              workspace: workspace,
+              topTabsBar: tabsInsideLibrary
+                  ? buildTabsBar(inline: false, showLibraryTab: false)
+                  : null,
+            );
           } else if (splitActive) {
             final leftFlex = (workspace.splitRatio * 1000).round().clamp(250, 750);
             final rightFlex = 1000 - leftFlex;
@@ -450,7 +463,8 @@ class _MeowoShellState extends State<MeowoShell> {
               workspace.tabs.isNotEmpty &&
               !hideTabs &&
               !hideRedundantSinglePhoneTab &&
-              !inlineTabsInEditor;
+              !inlineTabsInEditor &&
+              !tabsInsideLibrary;
           final shellViewKey = currentTab == null
               ? 'shell-library'
               : 'shell-workspace';
@@ -561,6 +575,7 @@ class _TabsBar extends StatefulWidget {
     super.key,
     required this.workspace,
     this.inline = false,
+    this.showLibraryTab = true,
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
@@ -570,6 +585,7 @@ class _TabsBar extends StatefulWidget {
 
   final WorkspaceController workspace;
   final bool inline;
+  final bool showLibraryTab;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
@@ -580,10 +596,67 @@ class _TabsBar extends StatefulWidget {
   State<_TabsBar> createState() => _TabsBarState();
 }
 
+typedef _TabSnapshot = ({String id, String title, DocumentKind kind});
+
+class _ClosingTabSlot {
+  _ClosingTabSlot({
+    required this.snapshot,
+    required this.insertAfterId,
+    required this.token,
+  });
+  final _TabSnapshot snapshot;
+  final String? insertAfterId;
+  final int token;
+}
+
 class _TabsBarState extends State<_TabsBar> {
   final GlobalKey _activeTabKey = GlobalKey();
   EditorController? _lastActive;
   int _lastCount = -1;
+  List<_TabSnapshot> _prevSnapshots = const [];
+  final Set<String> _knownTabIds = {};
+  bool _initializedTabs = false;
+  final List<_ClosingTabSlot> _closingSlots = [];
+  int _closingSeq = 0;
+
+  void _reconcileTabAnimations(List<EditorController> tabs) {
+    final currentIds = {for (final t in tabs) t.documentId};
+    if (!_initializedTabs) {
+      _initializedTabs = true;
+      _knownTabIds.addAll(currentIds);
+      _prevSnapshots = [
+        for (final t in tabs)
+          (id: t.documentId, title: t.meta.title, kind: t.kind),
+      ];
+      return;
+    }
+    if (_prevSnapshots.isNotEmpty) {
+      for (var i = 0; i < _prevSnapshots.length; i++) {
+        final prev = _prevSnapshots[i];
+        if (!currentIds.contains(prev.id)) {
+          String? anchorId;
+          for (var j = i - 1; j >= 0; j--) {
+            if (currentIds.contains(_prevSnapshots[j].id)) {
+              anchorId = _prevSnapshots[j].id;
+              break;
+            }
+          }
+          _closingSlots.add(
+            _ClosingTabSlot(
+              snapshot: prev,
+              insertAfterId: anchorId,
+              token: ++_closingSeq,
+            ),
+          );
+        }
+      }
+    }
+    _closingSlots.removeWhere((slot) => currentIds.contains(slot.snapshot.id));
+    _prevSnapshots = [
+      for (final t in tabs)
+        (id: t.documentId, title: t.meta.title, kind: t.kind),
+    ];
+  }
 
   void _scheduleEnsureActiveVisible() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -613,9 +686,11 @@ class _TabsBarState extends State<_TabsBar> {
       _lastCount = workspace.tabs.length;
       _scheduleEnsureActiveVisible();
     }
+    _reconcileTabAnimations(workspace.tabs);
+    final reduced = MeowoMotion.reduce(context);
     final row = Row(
       children: [
-        if (!widget.inline) ...[
+        if (!widget.inline && widget.showLibraryTab) ...[
           Tooltip(
             message: l10n.libraryTab,
             excludeFromSemantics: true,
@@ -704,26 +779,57 @@ class _TabsBarState extends State<_TabsBar> {
                     ? 168.0
                     : (widget.inline && count == 1 ? 340.0 : 220.0);
               }
+              final children = <Widget>[];
+              void appendClosingAfter(String? anchorId) {
+                if (reduced) return;
+                for (final slot in _closingSlots) {
+                  if (slot.insertAfterId == anchorId) {
+                    children.add(
+                      _ClosingTabPhantom(
+                        key: ValueKey('closing-tab-${slot.token}'),
+                        snapshot: slot.snapshot,
+                        maxWidth: tabMaxWidth,
+                        onDone: () {
+                          if (!mounted) return;
+                          setState(() {
+                            _closingSlots.removeWhere(
+                              (s) => s.token == slot.token,
+                            );
+                          });
+                        },
+                      ),
+                    );
+                  }
+                }
+              }
+
+              appendClosingAfter(null);
+              for (final tab in workspace.tabs) {
+                final isNewlyAdded = _knownTabIds.add(tab.documentId);
+                children.add(
+                  _TabEntrance(
+                    key: ValueKey('tab-slot-${tab.documentId}'),
+                    animateIn: isNewlyAdded && !reduced,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: _buildTab(
+                        context,
+                        tab,
+                        scheme,
+                        active: tab == workspace.activeTab,
+                        secondary: tab == workspace.secondaryTab,
+                        importing: importing,
+                        l10n: l10n,
+                        maxWidth: tabMaxWidth,
+                      ),
+                    ),
+                  ),
+                );
+                appendClosingAfter(tab.documentId);
+              }
               return SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final tab in workspace.tabs)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 4),
-                        child: _buildTab(
-                          context,
-                          tab,
-                          scheme,
-                          active: tab == workspace.activeTab,
-                          secondary: tab == workspace.secondaryTab,
-                          importing: importing,
-                          l10n: l10n,
-                          maxWidth: tabMaxWidth,
-                        ),
-                      ),
-                  ],
-                ),
+                child: Row(children: children),
               );
             },
           ),
@@ -766,10 +872,27 @@ class _TabsBarState extends State<_TabsBar> {
       return row;
     }
     return Material(
-      color: scheme.surface,
+      color: widget.showLibraryTab
+          ? scheme.surface
+          : scheme.surfaceContainerLow.withValues(alpha: 0.65),
       child: Container(
         constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsetsDirectional.fromSTEB(6, 3, 6, 2),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          widget.showLibraryTab ? 6 : 24,
+          4,
+          widget.showLibraryTab ? 6 : 24,
+          4,
+        ),
+        decoration: widget.showLibraryTab
+            ? null
+            : BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                    width: 0.8,
+                  ),
+                ),
+              ),
         child: row,
       ),
     );
@@ -858,6 +981,170 @@ class _TabsBarState extends State<_TabsBar> {
                   icon: const Icon(Icons.close),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabEntrance extends StatefulWidget {
+  const _TabEntrance({
+    super.key,
+    required this.animateIn,
+    required this.child,
+  });
+
+  final bool animateIn;
+  final Widget child;
+
+  @override
+  State<_TabEntrance> createState() => _TabEntranceState();
+}
+
+class _TabEntranceState extends State<_TabEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.animateIn ? MeowoMotion.enterFast : Duration.zero,
+      value: widget.animateIn ? 0.0 : 1.0,
+    );
+    if (widget.animateIn) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animateIn && _controller.isCompleted) return widget.child;
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.standard,
+    );
+    return SizeTransition(
+      sizeFactor: curved,
+      axis: Axis.horizontal,
+      alignment: AlignmentDirectional.centerStart,
+      child: FadeTransition(opacity: curved, child: widget.child),
+    );
+  }
+}
+
+class _ClosingTabPhantom extends StatefulWidget {
+  const _ClosingTabPhantom({
+    super.key,
+    required this.snapshot,
+    required this.maxWidth,
+    required this.onDone,
+  });
+
+  final _TabSnapshot snapshot;
+  final double maxWidth;
+  final VoidCallback onDone;
+
+  @override
+  State<_ClosingTabPhantom> createState() => _ClosingTabPhantomState();
+}
+
+class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: MeowoMotion.exitFast,
+      value: 1.0,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed) {
+          widget.onDone();
+        }
+      });
+    _controller.reverse();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final kindIcon = switch (widget.snapshot.kind) {
+      DocumentKind.book => Icons.menu_book_outlined,
+      DocumentKind.infinite => Icons.open_with,
+      DocumentKind.paged => Icons.description_outlined,
+    };
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: MeowoMotion.exit,
+    );
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: SizeTransition(
+          sizeFactor: curved,
+          axis: Axis.horizontal,
+          alignment: AlignmentDirectional.centerStart,
+          child: FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 4),
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxWidth: widget.maxWidth,
+                    minHeight: 36,
+                  ),
+                  padding: const EdgeInsetsDirectional.only(
+                    start: 10,
+                    end: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(12),
+                    border: MeowoSurface.hairlineBorder(context),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        kindIcon,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          widget.snapshot.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),

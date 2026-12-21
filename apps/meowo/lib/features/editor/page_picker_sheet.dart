@@ -1021,6 +1021,12 @@ class _PageTileState extends State<_PageTile> {
         padding: EdgeInsets.zero,
         iconSize: 18,
         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        popUpAnimationStyle: const AnimationStyle(
+          duration: Duration(milliseconds: 155),
+          reverseDuration: Duration(milliseconds: 105),
+          curve: MeowoMotion.standard,
+          reverseCurve: MeowoMotion.exit,
+        ),
         onSelected: widget.onAction,
         itemBuilder: (context) {
           final isBook = widget.controller.meta.isBook;

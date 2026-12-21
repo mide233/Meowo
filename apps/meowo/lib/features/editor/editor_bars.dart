@@ -247,39 +247,44 @@ class EditorTopBar extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
                 icon: const Icon(Icons.more_vert, size: 21),
+                constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
+                popUpAnimationStyle: const AnimationStyle(
+                  duration: Duration(milliseconds: 155),
+                  reverseDuration: Duration(milliseconds: 105),
+                  curve: MeowoMotion.standard,
+                  reverseCurve: MeowoMotion.exit,
+                ),
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
                   if (controller.meta.isBook) ...[
-                    PopupMenuItem(
-                      value: 'readingMode',
-                      child: _EditorMenuRow(
-                        icon: Icons.chrome_reader_mode_outlined,
-                        label: l10n.readingMode,
-                        highlight: true,
-                      ),
+                    _QuickActionsMenuEntry(
+                      actions: [
+                        _QuickMenuAction(
+                          value: 'readingMode',
+                          icon: Icons.chrome_reader_mode_outlined,
+                          label: l10n.readingMode,
+                          highlight: true,
+                        ),
+                        _QuickMenuAction(
+                          value: 'search',
+                          icon: Icons.search,
+                          label: l10n.readerSearch,
+                        ),
+                        _QuickMenuAction(
+                          value: 'outline',
+                          icon: Icons.toc,
+                          label: l10n.readerOutline,
+                        ),
+                        _QuickMenuAction(
+                          value: 'bookmarks',
+                          icon: Icons.bookmarks_outlined,
+                          label: l10n.readerBookmarks,
+                        ),
+                      ],
                     ),
+                    const PopupMenuDivider(height: 10),
                     PopupMenuItem(
-                      value: 'search',
-                      child: _EditorMenuRow(
-                        icon: Icons.search,
-                        label: l10n.readerSearch,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'outline',
-                      child: _EditorMenuRow(
-                        icon: Icons.toc,
-                        label: l10n.readerOutline,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'overview',
-                      child: _EditorMenuRow(
-                        icon: Icons.grid_view_outlined,
-                        label: l10n.pageOverview,
-                      ),
-                    ),
-                    PopupMenuItem(
+                      height: 40,
                       value: 'bookmark',
                       enabled: !controller.readOnly,
                       child: _EditorMenuRow(
@@ -294,22 +299,17 @@ class EditorTopBar extends StatelessWidget {
                       ),
                     ),
                     PopupMenuItem(
-                      value: 'bookmarks',
-                      child: _EditorMenuRow(
-                        icon: Icons.bookmarks_outlined,
-                        label: l10n.readerBookmarks,
-                      ),
-                    ),
-                    PopupMenuItem(
+                      height: 40,
                       value: 'pageText',
                       child: _EditorMenuRow(
                         icon: Icons.article_outlined,
                         label: l10n.readerPageText,
                       ),
                     ),
-                    const PopupMenuDivider(),
+                    const PopupMenuDivider(height: 10),
                   ],
                   PopupMenuItem(
+                    height: 40,
                     value: 'attachments',
                     child: _EditorMenuRow(
                       icon: Icons.attach_file,
@@ -318,6 +318,7 @@ class EditorTopBar extends StatelessWidget {
                   ),
                   if (!controller.readOnly && !controller.meta.isInfinite)
                     PopupMenuItem(
+                      height: 40,
                       key: const ValueKey('menu-page-margins'),
                       value: 'margins',
                       child: _EditorMenuRow(
@@ -327,40 +328,38 @@ class EditorTopBar extends StatelessWidget {
                     ),
                   if (!controller.readOnly)
                     PopupMenuItem(
+                      height: 40,
                       value: 'pressure',
                       child: _EditorMenuRow(
                         icon: Icons.show_chart,
                         label: l10n.pressureCurve,
                       ),
                     ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'pdf',
-                    child: _EditorMenuRow(
-                      icon: Icons.picture_as_pdf_outlined,
-                      label: l10n.exportPdf,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'png',
-                    child: _EditorMenuRow(
-                      icon: Icons.image_outlined,
-                      label: l10n.exportPng,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'markdown',
-                    child: _EditorMenuRow(
-                      icon: Icons.description_outlined,
-                      label: l10n.exportMarkdown,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'meowo',
-                    child: _EditorMenuRow(
-                      icon: Icons.inventory_2_outlined,
-                      label: l10n.exportMeowo,
-                    ),
+                  const PopupMenuDivider(height: 10),
+                  _ExportGridMenuEntry(
+                    title: l10n.export,
+                    actions: [
+                      _QuickMenuAction(
+                        value: 'pdf',
+                        icon: Icons.picture_as_pdf_outlined,
+                        label: l10n.exportPdf,
+                      ),
+                      _QuickMenuAction(
+                        value: 'png',
+                        icon: Icons.image_outlined,
+                        label: l10n.exportPng,
+                      ),
+                      _QuickMenuAction(
+                        value: 'markdown',
+                        icon: Icons.description_outlined,
+                        label: l10n.exportMarkdown,
+                      ),
+                      _QuickMenuAction(
+                        value: 'meowo',
+                        icon: Icons.inventory_2_outlined,
+                        label: l10n.exportMeowo,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -372,25 +371,220 @@ class EditorTopBar extends StatelessWidget {
   }
 }
 
+class _QuickMenuAction {
+  const _QuickMenuAction({
+    required this.value,
+    required this.icon,
+    required this.label,
+    this.highlight = false,
+  });
+
+  final String value;
+  final IconData icon;
+  final String label;
+  final bool highlight;
+}
+
+class _QuickActionsMenuEntry extends PopupMenuEntry<String> {
+  const _QuickActionsMenuEntry({required this.actions});
+
+  final List<_QuickMenuAction> actions;
+
+  @override
+  double get height => 74;
+
+  @override
+  bool represents(String? value) =>
+      actions.any((action) => action.value == value);
+
+  @override
+  State<_QuickActionsMenuEntry> createState() => _QuickActionsMenuEntryState();
+}
+
+class _QuickActionsMenuEntryState extends State<_QuickActionsMenuEntry> {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+      child: Row(
+        children: [
+          for (var i = 0; i < widget.actions.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: _QuickTileButton(
+                action: widget.actions[i],
+                scheme: scheme,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickTileButton extends StatelessWidget {
+  const _QuickTileButton({required this.action, required this.scheme});
+
+  final _QuickMenuAction action;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = action.highlight
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerLow;
+    final fg = action.highlight ? scheme.onPrimaryContainer : scheme.onSurface;
+    final iconColor = action.highlight
+        ? scheme.primary
+        : scheme.onSurfaceVariant;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).pop(action.value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(action.icon, size: 19, color: iconColor),
+              const SizedBox(height: 4),
+              Text(
+                action.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: action.highlight
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportGridMenuEntry extends PopupMenuEntry<String> {
+  const _ExportGridMenuEntry({required this.title, required this.actions});
+
+  final String title;
+  final List<_QuickMenuAction> actions;
+
+  @override
+  double get height => 112;
+
+  @override
+  bool represents(String? value) =>
+      actions.any((action) => action.value == value);
+
+  @override
+  State<_ExportGridMenuEntry> createState() => _ExportGridMenuEntryState();
+}
+
+class _ExportGridMenuEntryState extends State<_ExportGridMenuEntry> {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final firstRow = widget.actions.take(2).toList();
+    final secondRow = widget.actions.skip(2).take(2).toList();
+    Widget buildPill(_QuickMenuAction action) {
+      return Expanded(
+        child: Material(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(context).pop(action.value),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(action.icon, size: 16, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      action.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+            child: Text(
+              widget.title,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              buildPill(firstRow[0]),
+              const SizedBox(width: 6),
+              buildPill(firstRow[1]),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              buildPill(secondRow[0]),
+              const SizedBox(width: 6),
+              buildPill(secondRow[1]),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EditorMenuRow extends StatelessWidget {
   const _EditorMenuRow({
     required this.icon,
     required this.label,
     this.selected = false,
-    this.highlight = false,
     this.enabled = true,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
-  final bool highlight;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final accent = selected || highlight;
+    final accent = selected;
     final fg = !enabled
         ? scheme.onSurface.withValues(alpha: 0.38)
         : (accent ? scheme.primary : scheme.onSurface);
@@ -2272,19 +2466,51 @@ Future<void> _showQuickBrushSheet(
                     runSpacing: 8,
                     children: [
                       for (final kind in BrushKind.values)
-                        ChoiceChip(
-                          key: ValueKey('quick-brush-${kind.name}'),
-                          avatar: Icon(_brushKindIcon(kind), size: 16),
-                          label: Text(switch (kind) {
-                            BrushKind.ballpoint => l10n.brushBallpoint,
-                            BrushKind.fountain => l10n.brushFountain,
-                            BrushKind.brush => l10n.brushCalligraphy,
-                            BrushKind.dashed => l10n.brushDashed,
-                          }),
-                          selected: controller.brushState.penBrush == kind,
-                          onSelected: (_) {
-                            unawaited(HapticFeedback.selectionClick());
-                            controller.brushState.setPenBrush(kind);
+                        Builder(
+                          builder: (context) {
+                            final selected =
+                                controller.brushState.penBrush == kind;
+                            return ChoiceChip(
+                              key: ValueKey('quick-brush-${kind.name}'),
+                              showCheckmark: false,
+                              avatar: Icon(
+                                _brushKindIcon(kind),
+                                size: 17,
+                                color: selected
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              label: Text(
+                                switch (kind) {
+                                  BrushKind.ballpoint => l10n.brushBallpoint,
+                                  BrushKind.fountain => l10n.brushFountain,
+                                  BrushKind.brush => l10n.brushCalligraphy,
+                                  BrushKind.dashed => l10n.brushDashed,
+                                },
+                                style: TextStyle(
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: selected
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                              selected: selected,
+                              selectedColor: scheme.primaryContainer,
+                              side: BorderSide(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.outlineVariant.withValues(
+                                        alpha: 0.85,
+                                      ),
+                                width: selected ? 1.4 : 1.0,
+                              ),
+                              onSelected: (_) {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.brushState.setPenBrush(kind);
+                              },
+                            );
                           },
                         ),
                     ],

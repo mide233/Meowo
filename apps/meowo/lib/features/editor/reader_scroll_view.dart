@@ -32,6 +32,7 @@ class ReaderScrollView extends StatefulWidget {
     this.onExternalLinkTap,
     this.onSaveFailure,
     this.keyboardFocusNode,
+    this.bottomOverlayInset = 104,
   });
 
   final EditorController controller;
@@ -39,6 +40,7 @@ class ReaderScrollView extends StatefulWidget {
   final ValueChanged<BookLink>? onExternalLinkTap;
   final VoidCallback? onSaveFailure;
   final FocusNode? keyboardFocusNode;
+  final double bottomOverlayInset;
 
   @override
   State<ReaderScrollView> createState() => ReaderScrollViewState();
@@ -2149,9 +2151,11 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
-            PositionedDirectional(
+            AnimatedPositionedDirectional(
+              duration: reduced ? Duration.zero : MeowoMotion.enterMedium,
+              curve: MeowoMotion.standard,
               end: 14,
-              bottom: 74,
+              bottom: widget.bottomOverlayInset,
               child: AnimatedSwitcher(
                 duration: reduced
                     ? MeowoMotion.exitFast

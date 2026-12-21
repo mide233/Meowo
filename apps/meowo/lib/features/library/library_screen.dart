@@ -20,9 +20,14 @@ import '../editor/study_dialogs.dart';
 import 'document_cover_cache.dart';
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key, required this.workspace});
+  const LibraryScreen({
+    super.key,
+    required this.workspace,
+    this.topTabsBar,
+  });
 
   final WorkspaceController workspace;
+  final Widget? topTabsBar;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -211,7 +216,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
         ),
-        Expanded(child: _buildMain(context, wide: true)),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MeowoReveal(
+                visible: widget.topTabsBar != null,
+                slideOffset: const Offset(0, -0.25),
+                alignment: Alignment.topCenter,
+                child: widget.topTabsBar ?? const SizedBox.shrink(),
+              ),
+              Expanded(child: _buildMain(context, wide: true)),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -544,23 +562,53 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.headlineSmall,
+                child: AnimatedSwitcher(
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.enterFast,
+                  reverseDuration: MeowoMotion.exitFast,
+                  switchInCurve: MeowoMotion.standard,
+                  switchOutCurve: MeowoMotion.exit,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.14),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      docCountText(l10n, count),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                    ),
-                  ],
+                  ),
+                  child: Column(
+                    key: ValueKey('wide-title-$title-$count'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        docCountText(l10n, count),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               SizedBox(width: 250, child: _searchField(context)),
@@ -568,7 +616,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _sortButton(context),
               const SizedBox(width: 4),
               _viewToggleButton(context),
-              const SizedBox(width: 4),
               _selectButton(context),
               const SizedBox(width: 6),
               if (!workspace.readOnly) ...[
@@ -658,11 +705,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               IconButton(
-                tooltip: l10n.folders,
-                onPressed: _showLocationSheet,
-                icon: const Icon(Icons.folder_outlined),
-              ),
-              IconButton(
                 tooltip: l10n.settings,
                 onPressed: _showSettings,
                 icon: const Icon(Icons.settings_outlined),
@@ -673,125 +715,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
           child: _searchField(context),
-        ),
-      ),
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-          child: Builder(
-            builder: (context) {
-              final allCount = workspace.allDocumentCount;
-              final favCount = workspace.favoriteDocumentCount;
-              final topFolders = workspace.folders
-                  .where((f) => f.parentId == null)
-                  .toList();
-              final selectedFolder = workspace.folderById(
-                workspace.selectedFolderId,
-              );
-              final inlineFolders = <FolderInfo>[
-                ...topFolders,
-                if (selectedFolder != null && selectedFolder.parentId != null)
-                  selectedFolder,
-              ];
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _FilterChipButton(
-                      label: l10n.allDocuments,
-                      count: allCount,
-                      selected:
-                          workspace.filter == LibraryFilter.all &&
-                          workspace.selectedFolderId == null,
-                      onTap: () {
-                        _clearSelection();
-                        unawaited(
-                          _guard(() => workspace.setFilter(LibraryFilter.all)),
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _FilterChipButton(
-                      label: l10n.favorites,
-                      count: favCount,
-                      selected: workspace.filter == LibraryFilter.favorites,
-                      onTap: () {
-                        _clearSelection();
-                        unawaited(
-                          _guard(
-                            () => workspace.setFilter(LibraryFilter.favorites),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _FilterChipButton(
-                      label: l10n.trash,
-                      selected: workspace.filter == LibraryFilter.trash,
-                      onTap: () {
-                        _clearSelection();
-                        unawaited(
-                          _guard(
-                            () => workspace.setFilter(LibraryFilter.trash),
-                          ),
-                        );
-                      },
-                    ),
-                    if (inlineFolders.isNotEmpty || !workspace.readOnly) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Container(
-                          width: 1,
-                          height: 20,
-                          color: scheme.outlineVariant.withValues(alpha: 0.7),
-                        ),
-                      ),
-                      for (final folder in inlineFolders) ...[
-                        _FilterChipButton(
-                          key: ValueKey('narrow-folder-chip-${folder.id}'),
-                          icon: workspace.selectedFolderId == folder.id
-                              ? Icons.folder
-                              : Icons.folder_outlined,
-                          label: folder.name,
-                          count: workspace.folderDocumentCount(folder.id),
-                          selected: workspace.selectedFolderId == folder.id,
-                          onTap: () {
-                            _clearSelection();
-                            final nextId =
-                                workspace.selectedFolderId == folder.id
-                                ? null
-                                : folder.id;
-                            unawaited(
-                              _guard(() => workspace.setFolder(nextId)),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (!workspace.readOnly)
-                        ActionChip(
-                          key: const ValueKey('narrow-new-folder-chip'),
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(
-                            Icons.create_new_folder_outlined,
-                            size: 16,
-                          ),
-                          label: Text(l10n.newFolder),
-                          onPressed: () => _LocationList._showFolderDialog(
-                            context,
-                            workspace,
-                            parentId: null,
-                            existing: null,
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              );
-            },
-          ),
         ),
       ),
       if (workspace.selectedFolderId != null && !_selecting)
@@ -804,11 +729,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  '$title · ${docCountText(l10n, count)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                child: AnimatedSwitcher(
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.enterFast,
+                  reverseDuration: MeowoMotion.exitFast,
+                  switchInCurve: MeowoMotion.standard,
+                  switchOutCurve: MeowoMotion.exit,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
+                  child: Text(
+                    '$title · ${docCountText(l10n, count)}',
+                    key: ValueKey('narrow-title-$title-$count'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
               _sortButton(context),
@@ -1195,6 +1141,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return PopupMenuButton<LibrarySort>(
       tooltip: l10n.sortBy,
       icon: const Icon(Icons.sort, size: 21),
+      popUpAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 155),
+        reverseDuration: Duration(milliseconds: 105),
+        curve: MeowoMotion.standard,
+        reverseCurve: MeowoMotion.exit,
+      ),
       onSelected: (value) {
         _clearSelection();
         unawaited(_guard(() => workspace.setSort(value)));
@@ -1225,12 +1177,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _selectButton(BuildContext context) {
-    if (workspace.documents.isEmpty || workspace.readOnly) return const SizedBox.shrink();
+    final visible = workspace.documents.isNotEmpty && !workspace.readOnly;
+    final reduced = MeowoMotion.reduce(context);
     final l10n = context.l10n;
-    return IconButton(
-      tooltip: _selecting ? l10n.clearSelection : l10n.select,
-      onPressed: () => _selecting ? _clearSelection() : _startSelection(),
-      icon: Icon(_selecting ? Icons.close : Icons.checklist, size: 21),
+    return AnimatedSize(
+      duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+      reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+      curve: MeowoMotion.standard,
+      alignment: AlignmentDirectional.centerEnd,
+      child: AnimatedSwitcher(
+        duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+        reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        switchInCurve: MeowoMotion.standard,
+        switchOutCurve: MeowoMotion.exit,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
+            child: child,
+          ),
+        ),
+        child: visible
+            ? Padding(
+                key: const ValueKey('library-select-btn'),
+                padding: const EdgeInsetsDirectional.only(start: 4),
+                child: IconButton(
+                  tooltip: _selecting ? l10n.clearSelection : l10n.select,
+                  onPressed: () =>
+                      _selecting ? _clearSelection() : _startSelection(),
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      _selecting ? Icons.close : Icons.checklist,
+                      key: ValueKey(_selecting),
+                      size: 21,
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(key: ValueKey('library-select-hidden')),
+      ),
     );
   }
 
@@ -1239,6 +1224,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return PopupMenuButton<DocumentKind>(
       tooltip: l10n.newDocument,
       enabled: !workspace.readOnly,
+      popUpAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 155),
+        reverseDuration: Duration(milliseconds: 105),
+        curve: MeowoMotion.standard,
+        reverseCurve: MeowoMotion.exit,
+      ),
       onSelected: _createDialog,
       itemBuilder: (context) => [
         PopupMenuItem(
@@ -1433,29 +1424,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // ---------------------------------------------------------------------------
   // Navigation and settings
   // ---------------------------------------------------------------------------
-
-  Future<void> _showLocationSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.65,
-          child: ListenableBuilder(
-            listenable: workspace,
-            builder: (sheetContext, _) => _LocationList(
-              workspace: workspace,
-              onChanged: () {
-                _clearSelection();
-                if (Navigator.of(sheetContext).canPop()) Navigator.of(sheetContext).pop();
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Future<void> _showSettings() async {
     await showDialog<void>(
@@ -2236,61 +2204,6 @@ class _FolderTile extends StatelessWidget {
       if (!context.mounted) return;
       await showMessageDialog(context, describeError(context.l10n, error));
     }
-  }
-}
-
-class _FilterChipButton extends StatelessWidget {
-  const _FilterChipButton({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.icon,
-    this.count,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final IconData? icon;
-  final int? count;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hasCount = count != null && count! > 0;
-    return ChoiceChip(
-      avatar: icon == null
-          ? null
-          : Icon(
-              icon,
-              size: 16,
-              color: selected
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-      label: hasCount
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(label),
-                const SizedBox(width: 5),
-                Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: selected
-                        ? scheme.onPrimaryContainer.withValues(alpha: 0.85)
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            )
-          : Text(label),
-      selected: selected,
-      onSelected: (_) => onTap(),
-    );
   }
 }
 

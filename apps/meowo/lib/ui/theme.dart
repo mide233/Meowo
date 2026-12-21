@@ -232,12 +232,12 @@ abstract final class MeowoTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: scheme.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
-        elevation: 4,
-        shadowColor: scheme.shadow.withValues(alpha: 0.18),
+        elevation: 2,
+        shadowColor: scheme.shadow.withValues(alpha: 0.14),
         menuPadding: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.72)),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(

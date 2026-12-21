@@ -67,7 +67,6 @@ class EditorScreenState extends State<EditorScreen>
   );
   final _tabSnapshotKey = GlobalKey();
   late final AnimationController _tabTransitionController;
-  int _activeTabSlideDir = 1;
   String? _lastTransitionDocId;
   ui.Image? _outgoingSnapshot;
 
@@ -120,7 +119,7 @@ class EditorScreenState extends State<EditorScreen>
     _lastTransitionDocId = widget.controller.documentId;
     _tabTransitionController = AnimationController(
       vsync: this,
-      duration: MeowoMotion.enterMedium,
+      duration: const Duration(milliseconds: 165),
       value: 1.0,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && _outgoingSnapshot != null) {
@@ -147,7 +146,6 @@ class EditorScreenState extends State<EditorScreen>
       if (oldWidget.controller.documentId != widget.controller.documentId &&
           _lastTransitionDocId != widget.controller.documentId) {
         _lastTransitionDocId = widget.controller.documentId;
-        _activeTabSlideDir = widget.tabSwitchDirection >= 0 ? 1 : -1;
         if (MeowoMotion.reduce(context)) {
           _outgoingSnapshot?.dispose();
           _outgoingSnapshot = null;
@@ -521,68 +519,60 @@ class EditorScreenState extends State<EditorScreen>
             : _buildAnnotateMode(context, actions, l10n);
         return CallbackShortcuts(
           bindings: shortcuts,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              RepaintBoundary(
-                key: _tabSnapshotKey,
-                child: AnimatedBuilder(
-                  animation: _tabTransitionController,
-                  builder: (context, child) {
-                    final raw = _tabTransitionController.value;
-                    final t = raw >= 1.0
-                        ? 1.0
-                        : MeowoMotion.standard.transform(raw);
-                    final dx = raw >= 1.0
-                        ? 0.0
-                        : (1.0 - t) * 32.0 * _activeTabSlideDir;
-                    final opacity = raw >= 1.0
-                        ? 1.0
-                        : (_outgoingSnapshot != null
-                              ? (0.18 + 0.82 * t).clamp(0.0, 1.0)
-                              : (0.76 + 0.24 * t).clamp(0.0, 1.0));
-                    return Transform.translate(
-                      offset: Offset(dx, 0),
-                      child: Opacity(opacity: opacity, child: child),
-                    );
-                  },
-                  child: modeContent,
-                ),
-              ),
-              if (_outgoingSnapshot != null)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _tabTransitionController,
-                      builder: (context, child) {
-                        final raw = _tabTransitionController.value;
-                        final t = MeowoMotion.standard.transform(raw);
-                        final outOpacity = (1.0 - (raw * 1.45).clamp(0.0, 1.0));
-                        final outScale = 1.0 - 0.015 * t;
-                        final outDx = -28.0 * _activeTabSlideDir * t;
-                        return Opacity(
-                          opacity: outOpacity,
-                          child: Transform.translate(
-                            offset: Offset(outDx, 0),
-                            child: Transform.scale(
-                              scale: outScale,
-                              child: child,
-                            ),
-                          ),
-                        );
-                      },
-                      child: RawImage(
-                        image: _outgoingSnapshot,
-                        fit: BoxFit.fill,
-                        filterQuality: FilterQuality.low,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          child: modeContent,
         );
       },
+    );
+  }
+
+  /// Applies a clean cross-dissolve + subtle depth settle ONLY to the document
+  /// viewport so the top header and tab strip stay 100% anchored and steady.
+  Widget _wrapTabViewportTransition(Widget child) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          key: _tabSnapshotKey,
+          child: AnimatedBuilder(
+            animation: _tabTransitionController,
+            builder: (context, inner) {
+              final raw = _tabTransitionController.value;
+              final t = raw >= 1.0
+                  ? 1.0
+                  : MeowoMotion.standard.transform(raw);
+              final scale = raw >= 1.0 ? 1.0 : (0.992 + 0.008 * t);
+              final opacity = raw >= 1.0
+                  ? 1.0
+                  : (_outgoingSnapshot != null
+                        ? (0.22 + 0.78 * t).clamp(0.0, 1.0)
+                        : (0.78 + 0.22 * t).clamp(0.0, 1.0));
+              return Opacity(
+                opacity: opacity,
+                child: Transform.scale(scale: scale, child: inner),
+              );
+            },
+            child: child,
+          ),
+        ),
+        if (_outgoingSnapshot != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _tabTransitionController,
+                builder: (context, inner) {
+                  final raw = _tabTransitionController.value;
+                  final outOpacity = (1.0 - (raw * 1.6).clamp(0.0, 1.0));
+                  return Opacity(opacity: outOpacity, child: inner);
+                },
+                child: RawImage(
+                  image: _outgoingSnapshot,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.low,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -653,8 +643,9 @@ class EditorScreenState extends State<EditorScreen>
                   ),
                 ),
               Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
+                child: _wrapTabViewportTransition(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
                     final wide = constraints.maxWidth >= 1040;
                     final floatingChrome = constraints.maxWidth >= 760;
                     final canvasSurface = Container(
@@ -986,6 +977,7 @@ class EditorScreenState extends State<EditorScreen>
                   },
                 ),
               ),
+              ),
             ],
           );
   }
@@ -994,46 +986,62 @@ class EditorScreenState extends State<EditorScreen>
     final visible = _readerChromeVisible;
     final useScroll = _readerScrollActive;
     if (_epubReflowActive && controller.meta.book?.format == 'epub') {
-      return EpubReflowView(
-        controller: controller,
-        onExitReflow: () => setState(() => _epubReflowActive = false),
-        onChromeToggle: _toggleReaderChrome,
+      return _wrapTabViewportTransition(
+        EpubReflowView(
+          controller: controller,
+          onExitReflow: () => setState(() => _epubReflowActive = false),
+          onChromeToggle: _toggleReaderChrome,
+        ),
       );
     }
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Container(
-            color: Theme.of(context).colorScheme.surface,
-            child: useScroll
-                ? Focus(
-                    autofocus: true,
-                    focusNode: _readerScrollFocusNode,
-                    onKeyEvent: _handleCanvasKeyEvent,
-                    child: ReaderScrollView(
-                      key: _readerScrollKey,
-                      controller: controller,
-                      keyboardFocusNode: _readerScrollFocusNode,
-                      onReaderChromeToggle: _toggleReaderChrome,
-                      onExternalLinkTap: _openExternalLink,
-                      onSaveFailure: _notifySaveFailure,
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final hasJumpBack =
+        controller.jumpBackPageIndex != null &&
+        controller.jumpBackPageIndex != controller.pageIndex;
+    final double scrollOverlayBottom;
+    if (!visible) {
+      scrollOverlayBottom = safeBottom + 20;
+    } else {
+      final searchExtra = _readerSearchBarVisible ? 56.0 : 0.0;
+      final jumpBackExtra = hasJumpBack ? 40.0 : 0.0;
+      scrollOverlayBottom = safeBottom + 104.0 + searchExtra + jumpBackExtra;
+    }
+    return _wrapTabViewportTransition(
+      Stack(
+        children: [
+          Positioned.fill(
+            child: Container(
+              color: Theme.of(context).colorScheme.surface,
+              child: useScroll
+                  ? Focus(
+                      autofocus: true,
+                      focusNode: _readerScrollFocusNode,
+                      onKeyEvent: _handleCanvasKeyEvent,
+                      child: ReaderScrollView(
+                        key: _readerScrollKey,
+                        controller: controller,
+                        keyboardFocusNode: _readerScrollFocusNode,
+                        bottomOverlayInset: scrollOverlayBottom,
+                        onReaderChromeToggle: _toggleReaderChrome,
+                        onExternalLinkTap: _openExternalLink,
+                        onSaveFailure: _notifySaveFailure,
+                      ),
+                    )
+                  : Focus(
+                      autofocus: true,
+                      focusNode: _canvasFocusNode,
+                      onKeyEvent: _handleCanvasKeyEvent,
+                      child: CanvasView(
+                        key: _canvasKey,
+                        controller: controller,
+                        zoomNotifier: _zoomNotifier,
+                        onReaderChromeToggle: _toggleReaderChrome,
+                        onExternalLinkTap: _openExternalLink,
+                        onSaveFailure: _notifySaveFailure,
+                      ),
                     ),
-                  )
-                : Focus(
-                    autofocus: true,
-                    focusNode: _canvasFocusNode,
-                    onKeyEvent: _handleCanvasKeyEvent,
-                    child: CanvasView(
-                      key: _canvasKey,
-                      controller: controller,
-                      zoomNotifier: _zoomNotifier,
-                      onReaderChromeToggle: _toggleReaderChrome,
-                      onExternalLinkTap: _openExternalLink,
-                      onSaveFailure: _notifySaveFailure,
-                    ),
-                  ),
+            ),
           ),
-        ),
         Positioned(
           top: 0,
           left: 0,
@@ -1145,6 +1153,7 @@ class EditorScreenState extends State<EditorScreen>
         ),
         ),
       ],
+    ),
     );
   }
 

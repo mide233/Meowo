@@ -344,6 +344,12 @@ class ReaderTopChrome extends StatelessWidget {
                 key: const ValueKey('reader-more'),
                 tooltip: l10n.more,
                 icon: const Icon(Icons.more_vert),
+                popUpAnimationStyle: const AnimationStyle(
+                  duration: Duration(milliseconds: 155),
+                  reverseDuration: Duration(milliseconds: 105),
+                  curve: MeowoMotion.standard,
+                  reverseCurve: MeowoMotion.exit,
+                ),
                 onSelected: (value) {
                   switch (value) {
                     case 'pageText':
@@ -894,6 +900,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                 ),
                 child: SafeArea(
                   top: false,
+                  minimum: const EdgeInsets.only(bottom: 12),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -903,7 +910,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                         alignment: Alignment.topLeft,
                         child: showJumpBack
                             ? Padding(
-                                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                                 child: Align(
                                   alignment: AlignmentDirectional.centerStart,
                                   child: ActionChip(
@@ -925,8 +932,107 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                               )
                             : const SizedBox.shrink(),
                       ),
+                      // Progress scrubber placed ABOVE the page controls and
+                      // well clear of Android's bottom system gesture bar.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final trackWidth = constraints.maxWidth;
+                            return GestureDetector(
+                              key: const ValueKey('reader-page-scrubber'),
+                              behavior: HitTestBehavior.opaque,
+                              onHorizontalDragStart: total > 1
+                                  ? (details) {
+                                      unawaited(
+                                        HapticFeedback.selectionClick(),
+                                      );
+                                      final next = _indexForLocalDx(
+                                        details.localPosition.dx,
+                                        trackWidth,
+                                        total,
+                                      );
+                                      final frac = trackWidth > 0
+                                          ? (details.localPosition.dx /
+                                                    trackWidth)
+                                                .clamp(0.0, 1.0)
+                                          : 0.5;
+                                      setState(() {
+                                        _scrubPageIndex = next;
+                                        _scrubTrackFraction = frac;
+                                      });
+                                      _scheduleScrubThumbLoad(next);
+                                    }
+                                  : null,
+                              onHorizontalDragUpdate: total > 1
+                                  ? (details) {
+                                      final next = _indexForLocalDx(
+                                        details.localPosition.dx,
+                                        trackWidth,
+                                        total,
+                                      );
+                                      final frac = trackWidth > 0
+                                          ? (details.localPosition.dx /
+                                                    trackWidth)
+                                                .clamp(0.0, 1.0)
+                                          : 0.5;
+                                      if (next != _scrubPageIndex) {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        _scheduleScrubThumbLoad(next);
+                                      }
+                                      setState(() {
+                                        _scrubPageIndex = next;
+                                        _scrubTrackFraction = frac;
+                                      });
+                                    }
+                                  : null,
+                              onHorizontalDragEnd: total > 1
+                                  ? (_) => _commitScrub()
+                                  : null,
+                              onHorizontalDragCancel: () {
+                                _scrubThumbPendingSourceIndex = null;
+                                if (_scrubPageIndex != null) {
+                                  setState(() => _scrubPageIndex = null);
+                                }
+                              },
+                              child: SizedBox(
+                                height: 22,
+                                child: Center(
+                                  child: TweenAnimationBuilder<double>(
+                                    tween: Tween<double>(end: fraction),
+                                    duration:
+                                        _scrubPageIndex != null || reduced
+                                        ? Duration.zero
+                                        : MeowoMotion.enterFast,
+                                    curve: MeowoMotion.standard,
+                                    builder: (context, animVal, _) {
+                                      final active = _scrubPageIndex != null;
+                                      return AnimatedContainer(
+                                        duration: MeowoMotion.exitFast,
+                                        curve: MeowoMotion.standard,
+                                        height: active ? 7 : 4,
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          child: LinearProgressIndicator(
+                                            value: animVal,
+                                            minHeight: 7,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 54),
+                        constraints: const BoxConstraints(minHeight: 44),
                         child: Row(
                           children: [
                             IconButton(
@@ -939,148 +1045,42 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                               icon: const Icon(Icons.chevron_left),
                             ),
                             Expanded(
-                              child: LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final trackWidth = constraints.maxWidth;
-                                  return GestureDetector(
-                                    key: const ValueKey('reader-page-scrubber'),
-                                    behavior: HitTestBehavior.translucent,
-                                    onHorizontalDragStart: total > 1
-                                        ? (details) {
-                                            unawaited(
-                                              HapticFeedback.selectionClick(),
-                                            );
-                                            final next = _indexForLocalDx(
-                                              details.localPosition.dx,
-                                              trackWidth,
-                                              total,
-                                            );
-                                            final frac = trackWidth > 0
-                                                ? (details.localPosition.dx /
-                                                          trackWidth)
-                                                      .clamp(0.0, 1.0)
-                                                : 0.5;
-                                            setState(() {
-                                              _scrubPageIndex = next;
-                                              _scrubTrackFraction = frac;
-                                            });
-                                            _scheduleScrubThumbLoad(next);
-                                          }
-                                        : null,
-                                    onHorizontalDragUpdate: total > 1
-                                        ? (details) {
-                                            final next = _indexForLocalDx(
-                                              details.localPosition.dx,
-                                              trackWidth,
-                                              total,
-                                            );
-                                            final frac = trackWidth > 0
-                                                ? (details.localPosition.dx /
-                                                          trackWidth)
-                                                      .clamp(0.0, 1.0)
-                                                : 0.5;
-                                            if (next != _scrubPageIndex) {
-                                              unawaited(
-                                                HapticFeedback.selectionClick(),
-                                              );
-                                              _scheduleScrubThumbLoad(next);
-                                            }
-                                            setState(() {
-                                              _scrubPageIndex = next;
-                                              _scrubTrackFraction = frac;
-                                            });
-                                          }
-                                        : null,
-                                    onHorizontalDragEnd: total > 1
-                                        ? (_) => _commitScrub()
-                                        : null,
-                                    onHorizontalDragCancel: () {
-                                      _scrubThumbPendingSourceIndex = null;
-                                      if (_scrubPageIndex != null) {
-                                        setState(() => _scrubPageIndex = null);
-                                      }
-                                    },
-                                    child: Semantics(
-                                      button: true,
-                                      label: l10n.pageOverview,
-                                      child: InkWell(
-                                        key: const ValueKey(
-                                          'reader-page-button',
+                              child: Semantics(
+                                button: true,
+                                label: l10n.pageOverview,
+                                child: InkWell(
+                                  key: const ValueKey('reader-page-button'),
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: onOpenPages,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 8,
+                                    ),
+                                    child: MeowoDirectionalTicker(
+                                      valueKey:
+                                          '$pageToken-$total-${_scrubPageIndex != null}',
+                                      numericOrder: displayIndex,
+                                      child: Text(
+                                        l10n.readingProgressFormat(
+                                          pageToken,
+                                          total,
                                         ),
-                                        onTap: onOpenPages,
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                            vertical: 6,
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              MeowoDirectionalTicker(
-                                                valueKey:
-                                                    '$pageToken-$total-${_scrubPageIndex != null}',
-                                                numericOrder: displayIndex,
-                                                child: Text(
-                                                  l10n.readingProgressFormat(
-                                                    pageToken,
-                                                    total,
-                                                  ),
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 2,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .labelLarge
-                                                      ?.copyWith(
-                                                        fontFeatures: const [
-                                                          FontFeature.tabularFigures(),
-                                                        ],
-                                                      ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              TweenAnimationBuilder<double>(
-                                                tween: Tween<double>(
-                                                  end: fraction,
-                                                ),
-                                                duration:
-                                                    _scrubPageIndex != null ||
-                                                        reduced
-                                                    ? Duration.zero
-                                                    : MeowoMotion.enterFast,
-                                                curve: MeowoMotion.standard,
-                                                builder: (context, animVal, _) =>
-                                                    AnimatedContainer(
-                                                      duration:
-                                                          MeowoMotion.exitFast,
-                                                      curve:
-                                                          MeowoMotion.standard,
-                                                      height:
-                                                          _scrubPageIndex !=
-                                                              null
-                                                          ? 6
-                                                          : 3.5,
-                                                      child: ClipRRect(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              3,
-                                                            ),
-                                                        child:
-                                                            LinearProgressIndicator(
-                                                              value: animVal,
-                                                              minHeight: 6,
-                                                            ),
-                                                      ),
-                                                    ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                       ),
                                     ),
-                                  );
-                                },
+                                  ),
+                                ),
                               ),
                             ),
                             IconButton(

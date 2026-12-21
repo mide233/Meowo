@@ -815,7 +815,7 @@ void main() {
     expect(find.text('本地优先笔记与阅读'), findsNothing);
   });
 
-  testWidgets('Portrait tablet library exposes inline folder chips, navigation drawer and breadcrumb bar', (tester) async {
+  testWidgets('Portrait tablet library navigates folders cleanly via Navigation Drawer without duplicate chip strip', (tester) async {
     _setPhoneSurface(tester, const Size(825, 1238));
     final harness = (await tester.runAsync(createHarness))!;
     addTearDown(() async {
@@ -838,21 +838,21 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Portrait tablet exposes both drawer button and inline folder chip.
+    // Portrait tablet uses the Navigation Drawer as the single navigation source
+    // without duplicating filter/folder chips below the search bar.
     expect(find.byKey(const ValueKey('library-drawer-button')), findsOneWidget);
-    expect(find.byKey(ValueKey('narrow-folder-chip-$folderId')), findsOneWidget);
-    expect(find.byKey(const ValueKey('narrow-new-folder-chip')), findsOneWidget);
+    expect(find.byKey(ValueKey('narrow-folder-chip-$folderId')), findsNothing);
 
-    // 1 tap enters folder and shows breadcrumb bar in portrait mode.
-    await tester.tap(find.byKey(ValueKey('narrow-folder-chip-$folderId')));
-    await tester.pumpAndSettle();
-    expect(workspace.selectedFolderId, folderId);
-    expect(find.byKey(const ValueKey('folder-header-bar')), findsOneWidget);
-
-    // Tapping menu opens navigation drawer with folders and settings.
+    // Open navigation drawer and tap the folder to enter it cleanly.
     await tester.tap(find.byKey(const ValueKey('library-drawer-button')));
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: find.byType(Drawer), matching: find.text('Lectures')),
+    );
+    await tester.pumpAndSettle();
+    expect(workspace.selectedFolderId, folderId);
+    expect(find.byKey(const ValueKey('folder-header-bar')), findsOneWidget);
   });
 
   testWidgets('Save indicator hides at rest without cloud icon and PagePickerSheet toggles Grid/List', (tester) async {
