@@ -1221,6 +1221,8 @@ class TextSelectionBar extends StatelessWidget {
     this.onHighlight,
     this.onHighlightColor,
     this.onQuote,
+    this.onSaveToMemo,
+    this.onAddToTodo,
   });
 
   final EditorController controller;
@@ -1229,6 +1231,8 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback? onHighlight;
   final ValueChanged<Color>? onHighlightColor;
   final VoidCallback? onQuote;
+  final VoidCallback? onSaveToMemo;
+  final VoidCallback? onAddToTodo;
 
   @override
   Widget build(BuildContext context) {
@@ -1236,93 +1240,115 @@ class TextSelectionBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final preview = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
     final canHighlight = controller.selectedTextQuads.isNotEmpty;
+    final hasText = preview.isNotEmpty;
     final quickColors = AppColors.highlighterPalette.take(4).toList(growable: false);
     return Material(
       key: const ValueKey('text-selection-bar'),
       color: scheme.secondaryContainer,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 46),
-        child: Row(
-          children: [
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                preview,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    preview,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            if (!controller.readOnly && onHighlightColor != null)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < quickColors.length; i++)
-                    Tooltip(
-                      message: l10n.readerHighlightSelection,
-                      child: InkWell(
-                        key: i == 0
-                            ? const ValueKey('text-selection-highlight')
-                            : ValueKey('text-selection-hl-$i'),
-                        customBorder: const CircleBorder(),
-                        onTap: canHighlight
-                            ? () {
-                                unawaited(HapticFeedback.selectionClick());
-                                onHighlightColor!(quickColors[i]);
-                              }
-                            : null,
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Opacity(
-                            opacity: canHighlight ? 1.0 : 0.35,
-                            child: Container(
-                              width: 20,
-                              height: 20,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: quickColors[i],
-                                border: Border.all(
-                                  color: scheme.onSecondaryContainer.withValues(
-                                    alpha: 0.30,
+              const SizedBox(width: 4),
+              if (!controller.readOnly && onHighlightColor != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < quickColors.length; i++)
+                      Tooltip(
+                        message: l10n.readerHighlightSelection,
+                        child: InkWell(
+                          key: i == 0
+                              ? const ValueKey('text-selection-highlight')
+                              : ValueKey('text-selection-hl-$i'),
+                          customBorder: const CircleBorder(),
+                          onTap: canHighlight
+                              ? () {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  onHighlightColor!(quickColors[i]);
+                                }
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Opacity(
+                              opacity: canHighlight ? 1.0 : 0.35,
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: quickColors[i],
+                                  border: Border.all(
+                                    color: scheme.onSecondaryContainer
+                                        .withValues(alpha: 0.30),
+                                    width: 1.2,
                                   ),
-                                  width: 1.2,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              )
-            else if (!controller.readOnly && onHighlight != null)
+                  ],
+                )
+              else if (!controller.readOnly && onHighlight != null)
+                IconButton(
+                  key: const ValueKey('text-selection-highlight'),
+                  tooltip: l10n.readerHighlightSelection,
+                  onPressed: canHighlight ? onHighlight : null,
+                  icon: const Icon(Icons.border_color_outlined, size: 19),
+                ),
+              if (!controller.readOnly && onQuote != null)
+                IconButton(
+                  key: const ValueKey('text-selection-quote'),
+                  tooltip: l10n.readerQuoteSelection,
+                  onPressed: hasText ? onQuote : null,
+                  icon: const Icon(Icons.format_quote_outlined, size: 20),
+                ),
+              if (!controller.readOnly && onSaveToMemo != null)
+                IconButton(
+                  key: const ValueKey('text-selection-memo'),
+                  tooltip: l10n.saveToMemo,
+                  onPressed: hasText ? onSaveToMemo : null,
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                ),
+              if (!controller.readOnly && onAddToTodo != null)
+                IconButton(
+                  key: const ValueKey('text-selection-todo'),
+                  tooltip: l10n.addToTodo,
+                  onPressed: hasText ? onAddToTodo : null,
+                  icon: const Icon(Icons.add_task_rounded, size: 19),
+                ),
               IconButton(
-                key: const ValueKey('text-selection-highlight'),
-                tooltip: l10n.readerHighlightSelection,
-                onPressed: canHighlight ? onHighlight : null,
-                icon: const Icon(Icons.border_color_outlined, size: 19),
+                key: const ValueKey('text-selection-copy'),
+                tooltip: l10n.copy,
+                onPressed: controller.selectedText.isEmpty ? null : onCopy,
+                icon: const Icon(Icons.copy_all_outlined, size: 19),
               ),
-            if (!controller.readOnly && onQuote != null)
               IconButton(
-                key: const ValueKey('text-selection-quote'),
-                tooltip: l10n.readerQuoteSelection,
-                onPressed: controller.selectedText.trim().isEmpty ? null : onQuote,
-                icon: const Icon(Icons.format_quote_outlined, size: 20),
+                key: const ValueKey('text-selection-clear'),
+                tooltip: l10n.clearSelection,
+                onPressed: onClear,
+                icon: const Icon(Icons.close, size: 19),
               ),
-            IconButton(
-              key: const ValueKey('text-selection-copy'),
-              tooltip: l10n.copy,
-              onPressed: controller.selectedText.isEmpty ? null : onCopy,
-              icon: const Icon(Icons.copy_all_outlined, size: 19),
-            ),
-            IconButton(
-              key: const ValueKey('text-selection-clear'),
-              tooltip: l10n.clearSelection,
-              onPressed: onClear,
-              icon: const Icon(Icons.close, size: 19),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

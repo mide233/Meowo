@@ -1931,4 +1931,49 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoSaving => '正在保存…';
+
+  @override
+  String get saveToMemo => '存为便签';
+
+  @override
+  String get addToTodo => '加入待办';
+
+  @override
+  String get savedToMemoNotice => '已存至便签';
+
+  @override
+  String get addedToTodoNotice => '已加入待办';
+
+  @override
+  String get memoCreateTodo => '转为待办';
+
+  @override
+  String get memoCreatedTodoNotice => '已创建待办任务';
+
+  @override
+  String get memoTagsAll => '全部标签';
+
+  @override
+  String get memoInsertTag => '插入 #标签';
+
+  @override
+  String get memoLoadEarlier => '加载更早便签';
+
+  @override
+  String get searchScopeThisTab => '当前页';
+
+  @override
+  String get searchScopeAll => '全局';
+
+  @override
+  String get searchSectionDocuments => '文档';
+
+  @override
+  String get searchSectionTodos => '待办';
+
+  @override
+  String get searchSectionMemos => '便签';
+
+  @override
+  String get sourceLinkOpenFailed => '关联来源已不可用';
 }

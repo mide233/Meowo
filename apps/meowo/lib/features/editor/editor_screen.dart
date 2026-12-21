@@ -852,6 +852,12 @@ class EditorScreenState extends State<EditorScreen>
               ? null
               : _highlightSelectedTextWithColor,
           onQuote: controller.readOnly ? null : _quoteSelectedText,
+          onSaveToMemo: controller.readOnly
+              ? null
+              : () => unawaited(_saveSelectedTextToMemo()),
+          onAddToTodo: controller.readOnly
+              ? null
+              : () => unawaited(_addSelectedTextToTodo()),
         ),
       );
 
@@ -1440,6 +1446,77 @@ class EditorScreenState extends State<EditorScreen>
       context.l10n.readerQuotedNotice,
       bottomMargin: controller.readerMode ? 118.0 : null,
     );
+  }
+
+  SourceRef _currentSelectionSourceRef(String excerpt) {
+    final cleanExcerpt = excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return SourceRef(
+      documentId: controller.documentId,
+      documentTitle: controller.meta.title.trim().isNotEmpty
+          ? controller.meta.title.trim()
+          : context.l10n.untitled,
+      pageIndex: controller.pageIndex,
+      pageLabel: controller.pageLabelOrNumber(controller.pageIndex),
+      excerpt: cleanExcerpt.length > 240
+          ? '${cleanExcerpt.substring(0, 240)}…'
+          : cleanExcerpt,
+    );
+  }
+
+  Future<void> _saveSelectedTextToMemo() async {
+    if (controller.isDisposed || controller.readOnly) return;
+    final raw = controller.selectedText.trim();
+    if (raw.isEmpty) return;
+    final ref = _currentSelectionSourceRef(raw);
+    final sanitizedTag = controller.meta.title
+        .trim()
+        .replaceAll(RegExp(r'[\s#,.:;!?()\[\]{}<>"`*~|\\]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    final tagLine = sanitizedTag.isNotEmpty
+        ? '\n\n#${sanitizedTag.length > 28 ? sanitizedTag.substring(0, 28) : sanitizedTag}'
+        : '';
+    final quoted = raw.split('\n').map((l) => '> $l').join('\n');
+    try {
+      await widget.workspace.memoController.sendMemo(
+        basicMarkdown: '$quoted$tagLine',
+        sourceRef: ref,
+      );
+      controller.clearTextSelection();
+      if (!mounted) return;
+      _showSnack(
+        context.l10n.savedToMemoNotice,
+        bottomMargin: controller.readerMode ? 118.0 : null,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnack(describeError(context.l10n, error));
+    }
+  }
+
+  Future<void> _addSelectedTextToTodo() async {
+    if (controller.isDisposed || controller.readOnly) return;
+    final raw = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (raw.isEmpty) return;
+    final ref = _currentSelectionSourceRef(raw);
+    final title = raw.length > 120 ? '${raw.substring(0, 120)}…' : raw;
+    try {
+      final todoCtrl = widget.workspace.todoController;
+      todoCtrl.addTask(
+        title: title,
+        myDayDate: todoCtrl.today,
+        note: '${ref.displayLabel()}\n\n> $raw',
+        sourceRef: ref,
+      );
+      controller.clearTextSelection();
+      if (!mounted) return;
+      _showSnack(
+        context.l10n.addedToTodoNotice,
+        bottomMargin: controller.readerMode ? 118.0 : null,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnack(describeError(context.l10n, error));
+    }
   }
 
   void _showSnack(

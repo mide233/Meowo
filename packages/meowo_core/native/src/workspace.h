@@ -50,6 +50,8 @@ class Workspace {
   std::filesystem::path workspace_path_;
   bool read_only_ = false;
   bool has_todo_memo_tables_ = false;
+  bool has_source_ref_column_ = false;
+  bool has_memo_tags_table_ = false;
   AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
   std::unique_ptr<BookSessionCache> book_sessions_;
@@ -63,6 +65,10 @@ class Workspace {
   void open_readonly_workspace_db();
   void open_or_create_workspace_db(bool fresh, bool take_lock);
   void migrate_workspace_v2_to_v3();
+  void detect_or_upgrade_todo_memo_extensions(bool allow_write);
+  void sync_memo_tags_in_tx(const std::string& memo_id,
+                            const std::string& basic_md,
+                            const std::string& detail_md);
   void reconcile_catalog();
   void cleanup_import_artifacts();
   void require_writable() const;
@@ -143,6 +149,7 @@ class Workspace {
   json update_todo_item(const json& request);
   json delete_todo_item(const json& request);
   json list_memos(const json& request);
+  json list_memo_tags();
   json get_memo(const json& request);
   json create_memo(const json& request);
   json update_memo(const json& request);

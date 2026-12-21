@@ -15,6 +15,7 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
+import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'memo_controller.dart';
@@ -263,6 +264,94 @@ class _MemoScreenState extends State<MemoScreen> {
     });
   }
 
+  Future<void> _createTodoFromMemo(MemoItemModel memo) async {
+    final l10n = context.l10n;
+    await _guard(() {
+      widget.workspace.todoController.createTaskFromMemo(
+        memo,
+        fallbackTitle: l10n.navMemo,
+      );
+      if (!mounted) return;
+      unawaited(HapticFeedback.lightImpact());
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(l10n.memoCreatedTodoNotice)));
+    });
+  }
+
+  Future<void> _openSourceRef(SourceRef ref) async {
+    final ok = await widget.workspace.openSourceRef(ref);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
+        );
+    }
+  }
+
+  void _insertTagIntoComposer(String tag) {
+    final text = _composer.text;
+    final prefix = text.isEmpty || text.endsWith(' ') || text.endsWith('\n')
+        ? ''
+        : ' ';
+    final insertion = tag.isEmpty ? '$prefix#' : '$prefix#$tag ';
+    final nextText = '$text$insertion';
+    _composer.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _composerFocus.requestFocus();
+  }
+
+  Widget _buildTagFilterStrip(BuildContext context, {required bool wide}) {
+    final tags = memoController.tags;
+    final activeTag = memoController.selectedTag;
+    if (tags.isEmpty && activeTag == null) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 36,
+      child: ListView(
+        key: const ValueKey('memo-tag-filter-strip'),
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 14),
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: ChoiceChip(
+              key: const ValueKey('memo-tag-all'),
+              label: Text(l10n.memoTagsAll),
+              selected: activeTag == null,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) {
+                unawaited(HapticFeedback.selectionClick());
+                memoController.setTag(null);
+              },
+            ),
+          ),
+          for (final entry in tags)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: ChoiceChip(
+                key: ValueKey('memo-tag-chip-${entry.tag}'),
+                label: Text('#${entry.tag} · ${entry.count}'),
+                selected: activeTag == entry.tag,
+                visualDensity: VisualDensity.compact,
+                selectedColor: scheme.primaryContainer,
+                onSelected: (_) {
+                  unawaited(HapticFeedback.selectionClick());
+                  memoController.setTag(
+                    activeTag == entry.tag ? null : entry.tag,
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   String _dayHeaderLabel(BuildContext context, int epochMs) {
     final l10n = context.l10n;
     final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
@@ -463,6 +552,7 @@ class _MemoScreenState extends State<MemoScreen> {
                       icon: Icons.check_box_outlined,
                       onTap: () => _prefixComposerLine('- [ ] '),
                     ),
+                    _MiniMdChip('#', () => _insertTagIntoComposer('')),
                   ],
                 ),
               ),
@@ -493,6 +583,45 @@ class _MemoScreenState extends State<MemoScreen> {
                       size: MeowoIconSize.md,
                     ),
                   ),
+                  if (memoController.tags.isNotEmpty)
+                    MeowoAnchoredMenuButton<String>(
+                      key: const ValueKey('memo-composer-tag-btn'),
+                      tooltip: l10n.memoInsertTag,
+                      visualDensity: VisualDensity.compact,
+                      iconConstraints: MeowoControl.toolbarIconConstraints,
+                      icon: const Icon(
+                        Icons.tag_rounded,
+                        size: MeowoIconSize.md,
+                      ),
+                      onSelected: _insertTagIntoComposer,
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: '',
+                          child: MeowoMenuRow(
+                            icon: Icons.add,
+                            label: l10n.memoInsertTag,
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        for (final t in memoController.tags.take(12))
+                          PopupMenuItem(
+                            value: t.tag,
+                            child: Text('#${t.tag} (${t.count})'),
+                          ),
+                      ],
+                    )
+                  else
+                    IconButton(
+                      key: const ValueKey('memo-composer-tag-btn'),
+                      tooltip: l10n.memoInsertTag,
+                      constraints: MeowoControl.toolbarIconConstraints,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _insertTagIntoComposer(''),
+                      icon: const Icon(
+                        Icons.tag_rounded,
+                        size: MeowoIconSize.md,
+                      ),
+                    ),
                   IconButton(
                     key: const ValueKey('memo-composer-md-toggle'),
                     tooltip: l10n.memoMarkdownBar,
@@ -686,6 +815,10 @@ class _MemoScreenState extends State<MemoScreen> {
                   ),
                 ),
               ],
+              _buildTagFilterStrip(context, wide: wide),
+              if (memoController.tags.isNotEmpty ||
+                  memoController.selectedTag != null)
+                const SizedBox(height: 4),
               Expanded(
                 child: memos.isEmpty
                     ? Center(
@@ -725,8 +858,39 @@ class _MemoScreenState extends State<MemoScreen> {
                           wide ? 28 : 14,
                           16,
                         ),
-                        itemCount: entries.length,
-                        itemBuilder: (context, index) {
+                        itemCount:
+                            entries.length + (memoController.hasMore ? 1 : 0),
+                        itemBuilder: (context, rawIndex) {
+                          if (memoController.hasMore && rawIndex == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Center(
+                                child: TextButton.icon(
+                                  key: const ValueKey('memo-load-earlier'),
+                                  onPressed: memoController.loadingMore
+                                      ? null
+                                      : () => unawaited(
+                                          memoController.loadMoreOlder(),
+                                        ),
+                                  icon: memoController.loadingMore
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.history_rounded,
+                                          size: 16,
+                                        ),
+                                  label: Text(l10n.memoLoadEarlier),
+                                ),
+                              ),
+                            );
+                          }
+                          final index =
+                              rawIndex - (memoController.hasMore ? 1 : 0);
                           final entry = entries[index];
                           if (entry.dayLabel != null) {
                             return Padding(
@@ -797,6 +961,15 @@ class _MemoScreenState extends State<MemoScreen> {
                                 ),
                               );
                             },
+                            onCreateTodo: () => _createTodoFromMemo(memo),
+                            onTapTag: (tag) => memoController.setTag(
+                              memoController.selectedTag == tag ? null : tag,
+                            ),
+                            onOpenSourceRef: memo.sourceRef != null
+                                ? () => unawaited(
+                                    _openSourceRef(memo.sourceRef!),
+                                  )
+                                : null,
                             onPromoteToNote: () => _promoteMemo(memo),
                             onDelete: () => _confirmDeleteMemo(memo),
                           );
@@ -975,6 +1148,9 @@ class _MemoBubbleCard extends StatelessWidget {
     required this.onTogglePin,
     required this.onCopyMarkdown,
     required this.onOpenCanvas,
+    required this.onCreateTodo,
+    required this.onTapTag,
+    this.onOpenSourceRef,
     required this.onPromoteToNote,
     required this.onDelete,
     this.bottomGap = 10.0,
@@ -988,6 +1164,9 @@ class _MemoBubbleCard extends StatelessWidget {
   final VoidCallback onTogglePin;
   final VoidCallback onCopyMarkdown;
   final VoidCallback onOpenCanvas;
+  final VoidCallback onCreateTodo;
+  final ValueChanged<String> onTapTag;
+  final VoidCallback? onOpenSourceRef;
   final VoidCallback onPromoteToNote;
   final VoidCallback onDelete;
   final double bottomGap;
@@ -1187,6 +1366,47 @@ class _MemoBubbleCard extends StatelessWidget {
                           ),
                         ),
                       ],
+                      if (memo.sourceRef != null && onOpenSourceRef != null) ...[
+                        const SizedBox(height: 8),
+                        SourceRefChip(
+                          sourceRef: memo.sourceRef!,
+                          onTap: onOpenSourceRef!,
+                          compact: true,
+                        ),
+                      ],
+                      if (memo.tags.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 4,
+                          children: [
+                            for (final tag in memo.tags)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(100),
+                                onTap: () => onTapTag(tag),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerHighest
+                                        .withValues(alpha: 0.72),
+                                    borderRadius: BorderRadius.circular(100),
+                                  ),
+                                  child: Text(
+                                    '#$tag',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1231,6 +1451,8 @@ class _MemoBubbleCard extends StatelessWidget {
                                   onCopyMarkdown();
                                 case 'canvas':
                                   onOpenCanvas();
+                                case 'todo':
+                                  onCreateTodo();
                                 case 'promote':
                                   onPromoteToNote();
                                 case 'delete':
@@ -1272,6 +1494,13 @@ class _MemoBubbleCard extends StatelessWidget {
                                 ),
                               ),
                               if (!readOnly) ...[
+                                PopupMenuItem(
+                                  value: 'todo',
+                                  child: MeowoMenuRow(
+                                    icon: Icons.add_task_rounded,
+                                    label: l10n.memoCreateTodo,
+                                  ),
+                                ),
                                 PopupMenuItem(
                                   value: 'promote',
                                   child: MeowoMenuRow(

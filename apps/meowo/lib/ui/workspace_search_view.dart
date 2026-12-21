@@ -1,0 +1,320 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../app/workspace_controller.dart';
+import '../core/models.dart';
+import '../features/memo/memo_detail_screen.dart';
+import '../l10n/l10n.dart';
+import 'surfaces.dart';
+import 'tokens.dart';
+
+/// Unified All-Workspace Search results view querying Documents, To Do items,
+/// and Memos concurrently off the UI thread and grouping hits with 1-tap jump.
+class WorkspaceGlobalSearchView extends StatefulWidget {
+  const WorkspaceGlobalSearchView({
+    super.key,
+    required this.workspace,
+    required this.query,
+    required this.onDismissSearch,
+  });
+
+  final WorkspaceController workspace;
+  final String query;
+  final VoidCallback onDismissSearch;
+
+  @override
+  State<WorkspaceGlobalSearchView> createState() =>
+      _WorkspaceGlobalSearchViewState();
+}
+
+class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
+  int _gen = 0;
+  bool _loading = false;
+  List<DocumentSummary> _docs = const [];
+  List<TodoItemModel> _todos = const [];
+  List<MemoItemModel> _memos = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_runSearch());
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkspaceGlobalSearchView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query ||
+        oldWidget.workspace != widget.workspace) {
+      unawaited(_runSearch());
+    }
+  }
+
+  Future<void> _runSearch() async {
+    final q = widget.query.trim();
+    final gen = ++_gen;
+    if (q.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _docs = const [];
+          _todos = const [];
+          _memos = const [];
+        });
+      }
+      return;
+    }
+    if (mounted) setState(() => _loading = true);
+    try {
+      final repo = widget.workspace.repository;
+      final docsFuture = repo.searchDocumentsAsync(q, includeSnippets: true);
+      final todosFuture = repo.listTodoItemsAsync(
+        filter: TodoSmartFilter.all,
+        query: q,
+        includeCompleted: true,
+      );
+      final memosFuture = repo.listMemosAsync(query: q, limit: 40);
+      final docs = await docsFuture;
+      final todos = await todosFuture;
+      final memos = await memosFuture;
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _loading = false;
+        _docs = docs.take(20).toList(growable: false);
+        _todos = todos.items.take(20).toList(growable: false);
+        _memos = memos.memos.reversed.take(20).toList(growable: false);
+      });
+    } catch (_) {
+      if (!mounted || gen != _gen) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final total = _docs.length + _todos.length + _memos.length;
+
+    if (_loading && total == 0) {
+      return const Center(child: CircularProgressIndicator.adaptive());
+    }
+    if (total == 0) {
+      return Center(
+        key: const ValueKey('global-search-empty'),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.search_off_rounded, size: 40, color: scheme.outline),
+              const SizedBox(height: 10),
+              Text(
+                l10n.searchNoResults,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      key: const ValueKey('global-search-results'),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
+      children: [
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+        if (_docs.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            icon: Icons.auto_stories_outlined,
+            title: l10n.searchSectionDocuments,
+            count: _docs.length,
+          ),
+          for (final doc in _docs)
+            _resultCard(
+              context,
+              key: ValueKey('global-hit-doc-${doc.id}'),
+              icon: doc.kind == DocumentKind.book
+                  ? Icons.menu_book_outlined
+                  : Icons.description_outlined,
+              title: doc.title.isEmpty ? l10n.untitled : doc.title,
+              subtitle: doc.snippets.isNotEmpty
+                  ? doc.snippets.first.text
+                  : '${doc.pageCount}p',
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                widget.onDismissSearch();
+                unawaited(widget.workspace.openDocument(doc.id));
+              },
+            ),
+          const SizedBox(height: 12),
+        ],
+        if (_todos.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            icon: Icons.check_circle_outline,
+            title: l10n.searchSectionTodos,
+            count: _todos.length,
+          ),
+          for (final item in _todos)
+            _resultCard(
+              context,
+              key: ValueKey('global-hit-todo-${item.id}'),
+              icon: item.completed
+                  ? Icons.check_circle
+                  : Icons.radio_button_unchecked,
+              title: item.title,
+              subtitle: item.note.trim().isNotEmpty
+                  ? item.note.trim().replaceAll(RegExp(r'\s+'), ' ')
+                  : (item.dueDate ?? ''),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                widget.workspace.setHomeSection(HomeSection.todo);
+                widget.workspace.todoController.selectSmartFilter(
+                  TodoSmartFilter.all,
+                );
+                widget.workspace.todoController.setQuery(widget.query);
+                widget.onDismissSearch();
+              },
+            ),
+          const SizedBox(height: 12),
+        ],
+        if (_memos.isNotEmpty) ...[
+          _sectionHeader(
+            context,
+            icon: Icons.chat_bubble_outline_rounded,
+            title: l10n.searchSectionMemos,
+            count: _memos.length,
+          ),
+          for (final memo in _memos)
+            _resultCard(
+              context,
+              key: ValueKey('global-hit-memo-${memo.id}'),
+              icon: Icons.chat_bubble_outline_rounded,
+              title: memo.basicMarkdown.trim().isNotEmpty
+                  ? memo.basicMarkdown.trim().replaceAll(RegExp(r'\s+'), ' ')
+                  : memo.detailMarkdown.trim().replaceAll(RegExp(r'\s+'), ' '),
+              subtitle: memo.tags.isNotEmpty
+                  ? memo.tags.map((t) => '#$t').join(' ')
+                  : '',
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MemoDetailScreen(
+                      workspace: widget.workspace,
+                      memoId: memo.id,
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _sectionHeader(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required int count,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: scheme.primary),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: scheme.outline,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resultCard(
+    BuildContext context, {
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        key: key,
+        color: MeowoSurface.cardColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(MeowoRadius.md),
+              border: MeowoSurface.hairlineBorder(context),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: scheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: scheme.outline,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

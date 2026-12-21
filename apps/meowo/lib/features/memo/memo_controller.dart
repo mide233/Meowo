@@ -31,14 +31,20 @@ class MemoController extends ChangeNotifier {
   final MeowoRepository repository;
   final bool readOnly;
 
+  static const int _pageSize = 200;
+
   bool _disposed = false;
   bool _initialized = false;
   int _refreshGen = 0;
   bool sending = false;
+  bool loadingMore = false;
   String query = '';
+  String? selectedTag;
   bool pinnedOnly = false;
   List<MemoItemModel> memos = const [];
+  List<MemoTagCount> tags = const [];
   int total = 0;
+  bool hasMore = false;
 
   // Bounded LRU cache of decoded image thumbnails extracted to temp files
   // via streaming file-path decoding (ImmutableBuffer.fromFilePath).
@@ -83,10 +89,15 @@ class MemoController extends ChangeNotifier {
     _refreshGen++;
     final result = repository.listMemos(
       query: query,
+      tag: selectedTag,
       pinnedOnly: pinnedOnly,
+      limit: _pageSize,
+      offset: 0,
     );
     memos = result.memos;
     total = result.total;
+    hasMore = result.hasMore;
+    tags = repository.listMemoTags();
     _initialized = true;
     _notify();
   }
@@ -97,13 +108,55 @@ class MemoController extends ChangeNotifier {
     final gen = ++_refreshGen;
     final result = await repository.listMemosAsync(
       query: query,
+      tag: selectedTag,
       pinnedOnly: pinnedOnly,
+      limit: _pageSize,
+      offset: 0,
     );
+    final nextTags = await repository.listMemoTagsAsync();
     if (_disposed || gen != _refreshGen) return;
     memos = result.memos;
     total = result.total;
+    hasMore = result.hasMore;
+    tags = nextTags;
     _initialized = true;
     _notify();
+  }
+
+  /// Loads the next older page of memos (upward IM pagination) cleanly.
+  Future<void> loadMoreOlder() async {
+    if (_disposed || loadingMore || !hasMore) return;
+    loadingMore = true;
+    final gen = _refreshGen;
+    _notify();
+    try {
+      final result = await repository.listMemosAsync(
+        query: query,
+        tag: selectedTag,
+        pinnedOnly: pinnedOnly,
+        limit: _pageSize,
+        offset: memos.length,
+      );
+      if (_disposed || gen != _refreshGen) return;
+      final existingIds = {for (final m in memos) m.id};
+      final older = [
+        for (final m in result.memos)
+          if (!existingIds.contains(m.id)) m,
+      ];
+      memos = [...older, ...memos];
+      total = result.total;
+      hasMore = result.hasMore;
+    } finally {
+      loadingMore = false;
+      _notify();
+    }
+  }
+
+  void setTag(String? tag) {
+    final normalized = tag?.trim().isEmpty ?? true ? null : tag!.trim();
+    if (selectedTag == normalized) return;
+    selectedTag = normalized;
+    refresh();
   }
 
   void setQuery(String value) {
@@ -144,12 +197,18 @@ class MemoController extends ChangeNotifier {
   /// staged images/attachments streamed directly into the memo's `.meowo` store.
   Future<MemoItemModel> sendMemo({
     required String basicMarkdown,
+    String detailMarkdown = '',
     List<StagedMemoAttachment> attachments = const [],
+    SourceRef? sourceRef,
   }) async {
     sending = true;
     _notify();
     try {
-      var created = repository.createMemo(basicMarkdown: basicMarkdown);
+      var created = repository.createMemo(
+        basicMarkdown: basicMarkdown,
+        detailMarkdown: detailMarkdown,
+        sourceRef: sourceRef,
+      );
       if (attachments.isNotEmpty) {
         try {
           final refs = <MemoAssetRef>[];

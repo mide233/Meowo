@@ -173,6 +173,8 @@ class TodoController extends ChangeNotifier {
     String? myDayDate,
     String? dueDate,
     String note = '',
+    List<TodoStep> steps = const [],
+    SourceRef? sourceRef,
   }) {
     final effectiveListId =
         listId ?? (filter == TodoSmartFilter.list ? selectedListId : null);
@@ -189,9 +191,58 @@ class TodoController extends ChangeNotifier {
       myDayDate: effectiveMyDay,
       dueDate: effectiveDue,
       note: note,
+      steps: steps,
+      sourceRef: sourceRef,
     );
     refresh();
     return created;
+  }
+
+  /// Creates a linked To Do item from a [MemoItemModel], automatically turning
+  /// any Markdown `- [ ]` checklist lines into interactive [TodoStep]s.
+  TodoItemModel createTaskFromMemo(
+    MemoItemModel memo, {
+    required String fallbackTitle,
+  }) {
+    final combined = [
+      if (memo.basicMarkdown.trim().isNotEmpty) memo.basicMarkdown.trim(),
+      if (memo.detailMarkdown.trim().isNotEmpty) memo.detailMarkdown.trim(),
+    ].join('\n\n');
+    final extracted = extractMarkdownChecklistItems(combined);
+    final steps = [
+      for (final item in extracted)
+        TodoStep(
+          id: IdGenerator.next(),
+          title: item.title,
+          completed: item.completed,
+        ),
+    ];
+    String title = '';
+    for (final rawLine in combined.split('\n')) {
+      final cleaned = rawLine
+          .replaceFirst(RegExp(r'^\s*(?:[#>*+-]|\d+\.)+\s*'), '')
+          .replaceFirst(RegExp(r'^\[[ xX]\]\s*'), '')
+          .trim();
+      if (cleaned.isNotEmpty) {
+        title = cleaned.length > 140 ? '${cleaned.substring(0, 140)}…' : cleaned;
+        break;
+      }
+    }
+    if (title.isEmpty) title = fallbackTitle;
+    final ref = SourceRef(
+      memoId: memo.id,
+      documentId: memo.sourceRef?.documentId,
+      documentTitle: memo.sourceRef?.documentTitle ?? title,
+      pageIndex: memo.sourceRef?.pageIndex,
+      pageLabel: memo.sourceRef?.pageLabel,
+    );
+    return addTask(
+      title: title,
+      myDayDate: today,
+      note: combined,
+      steps: steps,
+      sourceRef: ref,
+    );
   }
 
   TodoItemModel toggleCompleted(TodoItemModel item) {

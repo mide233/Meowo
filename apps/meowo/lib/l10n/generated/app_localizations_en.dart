@@ -1972,4 +1972,49 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoSaving => 'Saving…';
+
+  @override
+  String get saveToMemo => 'Save to Memo';
+
+  @override
+  String get addToTodo => 'Add to To Do';
+
+  @override
+  String get savedToMemoNotice => 'Saved to Memos';
+
+  @override
+  String get addedToTodoNotice => 'Added to To Do';
+
+  @override
+  String get memoCreateTodo => 'Create To Do';
+
+  @override
+  String get memoCreatedTodoNotice => 'Created To Do task';
+
+  @override
+  String get memoTagsAll => 'All tags';
+
+  @override
+  String get memoInsertTag => 'Insert #tag';
+
+  @override
+  String get memoLoadEarlier => 'Load earlier memos';
+
+  @override
+  String get searchScopeThisTab => 'This tab';
+
+  @override
+  String get searchScopeAll => 'All';
+
+  @override
+  String get searchSectionDocuments => 'Documents';
+
+  @override
+  String get searchSectionTodos => 'To Do';
+
+  @override
+  String get searchSectionMemos => 'Memos';
+
+  @override
+  String get sourceLinkOpenFailed => 'Linked source is no longer available';
 }

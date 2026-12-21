@@ -247,3 +247,115 @@ TEST(TodoMemo, MemoLifecycleAssetsMarkdownExportAndPromoteToNote) {
   core.call({{"op", "delete_memo"}, {"id", m2_id}});
   EXPECT_FALSE(fs::exists(dir.path / "documents" / (m2_doc + ".meowo")));
 }
+
+TEST(TodoMemoTest, SourceRefDeepLinkingAndValidation) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc = core.call({{"op", "create_document"}, {"title", "Quantum Notes"}});
+  const std::string doc_id = doc["document"]["id"];
+
+  const json src_ref{{"documentId", doc_id},
+                     {"documentTitle", "Quantum Notes"},
+                     {"pageIndex", 4},
+                     {"pageLabel", "iv"},
+                     {"excerpt", "Wave-particle duality"}};
+
+  // Todo item with sourceRef roundtrip + clearSourceRef.
+  const json todo = core.call({{"op", "create_todo_item"},
+                               {"title", "Review duality proof"},
+                               {"sourceRef", src_ref}});
+  const std::string todo_id = todo["item"]["id"];
+  ASSERT_TRUE(todo["item"]["sourceRef"].is_object());
+  EXPECT_EQ(todo["item"]["sourceRef"]["documentId"], doc_id);
+  EXPECT_EQ(todo["item"]["sourceRef"]["pageIndex"], 4);
+  EXPECT_EQ(todo["item"]["sourceRef"]["pageLabel"], "iv");
+
+  const json listed_todos = core.call({{"op", "list_todo_items"}});
+  ASSERT_EQ(listed_todos["items"].size(), 1u);
+  EXPECT_EQ(listed_todos["items"][0]["sourceRef"]["documentTitle"], "Quantum Notes");
+
+  const json cleared_todo = core.call(
+      {{"op", "update_todo_item"}, {"id", todo_id}, {"clearSourceRef", true}});
+  EXPECT_TRUE(cleared_todo["item"]["sourceRef"].is_null());
+
+  // Memo with sourceRef + invalid sourceRef rejection.
+  const json memo = core.call({{"op", "create_memo"},
+                               {"basicMarkdown", "> Wave-particle duality\n\n#physics"},
+                               {"sourceRef", src_ref}});
+  const std::string memo_id = memo["memo"]["id"];
+  ASSERT_TRUE(memo["memo"]["sourceRef"].is_object());
+  EXPECT_EQ(memo["memo"]["sourceRef"]["documentId"], doc_id);
+
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "create_todo_item"},
+                 {"title", "Bad ref"},
+                 {"sourceRef", json{{"documentTitle", "Missing IDs"}}}}),
+      "bad_request");
+
+  // Todo linked back to a memoId.
+  const json linked_todo = core.call(
+      {{"op", "create_todo_item"},
+       {"title", "Follow up on memo"},
+       {"sourceRef", json{{"memoId", memo_id}, {"documentTitle", "Memo"}}}});
+  EXPECT_EQ(linked_todo["item"]["sourceRef"]["memoId"], memo_id);
+}
+
+TEST(TodoMemoTest, FlomoTagsExtractionFilteringAndPagination) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json m1 = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown",
+        "# Heading Not A Tag\nCheck https://example.com#anchor and `#inline_code`.\n"
+        "```cpp\n#fenced_code\n```\n"
+        "Real tags: #Reading/Physics #阅读/量子 #Ideas!"}});
+  const std::string m1_id = m1["memo"]["id"];
+  ASSERT_EQ(m1["memo"]["tags"].size(), 3u);
+  EXPECT_EQ(m1["memo"]["tags"][0], "reading/physics");
+  EXPECT_EQ(m1["memo"]["tags"][1], "阅读/量子");
+  EXPECT_EQ(m1["memo"]["tags"][2], "ideas");
+
+  const json m2 = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Another note #reading #ideas"}});
+  const std::string m2_id = m2["memo"]["id"];
+
+  const json m3 = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Plain note without tags"}});
+  (void)m3;
+
+  // list_memo_tags aggregates counts sorted by count DESC, tag ASC.
+  const json tags_res = core.call({{"op", "list_memo_tags"}});
+  ASSERT_EQ(tags_res["tags"].size(), 4u);
+  EXPECT_EQ(tags_res["tags"][0]["tag"], "ideas");
+  EXPECT_EQ(tags_res["tags"][0]["count"], 2);
+
+  // Hierarchical prefix match: filtering #reading matches both #reading and #reading/physics.
+  const json by_reading = core.call({{"op", "list_memos"}, {"tag", "#Reading"}});
+  ASSERT_EQ(by_reading["memos"].size(), 2u);
+  EXPECT_EQ(by_reading["total"], 2);
+  EXPECT_EQ(by_reading["hasMore"], false);
+
+  // Pagination: limit=2 on 3 memos reports hasMore=true, offset=2 reports hasMore=false.
+  const json page0 = core.call({{"op", "list_memos"}, {"limit", 2}, {"offset", 0}});
+  ASSERT_EQ(page0["memos"].size(), 2u);
+  EXPECT_EQ(page0["total"], 3);
+  EXPECT_EQ(page0["hasMore"], true);
+  const json page1 = core.call({{"op", "list_memos"}, {"limit", 2}, {"offset", 2}});
+  ASSERT_EQ(page1["memos"].size(), 1u);
+  EXPECT_EQ(page1["hasMore"], false);
+
+  // Updating markdown re-syncs memo_tags; deleting memo cascades memo_tags.
+  core.call({{"op", "update_memo"}, {"id", m1_id}, {"basicMarkdown", "Updated #swift"}});
+  const json by_swift = core.call({{"op", "list_memos"}, {"tag", "swift"}});
+  ASSERT_EQ(by_swift["memos"].size(), 1u);
+  EXPECT_EQ(by_swift["memos"][0]["id"], m1_id);
+
+  core.call({{"op", "delete_memo"}, {"id", m2_id}});
+  const json after_del = core.call({{"op", "list_memo_tags"}});
+  ASSERT_EQ(after_del["tags"].size(), 1u);
+  EXPECT_EQ(after_del["tags"][0]["tag"], "swift");
+}

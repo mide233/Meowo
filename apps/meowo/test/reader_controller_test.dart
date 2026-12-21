@@ -566,6 +566,7 @@ class _FakeRepository implements MeowoRepository {
     String? dueDate,
     String note = '',
     List<TodoStep> steps = const [],
+    SourceRef? sourceRef,
   }) => throw UnimplementedError();
 
   @override
@@ -582,6 +583,8 @@ class _FakeRepository implements MeowoRepository {
     bool clearDueDate = false,
     String? note,
     List<TodoStep>? steps,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
     int? sortOrder,
   }) => throw UnimplementedError();
 
@@ -598,20 +601,34 @@ class _FakeRepository implements MeowoRepository {
   }) async => const TodoListResult(items: [], counts: TodoCounts());
 
   @override
-  Future<({List<MemoItemModel> memos, int total})> listMemosAsync({
+  Future<({List<MemoItemModel> memos, int total, bool hasMore})> listMemosAsync({
     String? query,
+    String? tag,
     bool pinnedOnly = false,
-    int limit = 500,
+    int limit = 200,
     int offset = 0,
-  }) async => (memos: const <MemoItemModel>[], total: 0);
+  }) async => (memos: const <MemoItemModel>[], total: 0, hasMore: false);
 
   @override
-  ({List<MemoItemModel> memos, int total}) listMemos({
+  ({List<MemoItemModel> memos, int total, bool hasMore}) listMemos({
     String? query,
+    String? tag,
     bool pinnedOnly = false,
-    int limit = 500,
+    int limit = 200,
     int offset = 0,
-  }) => (memos: const [], total: 0);
+  }) => (memos: const [], total: 0, hasMore: false);
+
+  @override
+  List<MemoTagCount> listMemoTags() => const [];
+
+  @override
+  Future<List<MemoTagCount>> listMemoTagsAsync() async => const [];
+
+  @override
+  Future<List<DocumentSummary>> searchDocumentsAsync(
+    String query, {
+    bool includeSnippets = true,
+  }) async => const [];
 
   @override
   MemoItemModel getMemo(String id) => throw UnimplementedError();
@@ -622,6 +639,7 @@ class _FakeRepository implements MeowoRepository {
     String detailMarkdown = '',
     List<MemoAssetRef> basicAssets = const [],
     List<MemoAssetRef> detailAssets = const [],
+    SourceRef? sourceRef,
     bool pinned = false,
   }) => throw UnimplementedError();
 
@@ -632,6 +650,8 @@ class _FakeRepository implements MeowoRepository {
     String? detailMarkdown,
     List<MemoAssetRef>? basicAssets,
     List<MemoAssetRef>? detailAssets,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
     bool? pinned,
   }) => throw UnimplementedError();
 

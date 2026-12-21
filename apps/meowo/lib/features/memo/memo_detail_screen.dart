@@ -14,6 +14,7 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
+import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'memo_controller.dart';
@@ -807,6 +808,24 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             unawaited(_exportMarkdown());
                           case 'canvas':
                             unawaited(_openCanvas());
+                          case 'todo':
+                            if (_saveSync()) {
+                              final current = _memo;
+                              if (current != null) {
+                                widget.workspace.todoController
+                                    .createTaskFromMemo(
+                                      current,
+                                      fallbackTitle: l10n.navMemo,
+                                    );
+                                ScaffoldMessenger.of(context)
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(
+                                    SnackBar(
+                                      content: Text(l10n.memoCreatedTodoNotice),
+                                    ),
+                                  );
+                              }
+                            }
                           case 'promote':
                             unawaited(_promoteToNote());
                           case 'delete':
@@ -837,6 +856,13 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         ),
                         if (!_readOnly) ...[
                           PopupMenuItem(
+                            value: 'todo',
+                            child: MeowoMenuRow(
+                              icon: Icons.add_task_rounded,
+                              label: l10n.memoCreateTodo,
+                            ),
+                          ),
+                          PopupMenuItem(
                             value: 'promote',
                             child: MeowoMenuRow(
                               icon: Icons.note_add_outlined,
@@ -862,6 +888,34 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
                   children: [
+                    if (memo.sourceRef != null) ...[
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: SourceRefChip(
+                          sourceRef: memo.sourceRef!,
+                          onTap: () async {
+                            if (!_saveSync()) return;
+                            final navigator = Navigator.of(context);
+                            final messenger = ScaffoldMessenger.of(context);
+                            final failText = l10n.sourceLinkOpenFailed;
+                            final ok = await widget.workspace.openSourceRef(
+                              memo.sourceRef!,
+                            );
+                            if (!mounted) return;
+                            if (ok) {
+                              navigator.pop();
+                            } else {
+                              messenger
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(content: Text(failText)),
+                                );
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     // Section 1: Compact original chat bubble header card
                     Container(
                       padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),

@@ -69,6 +69,7 @@ CREATE TABLE todo_items (
   due_date TEXT,
   note TEXT NOT NULL DEFAULT '',
   steps_json TEXT NOT NULL DEFAULT '[]',
+  source_ref_json TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -82,11 +83,18 @@ CREATE TABLE memos (
   detail_markdown TEXT NOT NULL DEFAULT '',
   basic_assets_json TEXT NOT NULL DEFAULT '[]',
   detail_assets_json TEXT NOT NULL DEFAULT '[]',
+  source_ref_json TEXT,
   pinned INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX memos_created_idx ON memos(created_at ASC);
+CREATE TABLE memo_tags (
+  memo_id TEXT NOT NULL REFERENCES memos(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (memo_id, tag)
+);
+CREATE INDEX memo_tags_tag_idx ON memo_tags(tag, memo_id);
 )SQL";
 
 constexpr const char* kWorkspaceV2ToV3Sql = R"SQL(
@@ -110,6 +118,7 @@ CREATE TABLE IF NOT EXISTS todo_items (
   due_date TEXT,
   note TEXT NOT NULL DEFAULT '',
   steps_json TEXT NOT NULL DEFAULT '[]',
+  source_ref_json TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -123,11 +132,18 @@ CREATE TABLE IF NOT EXISTS memos (
   detail_markdown TEXT NOT NULL DEFAULT '',
   basic_assets_json TEXT NOT NULL DEFAULT '[]',
   detail_assets_json TEXT NOT NULL DEFAULT '[]',
+  source_ref_json TEXT,
   pinned INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS memos_created_idx ON memos(created_at ASC);
+CREATE TABLE IF NOT EXISTS memo_tags (
+  memo_id TEXT NOT NULL REFERENCES memos(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (memo_id, tag)
+);
+CREATE INDEX IF NOT EXISTS memo_tags_tag_idx ON memo_tags(tag, memo_id);
 )SQL";
 
 bool valid_setting_key(const std::string& key) {
@@ -733,6 +749,7 @@ void Workspace::open_readonly_workspace_db() {
       throw CoreError("workspace_format_unsupported", "Unsupported library format");
     }
     has_todo_memo_tables_ = (version >= 3);
+    detect_or_upgrade_todo_memo_extensions(false);
     return;
   } catch (const CoreError& e) {
     if (e.code() == "workspace_format_unsupported") throw;
@@ -787,6 +804,8 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
       db_->exec(kWorkspaceSchema);
       has_todo_memo_tables_ = true;
+      has_source_ref_column_ = true;
+      has_memo_tags_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
       // as a read-only connection. Honor that condition so the workspace uses
@@ -813,6 +832,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       } else {
         has_todo_memo_tables_ = true;
       }
+      detect_or_upgrade_todo_memo_extensions(take_lock && !read_only_);
     }
   } catch (const CoreError& e) {
     if (e.code() == "workspace_format_unsupported") throw;
@@ -1143,7 +1163,8 @@ json Workspace::invoke(const json& request) {
       "statistics",    "probe_book",     "render_book_pages_svg", "export_pdf",
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
       "get_epub_reflow_page", "evict_book_session",
-      "list_todo_lists", "list_todo_items", "list_memos", "get_memo",
+      "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
+      "get_memo",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1201,6 +1222,7 @@ json Workspace::invoke(const json& request) {
   if (op == "update_todo_item") return update_todo_item(request);
   if (op == "delete_todo_item") return delete_todo_item(request);
   if (op == "list_memos") return list_memos(request);
+  if (op == "list_memo_tags") return list_memo_tags();
   if (op == "get_memo") return get_memo(request);
   if (op == "create_memo") return create_memo(request);
   if (op == "update_memo") return update_memo(request);

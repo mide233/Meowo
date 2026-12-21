@@ -3721,6 +3721,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saving…'**
   String get memoSaving;
+
+  /// No description provided for @saveToMemo.
+  ///
+  /// In en, this message translates to:
+  /// **'Save to Memo'**
+  String get saveToMemo;
+
+  /// No description provided for @addToTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to To Do'**
+  String get addToTodo;
+
+  /// No description provided for @savedToMemoNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to Memos'**
+  String get savedToMemoNotice;
+
+  /// No description provided for @addedToTodoNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to To Do'**
+  String get addedToTodoNotice;
+
+  /// No description provided for @memoCreateTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'Create To Do'**
+  String get memoCreateTodo;
+
+  /// No description provided for @memoCreatedTodoNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Created To Do task'**
+  String get memoCreatedTodoNotice;
+
+  /// No description provided for @memoTagsAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All tags'**
+  String get memoTagsAll;
+
+  /// No description provided for @memoInsertTag.
+  ///
+  /// In en, this message translates to:
+  /// **'Insert #tag'**
+  String get memoInsertTag;
+
+  /// No description provided for @memoLoadEarlier.
+  ///
+  /// In en, this message translates to:
+  /// **'Load earlier memos'**
+  String get memoLoadEarlier;
+
+  /// No description provided for @searchScopeThisTab.
+  ///
+  /// In en, this message translates to:
+  /// **'This tab'**
+  String get searchScopeThisTab;
+
+  /// No description provided for @searchScopeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get searchScopeAll;
+
+  /// No description provided for @searchSectionDocuments.
+  ///
+  /// In en, this message translates to:
+  /// **'Documents'**
+  String get searchSectionDocuments;
+
+  /// No description provided for @searchSectionTodos.
+  ///
+  /// In en, this message translates to:
+  /// **'To Do'**
+  String get searchSectionTodos;
+
+  /// No description provided for @searchSectionMemos.
+  ///
+  /// In en, this message translates to:
+  /// **'Memos'**
+  String get searchSectionMemos;
+
+  /// No description provided for @sourceLinkOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Linked source is no longer available'**
+  String get sourceLinkOpenFailed;
 }
 
 class _AppLocalizationsDelegate

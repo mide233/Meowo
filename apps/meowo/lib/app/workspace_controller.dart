@@ -832,6 +832,44 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  /// Opens [id] and jumps immediately to [pageIndex] when valid (used by
+  /// cross-feature Reader ↔ Memo ↔ Todo deep-link chips).
+  Future<void> openDocumentAtPage(String id, {int? pageIndex}) async {
+    await openDocument(id);
+    final tab = activeTab;
+    if (_disposed || tab == null || tab.isDisposed || tab.documentId != id) {
+      return;
+    }
+    if (pageIndex != null &&
+        pageIndex >= 0 &&
+        pageIndex < tab.pages.length &&
+        pageIndex != tab.pageIndex) {
+      await tab.goToPage(pageIndex);
+    }
+  }
+
+  /// Navigates to any cross-feature [SourceRef]: opens the linked document at
+  /// its exact page, or switches to the Memos section when referencing a memo.
+  Future<bool> openSourceRef(SourceRef ref) async {
+    if (_disposed) return false;
+    if (ref.hasDocument) {
+      try {
+        await openDocumentAtPage(ref.documentId!, pageIndex: ref.pageIndex);
+        return true;
+      } catch (_) {
+        // Fall through to memo if document was deleted/purged.
+      }
+    }
+    if (ref.hasMemo) {
+      if (activeTab != null) {
+        await showLibrary();
+      }
+      setHomeSection(HomeSection.memo);
+      return true;
+    }
+    return false;
+  }
+
   Future<void> activateTab(EditorController tab) async {
     if (!_tabs.contains(tab)) return;
     if (identical(tab, secondaryTab) && activeTab != null) {

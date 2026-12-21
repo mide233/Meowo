@@ -464,6 +464,20 @@ class MeowoRepository {
     ];
   }
 
+  Future<List<DocumentSummary>> searchDocumentsAsync(
+    String query, {
+    bool includeSnippets = true,
+  }) async {
+    final result = await _worker('search', {
+      'query': query.trim(),
+      if (includeSnippets) 'includeSnippets': true,
+    });
+    return [
+      for (final raw in asList(result['items']))
+        DocumentSummary.fromJson(asMap(raw)),
+    ];
+  }
+
   DocumentOpenResult createDocument({
     required String title,
     required DocumentKind kind,
@@ -1021,6 +1035,7 @@ class MeowoRepository {
     String? dueDate,
     String note = '',
     List<TodoStep> steps = const [],
+    SourceRef? sourceRef,
   }) {
     final result = core.call('create_todo_item', {
       'title': title,
@@ -1030,6 +1045,7 @@ class MeowoRepository {
       if (dueDate != null && dueDate.isNotEmpty) 'dueDate': dueDate,
       'note': note,
       if (steps.isNotEmpty) 'steps': [for (final s in steps) s.toJson()],
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
     });
     return TodoItemModel.fromJson(asMap(result['item']));
   }
@@ -1047,6 +1063,8 @@ class MeowoRepository {
     bool clearDueDate = false,
     String? note,
     List<TodoStep>? steps,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
     int? sortOrder,
   }) {
     final result = core.call('update_todo_item', {
@@ -1062,6 +1080,8 @@ class MeowoRepository {
       if (clearDueDate) 'clearDueDate': true,
       'note': ?note,
       if (steps != null) 'steps': [for (final s in steps) s.toJson()],
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+      if (clearSourceRef) 'clearSourceRef': true,
       'sortOrder': ?sortOrder,
     });
     return TodoItemModel.fromJson(asMap(result['item']));
@@ -1075,14 +1095,16 @@ class MeowoRepository {
   // Memos (IM-style single-page notes)
   // ---------------------------------------------------------------------------
 
-  ({List<MemoItemModel> memos, int total}) listMemos({
+  ({List<MemoItemModel> memos, int total, bool hasMore}) listMemos({
     String? query,
+    String? tag,
     bool pinnedOnly = false,
-    int limit = 500,
+    int limit = 200,
     int offset = 0,
   }) {
     final result = core.call('list_memos', {
       if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      if (tag != null && tag.trim().isNotEmpty) 'tag': tag.trim(),
       'pinnedOnly': pinnedOnly,
       'limit': limit,
       'offset': offset,
@@ -1090,17 +1112,22 @@ class MeowoRepository {
     final memos = asList(result['memos'])
         .map((raw) => MemoItemModel.fromJson(asMap(raw)))
         .toList(growable: false);
-    return (memos: memos, total: readInt(result['total'], memos.length));
+    final total = readInt(result['total'], memos.length);
+    final hasMore = readBool(result['hasMore'], offset + memos.length < total);
+    return (memos: memos, total: total, hasMore: hasMore);
   }
 
-  Future<({List<MemoItemModel> memos, int total})> listMemosAsync({
+  Future<({List<MemoItemModel> memos, int total, bool hasMore})>
+  listMemosAsync({
     String? query,
+    String? tag,
     bool pinnedOnly = false,
-    int limit = 500,
+    int limit = 200,
     int offset = 0,
   }) async {
     final result = await _worker('list_memos', {
       if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      if (tag != null && tag.trim().isNotEmpty) 'tag': tag.trim(),
       'pinnedOnly': pinnedOnly,
       'limit': limit,
       'offset': offset,
@@ -1108,7 +1135,23 @@ class MeowoRepository {
     final memos = asList(result['memos'])
         .map((raw) => MemoItemModel.fromJson(asMap(raw)))
         .toList(growable: false);
-    return (memos: memos, total: readInt(result['total'], memos.length));
+    final total = readInt(result['total'], memos.length);
+    final hasMore = readBool(result['hasMore'], offset + memos.length < total);
+    return (memos: memos, total: total, hasMore: hasMore);
+  }
+
+  List<MemoTagCount> listMemoTags() {
+    final result = core.call('list_memo_tags', const {});
+    return asList(result['tags'])
+        .map((raw) => MemoTagCount.fromJson(asMap(raw)))
+        .toList(growable: false);
+  }
+
+  Future<List<MemoTagCount>> listMemoTagsAsync() async {
+    final result = await _worker('list_memo_tags', const {});
+    return asList(result['tags'])
+        .map((raw) => MemoTagCount.fromJson(asMap(raw)))
+        .toList(growable: false);
   }
 
   MemoItemModel getMemo(String id) {
@@ -1121,6 +1164,7 @@ class MeowoRepository {
     String detailMarkdown = '',
     List<MemoAssetRef> basicAssets = const [],
     List<MemoAssetRef> detailAssets = const [],
+    SourceRef? sourceRef,
     bool pinned = false,
   }) {
     final result = core.call('create_memo', {
@@ -1130,6 +1174,7 @@ class MeowoRepository {
         'basicAssets': [for (final a in basicAssets) a.toJson()],
       if (detailAssets.isNotEmpty)
         'detailAssets': [for (final a in detailAssets) a.toJson()],
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
       'pinned': pinned,
     });
     return MemoItemModel.fromJson(asMap(result['memo']));
@@ -1141,6 +1186,8 @@ class MeowoRepository {
     String? detailMarkdown,
     List<MemoAssetRef>? basicAssets,
     List<MemoAssetRef>? detailAssets,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
     bool? pinned,
   }) {
     final result = core.call('update_memo', {
@@ -1151,6 +1198,8 @@ class MeowoRepository {
         'basicAssets': [for (final a in basicAssets) a.toJson()],
       if (detailAssets != null)
         'detailAssets': [for (final a in detailAssets) a.toJson()],
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+      if (clearSourceRef) 'clearSourceRef': true,
       'pinned': ?pinned,
     });
     return MemoItemModel.fromJson(asMap(result['memo']));

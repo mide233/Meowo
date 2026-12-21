@@ -22,6 +22,7 @@ import '../ui/motion.dart';
 import '../ui/surfaces.dart';
 import '../ui/theme.dart';
 import '../ui/tokens.dart';
+import '../ui/workspace_search_view.dart';
 import 'workspace_controller.dart';
 
 class MeowoApp extends StatefulWidget {
@@ -1904,6 +1905,8 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     with SingleTickerProviderStateMixin {
   bool _visitedTodo = false;
   bool _visitedMemo = false;
+  bool _globalSearchScope = false;
+  String _globalQuery = '';
   late HomeSection _lastSection;
   int _switchDir = 1;
   final TextEditingController _sharedSearch = TextEditingController();
@@ -1969,11 +1972,26 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   }
 
   void _onSharedSearchChanged(HomeSection section, String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty && _globalSearchScope) {
+      setState(() {
+        _globalSearchScope = false;
+        _globalQuery = '';
+      });
+    } else if (_globalSearchScope) {
+      setState(() => _globalQuery = trimmed);
+    } else {
+      setState(() {});
+    }
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       Duration(milliseconds: section == HomeSection.library ? 260 : 180),
       () {
         if (!mounted) return;
+        if (_globalSearchScope) {
+          setState(() => _globalQuery = value.trim());
+          return;
+        }
         switch (section) {
           case HomeSection.library:
             unawaited(widget.workspace.setQuery(value));
@@ -1989,6 +2007,14 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   void _onSharedSearchClear(HomeSection section) {
     _searchDebounce?.cancel();
     _sharedSearch.clear();
+    if (_globalSearchScope) {
+      setState(() {
+        _globalSearchScope = false;
+        _globalQuery = '';
+      });
+    } else {
+      setState(() {});
+    }
     switch (section) {
       case HomeSection.library:
         unawaited(widget.workspace.setQuery(''));
@@ -2181,7 +2207,53 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               onClear: () => _onSharedSearchClear(section),
             ),
           ),
-          Expanded(child: body),
+          if (_sharedSearch.text.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 176,
+                    child: MeowoSegmentedControl<bool>(
+                      height: 30,
+                      value: _globalSearchScope,
+                      onChanged: (all) {
+                        setState(() {
+                          _globalSearchScope = all;
+                          _globalQuery = _sharedSearch.text.trim();
+                        });
+                        if (!all) {
+                          _onSharedSearchChanged(section, _sharedSearch.text);
+                        }
+                      },
+                      segments: [
+                        MeowoSegment(
+                          key: const ValueKey('search-scope-tab'),
+                          value: false,
+                          label: l10n.searchScopeThisTab,
+                        ),
+                        MeowoSegment(
+                          key: const ValueKey('search-scope-all'),
+                          value: true,
+                          label: l10n.searchScopeAll,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: _globalSearchScope && _sharedSearch.text.trim().isNotEmpty
+                ? WorkspaceGlobalSearchView(
+                    workspace: widget.workspace,
+                    query: _globalQuery.isNotEmpty
+                        ? _globalQuery
+                        : _sharedSearch.text.trim(),
+                    onDismissSearch: () => _onSharedSearchClear(section),
+                  )
+                : body,
+          ),
           if (!widget.keyboardOpen)
             MeowoFloatingNavBar(
               key: const ValueKey('home-nav-bar'),

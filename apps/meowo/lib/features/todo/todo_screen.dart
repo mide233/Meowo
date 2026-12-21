@@ -12,6 +12,7 @@ import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
+import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'todo_controller.dart';
@@ -315,6 +316,17 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openSourceRef(SourceRef ref) async {
+    final ok = await widget.workspace.openSourceRef(ref);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
+        );
+    }
+  }
+
   Future<void> _openTaskDetail(
     TodoItemModel item, {
     required bool inlineDetail,
@@ -334,6 +346,10 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         controller: todo,
         taskId: item.id,
         scrollController: scrollController,
+        onOpenSourceRef: (ref) {
+          Navigator.of(sheetContext).pop();
+          unawaited(_openSourceRef(ref));
+        },
         onClose: () => Navigator.of(sheetContext).pop(),
       ),
     );
@@ -998,6 +1014,9 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         unawaited(HapticFeedback.selectionClick());
         unawaited(_guard(() => todo.toggleImportant(item)));
       },
+      onOpenSourceRef: item.sourceRef != null
+          ? () => unawaited(_openSourceRef(item.sourceRef!))
+          : null,
     );
     if (todo.readOnly) return tile;
 
@@ -1459,6 +1478,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         key: ValueKey('todo-detail-${selectedTask.id}'),
                         controller: todo,
                         taskId: selectedTask.id,
+                        onOpenSourceRef: (ref) =>
+                            unawaited(_openSourceRef(ref)),
                         onClose: () => setState(() => _selectedTaskId = null),
                       ),
                     ),
@@ -1622,6 +1643,7 @@ class _TodoTaskTile extends StatelessWidget {
     required this.onTap,
     required this.onToggleComplete,
     required this.onToggleImportant,
+    this.onOpenSourceRef,
     this.list,
   });
 
@@ -1633,6 +1655,7 @@ class _TodoTaskTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onToggleComplete;
   final VoidCallback onToggleImportant;
+  final VoidCallback? onOpenSourceRef;
 
   @override
   Widget build(BuildContext context) {
@@ -1645,7 +1668,8 @@ class _TodoTaskTile extends StatelessWidget {
         item.isInMyDay(today) ||
         item.dueDate != null ||
         item.steps.isNotEmpty ||
-        item.note.trim().isNotEmpty;
+        item.note.trim().isNotEmpty ||
+        item.sourceRef != null;
 
     return MeowoPressScale(
       child: Material(
@@ -1821,6 +1845,13 @@ class _TodoTaskTile extends StatelessWidget {
                                 size: 14,
                                 color: scheme.onSurfaceVariant,
                               ),
+                            if (item.sourceRef != null &&
+                                onOpenSourceRef != null)
+                              SourceRefChip(
+                                sourceRef: item.sourceRef!,
+                                onTap: onOpenSourceRef!,
+                                compact: true,
+                              ),
                           ],
                         ),
                       ],
@@ -1858,12 +1889,14 @@ class _TodoDetailPanel extends StatefulWidget {
     required this.controller,
     required this.taskId,
     required this.onClose,
+    this.onOpenSourceRef,
     this.scrollController,
   });
 
   final TodoController controller;
   final String taskId;
   final VoidCallback onClose;
+  final ValueChanged<SourceRef>? onOpenSourceRef;
   final ScrollController? scrollController;
 
   @override
@@ -2380,6 +2413,17 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  if (item.sourceRef != null &&
+                      widget.onOpenSourceRef != null) ...[
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: SourceRefChip(
+                        sourceRef: item.sourceRef!,
+                        onTap: () => widget.onOpenSourceRef!(item.sourceRef!),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (!readOnly && widget.controller.lists.isNotEmpty) ...[
                     _sectionBox(
                       context,

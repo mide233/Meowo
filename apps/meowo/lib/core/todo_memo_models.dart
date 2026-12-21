@@ -121,6 +121,102 @@ class TodoCounts {
   );
 }
 
+class SourceRef {
+  const SourceRef({
+    this.documentId,
+    this.documentTitle,
+    this.pageIndex,
+    this.pageLabel,
+    this.excerpt,
+    this.memoId,
+  });
+
+  final String? documentId;
+  final String? documentTitle;
+  final int? pageIndex;
+  final String? pageLabel;
+  final String? excerpt;
+  final String? memoId;
+
+  bool get hasDocument => documentId != null && documentId!.isNotEmpty;
+  bool get hasMemo => memoId != null && memoId!.isNotEmpty;
+
+  String displayLabel({String fallbackTitle = 'Document'}) {
+    final title = (documentTitle ?? '').trim().isNotEmpty
+        ? documentTitle!.trim()
+        : fallbackTitle;
+    if (pageLabel != null && pageLabel!.trim().isNotEmpty) {
+      return '$title · p.${pageLabel!.trim()}';
+    }
+    if (pageIndex != null && pageIndex! >= 0) {
+      return '$title · p.${pageIndex! + 1}';
+    }
+    return title;
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (documentId != null && documentId!.isNotEmpty) 'documentId': documentId,
+    if (documentTitle != null && documentTitle!.trim().isNotEmpty)
+      'documentTitle': documentTitle!.trim(),
+    if (pageIndex != null) 'pageIndex': pageIndex,
+    if (pageLabel != null && pageLabel!.trim().isNotEmpty)
+      'pageLabel': pageLabel!.trim(),
+    if (excerpt != null && excerpt!.trim().isNotEmpty)
+      'excerpt': excerpt!.trim(),
+    if (memoId != null && memoId!.isNotEmpty) 'memoId': memoId,
+  };
+
+  static SourceRef? fromNullableJson(Object? raw) {
+    if (raw is! Map) return null;
+    final map = asMap(raw);
+    final docId = readNullableString(map['documentId']);
+    final memoId = readNullableString(map['memoId']);
+    if ((docId == null || docId.isEmpty) &&
+        (memoId == null || memoId.isEmpty)) {
+      return null;
+    }
+    return SourceRef(
+      documentId: docId,
+      documentTitle: readNullableString(map['documentTitle']),
+      pageIndex: readNullableInt(map['pageIndex']),
+      pageLabel: readNullableString(map['pageLabel']),
+      excerpt: readNullableString(map['excerpt']),
+      memoId: memoId,
+    );
+  }
+}
+
+class MemoTagCount {
+  const MemoTagCount({required this.tag, required this.count});
+
+  final String tag;
+  final int count;
+
+  factory MemoTagCount.fromJson(Map<String, dynamic> json) => MemoTagCount(
+    tag: readString(json['tag']),
+    count: readInt(json['count']),
+  );
+}
+
+/// Extracts Markdown task items (`- [ ] foo` / `* [x] bar`) from [markdown]
+/// for automatic To Do substep generation when converting a Memo to a Task.
+List<({String title, bool completed})> extractMarkdownChecklistItems(
+  String markdown,
+) {
+  final results = <({String title, bool completed})>[];
+  final regex = RegExp(r'^\s*[-*+]\s+\[([ xX])\]\s+(.+?)\s*$');
+  for (final line in markdown.split('\n')) {
+    final match = regex.firstMatch(line);
+    if (match == null) continue;
+    final done = match.group(1)!.toLowerCase() == 'x';
+    final text = match.group(2)!.trim();
+    if (text.isNotEmpty) {
+      results.add((title: text, completed: done));
+    }
+  }
+  return results;
+}
+
 class TodoItemModel {
   const TodoItemModel({
     required this.id,
@@ -133,6 +229,7 @@ class TodoItemModel {
     this.dueDate,
     this.note = '',
     this.steps = const [],
+    this.sourceRef,
     this.sortOrder = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -148,6 +245,7 @@ class TodoItemModel {
   final String? dueDate;
   final String note;
   final List<TodoStep> steps;
+  final SourceRef? sourceRef;
   final int sortOrder;
   final int createdAt;
   final int updatedAt;
@@ -174,6 +272,7 @@ class TodoItemModel {
     steps: List.unmodifiable(
       asList(json['steps']).map((e) => TodoStep.fromJson(asMap(e))),
     ),
+    sourceRef: SourceRef.fromNullableJson(json['sourceRef']),
     sortOrder: readInt(json['sortOrder']),
     createdAt: readInt(json['createdAt']),
     updatedAt: readInt(json['updatedAt']),
@@ -227,6 +326,8 @@ class MemoItemModel {
     this.detailMarkdown = '',
     this.basicAssets = const [],
     this.detailAssets = const [],
+    this.sourceRef,
+    this.tags = const [],
     this.pinned = false,
     required this.createdAt,
     required this.updatedAt,
@@ -238,6 +339,8 @@ class MemoItemModel {
   final String detailMarkdown;
   final List<MemoAssetRef> basicAssets;
   final List<MemoAssetRef> detailAssets;
+  final SourceRef? sourceRef;
+  final List<String> tags;
   final bool pinned;
   final int createdAt;
   final int updatedAt;
@@ -262,6 +365,8 @@ class MemoItemModel {
     String? detailMarkdown,
     List<MemoAssetRef>? basicAssets,
     List<MemoAssetRef>? detailAssets,
+    SourceRef? sourceRef,
+    List<String>? tags,
     bool? pinned,
     int? updatedAt,
   }) => MemoItemModel(
@@ -271,6 +376,8 @@ class MemoItemModel {
     detailMarkdown: detailMarkdown ?? this.detailMarkdown,
     basicAssets: basicAssets ?? this.basicAssets,
     detailAssets: detailAssets ?? this.detailAssets,
+    sourceRef: sourceRef ?? this.sourceRef,
+    tags: tags ?? this.tags,
     pinned: pinned ?? this.pinned,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -286,6 +393,10 @@ class MemoItemModel {
     ),
     detailAssets: List.unmodifiable(
       asList(json['detailAssets']).map((e) => MemoAssetRef.fromJson(asMap(e))),
+    ),
+    sourceRef: SourceRef.fromNullableJson(json['sourceRef']),
+    tags: List.unmodifiable(
+      asList(json['tags']).map((e) => readString(e)).where((s) => s.isNotEmpty),
     ),
     pinned: readBool(json['pinned']),
     createdAt: readInt(json['createdAt']),

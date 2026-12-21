@@ -30,6 +30,211 @@ constexpr size_t kMaxMemoMarkdownBytes = 256ull * 1024ull;
 constexpr size_t kMaxMemoAssets = 64;
 constexpr size_t kMaxMemoAssetNameBytes = 256;
 constexpr size_t kMaxMemoAssetMimeBytes = 128;
+constexpr size_t kMaxSourceRefTitleBytes = 256;
+constexpr size_t kMaxSourceRefLabelBytes = 64;
+constexpr size_t kMaxSourceRefExcerptBytes = 512;
+constexpr size_t kMaxMemoTagBytes = 64;
+constexpr size_t kMaxMemoTagsPerMemo = 32;
+
+std::string validate_utf8_text(const std::string& value, const char* label,
+                               size_t max_bytes, bool allow_empty);
+
+json normalize_source_ref(const json& raw) {
+  if (!raw.is_object()) {
+    throw CoreError("bad_request", "sourceRef must be an object");
+  }
+  json out = json::object();
+  if (auto doc_id = optional_string_field(raw, "documentId");
+      doc_id && !doc_id->empty()) {
+    if (!safe_id(*doc_id)) {
+      throw CoreError("bad_request", "Invalid sourceRef.documentId");
+    }
+    out["documentId"] = *doc_id;
+  }
+  if (auto doc_title = optional_string_field(raw, "documentTitle");
+      doc_title && !trim(*doc_title).empty()) {
+    out["documentTitle"] = trim(validate_utf8_text(
+        *doc_title, "sourceRef.documentTitle", kMaxSourceRefTitleBytes, false));
+  }
+  if (auto page_index = optional_int64_field(raw, "pageIndex")) {
+    if (*page_index < 0 || *page_index > 1000000) {
+      throw CoreError("bad_request", "sourceRef.pageIndex out of range");
+    }
+    out["pageIndex"] = *page_index;
+  }
+  if (auto page_label = optional_string_field(raw, "pageLabel");
+      page_label && !trim(*page_label).empty()) {
+    out["pageLabel"] = trim(validate_utf8_text(
+        *page_label, "sourceRef.pageLabel", kMaxSourceRefLabelBytes, false));
+  }
+  if (auto excerpt = optional_string_field(raw, "excerpt");
+      excerpt && !trim(*excerpt).empty()) {
+    out["excerpt"] = trim(validate_utf8_text(
+        *excerpt, "sourceRef.excerpt", kMaxSourceRefExcerptBytes, false));
+  }
+  if (auto memo_id = optional_string_field(raw, "memoId");
+      memo_id && !memo_id->empty()) {
+    if (!safe_id(*memo_id)) {
+      throw CoreError("bad_request", "Invalid sourceRef.memoId");
+    }
+    out["memoId"] = *memo_id;
+  }
+  if (!out.contains("documentId") && !out.contains("memoId")) {
+    throw CoreError("bad_request",
+                    "sourceRef must specify documentId or memoId");
+  }
+  return out;
+}
+
+json parse_stored_source_ref(const std::string& raw) {
+  if (raw.empty()) return nullptr;
+  const json parsed = json::parse(raw, nullptr, false);
+  if (parsed.is_discarded() || !parsed.is_object()) return nullptr;
+  return parsed;
+}
+
+bool is_ascii_space(unsigned char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+bool is_tag_stop_ascii(unsigned char c) {
+  if (is_ascii_space(c)) return true;
+  switch (c) {
+    case '#':
+    case ',':
+    case '.':
+    case '!':
+    case '?':
+    case ':':
+    case ';':
+    case '(':
+    case ')':
+    case '[':
+    case ']':
+    case '{':
+    case '}':
+    case '<':
+    case '>':
+    case '"':
+    case '\'':
+    case '`':
+    case '*':
+    case '~':
+    case '|':
+    case '\\':
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool is_cjk_punct_at(const std::string& s, size_t pos, size_t& len) {
+  if (pos + 3 > s.size()) return false;
+  const std::string_view sv(s.data() + pos, 3);
+  // Common 3-byte UTF-8 CJK punctuation stops: 。 ， ！ ？ ： ； 、 （ ） 【 】 《 》 「 」 『 』
+  if (sv == "\xE3\x80\x82" || sv == "\xEF\xBC\x8C" || sv == "\xEF\xBC\x81" ||
+      sv == "\xEF\xBC\x9F" || sv == "\xEF\xBC\x9A" || sv == "\xEF\xBC\x9B" ||
+      sv == "\xE3\x80\x81" || sv == "\xEF\xBC\x88" || sv == "\xEF\xBC\x89" ||
+      sv == "\xE3\x80\x90" || sv == "\xE3\x80\x91" || sv == "\xE3\x80\x8A" ||
+      sv == "\xE3\x80\x8B" || sv == "\xE3\x80\x8C" || sv == "\xE3\x80\x8D" ||
+      sv == "\xE3\x80\x8E" || sv == "\xE3\x80\x8F") {
+    len = 3;
+    return true;
+  }
+  return false;
+}
+
+std::string normalize_single_tag(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  bool prev_slash = false;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c == '/') {
+      if (out.empty() || prev_slash) continue;
+      prev_slash = true;
+      out.push_back('/');
+      continue;
+    }
+    prev_slash = false;
+    if (c >= 'A' && c <= 'Z') {
+      out.push_back(static_cast<char>(c - 'A' + 'a'));
+    } else {
+      out.push_back(static_cast<char>(c));
+    }
+  }
+  while (!out.empty() && out.back() == '/') out.pop_back();
+  if (out.empty() || out.size() > kMaxMemoTagBytes) return "";
+  return out;
+}
+
+void scan_tags_from_text(const std::string& text,
+                         std::vector<std::string>& out,
+                         std::unordered_set<std::string>& seen) {
+  bool in_fenced_code = false;
+  bool in_inline_code = false;
+  size_t i = 0;
+  const size_t n = text.size();
+  while (i < n && out.size() < kMaxMemoTagsPerMemo) {
+    // Check fenced code block toggle at line start.
+    if ((i == 0 || text[i - 1] == '\n') && i + 2 < n &&
+        text[i] == '`' && text[i + 1] == '`' && text[i + 2] == '`') {
+      in_fenced_code = !in_fenced_code;
+      in_inline_code = false;
+      while (i < n && text[i] != '\n') ++i;
+      continue;
+    }
+    if (in_fenced_code) {
+      ++i;
+      continue;
+    }
+    if (text[i] == '`') {
+      in_inline_code = !in_inline_code;
+      ++i;
+      continue;
+    }
+    if (in_inline_code) {
+      if (text[i] == '\n') in_inline_code = false;
+      ++i;
+      continue;
+    }
+    if (text[i] == '#') {
+      const bool boundary_before =
+          (i == 0) || is_ascii_space(static_cast<unsigned char>(text[i - 1]));
+      if (boundary_before && i + 1 < n) {
+        const unsigned char first = static_cast<unsigned char>(text[i + 1]);
+        size_t punct_len = 0;
+        if (first != '#' && first != '/' && !is_tag_stop_ascii(first) &&
+            !is_cjk_punct_at(text, i + 1, punct_len)) {
+          size_t end = i + 1;
+          while (end < n) {
+            const unsigned char ch = static_cast<unsigned char>(text[end]);
+            if (is_tag_stop_ascii(ch)) break;
+            if (is_cjk_punct_at(text, end, punct_len)) break;
+            ++end;
+          }
+          const std::string candidate =
+              normalize_single_tag(text.substr(i + 1, end - (i + 1)));
+          if (!candidate.empty() && seen.insert(candidate).second) {
+            out.push_back(candidate);
+          }
+          i = end;
+          continue;
+        }
+      }
+    }
+    ++i;
+  }
+}
+
+std::vector<std::string> extract_memo_tags(const std::string& basic_md,
+                                           const std::string& detail_md) {
+  std::vector<std::string> out;
+  std::unordered_set<std::string> seen;
+  scan_tags_from_text(basic_md, out, seen);
+  scan_tags_from_text(detail_md, out, seen);
+  return out;
+}
 
 std::string validate_utf8_text(const std::string& value, const char* label,
                                size_t max_bytes, bool allow_empty) {
@@ -224,7 +429,7 @@ json todo_list_from_stmt(Statement& stmt) {
   return out;
 }
 
-json todo_item_from_stmt(Statement& stmt) {
+json todo_item_from_stmt(Statement& stmt, bool has_source_ref) {
   return json{
       {"id", stmt.column_text(0)},
       {"listId", stmt.is_null(1) ? json(nullptr) : json(stmt.column_text(1))},
@@ -240,20 +445,35 @@ json todo_item_from_stmt(Statement& stmt) {
       {"sortOrder", stmt.column_int64(10)},
       {"createdAt", stmt.column_int64(11)},
       {"updatedAt", stmt.column_int64(12)},
+      {"sourceRef",
+       (has_source_ref && !stmt.is_null(13))
+           ? parse_stored_source_ref(stmt.column_text(13))
+           : json(nullptr)},
   };
 }
 
-json memo_from_stmt(Statement& stmt) {
+json memo_from_stmt(Statement& stmt, bool has_source_ref) {
+  const std::string basic_md = stmt.column_text(2);
+  const std::string detail_md = stmt.column_text(3);
+  json tags = json::array();
+  for (const auto& t : extract_memo_tags(basic_md, detail_md)) {
+    tags.push_back(t);
+  }
   return json{
       {"id", stmt.column_text(0)},
       {"documentId", stmt.column_text(1)},
-      {"basicMarkdown", stmt.column_text(2)},
-      {"detailMarkdown", stmt.column_text(3)},
+      {"basicMarkdown", basic_md},
+      {"detailMarkdown", detail_md},
       {"basicAssets", parse_stored_assets(stmt.column_text(4))},
       {"detailAssets", parse_stored_assets(stmt.column_text(5))},
       {"pinned", stmt.column_int64(6) != 0},
       {"createdAt", stmt.column_int64(7)},
       {"updatedAt", stmt.column_int64(8)},
+      {"sourceRef",
+       (has_source_ref && !stmt.is_null(9))
+           ? parse_stored_source_ref(stmt.column_text(9))
+           : json(nullptr)},
+      {"tags", tags},
   };
 }
 
@@ -273,6 +493,72 @@ void Workspace::require_todo_memo_tables() const {
   if (!has_todo_memo_tables_) {
     throw CoreError("workspace_format_unsupported",
                     "Workspace must be migrated to schema v3 for Todo and Memo writes");
+  }
+}
+
+void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
+  if (!has_todo_memo_tables_ || !db_) {
+    has_source_ref_column_ = false;
+    has_memo_tags_table_ = false;
+    return;
+  }
+  bool todo_has_ref =
+      table_has_column(*db_, "todo_items", "source_ref_json");
+  bool memo_has_ref =
+      table_has_column(*db_, "memos", "source_ref_json");
+  bool tags_table = table_has_columns(
+      *db_, "memo_tags", {"memo_id", "tag"}, {"memo_id", "tag"});
+
+  if (allow_write && (!todo_has_ref || !memo_has_ref || !tags_table)) {
+    Transaction tx(*db_);
+    if (!todo_has_ref) {
+      db_->exec("ALTER TABLE todo_items ADD COLUMN source_ref_json TEXT;");
+      todo_has_ref = true;
+    }
+    if (!memo_has_ref) {
+      db_->exec("ALTER TABLE memos ADD COLUMN source_ref_json TEXT;");
+      memo_has_ref = true;
+    }
+    if (!tags_table) {
+      db_->exec(
+          "CREATE TABLE IF NOT EXISTS memo_tags ("
+          "  memo_id TEXT NOT NULL REFERENCES memos(id) ON DELETE CASCADE,"
+          "  tag TEXT NOT NULL,"
+          "  PRIMARY KEY (memo_id, tag)"
+          ");"
+          "CREATE INDEX IF NOT EXISTS memo_tags_tag_idx "
+          "ON memo_tags(tag, memo_id);");
+      Statement scan(db_->get(),
+                     "SELECT id, basic_markdown, detail_markdown FROM memos;");
+      while (scan.step_row()) {
+        sync_memo_tags_in_tx(scan.column_text(0), scan.column_text(1),
+                             scan.column_text(2));
+      }
+      tags_table = true;
+    }
+    tx.commit();
+  }
+  has_source_ref_column_ = (todo_has_ref && memo_has_ref);
+  has_memo_tags_table_ = tags_table;
+}
+
+void Workspace::sync_memo_tags_in_tx(const std::string& memo_id,
+                                     const std::string& basic_md,
+                                     const std::string& detail_md) {
+  if (!has_memo_tags_table_) return;
+  Statement del(db_->get(), "DELETE FROM memo_tags WHERE memo_id=?;");
+  del.bind_text(1, memo_id);
+  del.step_done();
+  const auto tags = extract_memo_tags(basic_md, detail_md);
+  if (tags.empty()) return;
+  Statement ins(
+      db_->get(),
+      "INSERT OR IGNORE INTO memo_tags(memo_id, tag) VALUES(?, ?);");
+  for (const auto& tag : tags) {
+    ins.reset();
+    ins.bind_text(1, memo_id);
+    ins.bind_text(2, tag);
+    ins.step_done();
   }
 }
 
@@ -482,10 +768,13 @@ json Workspace::list_todo_items(const json& request) {
   const bool include_completed =
       optional_bool_field(request, "includeCompleted", true);
 
-  std::string sql =
-      "SELECT id, list_id, title, completed, completed_at, important, "
-      "my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at "
-      "FROM todo_items WHERE 1=1";
+  std::string sql = has_source_ref_column_
+                        ? "SELECT id, list_id, title, completed, completed_at, important, "
+                          "my_day_date, due_date, note, steps_json, sort_order, created_at, "
+                          "updated_at, source_ref_json FROM todo_items WHERE 1=1"
+                        : "SELECT id, list_id, title, completed, completed_at, important, "
+                          "my_day_date, due_date, note, steps_json, sort_order, created_at, "
+                          "updated_at FROM todo_items WHERE 1=1";
   if (!include_completed) {
     sql += " AND completed=0";
   }
@@ -535,7 +824,7 @@ json Workspace::list_todo_items(const json& request) {
 
   json items = json::array();
   while (stmt.step_row()) {
-    items.push_back(todo_item_from_stmt(stmt));
+    items.push_back(todo_item_from_stmt(stmt, has_source_ref_column_));
   }
 
   // Compute active (incomplete) smart-view counts in one clean pass.
@@ -612,30 +901,60 @@ json Workspace::create_todo_item(const json& request) {
   if (request.contains("steps") && !request["steps"].is_null()) {
     steps = normalize_todo_steps(request["steps"]);
   }
+  json source_ref = nullptr;
+  if (request.contains("sourceRef") && !request["sourceRef"].is_null()) {
+    source_ref = normalize_source_ref(request["sourceRef"]);
+  }
   const int64_t sort_order = int64_field(request, "sortOrder", 0, -1000000, 1000000);
   const std::string id = new_id();
   const int64_t ts = now_ms();
 
-  Statement stmt(
-      db_->get(),
-      "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
-      "important, my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at) "
-      "VALUES(?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
-  stmt.bind_text(1, id);
-  if (list_id) stmt.bind_text(2, *list_id);
-  else stmt.bind_null(2);
-  stmt.bind_text(3, title);
-  stmt.bind_int64(4, important ? 1 : 0);
-  if (my_day_date) stmt.bind_text(5, *my_day_date);
-  else stmt.bind_null(5);
-  if (due_date) stmt.bind_text(6, *due_date);
-  else stmt.bind_null(6);
-  stmt.bind_text(7, note);
-  stmt.bind_text(8, steps.dump());
-  stmt.bind_int64(9, sort_order);
-  stmt.bind_int64(10, ts);
-  stmt.bind_int64(11, ts);
-  stmt.step_done();
+  if (has_source_ref_column_) {
+    Statement stmt(
+        db_->get(),
+        "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
+        "important, my_day_date, due_date, note, steps_json, source_ref_json, "
+        "sort_order, created_at, updated_at) "
+        "VALUES(?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+    stmt.bind_text(1, id);
+    if (list_id) stmt.bind_text(2, *list_id);
+    else stmt.bind_null(2);
+    stmt.bind_text(3, title);
+    stmt.bind_int64(4, important ? 1 : 0);
+    if (my_day_date) stmt.bind_text(5, *my_day_date);
+    else stmt.bind_null(5);
+    if (due_date) stmt.bind_text(6, *due_date);
+    else stmt.bind_null(6);
+    stmt.bind_text(7, note);
+    stmt.bind_text(8, steps.dump());
+    if (!source_ref.is_null()) stmt.bind_text(9, source_ref.dump());
+    else stmt.bind_null(9);
+    stmt.bind_int64(10, sort_order);
+    stmt.bind_int64(11, ts);
+    stmt.bind_int64(12, ts);
+    stmt.step_done();
+  } else {
+    Statement stmt(
+        db_->get(),
+        "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
+        "important, my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at) "
+        "VALUES(?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
+    stmt.bind_text(1, id);
+    if (list_id) stmt.bind_text(2, *list_id);
+    else stmt.bind_null(2);
+    stmt.bind_text(3, title);
+    stmt.bind_int64(4, important ? 1 : 0);
+    if (my_day_date) stmt.bind_text(5, *my_day_date);
+    else stmt.bind_null(5);
+    if (due_date) stmt.bind_text(6, *due_date);
+    else stmt.bind_null(6);
+    stmt.bind_text(7, note);
+    stmt.bind_text(8, steps.dump());
+    stmt.bind_int64(9, sort_order);
+    stmt.bind_int64(10, ts);
+    stmt.bind_int64(11, ts);
+    stmt.step_done();
+  }
 
   return json{{"item",
                json{{"id", id},
@@ -649,6 +968,7 @@ json Workspace::create_todo_item(const json& request) {
                     {"dueDate", due_date ? json(*due_date) : json(nullptr)},
                     {"note", note},
                     {"steps", steps},
+                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
                     {"sortOrder", sort_order},
                     {"createdAt", ts},
                     {"updatedAt", ts}}}};
@@ -660,11 +980,15 @@ json Workspace::update_todo_item(const json& request) {
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid todo item id");
 
-  Statement existing(
-      db_->get(),
-      "SELECT id, list_id, title, completed, completed_at, important, "
-      "my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at "
-      "FROM todo_items WHERE id=?;");
+  const char* sel_sql =
+      has_source_ref_column_
+          ? "SELECT id, list_id, title, completed, completed_at, important, "
+            "my_day_date, due_date, note, steps_json, sort_order, created_at, "
+            "updated_at, source_ref_json FROM todo_items WHERE id=?;"
+          : "SELECT id, list_id, title, completed, completed_at, important, "
+            "my_day_date, due_date, note, steps_json, sort_order, created_at, "
+            "updated_at FROM todo_items WHERE id=?;";
+  Statement existing(db_->get(), sel_sql);
   existing.bind_text(1, id);
   if (!existing.step_row()) {
     throw CoreError("todo_not_found", "Todo item not found");
@@ -688,6 +1012,10 @@ json Workspace::update_todo_item(const json& request) {
   json steps = parse_stored_steps(existing.column_text(9));
   int64_t sort_order = existing.column_int64(10);
   const int64_t created_at = existing.column_int64(11);
+  json source_ref =
+      (has_source_ref_column_ && !existing.is_null(13))
+          ? parse_stored_source_ref(existing.column_text(13))
+          : json(nullptr);
   const int64_t ts = now_ms();
 
   if (auto next_title = optional_string_field(request, "title")) {
@@ -738,32 +1066,64 @@ json Workspace::update_todo_item(const json& request) {
   if (request.contains("steps") && !request["steps"].is_null()) {
     steps = normalize_todo_steps(request["steps"]);
   }
+  if (optional_bool_field(request, "clearSourceRef", false)) {
+    source_ref = nullptr;
+  } else if (request.contains("sourceRef") && !request["sourceRef"].is_null()) {
+    source_ref = normalize_source_ref(request["sourceRef"]);
+  }
   if (request.contains("sortOrder") && !request["sortOrder"].is_null()) {
     sort_order = int64_field(request, "sortOrder", sort_order, -1000000, 1000000);
   }
 
-  Statement upd(
-      db_->get(),
-      "UPDATE todo_items SET list_id=?, title=?, completed=?, completed_at=?, "
-      "important=?, my_day_date=?, due_date=?, note=?, steps_json=?, sort_order=?, "
-      "updated_at=? WHERE id=?;");
-  if (list_id) upd.bind_text(1, *list_id);
-  else upd.bind_null(1);
-  upd.bind_text(2, title);
-  upd.bind_int64(3, completed ? 1 : 0);
-  if (completed_at) upd.bind_int64(4, *completed_at);
-  else upd.bind_null(4);
-  upd.bind_int64(5, important ? 1 : 0);
-  if (my_day_date) upd.bind_text(6, *my_day_date);
-  else upd.bind_null(6);
-  if (due_date) upd.bind_text(7, *due_date);
-  else upd.bind_null(7);
-  upd.bind_text(8, note);
-  upd.bind_text(9, steps.dump());
-  upd.bind_int64(10, sort_order);
-  upd.bind_int64(11, ts);
-  upd.bind_text(12, id);
-  upd.step_done();
+  if (has_source_ref_column_) {
+    Statement upd(
+        db_->get(),
+        "UPDATE todo_items SET list_id=?, title=?, completed=?, completed_at=?, "
+        "important=?, my_day_date=?, due_date=?, note=?, steps_json=?, "
+        "source_ref_json=?, sort_order=?, updated_at=? WHERE id=?;");
+    if (list_id) upd.bind_text(1, *list_id);
+    else upd.bind_null(1);
+    upd.bind_text(2, title);
+    upd.bind_int64(3, completed ? 1 : 0);
+    if (completed_at) upd.bind_int64(4, *completed_at);
+    else upd.bind_null(4);
+    upd.bind_int64(5, important ? 1 : 0);
+    if (my_day_date) upd.bind_text(6, *my_day_date);
+    else upd.bind_null(6);
+    if (due_date) upd.bind_text(7, *due_date);
+    else upd.bind_null(7);
+    upd.bind_text(8, note);
+    upd.bind_text(9, steps.dump());
+    if (!source_ref.is_null()) upd.bind_text(10, source_ref.dump());
+    else upd.bind_null(10);
+    upd.bind_int64(11, sort_order);
+    upd.bind_int64(12, ts);
+    upd.bind_text(13, id);
+    upd.step_done();
+  } else {
+    Statement upd(
+        db_->get(),
+        "UPDATE todo_items SET list_id=?, title=?, completed=?, completed_at=?, "
+        "important=?, my_day_date=?, due_date=?, note=?, steps_json=?, sort_order=?, "
+        "updated_at=? WHERE id=?;");
+    if (list_id) upd.bind_text(1, *list_id);
+    else upd.bind_null(1);
+    upd.bind_text(2, title);
+    upd.bind_int64(3, completed ? 1 : 0);
+    if (completed_at) upd.bind_int64(4, *completed_at);
+    else upd.bind_null(4);
+    upd.bind_int64(5, important ? 1 : 0);
+    if (my_day_date) upd.bind_text(6, *my_day_date);
+    else upd.bind_null(6);
+    if (due_date) upd.bind_text(7, *due_date);
+    else upd.bind_null(7);
+    upd.bind_text(8, note);
+    upd.bind_text(9, steps.dump());
+    upd.bind_int64(10, sort_order);
+    upd.bind_int64(11, ts);
+    upd.bind_text(12, id);
+    upd.step_done();
+  }
 
   return json{{"item",
                json{{"id", id},
@@ -778,6 +1138,7 @@ json Workspace::update_todo_item(const json& request) {
                     {"dueDate", due_date ? json(*due_date) : json(nullptr)},
                     {"note", note},
                     {"steps", steps},
+                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
                     {"sortOrder", sort_order},
                     {"createdAt", created_at},
                     {"updatedAt", ts}}}};
@@ -805,16 +1166,30 @@ json Workspace::delete_todo_item(const json& request) {
 
 json Workspace::list_memos(const json& request) {
   if (!has_todo_memo_tables_) {
-    return json{{"memos", json::array()}, {"total", 0}};
+    return json{{"memos", json::array()}, {"total", 0}, {"hasMore", false}};
   }
   const std::string query =
       trim(optional_string_field(request, "query").value_or(""));
+  std::string tag_filter =
+      trim(optional_string_field(request, "tag").value_or(""));
+  while (!tag_filter.empty() && tag_filter.front() == '#') {
+    tag_filter.erase(tag_filter.begin());
+  }
+  tag_filter = normalize_single_tag(tag_filter);
   const bool pinned_only = optional_bool_field(request, "pinnedOnly", false);
   const int64_t limit = int64_field(request, "limit", 500, 1, 2000);
   const int64_t offset = int64_field(request, "offset", 0, 0, 1000000);
 
   std::string where = " WHERE 1=1";
   if (pinned_only) where += " AND pinned=1";
+  if (!tag_filter.empty()) {
+    if (has_memo_tags_table_) {
+      where += " AND EXISTS (SELECT 1 FROM memo_tags mt "
+               "WHERE mt.memo_id = memos.id AND (mt.tag = ? OR mt.tag LIKE ? ESCAPE '\\'))";
+    } else {
+      where += " AND (basic_markdown LIKE ? ESCAPE '\\' OR detail_markdown LIKE ? ESCAPE '\\')";
+    }
+  }
   if (!query.empty()) {
     where += " AND (basic_markdown LIKE ? ESCAPE '\\' OR detail_markdown LIKE ? ESCAPE '\\' "
              "OR EXISTS (SELECT 1 FROM json_each(basic_assets_json) "
@@ -823,49 +1198,87 @@ json Workspace::list_memos(const json& request) {
              "WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\\'))";
   }
 
+  auto bind_filters = [&](Statement& st) -> int {
+    int i = 1;
+    if (!tag_filter.empty()) {
+      if (has_memo_tags_table_) {
+        st.bind_text(i++, tag_filter);
+        // Prefix match nested tags like #reading/physics when filtering #reading
+        std::string prefix;
+        for (char c : tag_filter) {
+          if (c == '%' || c == '_' || c == '\\') prefix.push_back('\\');
+          prefix.push_back(c);
+        }
+        st.bind_text(i++, prefix + "/%");
+      } else {
+        const std::string pat = escape_like_pattern("#" + tag_filter);
+        st.bind_text(i++, pat);
+        st.bind_text(i++, pat);
+      }
+    }
+    if (!query.empty()) {
+      const std::string pat = escape_like_pattern(query);
+      st.bind_text(i++, pat);
+      st.bind_text(i++, pat);
+      st.bind_text(i++, pat);
+      st.bind_text(i++, pat);
+    }
+    return i;
+  };
+
   int64_t total = 0;
   {
     const std::string count_sql = "SELECT COUNT(*) FROM memos" + where + ";";
     Statement cstmt(db_->get(), count_sql.c_str());
-    if (!query.empty()) {
-      const std::string pat = escape_like_pattern(query);
-      cstmt.bind_text(1, pat);
-      cstmt.bind_text(2, pat);
-      cstmt.bind_text(3, pat);
-      cstmt.bind_text(4, pat);
-    }
+    bind_filters(cstmt);
     if (cstmt.step_row()) total = cstmt.column_int64(0);
   }
 
   // Fetch the newest `limit` memos (DESC) and reverse to ascending IM order so
   // memo #501+ never disappears behind the oldest 500 messages.
+  const std::string cols = has_source_ref_column_
+                               ? "id, document_id, basic_markdown, detail_markdown, "
+                                 "basic_assets_json, detail_assets_json, pinned, "
+                                 "created_at, updated_at, source_ref_json"
+                               : "id, document_id, basic_markdown, detail_markdown, "
+                                 "basic_assets_json, detail_assets_json, pinned, "
+                                 "created_at, updated_at";
   const std::string sql =
-      "SELECT id, document_id, basic_markdown, detail_markdown, "
-      "basic_assets_json, detail_assets_json, pinned, created_at, updated_at "
-      "FROM memos" +
-      where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;";
+      "SELECT " + cols + " FROM memos" + where +
+      " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;";
   Statement stmt(db_->get(), sql.c_str());
-  int idx = 1;
-  if (!query.empty()) {
-    const std::string pat = escape_like_pattern(query);
-    stmt.bind_text(idx++, pat);
-    stmt.bind_text(idx++, pat);
-    stmt.bind_text(idx++, pat);
-    stmt.bind_text(idx++, pat);
-  }
+  int idx = bind_filters(stmt);
   stmt.bind_int64(idx++, limit);
   stmt.bind_int64(idx++, offset);
 
   std::vector<json> collected;
   while (stmt.step_row()) {
-    collected.push_back(memo_from_stmt(stmt));
+    collected.push_back(memo_from_stmt(stmt, has_source_ref_column_));
   }
   std::reverse(collected.begin(), collected.end());
+  const bool has_more =
+      (offset + static_cast<int64_t>(collected.size())) < total;
   json memos = json::array();
   for (auto& item : collected) {
     memos.push_back(std::move(item));
   }
-  return json{{"memos", memos}, {"total", total}};
+  return json{{"memos", memos}, {"total", total}, {"hasMore", has_more}};
+}
+
+json Workspace::list_memo_tags() {
+  if (!has_todo_memo_tables_ || !has_memo_tags_table_) {
+    return json{{"tags", json::array()}};
+  }
+  Statement stmt(
+      db_->get(),
+      "SELECT tag, COUNT(*) AS cnt FROM memo_tags "
+      "GROUP BY tag ORDER BY cnt DESC, tag ASC LIMIT 200;");
+  json tags = json::array();
+  while (stmt.step_row()) {
+    tags.push_back(
+        json{{"tag", stmt.column_text(0)}, {"count", stmt.column_int64(1)}});
+  }
+  return json{{"tags", tags}};
 }
 
 json Workspace::get_memo(const json& request) {
@@ -874,16 +1287,20 @@ json Workspace::get_memo(const json& request) {
   if (!has_todo_memo_tables_) {
     throw CoreError("memo_not_found", "Memo not found");
   }
-  Statement stmt(
-      db_->get(),
-      "SELECT id, document_id, basic_markdown, detail_markdown, "
-      "basic_assets_json, detail_assets_json, pinned, created_at, updated_at "
-      "FROM memos WHERE id=?;");
+  const char* sql =
+      has_source_ref_column_
+          ? "SELECT id, document_id, basic_markdown, detail_markdown, "
+            "basic_assets_json, detail_assets_json, pinned, created_at, "
+            "updated_at, source_ref_json FROM memos WHERE id=?;"
+          : "SELECT id, document_id, basic_markdown, detail_markdown, "
+            "basic_assets_json, detail_assets_json, pinned, created_at, "
+            "updated_at FROM memos WHERE id=?;";
+  Statement stmt(db_->get(), sql);
   stmt.bind_text(1, id);
   if (!stmt.step_row()) {
     throw CoreError("memo_not_found", "Memo not found");
   }
-  return json{{"memo", memo_from_stmt(stmt)}};
+  return json{{"memo", memo_from_stmt(stmt, has_source_ref_column_)}};
 }
 
 json Workspace::create_memo(const json& request) {
@@ -905,6 +1322,10 @@ json Workspace::create_memo(const json& request) {
         normalize_memo_assets(request["detailAssets"], "detailAssets");
   }
   const bool pinned = optional_bool_field(request, "pinned", false);
+  json source_ref = nullptr;
+  if (request.contains("sourceRef") && !request["sourceRef"].is_null()) {
+    source_ref = normalize_source_ref(request["sourceRef"]);
+  }
 
   const std::string memo_id = new_id();
   const std::string doc_id = new_id();
@@ -979,21 +1400,42 @@ json Workspace::create_memo(const json& request) {
     ins_doc.bind_text(6, combined_md);
     ins_doc.step_done();
 
-    Statement ins_memo(
-        db_->get(),
-        "INSERT INTO memos(id, document_id, basic_markdown, detail_markdown, "
-        "basic_assets_json, detail_assets_json, pinned, created_at, updated_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);");
-    ins_memo.bind_text(1, memo_id);
-    ins_memo.bind_text(2, doc_id);
-    ins_memo.bind_text(3, basic_md);
-    ins_memo.bind_text(4, detail_md);
-    ins_memo.bind_text(5, basic_assets.dump());
-    ins_memo.bind_text(6, detail_assets.dump());
-    ins_memo.bind_int64(7, pinned ? 1 : 0);
-    ins_memo.bind_int64(8, ts);
-    ins_memo.bind_int64(9, ts);
-    ins_memo.step_done();
+    if (has_source_ref_column_) {
+      Statement ins_memo(
+          db_->get(),
+          "INSERT INTO memos(id, document_id, basic_markdown, detail_markdown, "
+          "basic_assets_json, detail_assets_json, source_ref_json, pinned, "
+          "created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
+      ins_memo.bind_text(1, memo_id);
+      ins_memo.bind_text(2, doc_id);
+      ins_memo.bind_text(3, basic_md);
+      ins_memo.bind_text(4, detail_md);
+      ins_memo.bind_text(5, basic_assets.dump());
+      ins_memo.bind_text(6, detail_assets.dump());
+      if (!source_ref.is_null()) ins_memo.bind_text(7, source_ref.dump());
+      else ins_memo.bind_null(7);
+      ins_memo.bind_int64(8, pinned ? 1 : 0);
+      ins_memo.bind_int64(9, ts);
+      ins_memo.bind_int64(10, ts);
+      ins_memo.step_done();
+    } else {
+      Statement ins_memo(
+          db_->get(),
+          "INSERT INTO memos(id, document_id, basic_markdown, detail_markdown, "
+          "basic_assets_json, detail_assets_json, pinned, created_at, updated_at) "
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);");
+      ins_memo.bind_text(1, memo_id);
+      ins_memo.bind_text(2, doc_id);
+      ins_memo.bind_text(3, basic_md);
+      ins_memo.bind_text(4, detail_md);
+      ins_memo.bind_text(5, basic_assets.dump());
+      ins_memo.bind_text(6, detail_assets.dump());
+      ins_memo.bind_int64(7, pinned ? 1 : 0);
+      ins_memo.bind_int64(8, ts);
+      ins_memo.bind_int64(9, ts);
+      ins_memo.step_done();
+    }
+    sync_memo_tags_in_tx(memo_id, basic_md, detail_md);
     tx.commit();
   } catch (...) {
     std::string ignore_msg;
@@ -1001,6 +1443,10 @@ json Workspace::create_memo(const json& request) {
     throw;
   }
 
+  json tags = json::array();
+  for (const auto& t : extract_memo_tags(basic_md, detail_md)) {
+    tags.push_back(t);
+  }
   return json{{"memo",
                json{{"id", memo_id},
                     {"documentId", doc_id},
@@ -1008,6 +1454,8 @@ json Workspace::create_memo(const json& request) {
                     {"detailMarkdown", detail_md},
                     {"basicAssets", basic_assets},
                     {"detailAssets", detail_assets},
+                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
+                    {"tags", tags},
                     {"pinned", pinned},
                     {"createdAt", ts},
                     {"updatedAt", ts}}}};
@@ -1019,11 +1467,15 @@ json Workspace::update_memo(const json& request) {
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid memo id");
 
-  Statement existing(
-      db_->get(),
-      "SELECT id, document_id, basic_markdown, detail_markdown, "
-      "basic_assets_json, detail_assets_json, pinned, created_at, updated_at "
-      "FROM memos WHERE id=?;");
+  const char* sel_sql =
+      has_source_ref_column_
+          ? "SELECT id, document_id, basic_markdown, detail_markdown, "
+            "basic_assets_json, detail_assets_json, pinned, created_at, "
+            "updated_at, source_ref_json FROM memos WHERE id=?;"
+          : "SELECT id, document_id, basic_markdown, detail_markdown, "
+            "basic_assets_json, detail_assets_json, pinned, created_at, "
+            "updated_at FROM memos WHERE id=?;";
+  Statement existing(db_->get(), sel_sql);
   existing.bind_text(1, id);
   if (!existing.step_row()) {
     throw CoreError("memo_not_found", "Memo not found");
@@ -1035,6 +1487,10 @@ json Workspace::update_memo(const json& request) {
   json detail_assets = parse_stored_assets(existing.column_text(5));
   bool pinned = existing.column_int64(6) != 0;
   const int64_t created_at = existing.column_int64(7);
+  json source_ref =
+      (has_source_ref_column_ && !existing.is_null(9))
+          ? parse_stored_source_ref(existing.column_text(9))
+          : json(nullptr);
 
   bool markdown_changed = false;
   if (auto next_basic = optional_string_field(request, "basicMarkdown")) {
@@ -1056,6 +1512,11 @@ json Workspace::update_memo(const json& request) {
   }
   if (request.contains("pinned") && !request["pinned"].is_null()) {
     pinned = optional_bool_field(request, "pinned", pinned);
+  }
+  if (optional_bool_field(request, "clearSourceRef", false)) {
+    source_ref = nullptr;
+  } else if (request.contains("sourceRef") && !request["sourceRef"].is_null()) {
+    source_ref = normalize_source_ref(request["sourceRef"]);
   }
 
   const int64_t ts = now_ms();
@@ -1101,18 +1562,36 @@ json Workspace::update_memo(const json& request) {
   }
 
   Transaction tx(*db_);
-  Statement upd_memo(
-      db_->get(),
-      "UPDATE memos SET basic_markdown=?, detail_markdown=?, basic_assets_json=?, "
-      "detail_assets_json=?, pinned=?, updated_at=? WHERE id=?;");
-  upd_memo.bind_text(1, basic_md);
-  upd_memo.bind_text(2, detail_md);
-  upd_memo.bind_text(3, basic_assets.dump());
-  upd_memo.bind_text(4, detail_assets.dump());
-  upd_memo.bind_int64(5, pinned ? 1 : 0);
-  upd_memo.bind_int64(6, ts);
-  upd_memo.bind_text(7, id);
-  upd_memo.step_done();
+  if (has_source_ref_column_) {
+    Statement upd_memo(
+        db_->get(),
+        "UPDATE memos SET basic_markdown=?, detail_markdown=?, basic_assets_json=?, "
+        "detail_assets_json=?, source_ref_json=?, pinned=?, updated_at=? WHERE id=?;");
+    upd_memo.bind_text(1, basic_md);
+    upd_memo.bind_text(2, detail_md);
+    upd_memo.bind_text(3, basic_assets.dump());
+    upd_memo.bind_text(4, detail_assets.dump());
+    if (!source_ref.is_null()) upd_memo.bind_text(5, source_ref.dump());
+    else upd_memo.bind_null(5);
+    upd_memo.bind_int64(6, pinned ? 1 : 0);
+    upd_memo.bind_int64(7, ts);
+    upd_memo.bind_text(8, id);
+    upd_memo.step_done();
+  } else {
+    Statement upd_memo(
+        db_->get(),
+        "UPDATE memos SET basic_markdown=?, detail_markdown=?, basic_assets_json=?, "
+        "detail_assets_json=?, pinned=?, updated_at=? WHERE id=?;");
+    upd_memo.bind_text(1, basic_md);
+    upd_memo.bind_text(2, detail_md);
+    upd_memo.bind_text(3, basic_assets.dump());
+    upd_memo.bind_text(4, detail_assets.dump());
+    upd_memo.bind_int64(5, pinned ? 1 : 0);
+    upd_memo.bind_int64(6, ts);
+    upd_memo.bind_text(7, id);
+    upd_memo.step_done();
+  }
+  sync_memo_tags_in_tx(id, basic_md, detail_md);
 
   if (markdown_changed) {
     Statement upd_cat(
@@ -1126,6 +1605,10 @@ json Workspace::update_memo(const json& request) {
   }
   tx.commit();
 
+  json tags = json::array();
+  for (const auto& t : extract_memo_tags(basic_md, detail_md)) {
+    tags.push_back(t);
+  }
   return json{{"memo",
                json{{"id", id},
                     {"documentId", doc_id},
@@ -1133,6 +1616,8 @@ json Workspace::update_memo(const json& request) {
                     {"detailMarkdown", detail_md},
                     {"basicAssets", basic_assets},
                     {"detailAssets", detail_assets},
+                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
+                    {"tags", tags},
                     {"pinned", pinned},
                     {"createdAt", created_at},
                     {"updatedAt", ts}}}};
