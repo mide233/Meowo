@@ -1,8 +1,13 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
-import '../../ui/theme.dart';
+import '../../ui/controls.dart';
+import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 
 const ValueKey<String> kPageMarginsDialogKey = ValueKey<String>(
   'page-margins-dialog',
@@ -19,10 +24,50 @@ Future<PageMargins?> showPageMarginsDialog(
   BuildContext context, {
   required PageMargins initial,
 }) {
-  return showDialog<PageMargins>(
+  final reduced = MeowoMotion.reduce(context);
+  return showGeneralDialog<PageMargins>(
     context: context,
-    builder: (context) => _PageMarginsDialog(initial: initial),
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black.withValues(alpha: 0.36),
+    transitionDuration: reduced
+        ? MeowoMotion.exitFast
+        : const Duration(milliseconds: 210),
+    pageBuilder: (dialogContext, _, _) => _PageMarginsDialog(initial: initial),
+    transitionBuilder: (dialogContext, animation, _, child) {
+      if (reduced) {
+        return FadeTransition(opacity: animation, child: child);
+      }
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
   );
+}
+
+class _PageMarginsTween extends Tween<PageMargins> {
+  _PageMarginsTween({super.end});
+
+  @override
+  PageMargins lerp(double t) {
+    final a = begin ?? PageMargins.zero;
+    final b = end ?? PageMargins.zero;
+    return PageMargins(
+      top: lerpDouble(a.top, b.top, t) ?? b.top,
+      right: lerpDouble(a.right, b.right, t) ?? b.right,
+      bottom: lerpDouble(a.bottom, b.bottom, t) ?? b.bottom,
+      left: lerpDouble(a.left, b.left, t) ?? b.left,
+    );
+  }
 }
 
 class _PageMarginsDialog extends StatefulWidget {
@@ -39,6 +84,7 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
   late double _right;
   late double _bottom;
   late double _left;
+  bool _draggingSlider = false;
 
   @override
   void initState() {
@@ -58,6 +104,7 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
 
   void _applyPreset(PageMargins m) {
     setState(() {
+      _draggingSlider = false;
       _top = m.top;
       _right = m.right;
       _bottom = m.bottom;
@@ -65,38 +112,222 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
     });
   }
 
-  Widget _sliderRow(
-    String label,
-    double value,
-    ValueChanged<double> onChanged,
-    String keyName,
+  Widget _presetPill({
+    required Key key,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    required ColorScheme scheme,
+    required bool reduced,
+  }) {
+    final shape = MeowoSurface.superellipse(12);
+    return MeowoPressScale(
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+        curve: Curves.easeOutCubic,
+        decoration: ShapeDecoration(
+          color: selected
+              ? scheme.primaryContainer
+              : MeowoSurface.blockColor(scheme),
+          shape: MeowoSurface.superellipse(
+            12,
+            side: BorderSide(
+              color: selected
+                  ? scheme.primary.withValues(alpha: 0.45)
+                  : MeowoSurface.dividerColor(scheme),
+              width: selected ? 1.1 : 0.8,
+            ),
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: key,
+            customBorder: shape,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                label,
+                style: MeowoType.labelStyle(
+                  selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                  weight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sliderRow({
+    required String label,
+    required double value,
+    required ValueChanged<double> onChanged,
+    required String keyName,
+    required ColorScheme scheme,
+  }) {
+    final rounded = value.round();
+    final active = rounded > 0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 56,
+            child: Text(
+              label,
+              style: MeowoType.labelStyle(
+                scheme.onSurface,
+                weight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Expanded(
+            child: MeowoExpressiveSlider(
+              key: ValueKey('margin-slider-$keyName'),
+              value: value,
+              min: 0,
+              max: 600,
+              divisions: 30,
+              trackHeight: 8.0,
+              thumbHeight: 22.0,
+              semanticLabel: '$label $rounded pt',
+              onChanged: (v) {
+                if (!_draggingSlider) _draggingSlider = true;
+                onChanged(v);
+              },
+              onChangeEnd: (_) {
+                if (_draggingSlider) {
+                  setState(() => _draggingSlider = false);
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 48,
+            child: Text(
+              '$rounded pt',
+              textAlign: TextAlign.end,
+              style: MeowoType.captionStyle(
+                active ? scheme.primary : scheme.onSurfaceVariant,
+                weight: active ? FontWeight.w600 : FontWeight.w400,
+                tabularFigures: true,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreview(
+    BuildContext context,
+    PageMargins m,
+    ColorScheme scheme,
   ) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 60,
-          child: Text(label, style: const TextStyle(fontSize: 13)),
-        ),
-        Expanded(
-          child: Slider(
-            key: ValueKey('margin-slider-$keyName'),
-            value: value,
-            min: 0,
-            max: 600,
-            divisions: 30,
-            label: '${value.round()} pt',
-            onChanged: onChanged,
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final expandedPaperColor = isLight
+        ? Color.alphaBlend(
+            scheme.primary.withValues(alpha: 0.08),
+            scheme.surfaceContainerLowest,
+          )
+        : Color.alphaBlend(
+            scheme.primary.withValues(alpha: 0.14),
+            scheme.surfaceContainerHigh,
+          );
+    final sourcePageColor = isLight
+        ? const Color(0xFFFFFFFF)
+        : scheme.surfaceContainerLowest;
+    final lineColor = scheme.onSurface.withValues(alpha: 0.14);
+
+    return Container(
+      height: 132,
+      decoration: ShapeDecoration(
+        color: MeowoSurface.blockColor(scheme),
+        shape: MeowoSurface.superellipse(
+          16,
+          side: BorderSide(
+            color: MeowoSurface.dividerColor(scheme),
+            width: 0.8,
           ),
         ),
-        SizedBox(
-          width: 48,
-          child: Text(
-            '${value.round()} pt',
-            textAlign: TextAlign.end,
-            style: const TextStyle(fontSize: 12),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: (595 + m.left + m.right) / (842 + m.top + m.bottom),
+          child: Container(
+            decoration: BoxDecoration(
+              color: expandedPaperColor,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: m.isZero
+                    ? scheme.outlineVariant
+                    : scheme.primary.withValues(alpha: 0.45),
+                width: 1,
+              ),
+              boxShadow: MeowoSurface.elevatedShadows(context),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final sx = c.maxWidth / (595 + m.left + m.right);
+                final sy = c.maxHeight / (842 + m.top + m.bottom);
+                return Stack(
+                  children: [
+                    Positioned(
+                      left: m.left * sx,
+                      top: m.top * sy,
+                      width: 595 * sx,
+                      height: 842 * sy,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: sourcePageColor,
+                          border: Border.all(
+                            color: scheme.primary.withValues(alpha: 0.72),
+                            width: 1,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 6,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              FractionallySizedBox(
+                                widthFactor: 0.65,
+                                child: Container(height: 2, color: lineColor),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: 0.92,
+                                child: Container(height: 1.5, color: lineColor),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: 0.84,
+                                child: Container(height: 1.5, color: lineColor),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: 0.72,
+                                child: Container(height: 1.5, color: lineColor),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -104,106 +335,88 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
     final m = _current;
+
     return AlertDialog(
       key: kPageMarginsDialogKey,
-      title: Text(l10n.pageMargins),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: ShapeDecoration(
+              color: scheme.primaryContainer,
+              shape: MeowoSurface.superellipse(10),
+            ),
+            child: Icon(
+              Icons.crop_free,
+              size: MeowoIconSize.sm,
+              color: scheme.onPrimaryContainer,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              l10n.pageMargins,
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
       content: SizedBox(
-        width: 360,
+        width: 388,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Mini visual preview showing original page inside expanded margin.
-              Center(
-                child: Container(
-                  width: 140,
-                  height: 112,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  padding: const EdgeInsets.all(10),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: (595 + m.left + m.right) /
-                          (842 + m.top + m.bottom),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.paper,
-                          border: Border.all(
-                            color: scheme.outlineVariant,
-                            width: 1,
-                          ),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x18000000),
-                              blurRadius: 4,
-                              offset: Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: LayoutBuilder(
-                          builder: (context, c) {
-                            final sx = c.maxWidth / (595 + m.left + m.right);
-                            final sy = c.maxHeight / (842 + m.top + m.bottom);
-                            return Stack(
-                              children: [
-                                Positioned(
-                                  left: m.left * sx,
-                                  top: m.top * sy,
-                                  width: 595 * sx,
-                                  height: 842 * sy,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      border: Border.all(
-                                        color: scheme.primary.withValues(
-                                          alpha: 0.65,
-                                        ),
-                                        width: 1,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              TweenAnimationBuilder<PageMargins>(
+                tween: _PageMarginsTween(end: m),
+                duration: (_draggingSlider || reduced)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 210),
+                curve: Curves.easeOutCubic,
+                builder: (context, animMargins, _) =>
+                    _buildPreview(context, animMargins, scheme),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
-                runSpacing: 6,
+                runSpacing: 8,
                 children: [
-                  ChoiceChip(
+                  _presetPill(
                     key: const ValueKey('margin-preset-none'),
-                    label: Text(l10n.marginsPresetNone),
+                    label: l10n.marginsPresetNone,
                     selected: m.isZero,
-                    onSelected: (_) => _applyPreset(PageMargins.zero),
+                    onTap: () => _applyPreset(PageMargins.zero),
+                    scheme: scheme,
+                    reduced: reduced,
                   ),
-                  ChoiceChip(
+                  _presetPill(
                     key: const ValueKey('margin-preset-right'),
-                    label: Text(l10n.marginsPresetRight),
+                    label: l10n.marginsPresetRight,
                     selected: m == const PageMargins(right: 220),
-                    onSelected: (_) =>
-                        _applyPreset(const PageMargins(right: 220)),
+                    onTap: () => _applyPreset(const PageMargins(right: 220)),
+                    scheme: scheme,
+                    reduced: reduced,
                   ),
-                  ChoiceChip(
+                  _presetPill(
                     key: const ValueKey('margin-preset-bottom'),
-                    label: Text(l10n.marginsPresetBottom),
+                    label: l10n.marginsPresetBottom,
                     selected: m == const PageMargins(bottom: 160),
-                    onSelected: (_) =>
-                        _applyPreset(const PageMargins(bottom: 160)),
+                    onTap: () => _applyPreset(const PageMargins(bottom: 160)),
+                    scheme: scheme,
+                    reduced: reduced,
                   ),
-                  ChoiceChip(
+                  _presetPill(
                     key: const ValueKey('margin-preset-wide'),
-                    label: Text(l10n.marginsPresetWide),
+                    label: l10n.marginsPresetWide,
                     selected: m ==
                         const PageMargins(
                           top: 80,
@@ -211,7 +424,7 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
                           bottom: 120,
                           left: 80,
                         ),
-                    onSelected: (_) => _applyPreset(
+                    onTap: () => _applyPreset(
                       const PageMargins(
                         top: 80,
                         right: 160,
@@ -219,33 +432,57 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
                         left: 80,
                       ),
                     ),
+                    scheme: scheme,
+                    reduced: reduced,
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              _sliderRow(
-                l10n.marginRight,
-                _right,
-                (v) => setState(() => _right = v),
-                'right',
-              ),
-              _sliderRow(
-                l10n.marginBottom,
-                _bottom,
-                (v) => setState(() => _bottom = v),
-                'bottom',
-              ),
-              _sliderRow(
-                l10n.marginLeft,
-                _left,
-                (v) => setState(() => _left = v),
-                'left',
-              ),
-              _sliderRow(
-                l10n.marginTop,
-                _top,
-                (v) => setState(() => _top = v),
-                'top',
+              const SizedBox(height: 14),
+              Container(
+                decoration: ShapeDecoration(
+                  color: MeowoSurface.blockColor(scheme),
+                  shape: MeowoSurface.superellipse(
+                    16,
+                    side: BorderSide(
+                      color: MeowoSurface.dividerColor(scheme),
+                      width: 0.8,
+                    ),
+                  ),
+                ),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _sliderRow(
+                      label: l10n.marginRight,
+                      value: _right,
+                      onChanged: (v) => setState(() => _right = v),
+                      keyName: 'right',
+                      scheme: scheme,
+                    ),
+                    _sliderRow(
+                      label: l10n.marginBottom,
+                      value: _bottom,
+                      onChanged: (v) => setState(() => _bottom = v),
+                      keyName: 'bottom',
+                      scheme: scheme,
+                    ),
+                    _sliderRow(
+                      label: l10n.marginLeft,
+                      value: _left,
+                      onChanged: (v) => setState(() => _left = v),
+                      keyName: 'left',
+                      scheme: scheme,
+                    ),
+                    _sliderRow(
+                      label: l10n.marginTop,
+                      value: _top,
+                      onChanged: (v) => setState(() => _top = v),
+                      keyName: 'top',
+                      scheme: scheme,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
