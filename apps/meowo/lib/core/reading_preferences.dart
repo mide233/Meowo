@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Color, ColorFilter;
 
 import 'reader_models.dart';
 
@@ -21,6 +22,66 @@ String encodeReaderLayout(ReaderLayout layout) => switch (layout) {
   ReaderLayout.paged => 'paged',
   ReaderLayout.scroll => 'scroll',
 };
+
+/// Zero-FBO reading color theme for PDF & EPUB pages (workspace-global setting,
+/// applied via direct `Paint.colorFilter` on raster/page draws so Impeller
+/// OpenGLES allocates zero extra offscreen FBOs).
+enum ReadingTheme {
+  paper,
+  sepia,
+  mint,
+  dark;
+
+  bool get isDark => this == ReadingTheme.dark;
+
+  Color get pageBackdropColor => switch (this) {
+    ReadingTheme.paper => const Color(0xFFFFFFFF),
+    ReadingTheme.sepia => const Color(0xFFF5ECD8),
+    ReadingTheme.mint => const Color(0xFFE5F2E8),
+    ReadingTheme.dark => const Color(0xFF1C1E22),
+  };
+
+  Color get marginBackdropColor => switch (this) {
+    ReadingTheme.paper => const Color(0xFFFFFCF7),
+    ReadingTheme.sepia => const Color(0xFFEDE2C8),
+    ReadingTheme.mint => const Color(0xFFD8EADD),
+    ReadingTheme.dark => const Color(0xFF15171A),
+  };
+
+  /// Direct `Paint.colorFilter` matrix applied to book raster images (0 FBO).
+  ColorFilter? get pageColorFilter => switch (this) {
+    ReadingTheme.paper => null,
+    ReadingTheme.sepia => const ColorFilter.matrix(<double>[
+      0.96, 0, 0, 0, 0,
+      0, 0.92, 0, 0, 0,
+      0, 0, 0.84, 0, 0,
+      0, 0, 0, 1, 0,
+    ]),
+    ReadingTheme.mint => const ColorFilter.matrix(<double>[
+      0.90, 0, 0, 0, 0,
+      0, 0.95, 0, 0, 0,
+      0, 0, 0.91, 0, 0,
+      0, 0, 0, 1, 0,
+    ]),
+    ReadingTheme.dark => const ColorFilter.matrix(<double>[
+      -0.86, 0, 0, 0, 232,
+      0, -0.86, 0, 0, 232,
+      0, 0, -0.86, 0, 232,
+      0, 0, 0, 1, 0,
+    ]),
+  };
+}
+
+const String readerThemeSettingKey = 'reader.theme';
+
+ReadingTheme decodeReadingTheme(String? raw) => switch (raw) {
+  'sepia' => ReadingTheme.sepia,
+  'mint' => ReadingTheme.mint,
+  'dark' => ReadingTheme.dark,
+  _ => ReadingTheme.paper,
+};
+
+String encodeReadingTheme(ReadingTheme theme) => theme.name;
 
 const int maxReadingPositionBytes = 128;
 const int maxBookmarkCount = 40;

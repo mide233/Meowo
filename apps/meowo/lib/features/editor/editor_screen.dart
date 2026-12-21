@@ -775,11 +775,20 @@ class EditorScreenState extends State<EditorScreen>
       }
 
       final scheme = Theme.of(context).colorScheme;
-      final surfaceColor = isReader
-          ? scheme.surface
-          : (controller.kind == DocumentKind.infinite
-                ? scheme.surfaceContainerLowest
-                : scheme.surfaceContainerLow);
+      final bookTheme = controller.meta.isBook
+          ? controller.readingTheme
+          : ReadingTheme.paper;
+      final surfaceColor = switch (bookTheme) {
+        ReadingTheme.dark => const Color(0xFF111215),
+        ReadingTheme.sepia => const Color(0xFFEBE2CE),
+        ReadingTheme.mint => const Color(0xFFDCEBE0),
+        ReadingTheme.paper =>
+          isReader
+              ? scheme.surface
+              : (controller.kind == DocumentKind.infinite
+                    ? scheme.surfaceContainerLowest
+                    : scheme.surfaceContainerLow),
+      };
 
       final Widget activeSurfaceWidget = useScroll
           ? Focus(
@@ -839,6 +848,9 @@ class EditorScreenState extends State<EditorScreen>
           onCopy: () => unawaited(_copySelectedText()),
           onClear: controller.clearTextSelection,
           onHighlight: controller.readOnly ? null : _highlightSelectedText,
+          onHighlightColor: controller.readOnly
+              ? null
+              : _highlightSelectedTextWithColor,
           onQuote: controller.readOnly ? null : _quoteSelectedText,
         ),
       );
@@ -1390,8 +1402,12 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   void _highlightSelectedText() {
+    _highlightSelectedTextWithColor(null);
+  }
+
+  void _highlightSelectedTextWithColor(Color? color) {
     if (controller.isDisposed || controller.readOnly) return;
-    final ok = controller.highlightSelectedText();
+    final ok = controller.highlightSelectedText(color: color);
     if (!mounted || !ok) return;
     _showSnack(
       context.l10n.readerHighlightedNotice,

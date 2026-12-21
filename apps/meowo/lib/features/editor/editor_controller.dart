@@ -602,6 +602,7 @@ class EditorController extends ChangeNotifier {
       _tool = EditorTool.hand;
     }
     _loadReaderLayoutFromStorage();
+    _loadReadingThemeFromStorage();
     _loadBookmarksFromStorage();
     _loadRecentColorsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
@@ -1193,6 +1194,39 @@ class EditorController extends ChangeNotifier {
       _meta.isBook &&
       _readerMode &&
       _readerLayout == ReaderLayout.scroll;
+
+  ReadingTheme _readingTheme = ReadingTheme.paper;
+  ReadingTheme get readingTheme => _readingTheme;
+
+  void _loadReadingThemeFromStorage() {
+    if (!_meta.isBook) {
+      _readingTheme = ReadingTheme.paper;
+      return;
+    }
+    try {
+      _readingTheme = decodeReadingTheme(
+        repository.getSetting(readerThemeSettingKey),
+      );
+    } catch (_) {
+      _readingTheme = ReadingTheme.paper;
+    }
+  }
+
+  void setReadingTheme(ReadingTheme next) {
+    if (_disposed || !_meta.isBook || _readingTheme == next) return;
+    _readingTheme = next;
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          readerThemeSettingKey,
+          encodeReadingTheme(next),
+        );
+      } catch (_) {
+        // Keep in-memory theme choice even if workspace setting write fails.
+      }
+    }
+    _notify();
+  }
 
   void _loadReaderLayoutFromStorage() {
     if (!_meta.isBook) {

@@ -17,12 +17,14 @@ class MeowoSegment<T> {
     required this.value,
     required this.label,
     this.icon,
+    this.iconOnly = false,
     this.key,
   });
 
   final T value;
   final String label;
   final IconData? icon;
+  final bool iconOnly;
   final Key? key;
 }
 
@@ -379,37 +381,50 @@ class _SegmentItem<T> extends StatelessWidget {
           splashFactory: NoSplash.splashFactory,
           highlightColor: scheme.onSurface.withValues(alpha: 0.05),
           child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (segment.icon != null) ...[
-                    Icon(
+            child: segment.iconOnly && segment.icon != null
+                ? Tooltip(
+                    message: segment.label,
+                    excludeFromSemantics: true,
+                    child: Icon(
                       segment.icon,
-                      size: MeowoIconSize.xs,
+                      size: MeowoIconSize.sm,
                       color: iconColor,
                     ),
-                    const SizedBox(width: 5),
-                  ],
-                  Flexible(
-                    child: AnimatedDefaultTextStyle(
-                      duration: reduced ? Duration.zero : MeowoMotion.exitFast,
-                      style: MeowoType.labelStyle(
-                        textColor,
-                        weight: selected ? FontWeight.w600 : FontWeight.w500,
-                      ),
-                      child: Text(
-                        segment.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (segment.icon != null) ...[
+                          Icon(
+                            segment.icon,
+                            size: MeowoIconSize.xs,
+                            color: iconColor,
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Flexible(
+                          child: AnimatedDefaultTextStyle(
+                            duration: reduced
+                                ? Duration.zero
+                                : MeowoMotion.exitFast,
+                            style: MeowoType.labelStyle(
+                              textColor,
+                              weight:
+                                  selected ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                            child: Text(
+                              segment.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
           ),
         ),
       ),

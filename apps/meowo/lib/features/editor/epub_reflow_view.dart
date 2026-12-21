@@ -43,10 +43,37 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   int _requestGeneration = 0;
   Timer? _debounce;
 
+  static EpubTheme _fromReadingTheme(ReadingTheme theme) {
+    switch (theme) {
+      case ReadingTheme.paper:
+        return EpubTheme.paper;
+      case ReadingTheme.sepia:
+        return EpubTheme.sepia;
+      case ReadingTheme.mint:
+        return EpubTheme.mint;
+      case ReadingTheme.dark:
+        return EpubTheme.dark;
+    }
+  }
+
+  static ReadingTheme _toReadingTheme(EpubTheme theme) {
+    switch (theme) {
+      case EpubTheme.paper:
+        return ReadingTheme.paper;
+      case EpubTheme.sepia:
+        return ReadingTheme.sepia;
+      case EpubTheme.mint:
+        return ReadingTheme.mint;
+      case EpubTheme.dark:
+        return ReadingTheme.dark;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _pageIndex = widget.controller.pageIndex;
+    _theme = _fromReadingTheme(widget.controller.readingTheme);
   }
 
   @override
@@ -54,6 +81,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       _pageIndex = widget.controller.pageIndex;
+      _theme = _fromReadingTheme(widget.controller.readingTheme);
       _page = null;
       _lastLayoutSize = Size.zero;
     }
@@ -194,6 +222,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
             if (next == _theme) return;
             setState(() => _theme = next);
             setSheetState(() {});
+            widget.controller.setReadingTheme(_toReadingTheme(next));
           }
 
           return Padding(

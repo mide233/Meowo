@@ -1556,6 +1556,33 @@ class AppLocalizationsZh extends AppLocalizations {
   String get brushDashed => '虚线笔';
 
   @override
+  String get readerTheme => '阅读主题';
+
+  @override
+  String get readerThemePaper => '纯白';
+
+  @override
+  String get readerThemeSepia => '护眼米';
+
+  @override
+  String get readerThemeMint => '豆沙绿';
+
+  @override
+  String get readerThemeDark => '深色';
+
+  @override
+  String get navTabAnnotations => '批注';
+
+  @override
+  String get annotationsEmptyTitle => '暂无批注';
+
+  @override
+  String get annotationsEmptyBody => '在书籍中添加的高亮、文本框与手写批注将汇总于此。';
+
+  @override
+  String get copyAnnotationsMarkdown => '复制批注为 Markdown';
+
+  @override
   String get inkSmoothing => '防抖平滑';
 
   @override

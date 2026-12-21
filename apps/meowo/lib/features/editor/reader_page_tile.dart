@@ -25,6 +25,8 @@ class ReaderPageTile extends StatefulWidget {
     this.onCommitScrollStroke,
     this.onEraseScrollSegment,
     this.onEraseScrollEnd,
+    this.onDoubleTapZoom,
+    this.onLongPressSelectText,
     this.pinchActive = false,
   });
 
@@ -65,6 +67,12 @@ class ReaderPageTile extends StatefulWidget {
   final void Function(int pageIndex, Offset from, Offset to)?
       onEraseScrollSegment;
   final VoidCallback? onEraseScrollEnd;
+  final ValueChanged<Offset>? onDoubleTapZoom;
+  final void Function(
+    int pageIndex,
+    String pageId,
+    Offset pagePoint,
+  )? onLongPressSelectText;
   final bool pinchActive;
 
   @override
@@ -250,6 +258,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       rasterTile: rasterTile,
       vector: vector,
       imageTokens: imageTokens,
+      readingTheme: controller.readingTheme,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -275,6 +284,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       vector: vector,
       paintBackground: true,
       paintStrokes: true,
+      readingTheme: controller.readingTheme,
     );
     _staticPicture = recorder.endRecording();
     _staticKey = key;
@@ -300,7 +310,10 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     return highlights.isEmpty ? const [] : highlights;
   }
 
-  void _handleTap(Offset localPosition, PageModel page) {
+  DateTime? _lastBlankTapAt;
+  Offset? _lastBlankTapGlobal;
+
+  void _handleTap(Offset localPosition, Offset globalPosition, PageModel page) {
     widget.onFocusRequested?.call();
     final scale = widget.pageWidth <= 0
         ? 1.0
@@ -335,13 +348,60 @@ class ReaderPageTileState extends State<ReaderPageTile> {
         for (final link in links.reversed) {
           if (!link.rect.isFinite || link.rect.isEmpty) continue;
           if (link.rect.inflate(tolerance).contains(pagePoint)) {
+            _lastBlankTapAt = null;
+            _lastBlankTapGlobal = null;
             _activateLink(link);
             return;
           }
         }
       }
     }
+    // Instant double-tap focal zoom in Hand mode without adding a 300ms
+    // GestureDetector disambiguation delay to single taps.
+    if (widget.onDoubleTapZoom != null &&
+        controller.tool == EditorTool.hand &&
+        !widget.pinchActive) {
+      final now = DateTime.now();
+      final prevAt = _lastBlankTapAt;
+      final prevPos = _lastBlankTapGlobal;
+      if (prevAt != null &&
+          prevPos != null &&
+          now.difference(prevAt) <= const Duration(milliseconds: 280) &&
+          (globalPosition - prevPos).distance <= 36.0) {
+        _lastBlankTapAt = null;
+        _lastBlankTapGlobal = null;
+        // Restore chrome visibility toggled by tap 1, then zoom cleanly.
+        widget.onTapBlank();
+        widget.onDoubleTapZoom!(globalPosition);
+        return;
+      }
+      _lastBlankTapAt = now;
+      _lastBlankTapGlobal = globalPosition;
+    }
     widget.onTapBlank();
+  }
+
+  void _handleLongPress(Offset localPosition, PageModel page) {
+    if (widget.pinchActive) return;
+    if (controller.tool != EditorTool.hand) return;
+    if (!controller.meta.isBook || !controller.readerMode || page.isNotePage) {
+      return;
+    }
+    final scale = widget.pageWidth <= 0
+        ? 1.0
+        : widget.pageWidth / page.expandedWidth;
+    if (!scale.isFinite || scale <= 0) return;
+    if (localPosition.dx < widget.pageLeft ||
+        localPosition.dx > widget.pageLeft + widget.pageWidth ||
+        localPosition.dy < 0 ||
+        localPosition.dy > widget.pageHeight) {
+      return;
+    }
+    final pagePoint = Offset(
+      (localPosition.dx - widget.pageLeft) / scale - page.margins.left,
+      localPosition.dy / scale - page.margins.top,
+    );
+    widget.onLongPressSelectText?.call(widget.index, page.id, pagePoint);
   }
 
   Widget _wrapTextSelection(Widget child, PageModel model, double scale) {
@@ -620,7 +680,9 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     final scheme = Theme.of(context).colorScheme;
     final maxWidth = math.max(80.0, widget.pageWidth - 24);
     return ColoredBox(
-      color: error ? scheme.surfaceContainerLow : Colors.white,
+      color: error
+          ? scheme.surfaceContainerLow
+          : controller.readingTheme.pageBackdropColor,
       child: ClipRect(
         child: Center(
           child: FittedBox(
@@ -786,9 +848,15 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           if (model == null) {
             widget.onTapBlank();
           } else {
-            _handleTap(details.localPosition, model);
+            _handleTap(details.localPosition, details.globalPosition, model);
           }
         },
+        onLongPressStart: model == null ||
+                controller.tool != EditorTool.hand ||
+                !controller.meta.isBook ||
+                !controller.readerMode
+            ? null
+            : (details) => _handleLongPress(details.localPosition, model),
         child: SizedBox(
           height: widget.itemHeight,
           width: double.infinity,
@@ -819,6 +887,7 @@ class _ReaderTileSceneKey {
     required this.rasterTile,
     required this.vector,
     required this.imageTokens,
+    this.readingTheme = ReadingTheme.paper,
   });
 
   final DocumentKind kind;
@@ -829,12 +898,14 @@ class _ReaderTileSceneKey {
   final BookRasterTile? rasterTile;
   final BookVectorPage? vector;
   final List<String> imageTokens;
+  final ReadingTheme readingTheme;
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _ReaderTileSceneKey) return false;
     if (kind != other.kind ||
+        readingTheme != other.readingTheme ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -860,6 +931,7 @@ class _ReaderTileSceneKey {
     identityHashCode(rasterTile),
     identityHashCode(vector),
     Object.hashAll(imageTokens),
+    readingTheme,
   );
 }
 

@@ -1592,6 +1592,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String get brushDashed => 'Dashed line';
 
   @override
+  String get readerTheme => 'Reading theme';
+
+  @override
+  String get readerThemePaper => 'Paper';
+
+  @override
+  String get readerThemeSepia => 'Sepia';
+
+  @override
+  String get readerThemeMint => 'Mint';
+
+  @override
+  String get readerThemeDark => 'Dark';
+
+  @override
+  String get navTabAnnotations => 'Notes';
+
+  @override
+  String get annotationsEmptyTitle => 'No annotations yet';
+
+  @override
+  String get annotationsEmptyBody =>
+      'Highlights, notes, and strokes you add will appear here.';
+
+  @override
+  String get copyAnnotationsMarkdown => 'Copy notes as Markdown';
+
+  @override
   String get inkSmoothing => 'Smoothing';
 
   @override

@@ -1388,6 +1388,7 @@ class CanvasViewState extends State<CanvasView>
       rasterTile: rasterTile,
       vector: vector,
       imageTokens: imageTokens,
+      readingTheme: controller.readingTheme,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -1425,6 +1426,7 @@ class CanvasViewState extends State<CanvasView>
         vector: vector,
         paintBackground: true,
         paintStrokes: true,
+        readingTheme: controller.readingTheme,
       );
     }
     _staticPicture = recorder.endRecording();
@@ -2794,6 +2796,7 @@ class _StaticSceneKey {
     required this.rasterTile,
     required this.vector,
     required this.imageTokens,
+    this.readingTheme = ReadingTheme.paper,
   });
 
   final DocumentKind kind;
@@ -2804,12 +2807,14 @@ class _StaticSceneKey {
   final BookRasterTile? rasterTile;
   final BookVectorPage? vector;
   final List<String> imageTokens;
+  final ReadingTheme readingTheme;
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _StaticSceneKey) return false;
     if (kind != other.kind ||
+        readingTheme != other.readingTheme ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -2835,6 +2840,7 @@ class _StaticSceneKey {
     identityHashCode(rasterTile),
     identityHashCode(vector),
     Object.hashAll(imageTokens),
+    readingTheme,
   );
 }
 

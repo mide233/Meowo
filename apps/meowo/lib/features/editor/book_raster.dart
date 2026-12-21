@@ -68,25 +68,32 @@ Future<ui.Image> decodeRgbaImage(Uint8List pixels, int width, int height) {
 
 /// Paints a native MuPDF [BookRasterPage] into [pageRect], plus an optional
 /// viewport-clipped high-DPI [tile] overlaid onto [tile.pageRect].
+/// When [colorFilter] is non-null, attaches it directly to `Paint` for zero-FBO
+/// reading themes (Sepia / Mint / Dark) on Impeller OpenGLES.
 void paintBookRaster(
   Canvas canvas,
   Rect pageRect,
   BookRasterPage page, {
   BookRasterTile? tile,
+  ColorFilter? colorFilter,
 }) {
   if (page.isDisposed) return;
+  final basePaint = Paint()..filterQuality = FilterQuality.medium;
+  if (colorFilter != null) basePaint.colorFilter = colorFilter;
   canvas.drawImageRect(
     page.image,
     Rect.fromLTWH(0, 0, page.image.width.toDouble(), page.image.height.toDouble()),
     pageRect,
-    Paint()..filterQuality = FilterQuality.medium,
+    basePaint,
   );
   if (tile != null && !tile.isDisposed && !tile.pageRect.isEmpty) {
+    final tilePaint = Paint()..filterQuality = FilterQuality.low;
+    if (colorFilter != null) tilePaint.colorFilter = colorFilter;
     canvas.drawImageRect(
       tile.image,
       Rect.fromLTWH(0, 0, tile.image.width.toDouble(), tile.image.height.toDouble()),
       tile.pageRect,
-      Paint()..filterQuality = FilterQuality.low,
+      tilePaint,
     );
   }
 }

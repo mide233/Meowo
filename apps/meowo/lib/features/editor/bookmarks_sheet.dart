@@ -87,9 +87,18 @@ class _BookmarkLabelDialogState extends State<_BookmarkLabelDialog> {
 }
 
 class BookmarksSheet extends StatefulWidget {
-  const BookmarksSheet({super.key, required this.controller});
+  const BookmarksSheet({
+    super.key,
+    required this.controller,
+    this.embedded = false,
+    this.keepOpenOnNavigate = false,
+    this.onSelectPage,
+  });
 
   final EditorController controller;
+  final bool embedded;
+  final bool keepOpenOnNavigate;
+  final ValueChanged<int>? onSelectPage;
 
   @override
   State<BookmarksSheet> createState() => _BookmarksSheetState();
@@ -208,20 +217,17 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: SizedBox(
-        key: const ValueKey('bookmarks-sheet'),
-        height: _sheetHeight(context, fraction: 0.78),
-        child: Column(
-          children: [
-            _sheetHeader(
-              context,
-              icon: Icons.bookmarks_outlined,
-              title: l10n.readerBookmarks,
-            ),
-            const Divider(height: 1),
-            Expanded(
+    final body = Column(
+      children: [
+        if (!widget.embedded) ...[
+          _sheetHeader(
+            context,
+            icon: Icons.bookmarks_outlined,
+            title: l10n.readerBookmarks,
+          ),
+          const Divider(height: 1),
+        ],
+        Expanded(
               child: ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) {
@@ -293,7 +299,16 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              onTap: () => Navigator.of(context).pop(pageIndex),
+                              onTap: () {
+                                if (widget.onSelectPage != null) {
+                                  widget.onSelectPage!(pageIndex);
+                                  if (!widget.keepOpenOnNavigate && mounted) {
+                                    Navigator.of(context).maybePop(pageIndex);
+                                  }
+                                } else {
+                                  Navigator.of(context).pop(pageIndex);
+                                }
+                              },
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -364,7 +379,19 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
               },
             ),
           ],
-        ),
+        );
+    if (widget.embedded) {
+      return KeyedSubtree(
+        key: const ValueKey('bookmarks-sheet-embedded'),
+        child: body,
+      );
+    }
+    return SafeArea(
+      top: false,
+      child: SizedBox(
+        key: const ValueKey('bookmarks-sheet'),
+        height: _sheetHeight(context, fraction: 0.78),
+        child: body,
       ),
     );
   }

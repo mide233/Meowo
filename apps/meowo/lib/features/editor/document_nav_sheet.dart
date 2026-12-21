@@ -11,7 +11,7 @@ import 'editor_controller.dart';
 import 'editor_panels.dart';
 import 'reader_sheets.dart';
 
-enum DocumentNavTab { pages, outline }
+enum DocumentNavTab { pages, outline, bookmarks, annotations }
 
 /// Harmonious left-docked navigation inspector combining Pages (页面) and
 /// Outline (目录). Matches the tonal surface language of [LayersPanel] and keeps
@@ -40,7 +40,31 @@ class DocumentNavPanel extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isBook = controller.meta.isBook;
-    final effectiveTab = isBook ? tab : DocumentNavTab.pages;
+    final effectiveTab = isBook
+        ? tab
+        : (tab == DocumentNavTab.annotations
+            ? DocumentNavTab.annotations
+            : DocumentNavTab.pages);
+
+    final bookTabIndex = switch (effectiveTab) {
+      DocumentNavTab.pages => 0,
+      DocumentNavTab.outline => 1,
+      DocumentNavTab.bookmarks => 2,
+      DocumentNavTab.annotations => 3,
+    };
+
+    final (activeTitle, activeIcon) = switch (effectiveTab) {
+      DocumentNavTab.pages => (l10n.pagePickerTitle, Icons.grid_view_outlined),
+      DocumentNavTab.outline => (l10n.readerOutline, Icons.toc),
+      DocumentNavTab.bookmarks => (
+        l10n.readerBookmarks,
+        Icons.bookmarks_outlined,
+      ),
+      DocumentNavTab.annotations => (
+        l10n.navTabAnnotations,
+        Icons.draw_outlined,
+      ),
+    };
 
     return Material(
       color: docked
@@ -53,52 +77,23 @@ class DocumentNavPanel extends StatelessWidget {
           SizedBox(
             height: MeowoControl.inspectorHeaderHeight,
             child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 6, 0),
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 6, 0),
               child: Row(
                 children: [
-                  if (isBook)
-                    Expanded(
-                      child: MeowoSegmentedControl<DocumentNavTab>(
-                        value: effectiveTab,
-                        onChanged: onTabChanged,
-                        height: MeowoControl.compactHeight,
-                        segments: [
-                          MeowoSegment(
-                            key: const ValueKey('nav-tab-pages'),
-                            value: DocumentNavTab.pages,
-                            icon: Icons.grid_view_outlined,
-                            label: l10n.pagePickerTitle,
-                          ),
-                          MeowoSegment(
-                            key: const ValueKey('nav-tab-outline'),
-                            value: DocumentNavTab.outline,
-                            icon: Icons.toc,
-                            label: l10n.readerOutline,
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.grid_view_outlined,
-                            size: MeowoIconSize.md,
-                            color: scheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              l10n.pagePickerTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                        ],
-                      ),
+                  Icon(
+                    activeIcon,
+                    size: MeowoIconSize.md,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      activeTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
+                  ),
                   IconButton(
                     key: const ValueKey('page-picker-close'),
                     tooltip: l10n.close,
@@ -112,6 +107,66 @@ class DocumentNavPanel extends StatelessWidget {
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: isBook
+                ? MeowoSegmentedControl<DocumentNavTab>(
+                    value: effectiveTab,
+                    onChanged: onTabChanged,
+                    height: MeowoControl.compactHeight,
+                    segments: [
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-pages'),
+                        value: DocumentNavTab.pages,
+                        icon: Icons.grid_view_outlined,
+                        label: l10n.pagePickerTitle,
+                        iconOnly: true,
+                      ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-outline'),
+                        value: DocumentNavTab.outline,
+                        icon: Icons.toc,
+                        label: l10n.readerOutline,
+                        iconOnly: true,
+                      ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-bookmarks'),
+                        value: DocumentNavTab.bookmarks,
+                        icon: Icons.bookmarks_outlined,
+                        label: l10n.readerBookmarks,
+                        iconOnly: true,
+                      ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-annotations'),
+                        value: DocumentNavTab.annotations,
+                        icon: Icons.draw_outlined,
+                        label: l10n.navTabAnnotations,
+                        iconOnly: true,
+                      ),
+                    ],
+                  )
+                : MeowoSegmentedControl<DocumentNavTab>(
+                    value: effectiveTab,
+                    onChanged: onTabChanged,
+                    height: MeowoControl.compactHeight,
+                    segments: [
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-pages'),
+                        value: DocumentNavTab.pages,
+                        icon: Icons.grid_view_outlined,
+                        label: l10n.pagePickerTitle,
+                        iconOnly: true,
+                      ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-annotations'),
+                        value: DocumentNavTab.annotations,
+                        icon: Icons.draw_outlined,
+                        label: l10n.navTabAnnotations,
+                        iconOnly: true,
+                      ),
+                    ],
+                  ),
+          ),
           Divider(
             height: 1,
             color: MeowoSurface.dividerColor(scheme),
@@ -119,7 +174,7 @@ class DocumentNavPanel extends StatelessWidget {
           Expanded(
             child: isBook
                 ? _AnimatedNavTabBody(
-                    index: effectiveTab == DocumentNavTab.pages ? 0 : 1,
+                    index: bookTabIndex,
                     children: [
                       KeyedSubtree(
                         key: const ValueKey('page-picker-sheet'),
@@ -140,17 +195,52 @@ class DocumentNavPanel extends StatelessWidget {
                           keepOpenOnNavigate: docked,
                         ),
                       ),
+                      KeyedSubtree(
+                        key: const ValueKey('bookmarks-nav-tab'),
+                        child: BookmarksSheet(
+                          key: const ValueKey('nav-body-bookmarks'),
+                          controller: controller,
+                          embedded: true,
+                          onSelectPage: docked ? onSelectPage : null,
+                          keepOpenOnNavigate: docked,
+                        ),
+                      ),
+                      KeyedSubtree(
+                        key: const ValueKey('annotations-nav-tab'),
+                        child: AnnotationsIndexSheet(
+                          key: const ValueKey('nav-body-annotations'),
+                          controller: controller,
+                          embedded: true,
+                          onSelectPage: docked ? onSelectPage : null,
+                          keepOpenOnNavigate: docked,
+                        ),
+                      ),
                     ],
                   )
-                : KeyedSubtree(
-                    key: const ValueKey('page-picker-sheet'),
-                    child: PagePickerSheet(
-                      key: const ValueKey('nav-body-pages'),
-                      controller: controller,
-                      embedded: true,
-                      onSelectPage: docked ? onSelectPage : null,
-                      keepOpenOnInsert: docked,
-                    ),
+                : _AnimatedNavTabBody(
+                    index: effectiveTab == DocumentNavTab.pages ? 0 : 1,
+                    children: [
+                      KeyedSubtree(
+                        key: const ValueKey('page-picker-sheet'),
+                        child: PagePickerSheet(
+                          key: const ValueKey('nav-body-pages'),
+                          controller: controller,
+                          embedded: true,
+                          onSelectPage: docked ? onSelectPage : null,
+                          keepOpenOnInsert: docked,
+                        ),
+                      ),
+                      KeyedSubtree(
+                        key: const ValueKey('annotations-nav-tab'),
+                        child: AnnotationsIndexSheet(
+                          key: const ValueKey('nav-body-annotations'),
+                          controller: controller,
+                          embedded: true,
+                          onSelectPage: docked ? onSelectPage : null,
+                          keepOpenOnNavigate: docked,
+                        ),
+                      ),
+                    ],
                   ),
           ),
         ],

@@ -408,6 +408,14 @@ class ReaderTopChrome extends StatelessWidget {
                       }
                     case 'hand':
                       controller.setTool(EditorTool.hand);
+                    case 'themePaper':
+                      controller.setReadingTheme(ReadingTheme.paper);
+                    case 'themeSepia':
+                      controller.setReadingTheme(ReadingTheme.sepia);
+                    case 'themeMint':
+                      controller.setReadingTheme(ReadingTheme.mint);
+                    case 'themeDark':
+                      controller.setReadingTheme(ReadingTheme.dark);
                     case 'toggleLayout':
                       onToggleReaderLayout?.call();
                     case 'epubReflow':
@@ -429,6 +437,20 @@ class ReaderTopChrome extends StatelessWidget {
                       controller.tool == EditorTool.textSelect;
                   final isHand = controller.tool == EditorTool.hand;
                   return [
+                    if (controller.meta.isBook)
+                      PopupMenuItem<String>(
+                        enabled: false,
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: _ReaderThemeSwatchRow(
+                          current: controller.readingTheme,
+                          onSelect: (theme) {
+                            controller.setReadingTheme(theme);
+                            Navigator.of(context).pop();
+                          },
+                        ),
+                      ),
+                    if (controller.meta.isBook) const PopupMenuDivider(),
                     if (controller.meta.isBook)
                       PopupMenuItem(
                         key: const ValueKey('reader-layout-toggle'),
@@ -1343,6 +1365,100 @@ class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
           label: Text(_copied ? l10n.copied : l10n.copy),
         ),
       ],
+    );
+  }
+}
+
+class _ReaderThemeSwatchRow extends StatelessWidget {
+  const _ReaderThemeSwatchRow({
+    required this.current,
+    required this.onSelect,
+  });
+
+  final ReadingTheme current;
+  final ValueChanged<ReadingTheme> onSelect;
+
+  String _labelFor(AppLocalizations l10n, ReadingTheme theme) {
+    switch (theme) {
+      case ReadingTheme.paper:
+        return l10n.readerThemePaper;
+      case ReadingTheme.sepia:
+        return l10n.readerThemeSepia;
+      case ReadingTheme.mint:
+        return l10n.readerThemeMint;
+      case ReadingTheme.dark:
+        return l10n.readerThemeDark;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            l10n.readerTheme,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        for (final theme in ReadingTheme.values) ...[
+          _swatch(context, l10n, scheme, theme),
+          if (theme != ReadingTheme.values.last) const SizedBox(width: 6),
+        ],
+      ],
+    );
+  }
+
+  Widget _swatch(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    ReadingTheme theme,
+  ) {
+    final selected = theme == current;
+    final label = _labelFor(l10n, theme);
+    final fill = theme.pageBackdropColor;
+    final checkColor = theme == ReadingTheme.dark
+        ? const Color(0xFFE5E2DC)
+        : scheme.primary;
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: InkWell(
+          key: ValueKey('reader-theme-${theme.name}'),
+          customBorder: const CircleBorder(),
+          onTap: () {
+            unawaited(HapticFeedback.selectionClick());
+            onSelect(theme);
+          },
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: fill,
+              border: Border.all(
+                color: selected ? scheme.primary : scheme.outlineVariant,
+                width: selected ? 2.2 : 1.0,
+              ),
+            ),
+            child: selected
+                ? Icon(Icons.check, size: 15, color: checkColor)
+                : null,
+          ),
+        ),
+      ),
     );
   }
 }

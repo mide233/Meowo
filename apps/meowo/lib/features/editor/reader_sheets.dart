@@ -21,6 +21,7 @@ part 'book_search_sheet.dart';
 part 'outline_sheet.dart';
 part 'page_text_sheet.dart';
 part 'bookmarks_sheet.dart';
+part 'annotations_index_sheet.dart';
 
 double _sheetHeight(BuildContext context, {double fraction = 0.88}) {
   final media = MediaQuery.of(context);

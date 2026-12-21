@@ -259,6 +259,7 @@ void _paintStrokeData(
   required double opacity,
   required List<Offset> curve,
   BrushKind brush = BrushKind.ballpoint,
+  bool darkSurface = false,
 }) {
   if (count <= 0 || opacity <= 0 || width <= 0) return;
   final effectiveAlpha = highlighter
@@ -283,7 +284,7 @@ void _paintStrokeData(
     final paint = Paint()
       ..color = color.withValues(alpha: effectiveAlpha)
       ..style = PaintingStyle.fill;
-    if (highlighter) {
+    if (highlighter && !darkSurface) {
       paint.blendMode = BlendMode.multiply;
     }
     canvas.drawCircle(
@@ -334,9 +335,10 @@ void _paintStrokeData(
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    if (highlighter) {
+    if (highlighter && !darkSurface) {
       // Multiply blend keeps underlying PDF/note ink razor-sharp instead of
       // washing black text into grey (matches PDF export /BM /Multiply).
+      // On dark reading themes, srcOver keeps highlights softly glowing.
       paint.blendMode = BlendMode.multiply;
     }
     canvas.drawPath(path, paint);
@@ -452,8 +454,9 @@ void paintStroke(
   Canvas canvas,
   StrokeElement element,
   double layerOpacity,
-  BrushSettings brushes,
-) {
+  BrushSettings brushes, {
+  bool darkSurface = false,
+}) {
   _paintStrokeData(
     canvas,
     count: element.points.length,
@@ -466,6 +469,7 @@ void paintStroke(
     opacity: layerOpacity * element.opacity,
     curve: brushes.curveFor(element.highlighter),
     brush: element.brush,
+    darkSurface: darkSurface,
   );
 }
 
@@ -659,6 +663,7 @@ void paintPageLayers(
   required Map<String, ui.Image> images,
   required bool paintStrokes,
   Rect? visibleWorld,
+  bool darkSurface = false,
 }) {
   if (!document.isInfinite) paintBody(canvas, page, document);
   for (final layer in page.layers) {
@@ -671,7 +676,13 @@ void paintPageLayers(
       switch (element) {
         case StrokeElement():
           if (paintStrokes) {
-            paintStroke(canvas, element, layer.opacity, document.brushes);
+            paintStroke(
+              canvas,
+              element,
+              layer.opacity,
+              document.brushes,
+              darkSurface: darkSurface,
+            );
           }
         case TextElement():
           paintTextBlock(
@@ -704,22 +715,46 @@ void paintPagedContent(
   BookVectorPage? vector,
   required bool paintBackground,
   required bool paintStrokes,
+  ReadingTheme readingTheme = ReadingTheme.paper,
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
   final expandedRect = page.expandedRect;
+  final isBookSource = document.isBook && !page.isNotePage;
+  final activeTheme = isBookSource ? readingTheme : ReadingTheme.paper;
   canvas.save();
   canvas.clipRect(expandedRect);
   if (paintBackground) {
-    if (document.isBook && !page.isNotePage) {
+    if (isBookSource) {
       if (!page.margins.isZero) {
-        canvas.drawRect(expandedRect, Paint()..color = AppColors.paper);
+        canvas.drawRect(
+          expandedRect,
+          Paint()..color = activeTheme.marginBackdropColor,
+        );
       }
-      canvas.drawRect(pageRect, Paint()..color = Colors.white);
+      canvas.drawRect(
+        pageRect,
+        Paint()..color = activeTheme.pageBackdropColor,
+      );
+      final cf = activeTheme.pageColorFilter;
       if (raster != null && !raster.isDisposed) {
-        paintBookRaster(canvas, pageRect, raster, tile: rasterTile);
+        paintBookRaster(
+          canvas,
+          pageRect,
+          raster,
+          tile: rasterTile,
+          colorFilter: cf,
+        );
       } else if (vector != null) {
-        paintBookVector(canvas, pageRect, vector);
+        if (cf != null) {
+          canvas.saveLayer(pageRect, Paint()..colorFilter = cf);
+          paintBookVector(canvas, pageRect, vector);
+          canvas.restore();
+        } else {
+          paintBookVector(canvas, pageRect, vector);
+        }
       } else if (page.sourceAssetId != null && images[page.sourceAssetId] != null) {
+        final imgPaint = Paint()..filterQuality = FilterQuality.medium;
+        if (cf != null) imgPaint.colorFilter = cf;
         canvas.drawImageRect(
           images[page.sourceAssetId]!,
           Rect.fromLTWH(
@@ -729,14 +764,17 @@ void paintPagedContent(
             images[page.sourceAssetId]!.height.toDouble(),
           ),
           pageRect,
-          Paint()..filterQuality = FilterQuality.medium,
+          imgPaint,
         );
       }
       if (!page.margins.isZero) {
         canvas.drawRect(
           pageRect,
           Paint()
-            ..color = AppColors.ruledLine.withValues(alpha: 0.55)
+            ..color = (activeTheme.isDark
+                    ? const Color(0xFFFFFFFF)
+                    : AppColors.ruledLine)
+                .withValues(alpha: activeTheme.isDark ? 0.16 : 0.55)
             ..style = PaintingStyle.stroke
             ..strokeWidth = 0.75,
         );
@@ -756,6 +794,7 @@ void paintPagedContent(
     page: page,
     images: images,
     paintStrokes: paintStrokes,
+    darkSurface: activeTheme.isDark,
   );
   canvas.restore();
 }

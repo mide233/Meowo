@@ -10,8 +10,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
@@ -226,6 +228,65 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
   void resetZoom() {
     setScrollZoom(1.0);
+  }
+
+  void toggleDoubleTapZoom(Offset globalPosition) {
+    if (_disposed || !mounted || _scrollPinching) return;
+    final box = context.findRenderObject() as RenderBox?;
+    final local = box?.globalToLocal(globalPosition);
+    final targetZoom = _scrollZoom > 1.35 ? 1.0 : 2.0;
+    unawaited(HapticFeedback.selectionClick());
+    setScrollZoom(targetZoom, focalViewportPoint: local);
+  }
+
+  Future<void> _onLongPressSelectText(
+    int index,
+    String pageId,
+    Offset pagePoint,
+  ) async {
+    final activeController = controller;
+    if (_disposed ||
+        !mounted ||
+        activeController.isDisposed ||
+        !activeController.meta.isBook ||
+        !activeController.readerMode ||
+        activeController.tool != EditorTool.hand) {
+      return;
+    }
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
+    _requestKeyboardFocus();
+    final lines = await activeController.ensureReaderTextLinesForPageIndex(
+      index,
+    );
+    if (_disposed ||
+        !mounted ||
+        !identical(controller, activeController) ||
+        activeController.isDisposed ||
+        index < 0 ||
+        index >= activeController.pages.length ||
+        activeController.pages[index].id != pageId) {
+      return;
+    }
+    if (hitTestReaderTextLines(lines, pagePoint) == null) return;
+    if (index != activeController.pageIndex ||
+        activeController.page?.id != pageId) {
+      var model = activeController.peekReaderPage(index);
+      if (model == null || model.id != pageId) {
+        model = await activeController.loadReaderPageModel(index);
+        if (_disposed ||
+            !mounted ||
+            !identical(controller, activeController) ||
+            activeController.isDisposed) {
+          return;
+        }
+      }
+      if (model == null || model.id != pageId) return;
+      if (!_pinAnchorForTextSelection(index, pageId)) return;
+    }
+    if (activeController.selectWordAt(pagePoint)) {
+      unawaited(HapticFeedback.mediumImpact());
+    }
   }
 
   void _scheduleZoomOffsetSync() {
@@ -2055,6 +2116,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onCommitScrollStroke: _onCommitScrollStroke,
               onEraseScrollSegment: _onEraseScrollSegment,
               onEraseScrollEnd: _onEraseScrollEnd,
+              onDoubleTapZoom: toggleDoubleTapZoom,
+              onLongPressSelectText: (pageIndex, pageId, pagePoint) =>
+                  unawaited(_onLongPressSelectText(pageIndex, pageId, pagePoint)),
               pinchActive: _scrollPinching,
             );
           },
@@ -2277,6 +2341,12 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                                         controller.setTool(EditorTool.eraser);
                                       },
                                     ),
+                                    if (controller.tool == EditorTool.pen ||
+                                        controller.tool ==
+                                            EditorTool.highlighter)
+                                      _ScrollInkColorButton(
+                                        controller: controller,
+                                      ),
                                     IconButton(
                                       key: const ValueKey('scroll-tool-undo'),
                                       tooltip: l10n.undo,
@@ -2284,6 +2354,15 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                                       icon: const Icon(Icons.undo, size: 18),
                                       onPressed: controller.canUndo
                                           ? controller.undo
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey('scroll-tool-redo'),
+                                      tooltip: l10n.redo,
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(Icons.redo, size: 18),
+                                      onPressed: controller.canRedo
+                                          ? controller.redo
                                           : null,
                                     ),
                                   ],
@@ -2441,5 +2520,84 @@ class _RenderReaderMetricsSliverList extends RenderSliverFixedExtentBoxAdaptor {
     SliverConstraints constraints,
     double itemExtent,
   ) => metrics.contentExtent;
+}
+
+class _ScrollInkColorButton extends StatelessWidget {
+  const _ScrollInkColorButton({required this.controller});
+
+  final EditorController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final isHl = controller.tool == EditorTool.highlighter;
+    final activeColor =
+        isHl ? controller.highlighterColor : controller.penColor;
+    final palette =
+        isHl ? AppColors.highlighterPalette : AppColors.penPalette;
+    return MeowoAnchoredMenuButton<Color>(
+      key: const ValueKey('scroll-tool-color'),
+      tooltip: l10n.penColor,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 180, maxWidth: 260),
+      icon: Container(
+        width: 18,
+        height: 18,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: activeColor,
+          border: Border.all(
+            color: scheme.onSurface.withValues(alpha: 0.35),
+            width: 1.5,
+          ),
+        ),
+      ),
+      onSelected: (color) {
+        unawaited(HapticFeedback.selectionClick());
+        controller.setActiveColor(color);
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<Color>(
+          enabled: false,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final color in palette)
+                InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => Navigator.of(context).pop(color),
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color,
+                      border: Border.all(
+                        color: color == activeColor
+                            ? scheme.primary
+                            : scheme.outlineVariant,
+                        width: color == activeColor ? 2.4 : 1.0,
+                      ),
+                    ),
+                    child: color == activeColor
+                        ? Icon(
+                            Icons.check,
+                            size: 14,
+                            color: color.computeLuminance() > 0.55
+                                ? Colors.black87
+                                : Colors.white,
+                          )
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 

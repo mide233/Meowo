@@ -2990,6 +2990,60 @@ abstract class AppLocalizations {
   /// **'Dashed line'**
   String get brushDashed;
 
+  /// No description provided for @readerTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading theme'**
+  String get readerTheme;
+
+  /// No description provided for @readerThemePaper.
+  ///
+  /// In en, this message translates to:
+  /// **'Paper'**
+  String get readerThemePaper;
+
+  /// No description provided for @readerThemeSepia.
+  ///
+  /// In en, this message translates to:
+  /// **'Sepia'**
+  String get readerThemeSepia;
+
+  /// No description provided for @readerThemeMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mint'**
+  String get readerThemeMint;
+
+  /// No description provided for @readerThemeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get readerThemeDark;
+
+  /// No description provided for @navTabAnnotations.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get navTabAnnotations;
+
+  /// No description provided for @annotationsEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No annotations yet'**
+  String get annotationsEmptyTitle;
+
+  /// No description provided for @annotationsEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlights, notes, and strokes you add will appear here.'**
+  String get annotationsEmptyBody;
+
+  /// No description provided for @copyAnnotationsMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy notes as Markdown'**
+  String get copyAnnotationsMarkdown;
+
   /// No description provided for @inkSmoothing.
   ///
   /// In en, this message translates to:

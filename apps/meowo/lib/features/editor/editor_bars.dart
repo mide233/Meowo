@@ -1219,6 +1219,7 @@ class TextSelectionBar extends StatelessWidget {
     required this.onCopy,
     required this.onClear,
     this.onHighlight,
+    this.onHighlightColor,
     this.onQuote,
   });
 
@@ -1226,6 +1227,7 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onClear;
   final VoidCallback? onHighlight;
+  final ValueChanged<Color>? onHighlightColor;
   final VoidCallback? onQuote;
 
   @override
@@ -1233,6 +1235,8 @@ class TextSelectionBar extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final preview = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final canHighlight = controller.selectedTextQuads.isNotEmpty;
+    final quickColors = AppColors.highlighterPalette.take(4).toList(growable: false);
     return Material(
       key: const ValueKey('text-selection-bar'),
       color: scheme.secondaryContainer,
@@ -1250,11 +1254,53 @@ class TextSelectionBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 4),
-            if (!controller.readOnly && onHighlight != null)
+            if (!controller.readOnly && onHighlightColor != null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < quickColors.length; i++)
+                    Tooltip(
+                      message: l10n.readerHighlightSelection,
+                      child: InkWell(
+                        key: i == 0
+                            ? const ValueKey('text-selection-highlight')
+                            : ValueKey('text-selection-hl-$i'),
+                        customBorder: const CircleBorder(),
+                        onTap: canHighlight
+                            ? () {
+                                unawaited(HapticFeedback.selectionClick());
+                                onHighlightColor!(quickColors[i]);
+                              }
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Opacity(
+                            opacity: canHighlight ? 1.0 : 0.35,
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: quickColors[i],
+                                border: Border.all(
+                                  color: scheme.onSecondaryContainer.withValues(
+                                    alpha: 0.30,
+                                  ),
+                                  width: 1.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              )
+            else if (!controller.readOnly && onHighlight != null)
               IconButton(
                 key: const ValueKey('text-selection-highlight'),
                 tooltip: l10n.readerHighlightSelection,
-                onPressed: controller.selectedTextQuads.isEmpty ? null : onHighlight,
+                onPressed: canHighlight ? onHighlight : null,
                 icon: const Icon(Icons.border_color_outlined, size: 19),
               ),
             if (!controller.readOnly && onQuote != null)
