@@ -181,7 +181,6 @@ class _BinaryVisibilityAnimation extends Animation<double>
 
 class _MeowoShellState extends State<MeowoShell>
     with SingleTickerProviderStateMixin {
-  static final Listenable _idleTabListenable = ChangeNotifier();
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
   final GlobalKey _libraryRootKey = GlobalKey();
@@ -190,8 +189,13 @@ class _MeowoShellState extends State<MeowoShell>
   final GlobalKey _libraryTabsSlotKey = GlobalKey();
   final GlobalKey _editorTabsSlotKey = GlobalKey();
   late final AnimationController _shellTransitionController;
+  late final CurvedAnimation _shellCurve;
+  late final CurvedAnimation _editorFadeEnter;
+  late final CurvedAnimation _editorFadeClose;
   final _BinaryVisibilityAnimation _tabsSlotVisibility =
       _BinaryVisibilityAnimation();
+  EditorController? _observedReaderModeTab;
+  bool? _lastObservedReaderMode;
   double _lastTabsViewportWidth = -1;
   Rect? _lastLibraryTabsRect;
   Rect? _lastEditorTabsRect;
@@ -217,6 +221,28 @@ class _MeowoShellState extends State<MeowoShell>
 
   WorkspaceController get workspace => widget.workspace;
 
+  void _syncObservedReaderModeTab(EditorController? activeTab) {
+    if (identical(_observedReaderModeTab, activeTab)) return;
+    _observedReaderModeTab?.removeListener(_onActiveTabChanged);
+    _observedReaderModeTab = activeTab;
+    _lastObservedReaderMode = activeTab?.readerMode;
+    activeTab?.addListener(_onActiveTabChanged);
+  }
+
+  void _onActiveTabChanged() {
+    if (!mounted) return;
+    final tab = _observedReaderModeTab;
+    if (tab == null || tab.isDisposed) return;
+    final nextMode = tab.readerMode;
+    if (nextMode == _lastObservedReaderMode) return;
+    _lastObservedReaderMode = nextMode;
+    // Only narrow (< 760dp) layouts hide the outer tab bar in reader mode;
+    // tablets (>= 760dp) never need to rebuild the entire shell on editor ticks.
+    if (MediaQuery.sizeOf(context).width < 760) {
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -225,6 +251,7 @@ class _MeowoShellState extends State<MeowoShell>
     _renderedEditorTab = workspace.activeTab;
     _renderedSecondaryTab = workspace.secondaryTab;
     _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
+    _syncObservedReaderModeTab(workspace.activeTab);
     _shellTransitionController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -255,6 +282,21 @@ class _MeowoShellState extends State<MeowoShell>
           }
         }
       });
+    _shellCurve = CurvedAnimation(
+      parent: _shellTransitionController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _editorFadeEnter = CurvedAnimation(
+      parent: _shellTransitionController,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.20, 1.0, curve: Curves.easeIn),
+    );
+    _editorFadeClose = CurvedAnimation(
+      parent: _shellTransitionController,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.28, 1.0, curve: Curves.easeIn),
+    );
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
@@ -306,8 +348,13 @@ class _MeowoShellState extends State<MeowoShell>
 
   @override
   void dispose() {
+    _observedReaderModeTab?.removeListener(_onActiveTabChanged);
+    _observedReaderModeTab = null;
     _closingEditorSnapshot?.dispose();
     _closingEditorSnapshot = null;
+    _editorFadeClose.dispose();
+    _editorFadeEnter.dispose();
+    _shellCurve.dispose();
     _shellTransitionController.dispose();
     _openTempCleanupTimer?.cancel();
     _openTempCleanupTimer = null;
@@ -350,13 +397,6 @@ class _MeowoShellState extends State<MeowoShell>
     return offset & targetBox.size;
   }
 
-  Rect _insetLibraryTabsRect(Rect r, double viewportWidth) {
-    final libPad = viewportWidth >= 900 ? 24.0 : 14.0;
-    final left = r.left + libPad;
-    final right = (r.right - libPad).clamp(left + 80.0, r.right);
-    return Rect.fromLTRB(left, r.top, right, r.bottom);
-  }
-
   void _recordActiveTabsRect({
     required bool inLibrary,
     bool isInfinite = false,
@@ -371,15 +411,9 @@ class _MeowoShellState extends State<MeowoShell>
       if (inLibrary) {
         _lastLibraryTabsRect = measured;
         if (_tabsFlightActive) {
-          final nextLib = _insetLibraryTabsRect(
-            measured,
-            _lastTabsViewportWidth > 0 ? _lastTabsViewportWidth : 1000,
-          );
-          if (_tabsFlightLibraryRect == null ||
-              (_tabsFlightLibraryRect!.left - nextLib.left).abs() > 0.5 ||
-              (_tabsFlightLibraryRect!.top - nextLib.top).abs() > 0.5) {
-            setState(() => _tabsFlightLibraryRect = nextLib);
-          }
+          // Update directly without setState: the flying AnimatedBuilder reads
+          // this field on the next 144Hz tick with zero shell rebuilds.
+          _tabsFlightLibraryRect = measured;
         }
       } else {
         if (isInfinite) {
@@ -388,11 +422,7 @@ class _MeowoShellState extends State<MeowoShell>
           _lastEditorTabsRect = measured;
         }
         if (_tabsFlightActive) {
-          if (_tabsFlightEditorRect == null ||
-              (_tabsFlightEditorRect!.left - measured.left).abs() > 0.5 ||
-              (_tabsFlightEditorRect!.top - measured.top).abs() > 0.5) {
-            setState(() => _tabsFlightEditorRect = measured);
-          }
+          _tabsFlightEditorRect = measured;
         }
       }
     });
@@ -488,11 +518,17 @@ class _MeowoShellState extends State<MeowoShell>
           Widget buildTabsBar({
             required bool inline,
             bool showLibraryTab = true,
+            bool showSplitActions = true,
+            GlobalKey? tabsStripKey,
+            Animation<double>? tabsVisibility,
           }) => _TabsBar(
             key: const ValueKey('meowo-tabs-bar'),
             workspace: workspace,
             inline: inline,
             showLibraryTab: showLibraryTab,
+            showSplitActions: showSplitActions,
+            tabsStripKey: tabsStripKey,
+            tabsVisibility: tabsVisibility,
             onShowLibrary: () => _guard(workspace.showLibrary),
             onActivate: (tab) => _guard(() async {
               final current = workspace.activeTab;
@@ -615,20 +651,25 @@ class _MeowoShellState extends State<MeowoShell>
             if (connectTabs) {
               final refTab = currentTab ?? _renderedEditorTab;
               final refIsInfinite = refTab?.meta.isInfinite ?? false;
-              final libOuterFallback = Rect.fromLTWH(
-                viewportWidth >= 900 ? 252.0 : 0.0,
-                0.0,
-                viewportWidth >= 900 ? (viewportWidth - 252.0) : viewportWidth,
-                MeowoControl.topBarHeight,
+              final libLeft = viewportWidth >= 900 ? (252.0 + 24.0) : 14.0;
+              final libPadRight = viewportWidth >= 900 ? 24.0 : 14.0;
+              final libFallback = Rect.fromLTWH(
+                libLeft,
+                5.0,
+                (viewportWidth - libLeft - libPadRight).clamp(
+                  180.0,
+                  viewportWidth,
+                ),
+                38.0,
               );
               final editorFallback = Rect.fromLTWH(
                 refIsInfinite ? 40.0 : 76.0,
-                0.0,
-                (viewportWidth - (refIsInfinite ? 284.0 : 320.0)).clamp(
+                5.0,
+                (viewportWidth - (refIsInfinite ? 324.0 : 360.0)).clamp(
                   180.0,
                   viewportWidth - 76.0,
                 ),
-                MeowoControl.topBarHeight,
+                38.0,
               );
               final measuredFrom = _tabsFlightActive
                   ? null
@@ -648,10 +689,7 @@ class _MeowoShellState extends State<MeowoShell>
               final cachedEditor = refIsInfinite
                   ? _lastInfiniteEditorTabsRect
                   : _lastEditorTabsRect;
-              _tabsFlightLibraryRect = _insetLibraryTabsRect(
-                _lastLibraryTabsRect ?? libOuterFallback,
-                viewportWidth,
-              );
+              _tabsFlightLibraryRect = _lastLibraryTabsRect ?? libFallback;
               _tabsFlightEditorRect = cachedEditor ?? editorFallback;
               _tabsFlightActive = true;
               _tabsSlotVisibility.visible = false;
@@ -703,15 +741,11 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth >= 760 &&
               (currentTab == null || _tabsFlightActive);
           final Widget? libTabs = showLibraryTabs
-              ? KeyedSubtree(
-                  key: _libraryTabsSlotKey,
-                  child: FadeTransition(
-                    opacity: _tabsSlotVisibility,
-                    child: buildTabsBar(
-                      inline: false,
-                      showLibraryTab: false,
-                    ),
-                  ),
+              ? buildTabsBar(
+                  inline: false,
+                  showLibraryTab: false,
+                  tabsStripKey: _libraryTabsSlotKey,
+                  tabsVisibility: _tabsSlotVisibility,
                 )
               : null;
 
@@ -800,12 +834,10 @@ class _MeowoShellState extends State<MeowoShell>
               );
             } else {
               final Widget? editorTabs = displayInlineTabs
-                  ? KeyedSubtree(
-                      key: _editorTabsSlotKey,
-                      child: FadeTransition(
-                        opacity: _tabsSlotVisibility,
-                        child: buildTabsBar(inline: true),
-                      ),
+                  ? buildTabsBar(
+                      inline: true,
+                      tabsStripKey: _editorTabsSlotKey,
+                      tabsVisibility: _tabsSlotVisibility,
                     )
                   : null;
               editorSurface = KeyedSubtree(
@@ -828,11 +860,6 @@ class _MeowoShellState extends State<MeowoShell>
             );
           }
 
-          final shellCurve = CurvedAnimation(
-            parent: _shellTransitionController,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
           final isCloseTransition =
               _shellTransition == _ShellTransitionKind.closeDocument;
           final showEditorLayer =
@@ -876,12 +903,12 @@ class _MeowoShellState extends State<MeowoShell>
                                   opacity: Tween<double>(
                                     begin: 1.0,
                                     end: 0.45,
-                                  ).animate(shellCurve),
+                                  ).animate(_shellCurve),
                                   child: ScaleTransition(
                                     scale: Tween<double>(
                                       begin: 1.0,
                                       end: 0.985,
-                                    ).animate(shellCurve),
+                                    ).animate(_shellCurve),
                                     child: RepaintBoundary(
                                       child: KeyedSubtree(
                                         key: _libraryRootKey,
@@ -900,19 +927,9 @@ class _MeowoShellState extends State<MeowoShell>
                             IgnorePointer(
                               ignoring: currentTab == null,
                               child: FadeTransition(
-                                opacity: CurvedAnimation(
-                                  parent: _shellTransitionController,
-                                  curve: const Interval(
-                                    0.0,
-                                    0.55,
-                                    curve: Curves.easeOut,
-                                  ),
-                                  reverseCurve: Interval(
-                                    isCloseTransition ? 0.28 : 0.20,
-                                    1.0,
-                                    curve: Curves.easeIn,
-                                  ),
-                                ),
+                                opacity: isCloseTransition
+                                    ? _editorFadeClose
+                                    : _editorFadeEnter,
                                 child: SlideTransition(
                                   position: Tween<Offset>(
                                     begin: Offset(
@@ -920,12 +937,12 @@ class _MeowoShellState extends State<MeowoShell>
                                       isCloseTransition ? 0.045 : 0.024,
                                     ),
                                     end: Offset.zero,
-                                  ).animate(shellCurve),
+                                  ).animate(_shellCurve),
                                   child: ScaleTransition(
                                     scale: Tween<double>(
                                       begin: isCloseTransition ? 0.93 : 0.968,
                                       end: 1.0,
-                                    ).animate(shellCurve),
+                                    ).animate(_shellCurve),
                                     child: RepaintBoundary(
                                       key: _editorRepaintKey,
                                       child: editorSurface,
@@ -939,34 +956,45 @@ class _MeowoShellState extends State<MeowoShell>
                               _tabsFlightEditorRect != null &&
                               workspace.tabs.isNotEmpty)
                             Positioned(
-                              left: _tabsFlightEditorRect!.left,
-                              top: _tabsFlightEditorRect!.top,
-                              width: _tabsFlightEditorRect!.width,
-                              height: _tabsFlightEditorRect!.height,
+                              left: 0,
+                              top: 0,
+                              right: 0,
+                              height: MeowoControl.topBarHeight,
                               child: IgnorePointer(
                                 child: AnimatedBuilder(
-                                  animation: shellCurve,
+                                  animation: _shellCurve,
                                   builder: (context, child) {
-                                    final t = shellCurve.value.clamp(0.0, 1.0);
-                                    final dx =
-                                        (_tabsFlightLibraryRect!.left -
-                                            _tabsFlightEditorRect!.left) *
-                                        (1.0 - t);
-                                    final dy =
-                                        (_tabsFlightLibraryRect!.top -
-                                            _tabsFlightEditorRect!.top) *
-                                        (1.0 - t);
-                                    return Transform.translate(
-                                      offset: Offset(dx, dy),
-                                      child: child,
+                                    final libRect = _tabsFlightLibraryRect!;
+                                    final edRect = _tabsFlightEditorRect!;
+                                    final t = _shellCurve.value.clamp(0.0, 1.0);
+                                    final x =
+                                        libRect.left +
+                                        (edRect.left - libRect.left) * t;
+                                    final y =
+                                        libRect.top +
+                                        (edRect.top - libRect.top) * t;
+                                    return Align(
+                                      alignment: Alignment.topLeft,
+                                      child: Transform.translate(
+                                        offset: Offset(x, y),
+                                        child: child,
+                                      ),
                                     );
                                   },
-                                  child: RepaintBoundary(
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: buildTabsBar(
-                                        inline: true,
-                                        showLibraryTab: false,
+                                  child: SizedBox(
+                                    width: _shellTransition ==
+                                            _ShellTransitionKind.enterDocument
+                                        ? _tabsFlightEditorRect!.width
+                                        : _tabsFlightLibraryRect!.width,
+                                    height: _tabsFlightEditorRect!.height,
+                                    child: RepaintBoundary(
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: buildTabsBar(
+                                          inline: true,
+                                          showLibraryTab: false,
+                                          showSplitActions: false,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -983,20 +1011,8 @@ class _MeowoShellState extends State<MeowoShell>
           );
         }
 
-        final Listenable listenable;
-        if (activeTab == null) {
-          listenable = _idleTabListenable;
-        } else if (secondaryTab != null &&
-            !identical(activeTab, secondaryTab)) {
-          listenable = Listenable.merge([activeTab, secondaryTab]);
-        } else {
-          listenable = activeTab;
-        }
-        return ListenableBuilder(
-          listenable: listenable,
-          builder: (context, _) =>
-              buildShell(context, workspace.activeTab, workspace.secondaryTab),
-        );
+        _syncObservedReaderModeTab(activeTab);
+        return buildShell(context, activeTab, secondaryTab);
       },
     );
   }
@@ -1008,6 +1024,9 @@ class _TabsBar extends StatefulWidget {
     required this.workspace,
     this.inline = false,
     this.showLibraryTab = true,
+    this.showSplitActions = true,
+    this.tabsStripKey,
+    this.tabsVisibility,
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
@@ -1018,6 +1037,9 @@ class _TabsBar extends StatefulWidget {
   final WorkspaceController workspace;
   final bool inline;
   final bool showLibraryTab;
+  final bool showSplitActions;
+  final GlobalKey? tabsStripKey;
+  final Animation<double>? tabsVisibility;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
@@ -1237,83 +1259,95 @@ class _TabsBarState extends State<_TabsBar> {
           const SizedBox(width: 4),
         ],
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // On narrow/portrait viewports (including 200% font scale),
-              // fit up to 2 tabs without clipping the trailing close button.
-              final count = workspace.tabs.length;
-              final double tabMaxWidth;
-              if (narrow &&
-                  count > 0 &&
-                  count <= 2 &&
-                  constraints.maxWidth.isFinite) {
-                tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
-              } else {
-                tabMaxWidth = narrow
-                    ? 168.0
-                    : (count == 1 ? 280.0 : 220.0);
-              }
-              final children = <Widget>[];
-              void appendClosingAfter(String? anchorId) {
-                if (reduced) return;
-                for (final slot in _closingSlots) {
-                  if (slot.insertAfterId == anchorId) {
-                    children.add(
-                      _ClosingTabPhantom(
-                        key: ValueKey('closing-tab-${slot.token}'),
-                        snapshot: slot.snapshot,
-                        maxWidth: tabMaxWidth,
-                        onDone: () {
-                          if (!mounted) return;
-                          setState(() {
-                            _closingSlots.removeWhere(
-                              (s) => s.token == slot.token,
-                            );
-                          });
-                        },
-                      ),
-                    );
-                  }
-                }
-              }
+          child: KeyedSubtree(
+            key: widget.tabsStripKey,
+            child: Builder(
+              builder: (context) {
+                final strip = LayoutBuilder(
+                  builder: (context, constraints) {
+                    // On narrow/portrait viewports (including 200% font scale),
+                    // fit up to 2 tabs without clipping the trailing close button.
+                    final count = workspace.tabs.length;
+                    final double tabMaxWidth;
+                    if (narrow &&
+                        count > 0 &&
+                        count <= 2 &&
+                        constraints.maxWidth.isFinite) {
+                      tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
+                    } else {
+                      tabMaxWidth = narrow
+                          ? 168.0
+                          : (count == 1 ? 280.0 : 220.0);
+                    }
+                    final children = <Widget>[];
+                    void appendClosingAfter(String? anchorId) {
+                      if (reduced) return;
+                      for (final slot in _closingSlots) {
+                        if (slot.insertAfterId == anchorId) {
+                          children.add(
+                            _ClosingTabPhantom(
+                              key: ValueKey('closing-tab-${slot.token}'),
+                              snapshot: slot.snapshot,
+                              maxWidth: tabMaxWidth,
+                              onDone: () {
+                                if (!mounted) return;
+                                setState(() {
+                                  _closingSlots.removeWhere(
+                                    (s) => s.token == slot.token,
+                                  );
+                                });
+                              },
+                            ),
+                          );
+                        }
+                      }
+                    }
 
-              appendClosingAfter(null);
-              for (final tab in workspace.tabs) {
-                final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
-                if (isNewlyAdded) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    _knownTabIds.add(tab.documentId);
-                  });
-                }
-                children.add(
-                  _TabEntrance(
-                    key: ValueKey('tab-slot-${tab.documentId}'),
-                    animateIn: isNewlyAdded && !reduced,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 4),
-                      child: _buildTab(
-                        context,
-                        tab,
-                        scheme,
-                        active: tab == workspace.activeTab,
-                        secondary: tab == workspace.secondaryTab,
-                        importing: importing,
-                        l10n: l10n,
-                        maxWidth: tabMaxWidth,
-                      ),
-                    ),
-                  ),
+                    appendClosingAfter(null);
+                    for (final tab in workspace.tabs) {
+                      final isNewlyAdded = !_knownTabIds.contains(tab.documentId);
+                      if (isNewlyAdded) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _knownTabIds.add(tab.documentId);
+                        });
+                      }
+                      children.add(
+                        _TabEntrance(
+                          key: ValueKey('tab-slot-${tab.documentId}'),
+                          animateIn: isNewlyAdded && !reduced,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 4),
+                            child: _buildTab(
+                              context,
+                              tab,
+                              scheme,
+                              active: tab == workspace.activeTab,
+                              secondary: tab == workspace.secondaryTab,
+                              importing: importing,
+                              l10n: l10n,
+                              maxWidth: tabMaxWidth,
+                            ),
+                          ),
+                        ),
+                      );
+                      appendClosingAfter(tab.documentId);
+                    }
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: children),
+                    );
+                  },
                 );
-                appendClosingAfter(tab.documentId);
-              }
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: children),
-              );
-            },
+                final vis = widget.tabsVisibility;
+                return vis != null
+                    ? FadeTransition(opacity: vis, child: strip)
+                    : strip;
+              },
+            ),
           ),
         ),
-        if (MediaQuery.sizeOf(context).width >= 680 &&
+        if (widget.showSplitActions &&
+            MediaQuery.sizeOf(context).width >= 680 &&
             workspace.activeTab != null &&
             (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
           const SizedBox(height: 20, child: VerticalDivider(width: 1)),
