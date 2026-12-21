@@ -189,3 +189,14 @@
   5. **体量与合规边界**：坚守**极致轻量本地优先**（各端主安装包目标 `< 50 MB`、零强制云依赖；离线 OCR 等重模型按需扩展），先保持高速迭代，正式对外发布前再补齐完整 AGPL-3.0 / 第三方许可包与正式 Release 签名流水线。
   6. **测试基建扩展（Android 平板 AVD）**：因实机仅有一台 Pixel 3 XL 手机，且已探明 devcontainer 具备 `/dev/kvm`、`sdkmanager`/`avdmanager` 与 69 GB 可用空间，在容器内配置 **Android 平板 AVD**（使用临时 x86_64 审计 APK，不改变 `dist/` 仅 `arm64-v8a` 契约）用于平板大屏/分屏/书写窗验证，与 Pixel 3 XL 手机真机互补。
 - 详细阶段拆解与架构图见 `docs/agent/plans/2026-12-20-alpha19-plus-master-roadmap.md`。
+
+## D-055 · Alpha.19–Alpha.22 全阶段落地交付（Schema v3、旗舰手写/阅读/分屏/公式/模板与 Windows 跨平台基建）
+
+- 状态：`Delivered / Verified（2026-12-21；分支 dev-agent，基线 Alpha.18 4f6f6b7；版本 1.0.0-alpha.22+22，核心 1.0.0-alpha.22，文档 Schema v3；未 push、未发布）`
+- 验证结果：
+  - `scripts/verify.sh --bench` exit 0：Android bridge 静态校验通过、C++23 零告警、CTest 1/1、GTest **132/132（9 套件）**、`flutter gen-l10n`、`flutter analyze` **No issues found**、Flutter **547/547**；
+  - Release 基准：`load_20k_strokes_ms` **169.45 ms**、`save_single_element_avg_ms` **4.77 ms**、`open_500_page_doc_ms` **3.94 ms**、峰值 RSS **139.07 MiB**；
+  - `scripts/stress_large_pdf.sh` exit 0：120 MiB 矢量 PDF SVG 渲染 **187.37 ms** / 峰值 RSS **16.39 MiB**；329 MiB PDF 峰值 RSS **16.47 MiB**；
+  - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.22-android-arm64.apk` **33.1 MB**、`dist/meowo-1.0.0-alpha.22-linux-x64.tar.gz` **42.1 MB**；Linux 8s 冒烟 `exit 124` 无崩溃；
+  - Pixel 3 XL Android 15 真机实测通过 Alpha.19（笔型/书写窗）与 Alpha.20（既有 v2 PDF 自动迁移 v3、页面留白右侧笔记栏、连续滚动直接批注，logcat 零异常）；2560×1600 Pixel Tablet AVD 实测通过 Alpha.19 与 Alpha.22（等轴网格 + 一键分屏康奈尔伴随笔记本 + 双屏独立手写，logcat 零异常）；Windows x64 尚未在真实 Windows 主机编译实测。
+- 详情见 `docs/agent/reports/2026-12-21-alpha19-to-alpha22-delivery.md`。
