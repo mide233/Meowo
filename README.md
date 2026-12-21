@@ -3,12 +3,13 @@
 本地优先的手写笔记、文档与 PDF/EPUB 阅读批注应用。  
 Flutter（Material 3 UI）+ C++23 核心 + SQLite + MuPDF，支持 Android（手机 + 平板，`arm64-v8a`，Android 12+）、Linux x64 与 Windows x64（跨平台原生 `platform_fs` + Windows Ink）。
 
-当前版本：**Flagship Evolution（Sprints 1–13，分支 `feat/flagship-evolution`；基线 Alpha.24，文档与工作区 Schema v3，向后兼容只读 v2 `.meowo`）**。在 Alpha.19–Alpha.24 基础上持续演进交付：
+当前版本：**Flagship Evolution（Sprints 1–20，分支 `feat/flagship-evolution`；基线 Alpha.24，文档与工作区 Schema v3，向后兼容只读 v2 `.meowo`）**。在 Alpha.19–Alpha.24 基础上持续演进交付：
 - **旗舰墨水与精密绘图**：变宽丝带墨水引擎、O(1) 增量 GPU 墨水缓存、学习胶带（`BrushKind.tape`）+ 3 模式 WYSIWYG 贝塞尔/丝带 PDF 导出、120Hz 激光笔、磁吸对齐参考线 & 45° 角度 HUD、触感虚拟直尺（mm/cm 刻度与边锁绘图）、矢量印章库（内置 + 自定义）。
-- **学术排版与双向知识库**：纯 Dart 2D LaTeX 盒式渲染 + 统一 STEM 5 分类公式栏（笔记 / 闪卡 / 便签）、画布原位 Markdown 编辑与实时中英字数/阅读时长/标题大纲、自适应双页阅读（`ReaderLayout.spread`）与阅读速度 ETA、几何高亮/胶带摘录 + Readwise 导出 + 一键填空卡、离线 SM-2 记忆卡片 & 12 周学习热力图 + Anki TSV、Todo + IM 便签 + 双向知识反链检视器、`Ctrl+K` 全局命令面板、番茄专注计时器、纯矢量 0 KB 笔记本封面工作室。
+- **知识图谱、双向深链与 Liquid Study Board**：只读本地知识图谱与 1 跳局部星图、全编辑器 `[[Wiki-Link]]` 自动补全、画布圆角双链胶囊 + `rename_document` 原子重构、页码/区域深链（`[[Title#pN]]` / `[[Title#pN@l,t,r,b]]`）+ 玻璃态速览卡 + 1.8s 原位图表高亮回跳、阅读文本与 PDF/EPUB 2.5× 框选图表一键固定到点阵无限画布学习白板、120Hz 实时自动重路由贝塞尔卡片连线、一键思维导图 DAG / 瀑布流自动排布、选中卡片拓扑大纲复制与批量 SM-2 闪卡生成。
+- **学术排版与全栈知识管理**：纯 Dart 2D LaTeX 盒式渲染 + 统一 STEM 5 分类公式栏（笔记 / 闪卡 / 便签）、画布原位 Markdown 编辑与实时中英字数/阅读时长/标题大纲、自适应双页阅读（`ReaderLayout.spread`）与阅读速度 ETA、几何高亮/胶带摘录 + Readwise 导出 + 一键填空卡、离线 SM-2 记忆卡片 & 12 周学习热力图 + Anki TSV、Todo + IM 便签 + 双向知识反链检视器、`Ctrl+K` 全局命令面板、番茄专注计时器、纯矢量 0 KB 笔记本封面工作室。
 - **本地存储健康与整库备份（`.meowo-vault`）**：只读事务型 SQLite 健康检查与存储占用统计、异步 WAL 压缩优化、零外部依赖 CRC32 校验流式整库备份与非破坏性原子恢复（恢复前自动归档当前资料库）。
 
-> Flagship Evolution Sprints 1–13 最终验证（2026-12-22）：C++23 零警告、GTest **153/153**、`flutter analyze` **No issues found**、Flutter **641/641**、Android `arm64-v8a` Release APK **35.7 MB**（`< 50 MB`），Pixel 3 XL（Android 15）真机冷启动 **440–574 ms** 且全套新特性实拍与 Logcat 零异常。详见 [Flagship Evolution 交付报告](docs/agent/reports/2026-12-22-flagship-evolution-sprints-1-13.md) 与 D-058。
+> Flagship Evolution Sprints 1–20 最终验证（2026-12-22）：C++23 零警告、GTest **157/157**、`flutter analyze` **No issues found**、Flutter **664/664**、Android `arm64-v8a` Release APK **36.0 MB**（`< 50 MB`），Pixel 3 XL（Android 15）真机冷启动 **517–528 ms** 且全套新特性实拍与 Logcat 零异常。详见 [Sprints 1–13 交付报告](docs/agent/reports/2026-12-22-flagship-evolution-sprints-1-13.md)、[Sprints 14–20 交付报告](docs/agent/reports/2026-12-22-flagship-evolution-sprints-14-20.md) 与 D-058 / D-059。
 
 <details><summary>历史版本摘要（Alpha.19–Alpha.22）</summary>
 

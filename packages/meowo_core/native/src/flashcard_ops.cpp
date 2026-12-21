@@ -96,7 +96,32 @@ std::string ascii_lower_trimmed(std::string s) {
   return s;
 }
 
-// Strips a valid trailing page anchor `#p<digits>` (1..6 digits, non-zero)
+// Validates optional `@l,t,r,b` integer percentage suffix (0..100, l<r, t<b).
+bool is_valid_region_anchor_suffix(std::string_view suffix) {
+  if (suffix.empty()) return true;
+  if (suffix.front() != '@') return false;
+  suffix.remove_prefix(1);
+  int vals[4] = {0, 0, 0, 0};
+  size_t pos = 0;
+  for (int part = 0; part < 4; ++part) {
+    const size_t comma = (part < 3) ? suffix.find(',', pos) : std::string_view::npos;
+    if (part < 3 && comma == std::string_view::npos) return false;
+    std::string_view tok =
+        (part < 3) ? suffix.substr(pos, comma - pos) : suffix.substr(pos);
+    if (tok.empty() || tok.size() > 3) return false;
+    int v = 0;
+    for (char c : tok) {
+      if (c < '0' || c > '9') return false;
+      v = v * 10 + (c - '0');
+    }
+    if (v < 0 || v > 100) return false;
+    vals[part] = v;
+    if (part < 3) pos = comma + 1;
+  }
+  return vals[0] < vals[2] && vals[1] < vals[3];
+}
+
+// Strips a valid trailing page anchor `#p<digits>` or `#p<digits>@l,t,r,b`
 // while leaving literal `#` inside document titles like "C# Basics" untouched.
 std::string strip_wikilink_page_anchor(std::string raw) {
   raw = trim(std::move(raw));
@@ -104,16 +129,23 @@ std::string strip_wikilink_page_anchor(std::string raw) {
   if (hash != std::string::npos && hash > 0 && hash + 2 <= raw.size()) {
     const char p = raw[hash + 1];
     if (p == 'p' || p == 'P') {
-      const size_t digits_len = raw.size() - (hash + 2);
-      if (digits_len >= 1 && digits_len <= 6 && raw[hash + 2] != '0') {
+      const std::string_view after_p(raw.data() + hash + 2,
+                                     raw.size() - (hash + 2));
+      const size_t at = after_p.find('@');
+      const std::string_view digits =
+          (at == std::string_view::npos) ? after_p : after_p.substr(0, at);
+      const std::string_view region =
+          (at == std::string_view::npos) ? std::string_view{}
+                                         : after_p.substr(at);
+      if (digits.size() >= 1 && digits.size() <= 6 && digits[0] != '0') {
         bool all_digits = true;
-        for (size_t i = hash + 2; i < raw.size(); ++i) {
-          if (raw[i] < '0' || raw[i] > '9') {
+        for (char c : digits) {
+          if (c < '0' || c > '9') {
             all_digits = false;
             break;
           }
         }
-        if (all_digits) {
+        if (all_digits && is_valid_region_anchor_suffix(region)) {
           return trim(raw.substr(0, hash));
         }
       }

@@ -2120,9 +2120,9 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
   const json memo = core.call(
       {{"op", "create_memo"},
        {"basicMarkdown",
-        "Check [[Old Algebra#p3]], [[Old Algebra#p3|Fig 1]], and [[C# Basics#p2]]."}});
+        "Check [[Old Algebra#p3]], [[Old Algebra#p3@16,24,84,60]], [[Old Algebra#p3|Fig 1]], and [[C# Basics#p2]]."}});
 
-  // Backlinks resolve anchored links to base document titles (including C# Basics).
+  // Backlinks resolve anchored links (including @l,t,r,b region anchors) to base titles.
   const json alg_bl =
       core.call({{"op", "list_document_backlinks"}, {"documentId", book_id}});
   EXPECT_EQ(alg_bl["counts"]["memos"].get<int64_t>(), 1);
@@ -2142,11 +2142,11 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
   EXPECT_TRUE(found_alg_edge);
   EXPECT_TRUE(found_cs_edge);
 
-  // Renaming preserves `#p3`, `|Fig 1`, and literal `#` in "C# Basics#p2"!
+  // Renaming preserves `#p3`, `#p3@16,24,84,60`, `|Fig 1`, and literal `#` in "C# Basics#p2"!
   const json r1 = core.call({{"op", "rename_document"},
                              {"id", book_id},
                              {"title", "Modern Algebra"}});
-  EXPECT_EQ(r1["updatedWikiLinks"].get<int64_t>(), 2);
+  EXPECT_EQ(r1["updatedWikiLinks"].get<int64_t>(), 3);
   const json r2 = core.call({{"op", "rename_document"},
                              {"id", csharp_id},
                              {"title", "C# Advanced"}});
@@ -2156,7 +2156,7 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
       core.call({{"op", "get_memo"}, {"id", memo["memo"]["id"]}})["memo"];
   EXPECT_EQ(
       memo_after["basicMarkdown"],
-      "Check [[Modern Algebra#p3]], [[Modern Algebra#p3|Fig 1]], and [[C# Advanced#p2]].");
+      "Check [[Modern Algebra#p3]], [[Modern Algebra#p3@16,24,84,60]], [[Modern Algebra#p3|Fig 1]], and [[C# Advanced#p2]].");
 
   // Document literally named "Sprint #p2" matches directly for backlinks,
   // graph edges, and rename refactoring without stripping #p2.

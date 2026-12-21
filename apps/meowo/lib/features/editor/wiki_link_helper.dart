@@ -212,11 +212,13 @@ Future<void> openOrCreateWikiLink(
         await workspace.openDocumentInSplitAtPage(
           match.id,
           pageIndex: parsed.pageIndex,
+          focusNormalizedRegion: parsed.normalizedRegion,
         );
       } else {
         await workspace.openDocumentAtPage(
           match.id,
           pageIndex: parsed.pageIndex,
+          focusNormalizedRegion: parsed.normalizedRegion,
         );
       }
       if (context.mounted) {

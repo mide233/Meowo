@@ -866,8 +866,13 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   /// Opens [id] and jumps immediately to [pageIndex] when valid (used by
-  /// cross-feature Reader ↔ Memo ↔ Todo deep-link chips).
-  Future<void> openDocumentAtPage(String id, {int? pageIndex}) async {
+  /// cross-feature Reader ↔ Memo ↔ Todo deep-link chips), optionally pulsing a
+  /// focus halo over [focusNormalizedRegion].
+  Future<void> openDocumentAtPage(
+    String id, {
+    int? pageIndex,
+    Rect? focusNormalizedRegion,
+  }) async {
     await openDocument(id);
     final tab = activeTab;
     if (_disposed || tab == null || tab.isDisposed || tab.documentId != id) {
@@ -879,6 +884,12 @@ class WorkspaceController extends ChangeNotifier {
         pageIndex != tab.pageIndex) {
       await tab.goToPage(pageIndex);
     }
+    if (!_disposed &&
+        !tab.isDisposed &&
+        focusNormalizedRegion != null &&
+        focusNormalizedRegion.isFinite) {
+      tab.pulseRegionFocus(tab.pageIndex, focusNormalizedRegion);
+    }
   }
 
   /// Opens [id] in the split-screen companion pane alongside the active tab
@@ -886,11 +897,19 @@ class WorkspaceController extends ChangeNotifier {
   /// [id] is already the primary tab), flushes any replaced companion tab,
   /// restores foreground resources, and navigates to [pageIndex] BEFORE
   /// mounting the pane so there is never a wrong-page flash.
-  Future<void> openDocumentInSplitAtPage(String id, {int? pageIndex}) async {
+  Future<void> openDocumentInSplitAtPage(
+    String id, {
+    int? pageIndex,
+    Rect? focusNormalizedRegion,
+  }) async {
     if (_disposed) return;
     final primary = activeTab;
     if (primary == null || primary.documentId == id) {
-      await openDocumentAtPage(id, pageIndex: pageIndex);
+      await openDocumentAtPage(
+        id,
+        pageIndex: pageIndex,
+        focusNormalizedRegion: focusNormalizedRegion,
+      );
       return;
     }
     final prevSecondary = secondaryTab;
@@ -946,6 +965,9 @@ class WorkspaceController extends ChangeNotifier {
       secondaryTab = target;
     }
     _notify();
+    if (focusNormalizedRegion != null && focusNormalizedRegion.isFinite) {
+      target.pulseRegionFocus(target.pageIndex, focusNormalizedRegion);
+    }
   }
 
   bool _pinningExcerpt = false;
@@ -1274,6 +1296,7 @@ class WorkspaceController extends ChangeNotifier {
         aspectRatio: rendered.width / rendered.height,
         sourceTitle: resolved.baseTitle,
         sourcePageIndex: sourceDocumentPageIndex,
+        normalizedRegion: Rect.fromLTRB(l, t, r, b),
       );
       if (added == null) {
         try {

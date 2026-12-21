@@ -1818,12 +1818,61 @@ std::optional<std::string> rewrite_wikilinks_in_markdown(
                       hash + 2 <= trimmed_target.size() &&
                       (trimmed_target[hash + 1] == 'p' ||
                        trimmed_target[hash + 1] == 'P')) {
-                    const size_t digits_len = trimmed_target.size() - (hash + 2);
-                    if (digits_len >= 1 && digits_len <= 6 &&
-                        trimmed_target[hash + 2] != '0') {
+                    const std::string_view after_p =
+                        trimmed_target.substr(hash + 2);
+                    const size_t at = after_p.find('@');
+                    const std::string_view digits =
+                        (at == std::string_view::npos) ? after_p
+                                                       : after_p.substr(0, at);
+                    const std::string_view region =
+                        (at == std::string_view::npos) ? std::string_view{}
+                                                       : after_p.substr(at);
+                    bool region_ok = region.empty();
+                    if (!region_ok && region.front() == '@') {
+                      std::string_view body = region.substr(1);
+                      int vals[4] = {0, 0, 0, 0};
+                      size_t rpos = 0;
+                      region_ok = true;
+                      for (int part = 0; part < 4; ++part) {
+                        const size_t comma =
+                            (part < 3) ? body.find(',', rpos)
+                                       : std::string_view::npos;
+                        if (part < 3 && comma == std::string_view::npos) {
+                          region_ok = false;
+                          break;
+                        }
+                        std::string_view tok =
+                            (part < 3) ? body.substr(rpos, comma - rpos)
+                                       : body.substr(rpos);
+                        if (tok.empty() || tok.size() > 3) {
+                          region_ok = false;
+                          break;
+                        }
+                        int v = 0;
+                        for (char c : tok) {
+                          if (c < '0' || c > '9') {
+                            region_ok = false;
+                            break;
+                          }
+                          v = v * 10 + (c - '0');
+                        }
+                        if (!region_ok || v < 0 || v > 100) {
+                          region_ok = false;
+                          break;
+                        }
+                        vals[part] = v;
+                        if (part < 3) rpos = comma + 1;
+                      }
+                      if (region_ok &&
+                          !(vals[0] < vals[2] && vals[1] < vals[3])) {
+                        region_ok = false;
+                      }
+                    }
+                    if (region_ok && digits.size() >= 1 && digits.size() <= 6 &&
+                        digits[0] != '0') {
                       bool all_digits = true;
-                      for (size_t k = hash + 2; k < trimmed_target.size(); ++k) {
-                        if (trimmed_target[k] < '0' || trimmed_target[k] > '9') {
+                      for (char c : digits) {
+                        if (c < '0' || c > '9') {
                           all_digits = false;
                           break;
                         }

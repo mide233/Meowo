@@ -262,6 +262,36 @@ class EditorController extends ChangeNotifier {
   int _bookSearchGeneration = 0;
   int _searchNavigationGeneration = 0;
 
+  // Ephemeral (never persisted) exact-region focus halo pulsed when jumping
+  // back from a Study Board visual excerpt `[[Book#pN@l,t,r,b]]`.
+  ({int pageIndex, ui.Rect normalizedRect, int generation})? _regionFocusHalo;
+  int _regionFocusGeneration = 0;
+  Timer? _regionFocusTimer;
+
+  ({int pageIndex, ui.Rect normalizedRect, int generation})? get regionFocusHalo =>
+      _regionFocusHalo;
+
+  /// Briefly pulses a glowing highlight rectangle over [normalizedRect] on
+  /// [pageIndex] (auto-clears after 1.8s; never mutates document state).
+  void pulseRegionFocus(int pageIndex, ui.Rect normalizedRect) {
+    if (_disposed || !normalizedRect.isFinite || normalizedRect.isEmpty) return;
+    _regionFocusTimer?.cancel();
+    final gen = ++_regionFocusGeneration;
+    _regionFocusHalo = (
+      pageIndex: pageIndex,
+      normalizedRect: normalizedRect,
+      generation: gen,
+    );
+    _regionFocusTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (_disposed) return;
+      if (_regionFocusHalo?.generation == gen) {
+        _regionFocusHalo = null;
+        _notify();
+      }
+    });
+    _notify();
+  }
+
   // Bookmarks.
   final List<BookmarkEntry> _bookmarks = [];
 
@@ -5282,6 +5312,7 @@ class EditorController extends ChangeNotifier {
     required double aspectRatio,
     required String sourceTitle,
     required int sourcePageIndex,
+    ui.Rect? normalizedRegion,
   }) {
     if (!_requireWritable() || assetId.isEmpty) return null;
     _commitLiveGestures();
@@ -5309,7 +5340,11 @@ class EditorController extends ChangeNotifier {
     final captionWidth = _meta.isInfinite
         ? math.max(imgWidth, 220.0)
         : math.min(math.max(imgWidth, 220.0), math.max(120.0, page.width - 48.0));
-    final captionMd = formatPageWikiLink(sourceTitle, sourcePageIndex);
+    final captionMd = formatPageWikiLink(
+      sourceTitle,
+      sourcePageIndex,
+      normalizedRegion: normalizedRegion,
+    );
     final captionText = captionMd.isEmpty ? sourceTitle : captionMd;
     final inkColor =
         _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
@@ -6807,6 +6842,9 @@ class EditorController extends ChangeNotifier {
     _clearScrollZoomTiles();
     _deferredNotifyTimer?.cancel();
     _deferredNotifyTimer = null;
+    _regionFocusTimer?.cancel();
+    _regionFocusTimer = null;
+    _regionFocusHalo = null;
     _thumbnails.clear();
     brushState.dispose();
     saveStatusNotifier.dispose();

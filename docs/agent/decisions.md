@@ -241,3 +241,16 @@
   - Android `arm64-v8a` Release APK **35.7 MB**（`< 50 MB`）；
   - **Pixel 3 XL（Android 15）真机实测**：冷启动 440–574 ms，实拍验证存储健康/本地整库备份弹窗、皮面手账自定义封面与书架渲染、虚拟直尺、便签详情 STEM 公式栏与实时字数统计、5 标签知识反链检视器与印章库，Logcat 零异常。
 - 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-1-13.md`。
+
+## D-059 · Flagship Evolution（Sprints 14–20：知识图谱 / 双向深链 / Liquid Study Board / 可视化框选与自动排布）
+
+- 状态：`Delivered / Real-Device Verified（2026-12-22；分支 feat/flagship-evolution，文档与工作区 Schema v3；本地提交，未 push、未发布）`
+- 决策与实现：
+  1. **本地知识图谱与双向 `[[Wiki-Link]]` 闭环（Sprints 14–16）**：新增只读原生 `get_knowledge_graph` 与 60fps 力导向交互知识图谱（含 1 跳局部星图）、全编辑器内联 `[[` 自动补全、富 Markdown 与画布可点击圆角双链胶囊（支持表格/旋转文本框/阅读模式/滚动视图）、以及 `rename_document` 原子双链与 `source_ref_json $.documentTitle` 无损重构（完整保护代码块/行内数学公式/重名歧义与 256B UTF-8 上限）。
+  2. **页码与区域级深链 + 玻璃态速览卡（Sprints 17 & 20）**：支持 `[[Title#pN]]` 与 `[[Title#pN@l,t,r,b]]`（保留 `C# Basics`/`Sprint #p2` 字面标题与 C++ 图谱/反链/重命名兼容），画布点击弹出玻璃态速览卡（实时页内容预览、打开、宽屏 `>=680dp` 分屏打开、复制链接、一键新建），支持编辑/阅读“复制页面双链”与双向跳回原页并脉冲高亮原始图表区域（1.8s 瞬态光晕，零文档写入）。
+  3. **Liquid Study Board 可视化研究白板（Sprints 18–19）**：阅读选中文本一键固定到点阵无限画布学习白板（宽屏自动分屏联动），支持 PDF/EPUB 交互式框选截图（原生 MuPDF 2.5× 局部裁剪 + 1 MiB 流式 PNG 写入 + 附带 `[[Book#pN@l,t,r,b]]` 深链标题），支持卡片间实时自动重路由贝塞尔箭头连线（`StrokeElement.fromElementId`/`toElementId` 严格 `safe_id` 校验与 MPK1 持久化）、一键思维导图 DAG / 瀑布流自动排布（单步撤销）、以及选中卡片拓扑排序大纲复制与批量 SM-2 闪卡生成。
+- 验证结果：
+  - C++23 Linux & Android `arm64-v8a` **0 警告**，GTest **157/157 PASS**；`flutter analyze` **0 issues**；Flutter **664/664 PASS**；
+  - Android `arm64-v8a` Release APK **36.0 MB**（`< 50 MB`）；
+  - **Pixel 3 XL（Android 15）真机实测**：冷启动 517–528 ms，完整实拍知识图谱、局部 1 跳星图、画布圆角双链胶囊、玻璃态速览卡、复制页面双链、文本/框选色轮图表固定到学习白板，Logcat 零异常。
+- 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-14-20.md`。

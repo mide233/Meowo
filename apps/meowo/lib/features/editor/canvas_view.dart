@@ -372,6 +372,7 @@ class CanvasViewState extends State<CanvasView>
     controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
+    _scheduleRegionFocusIfNeeded();
   }
 
   void _stopZoomAnimation() {
@@ -555,8 +556,11 @@ class CanvasViewState extends State<CanvasView>
       _lastAnimatedPageId = widget.controller.page?.id;
       _lastAnimatedPageIndex = widget.controller.pageIndex;
       _pageTurnAnimController.value = 1.0;
+      _observedRegionFocusGeneration = 0;
+      _scheduleRegionFocusIfNeeded();
       return;
     }
+    _scheduleRegionFocusIfNeeded();
     final page = controller.page;
     if (page == null) return;
     if (_fittedPageId != null && _fittedPageId != page.id) {
@@ -585,8 +589,45 @@ class CanvasViewState extends State<CanvasView>
     _pendingSearchRevealActiveIndex = null;
   }
 
+  int _observedRegionFocusGeneration = 0;
+
+  void _scheduleRegionFocusIfNeeded() {
+    if (!mounted) return;
+    final halo = controller.regionFocusHalo;
+    if (halo == null ||
+        halo.generation == _observedRegionFocusGeneration ||
+        halo.pageIndex != controller.pageIndex) {
+      return;
+    }
+    _observedRegionFocusGeneration = halo.generation;
+    final expectedGen = halo.generation;
+    final expectedController = controller;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !identical(controller, expectedController) ||
+          controller.isDisposed) {
+        return;
+      }
+      final current = controller.regionFocusHalo;
+      final page = controller.page;
+      if (current == null ||
+          current.generation != expectedGen ||
+          page == null ||
+          current.pageIndex != controller.pageIndex) {
+        return;
+      }
+      final nr = current.normalizedRect;
+      final center = Offset(
+        nr.center.dx * page.width,
+        nr.center.dy * page.height,
+      );
+      revealPagePoint(center, minZoom: 1.8);
+    });
+  }
+
   void _onControllerChanged() {
     if (!mounted) return;
+    _scheduleRegionFocusIfNeeded();
     final generation = controller.searchNavigationGeneration;
     if (generation == _observedSearchNavigationGeneration) return;
     _observedSearchNavigationGeneration = generation;
@@ -1460,6 +1501,16 @@ class CanvasViewState extends State<CanvasView>
           EditorTool.laser => SystemMouseCursors.precise,
         };
         final searchHighlights = _searchHighlightsFor(page);
+        final halo = controller.regionFocusHalo;
+        final Rect? regionFocusRect =
+            (!_isInfinite && halo != null && halo.pageIndex == controller.pageIndex)
+                ? Rect.fromLTRB(
+                    halo.normalizedRect.left * page.width,
+                    halo.normalizedRect.top * page.height,
+                    halo.normalizedRect.right * page.width,
+                    halo.normalizedRect.bottom * page.height,
+                  )
+                : null;
         final textSelectionQuads = controller.selectedTextQuads;
         final textSelectionStart = controller.selectionStart;
         final textSelectionEnd = controller.selectionEnd;
@@ -1567,6 +1618,7 @@ class CanvasViewState extends State<CanvasView>
                                 textSelectionStart: textSelectionStart,
                                 textSelectionEnd: textSelectionEnd,
                                 searchHighlights: searchHighlights,
+                                regionFocusRect: regionFocusRect,
                                 bookLinks: bookLinks,
                                 showLinkOverlays:
                                     controller.meta.isBook &&
@@ -3794,6 +3846,7 @@ class _CanvasPainter extends CustomPainter {
     required this.textSelectionStart,
     required this.textSelectionEnd,
     required this.searchHighlights,
+    this.regionFocusRect,
     required this.bookLinks,
     required this.showLinkOverlays,
     this.darkSurface = false,
@@ -3817,6 +3870,7 @@ class _CanvasPainter extends CustomPainter {
   final Offset? textSelectionStart;
   final Offset? textSelectionEnd;
   final List<ReaderSearchHighlight> searchHighlights;
+  final Rect? regionFocusRect;
   final List<BookLink> bookLinks;
   final bool showLinkOverlays;
   final bool darkSurface;
@@ -3843,6 +3897,23 @@ class _CanvasPainter extends CustomPainter {
 
   void _paintLiveOverlay(Canvas canvas) {
     paintReaderSearchHighlights(canvas, searchHighlights, scale: scale);
+    if (regionFocusRect != null && !regionFocusRect!.isEmpty) {
+      final haloRRect = RRect.fromRectAndRadius(
+        regionFocusRect!,
+        Radius.circular(6.0 / math.max(scale, 0.5)),
+      );
+      canvas.drawRRect(
+        haloRRect,
+        Paint()..color = const Color(0xFFB4692A).withValues(alpha: 0.16),
+      );
+      canvas.drawRRect(
+        haloRRect,
+        Paint()
+          ..color = const Color(0xFFB4692A).withValues(alpha: 0.92)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.6 / math.max(scale, 0.5),
+      );
+    }
     paintReaderLinkOverlays(
       canvas,
       bookLinks,
@@ -4108,6 +4179,7 @@ class _CanvasPainter extends CustomPainter {
         textSelectionStart != oldDelegate.textSelectionStart ||
         textSelectionEnd != oldDelegate.textSelectionEnd ||
         !listEquals(searchHighlights, oldDelegate.searchHighlights) ||
+        regionFocusRect != oldDelegate.regionFocusRect ||
         !listEquals(bookLinks, oldDelegate.bookLinks) ||
         showLinkOverlays != oldDelegate.showLinkOverlays ||
         darkSurface != oldDelegate.darkSurface) {
