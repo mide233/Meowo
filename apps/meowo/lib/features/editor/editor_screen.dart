@@ -30,6 +30,7 @@ import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
 import 'reader_spread_view.dart';
 import 'reader_ui.dart';
+import 'study_board_logic.dart';
 import 'study_dialogs.dart';
 import '../study/knowledge_graph_screen.dart';
 import '../study/study_review_screen.dart';
@@ -970,6 +971,11 @@ class EditorScreenState extends State<EditorScreen>
                 onReaderChromeToggle: isReader ? _toggleReaderChrome : null,
                 onExternalLinkTap: _openExternalLink,
                 onOpenWikiLink: (target) => unawaited(_openCanvasWikiLink(target)),
+                onCopySelectionOutline: () =>
+                    unawaited(_copySelectedCardsOutline()),
+                onCreateFlashcardsFromSelection: controller.readOnly
+                    ? null
+                    : () => unawaited(_createFlashcardsFromSelectedCards()),
                 onSaveFailure: _notifySaveFailure,
               ),
             );
@@ -1018,6 +1024,9 @@ class EditorScreenState extends State<EditorScreen>
           onMakeFlashcard: controller.readOnly
               ? null
               : () => unawaited(_makeFlashcardFromSelection()),
+          onPinToStudyBoard: controller.readOnly
+              ? null
+              : () => unawaited(_pinSelectedTextToStudyBoard()),
         ),
       );
 
@@ -1733,6 +1742,130 @@ class EditorScreenState extends State<EditorScreen>
       context.l10n.studyFlashcardAdded,
       bottomMargin: controller.readerMode ? 118.0 : null,
     );
+  }
+
+  Future<void> _pinSelectedTextToStudyBoard() async {
+    if (controller.isDisposed || controller.readOnly) return;
+    final raw = controller.selectedText.trim();
+    if (raw.isEmpty) return;
+    // Use controller.pageIndex (authoritative page of controller.selectedText,
+    // matching _currentSelectionSourceRef) so slight scrolling never stamps
+    // the wrong #pN anchor.
+    final sourcePageIndex = controller.pageIndex;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final l10n = context.l10n;
+    try {
+      final pinned = await widget.workspace.pinExcerptToStudyBoard(
+        sourceDocId: controller.documentId,
+        sourceTitle: controller.meta.title,
+        sourcePageIndex: sourcePageIndex,
+        excerpt: raw,
+        viewportWidth: viewportWidth,
+        isInfiniteSource: controller.meta.isInfinite,
+        boardSuffix: l10n.studyBoardSuffix,
+      );
+      if (pinned == null || !mounted || controller.isDisposed) return;
+      controller.clearTextSelection();
+      final bottomMargin = controller.readerMode
+          ? _readerSearchNoticeBottomMargin(
+              searchBarWillBeVisible: _readerSearchBarVisible,
+            )
+          : null;
+      final action = pinned.openedInSplit
+          ? null
+          : SnackBarAction(
+              label: l10n.knowledgeGraphOpenNode,
+              onPressed: () {
+                unawaited(
+                  _runGuarded(() async {
+                    await widget.workspace.openDocument(pinned.board.documentId);
+                  }),
+                );
+              },
+            );
+      _showSnack(
+        l10n.pinnedToStudyBoard,
+        action: action,
+        duration: const Duration(seconds: 3),
+        bottomMargin: bottomMargin,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnack(describeError(l10n, error));
+    }
+  }
+
+  Future<void> _copySelectedCardsOutline() async {
+    if (controller.isDisposed) return;
+    final outline = controller.buildSelectedCardsOutline().trim();
+    if (outline.isEmpty) return;
+    final l10n = context.l10n;
+    try {
+      await Clipboard.setData(ClipboardData(text: outline));
+      if (!mounted) return;
+      _showSnack(l10n.selectionOutlineCopied);
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(l10n.copyFailed);
+    }
+  }
+
+  Future<void> _createFlashcardsFromSelectedCards() async {
+    if (controller.isDisposed || controller.readOnly) return;
+    final cards = sortCardsInReadingOrder(controller.selectedTextElements)
+        .whereType<TextElement>()
+        .toList();
+    if (cards.isEmpty) return;
+    final l10n = context.l10n;
+    final deck = truncateUtf8Bytes(
+      controller.meta.title.replaceAll('\u0000', '').trim(),
+      56,
+      suffix: '',
+    );
+    final ref = SourceRef(
+      documentId: controller.documentId,
+      documentTitle: truncateUtf8Bytes(
+        controller.meta.title.replaceAll('\u0000', '').trim(),
+        240,
+      ),
+      pageIndex: controller.pageIndex,
+      pageLabel: truncateUtf8Bytes(
+        controller.pageLabelOrNumber(controller.pageIndex),
+        60,
+      ),
+    );
+    var created = 0;
+    Object? lastError;
+    for (final card in cards) {
+      final pair = extractFlashcardPairFromTextCard(card);
+      if (pair == null) continue;
+      final front = truncateUtf8Bytes(
+        pair.front.replaceAll('\u0000', '').trim(),
+        4000,
+      );
+      final back = truncateUtf8Bytes(
+        pair.back.replaceAll('\u0000', '').trim(),
+        8000,
+      );
+      if (front.isEmpty || back.isEmpty) continue;
+      try {
+        widget.workspace.repository.createFlashcard(
+          frontMarkdown: front,
+          backMarkdown: back,
+          deck: deck,
+          sourceRef: ref,
+        );
+        created++;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!mounted) return;
+    if (created > 0) {
+      _showSnack(l10n.flashcardsCreatedFromCards(created));
+    } else if (lastError != null) {
+      _showSnack(describeError(l10n, lastError));
+    }
   }
 
   Future<void> _smartCropReaderPage() async {

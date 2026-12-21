@@ -363,9 +363,32 @@ void validate_element_payload(const json& data) {
       throw CoreError("bad_request", "Element opacity must be between 0 and 1");
     }
   }
-  for (const char* key : {"color", "align", "markdown", "name", "mime", "assetId", "brush"}) {
+  for (const char* key : {"color", "align", "markdown", "name", "mime", "assetId", "brush",
+                          "fromElementId", "toElementId"}) {
     if (data.contains(key) && !data[key].is_null() && !data[key].is_string()) {
       throw CoreError("bad_request", std::string("Expected string element field: ") + key);
+    }
+  }
+  const bool has_from =
+      data.contains("fromElementId") && !data["fromElementId"].is_null();
+  const bool has_to =
+      data.contains("toElementId") && !data["toElementId"].is_null();
+  if (has_from || has_to) {
+    if (type != "stroke") {
+      throw CoreError("bad_request",
+                      "Connector endpoints are only valid on stroke elements");
+    }
+    if (has_from && !safe_id(data["fromElementId"].get_ref<const std::string&>())) {
+      throw CoreError("bad_request", "Invalid connector fromElementId");
+    }
+    if (has_to && !safe_id(data["toElementId"].get_ref<const std::string&>())) {
+      throw CoreError("bad_request", "Invalid connector toElementId");
+    }
+    if (has_from && has_to &&
+        data["fromElementId"].get_ref<const std::string&>() ==
+            data["toElementId"].get_ref<const std::string&>()) {
+      throw CoreError("bad_request",
+                      "Connector endpoints must reference distinct elements");
     }
   }
   if (data.contains("brush") && !data["brush"].is_null()) {

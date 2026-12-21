@@ -945,6 +945,189 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
   }
 
+  bool _pinningExcerpt = false;
+
+  /// Pins a book/note excerpt card onto the companion Study Board (reusing an
+  /// active non-book split pane, an existing `<Title> — <boardSuffix>` board,
+  /// or creating a new dot-grid Infinite Canvas Study Board).
+  ///
+  /// On wide viewports (`>= kSplitScreenMinWidth`), automatically reveals the
+  /// Study Board in Split View next to the reader; on narrow viewports it saves
+  /// quietly so the reader stays uninterrupted.
+  Future<({EditorController board, bool openedInSplit})?> pinExcerptToStudyBoard({
+    required String sourceDocId,
+    required String sourceTitle,
+    required int sourcePageIndex,
+    required String excerpt,
+    required double viewportWidth,
+    bool isInfiniteSource = false,
+    String boardSuffix = 'Study Board',
+  }) async {
+    if (_disposed || readOnly || _pinningExcerpt) return null;
+    final cleanExcerpt = excerpt.trim();
+    if (cleanExcerpt.isEmpty) return null;
+
+    _pinningExcerpt = true;
+    try {
+      // 1. On wide viewports (>= kSplitScreenMinWidth), prefer an already-open
+      // non-book companion tab in Split View.
+      final splitVisible = viewportWidth >= kSplitScreenMinWidth;
+      EditorController? board;
+      final sourceTab =
+          _tabs.where((t) => t.documentId == sourceDocId && !t.isDisposed).firstOrNull;
+      final companion = (splitVisible && sourceTab != null)
+          ? companionTabFor(sourceTab)
+          : null;
+      if (companion != null &&
+          !companion.isDisposed &&
+          !companion.readOnly &&
+          !companion.meta.isBook &&
+          companion.documentId != sourceDocId) {
+        board = companion;
+      }
+
+      // 2. Otherwise look for an existing "<SourceTitle> — <boardSuffix>" board,
+      // fitting cleanly inside C++ validate_title's 500-byte UTF-8 cap so
+      // lookups always match persisted titles.
+      final baseTitle = sourceTitle.trim().isEmpty ? 'Notes' : sourceTitle.trim();
+      final suffixPart = ' — $boardSuffix';
+      final suffixBytes = utf8.encode(suffixPart).length;
+      final baseBudget = (500 - suffixBytes).clamp(32, 460);
+      final fittedBase = truncateUtf8Bytes(baseTitle, baseBudget, suffix: '');
+      final boardTitle = '$fittedBase$suffixPart';
+      final boardTitleLower = boardTitle.toLowerCase();
+
+      if (board == null) {
+        DocumentSummary? existingDoc;
+        for (final d in allActiveDocuments) {
+          if (!d.isDeleted &&
+              d.id != sourceDocId &&
+              d.kind != DocumentKind.book &&
+              d.title.trim().toLowerCase() == boardTitleLower) {
+            existingDoc = d;
+            break;
+          }
+        }
+        if (existingDoc == null) {
+          try {
+            for (final d in repository.listDocuments(trash: false)) {
+              if (!d.isDeleted &&
+                  d.id != sourceDocId &&
+                  d.kind != DocumentKind.book &&
+                  d.title.trim().toLowerCase() == boardTitleLower) {
+                existingDoc = d;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+        if (existingDoc != null) {
+          final existingId = existingDoc.id;
+          final openExisting =
+              _tabs.where((t) => t.documentId == existingId && !t.isDisposed).firstOrNull;
+          if (openExisting != null) {
+            board = openExisting;
+          } else {
+            if (!_openingDocumentIds.add(existingId)) return null;
+            try {
+              final opened = repository.openDocument(existingId);
+              final ctrl = _makeController(opened);
+              await ctrl.initialize();
+              if (_disposed) {
+                ctrl.dispose();
+                return null;
+              }
+              _tabs.add(ctrl);
+              board = ctrl;
+            } finally {
+              _openingDocumentIds.remove(existingId);
+            }
+          }
+        } else {
+          // 3. Auto-create a fresh dot-grid Infinite Canvas Study Board.
+          final opened = repository.createDocument(
+            title: boardTitle,
+            kind: DocumentKind.infinite,
+            background: PageBackground.dotted,
+          );
+          if (_disposed) return null;
+          final newId = opened.document.id;
+          _openingDocumentIds.add(newId);
+          try {
+            final ctrl = _makeController(opened);
+            await ctrl.initialize();
+            if (_disposed) {
+              ctrl.dispose();
+              return null;
+            }
+            _tabs.add(ctrl);
+            board = ctrl;
+          } finally {
+            _openingDocumentIds.remove(newId);
+          }
+        }
+      }
+
+      if (_disposed || board.isDisposed) return null;
+      final added = board.addExcerptCard(
+        sourceTitle: baseTitle,
+        sourcePageIndex: sourcePageIndex,
+        excerpt: cleanExcerpt,
+        isInfiniteSource: isInfiniteSource,
+      );
+      if (added == null) {
+        throw MeowoException(
+          'layer_locked',
+          'Unable to pin excerpt onto the Study Board.',
+        );
+      }
+      final saved = await board.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save pinned excerpt to Study Board.',
+        );
+      }
+      if (_disposed || board.isDisposed) return null;
+
+      var openedInSplit =
+          splitVisible &&
+          isSplitScreen &&
+          (identical(activeTab, board) || identical(secondaryTab, board));
+      if (splitVisible &&
+          activeTab != null &&
+          !identical(activeTab, board)) {
+        final prevSecondary = secondaryTab;
+        if (prevSecondary != null &&
+            !prevSecondary.isDisposed &&
+            !identical(prevSecondary, board)) {
+          final prevSaved = await prevSecondary.flush();
+          if (!prevSaved) {
+            throw MeowoException(
+              'save_failed',
+              'Unable to save the split document before switching.',
+            );
+          }
+        }
+        if (!_disposed &&
+            !board.isDisposed &&
+            activeTab != null &&
+            !identical(activeTab, board)) {
+          board.ensureForegroundResources();
+          secondaryTab = board;
+          openedInSplit = true;
+        }
+      } else if (!openedInSplit) {
+        releaseBackgroundTabResources();
+      }
+      _notify();
+      unawaited(refresh(reloadReadingProgress: false));
+      return (board: board, openedInSplit: openedInSplit);
+    } finally {
+      _pinningExcerpt = false;
+    }
+  }
+
   /// Navigates to any cross-feature [SourceRef]: opens the linked document at
   /// its exact page, or switches to the Memos section when referencing a memo.
   Future<bool> openSourceRef(SourceRef ref) async {

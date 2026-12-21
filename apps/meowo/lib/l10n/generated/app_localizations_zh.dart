@@ -2497,4 +2497,35 @@ class AppLocalizationsZh extends AppLocalizations {
   String wikiLinkPeekPageBadge(int page, int total) {
     return '第 $page / $total 页';
   }
+
+  @override
+  String get pinToStudyBoard => '固定到学习白板';
+
+  @override
+  String get pinnedToStudyBoard => '已固定到学习白板';
+
+  @override
+  String get studyBoardSuffix => '学习白板';
+
+  @override
+  String get connectSelectedCards => '连接卡片';
+
+  @override
+  String connectedCardsNotice(int count) {
+    return '已建立 $count 条连线';
+  }
+
+  @override
+  String get copySelectionOutline => '复制大纲';
+
+  @override
+  String get selectionOutlineCopied => '已复制整合大纲';
+
+  @override
+  String get flashcardsFromSelection => '生成闪卡';
+
+  @override
+  String flashcardsCreatedFromCards(int count) {
+    return '已生成 $count 张闪卡';
+  }
 }

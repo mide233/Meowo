@@ -934,6 +934,25 @@
       "total": { "type": "int" }
     }
   },
+  "pinToStudyBoard": "固定到学习白板",
+  "pinnedToStudyBoard": "已固定到学习白板",
+  "studyBoardSuffix": "学习白板",
+  "connectSelectedCards": "连接卡片",
+  "connectedCardsNotice": "已建立 {count} 条连线",
+  "@connectedCardsNotice": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "copySelectionOutline": "复制大纲",
+  "selectionOutlineCopied": "已复制整合大纲",
+  "flashcardsFromSelection": "生成闪卡",
+  "flashcardsCreatedFromCards": "已生成 {count} 张闪卡",
+  "@flashcardsCreatedFromCards": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -4777,6 +4777,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Page {page} of {total}'**
   String wikiLinkPeekPageBadge(int page, int total);
+
+  /// No description provided for @pinToStudyBoard.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin to Study Board'**
+  String get pinToStudyBoard;
+
+  /// No description provided for @pinnedToStudyBoard.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned to Study Board'**
+  String get pinnedToStudyBoard;
+
+  /// No description provided for @studyBoardSuffix.
+  ///
+  /// In en, this message translates to:
+  /// **'Study Board'**
+  String get studyBoardSuffix;
+
+  /// No description provided for @connectSelectedCards.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect cards'**
+  String get connectSelectedCards;
+
+  /// No description provided for @connectedCardsNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected {count} link(s)'**
+  String connectedCardsNotice(int count);
+
+  /// No description provided for @copySelectionOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy outline'**
+  String get copySelectionOutline;
+
+  /// No description provided for @selectionOutlineCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Synthesis outline copied'**
+  String get selectionOutlineCopied;
+
+  /// No description provided for @flashcardsFromSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Make flashcards'**
+  String get flashcardsFromSelection;
+
+  /// No description provided for @flashcardsCreatedFromCards.
+  ///
+  /// In en, this message translates to:
+  /// **'Created {count} flashcard(s)'**
+  String flashcardsCreatedFromCards(int count);
 }
 
 class _AppLocalizationsDelegate

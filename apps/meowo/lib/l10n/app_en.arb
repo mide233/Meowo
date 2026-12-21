@@ -934,6 +934,25 @@
       "total": { "type": "int" }
     }
   },
+  "pinToStudyBoard": "Pin to Study Board",
+  "pinnedToStudyBoard": "Pinned to Study Board",
+  "studyBoardSuffix": "Study Board",
+  "connectSelectedCards": "Connect cards",
+  "connectedCardsNotice": "Connected {count} link(s)",
+  "@connectedCardsNotice": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "copySelectionOutline": "Copy outline",
+  "selectionOutlineCopied": "Synthesis outline copied",
+  "flashcardsFromSelection": "Make flashcards",
+  "flashcardsCreatedFromCards": "Created {count} flashcard(s)",
+  "@flashcardsCreatedFromCards": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

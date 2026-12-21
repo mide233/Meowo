@@ -1262,6 +1262,7 @@ class TextSelectionBar extends StatelessWidget {
     this.onSaveToMemo,
     this.onAddToTodo,
     this.onMakeFlashcard,
+    this.onPinToStudyBoard,
   });
 
   final EditorController controller;
@@ -1273,6 +1274,7 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback? onSaveToMemo;
   final VoidCallback? onAddToTodo;
   final VoidCallback? onMakeFlashcard;
+  final VoidCallback? onPinToStudyBoard;
 
   @override
   Widget build(BuildContext context) {
@@ -1287,12 +1289,15 @@ class TextSelectionBar extends StatelessWidget {
       color: scheme.secondaryContainer,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 46),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+        child: Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 140),
                 child: Padding(
@@ -1382,20 +1387,30 @@ class TextSelectionBar extends StatelessWidget {
                   onPressed: hasText ? onMakeFlashcard : null,
                   icon: const Icon(Icons.style_outlined, size: 19),
                 ),
+              if (!controller.readOnly && onPinToStudyBoard != null)
+                IconButton(
+                  key: const ValueKey('text-selection-pin-board'),
+                  tooltip: l10n.pinToStudyBoard,
+                  onPressed: hasText ? onPinToStudyBoard : null,
+                  icon: const Icon(Icons.dashboard_customize_outlined, size: 19),
+                ),
               IconButton(
                 key: const ValueKey('text-selection-copy'),
                 tooltip: l10n.copy,
                 onPressed: controller.selectedText.isEmpty ? null : onCopy,
                 icon: const Icon(Icons.copy_all_outlined, size: 19),
               ),
-              IconButton(
-                key: const ValueKey('text-selection-clear'),
-                tooltip: l10n.clearSelection,
-                onPressed: onClear,
-                icon: const Icon(Icons.close, size: 19),
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+            IconButton(
+              key: const ValueKey('text-selection-clear'),
+              tooltip: l10n.clearSelection,
+              onPressed: onClear,
+              icon: const Icon(Icons.close, size: 19),
+            ),
+          ],
         ),
       ),
     );

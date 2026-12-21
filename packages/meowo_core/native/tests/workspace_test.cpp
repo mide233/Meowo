@@ -2175,3 +2175,91 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
       core.call({{"op", "get_memo"}, {"id", lit_memo["memo"]["id"]}})["memo"];
   EXPECT_EQ(lit_memo_after["basicMarkdown"], "Track [[Sprint Two]] now.");
 }
+
+TEST(Workspace, ConnectorElementEndpointValidationRejectsInvalidAndPreservesValid) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const json doc = core.call(
+      {{"op", "create_document"}, {"title", "Board"}, {"kind", "infinite"}});
+  const std::string doc_id = doc["document"]["id"];
+  const json page =
+      core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  const std::string layer_id = page["layers"][0]["id"];
+
+  // Valid stroke connector roundtrips cleanly.
+  const json valid_conn = {
+      {"id", "conn-1"},
+      {"type", "stroke"},
+      {"color", "#B4692A"},
+      {"width", 2.2},
+      {"opacity", 0.9},
+      {"highlighter", false},
+      {"fromElementId", "card-a"},
+      {"toElementId", "card-b"},
+      {"points", json::array({json::array({0.0, 0.0, 0.5}),
+                              json::array({100.0, 0.0, 0.5})})},
+  };
+  EXPECT_NO_THROW(core.call(
+      {{"op", "save_document"},
+       {"documentId", doc_id},
+       {"upsertElements", json::array({json{{"id", "conn-1"},
+                                            {"layerId", layer_id},
+                                            {"index", 0},
+                                            {"data", valid_conn}}})}}));
+  const json reloaded =
+      core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageIndex", 0}});
+  ASSERT_EQ(reloaded["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(reloaded["layers"][0]["elements"][0]["fromElementId"], "card-a");
+  EXPECT_EQ(reloaded["layers"][0]["elements"][0]["toElementId"], "card-b");
+
+  // Reject self-loop (fromElementId == toElementId).
+  json self_loop = valid_conn;
+  self_loop["id"] = "conn-loop";
+  self_loop["toElementId"] = "card-a";
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"},
+                 {"documentId", doc_id},
+                 {"upsertElements", json::array({json{{"id", "conn-loop"},
+                                                      {"layerId", layer_id},
+                                                      {"index", 1},
+                                                      {"data", self_loop}}})}}),
+      "bad_request");
+
+  // Reject invalid safe_id (empty string) and non-stroke connector fields.
+  json bad_id = valid_conn;
+  bad_id["id"] = "conn-bad";
+  bad_id["fromElementId"] = "";
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"},
+                 {"documentId", doc_id},
+                 {"upsertElements", json::array({json{{"id", "conn-bad"},
+                                                      {"layerId", layer_id},
+                                                      {"index", 1},
+                                                      {"data", bad_id}}})}}),
+      "bad_request");
+
+  const json bad_text = {
+      {"id", "txt-bad"},
+      {"type", "text"},
+      {"x", 10.0},
+      {"y", 10.0},
+      {"w", 100.0},
+      {"h", 40.0},
+      {"fontSize", 14.0},
+      {"lineHeight", 1.4},
+      {"color", "#111111"},
+      {"align", "left"},
+      {"opacity", 1.0},
+      {"markdown", "hi"},
+      {"fromElementId", "card-a"},
+  };
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "save_document"},
+                 {"documentId", doc_id},
+                 {"upsertElements", json::array({json{{"id", "txt-bad"},
+                                                      {"layerId", layer_id},
+                                                      {"index", 1},
+                                                      {"data", bad_text}}})}}),
+      "bad_request");
+}

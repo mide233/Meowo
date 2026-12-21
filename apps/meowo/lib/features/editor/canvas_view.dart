@@ -78,6 +78,8 @@ class CanvasView extends StatefulWidget {
     this.onReaderChromeToggle,
     this.onExternalLinkTap,
     this.onOpenWikiLink,
+    this.onCopySelectionOutline,
+    this.onCreateFlashcardsFromSelection,
     this.onSaveFailure,
   });
 
@@ -86,6 +88,8 @@ class CanvasView extends StatefulWidget {
   final VoidCallback? onReaderChromeToggle;
   final ValueChanged<BookLink>? onExternalLinkTap;
   final ValueChanged<String>? onOpenWikiLink;
+  final VoidCallback? onCopySelectionOutline;
+  final VoidCallback? onCreateFlashcardsFromSelection;
   final VoidCallback? onSaveFailure;
 
   @override
@@ -1819,7 +1823,22 @@ class CanvasViewState extends State<CanvasView>
     final centerX = (leftPx + rightPx) * 0.5;
     final singleEl = controller.singleSelectedElement;
     final hasTextEdit = singleEl is TextElement;
-    final pillEstWidth = hasTextEdit ? 188.0 : 144.0;
+    final canConnect = controller.selectedConnectableCount >= 2;
+    final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
+    final showOutline =
+        hasSelectedTextCards && widget.onCopySelectionOutline != null;
+    final showFlashcards =
+        !controller.readOnly &&
+        hasSelectedTextCards &&
+        widget.onCreateFlashcardsFromSelection != null;
+    final actionCount =
+        3 + // duplicate + bringToFront + delete
+        (hasTextEdit ? 1 : 0) +
+        (canConnect ? 1 : 0) +
+        (showOutline ? 1 : 0) +
+        (showFlashcards ? 1 : 0);
+    final maxPillWidth = math.max(144.0, viewport.width - 24.0);
+    final pillEstWidth = math.min(maxPillWidth, actionCount * 44.0 + 12.0);
     const pillHeight = 44.0;
     final clampedLeft = (centerX - pillEstWidth * 0.5)
         .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
@@ -1861,63 +1880,106 @@ class CanvasViewState extends State<CanvasView>
     return Positioned(
       left: clampedLeft,
       top: top,
-      child: Material(
-        key: const ValueKey('selection-floating-pill'),
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
-        elevation: 6,
-        shadowColor: scheme.shadow.withValues(alpha: 0.24),
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.55),
-            width: 0.8,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxPillWidth),
+        child: Material(
+          key: const ValueKey('selection-floating-pill'),
+          color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+          elevation: 6,
+          shadowColor: scheme.shadow.withValues(alpha: 0.24),
+          clipBehavior: Clip.antiAlias,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.55),
+              width: 0.8,
+            ),
           ),
-        ),
-        child: SizedBox(
-          height: pillHeight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(width: 4),
-              if (hasTextEdit)
-                pillAction(
-                  key: const ValueKey('selection-pill-edit'),
-                  semanticLabel: l10n.textEditorEditTitle,
-                  icon: Icons.edit_outlined,
-                  onTap: () {
-                    unawaited(HapticFeedback.selectionClick());
-                    controller.beginInlineEditText(singleEl.id);
-                  },
-                ),
-              pillAction(
-                key: const ValueKey('selection-pill-duplicate'),
-                semanticLabel: '${l10n.copy} + ${l10n.paste}',
-                icon: Icons.content_copy_rounded,
-                onTap: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  controller.duplicateSelection();
-                },
+          child: SizedBox(
+            height: pillHeight,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 4),
+                  if (hasTextEdit)
+                    pillAction(
+                      key: const ValueKey('selection-pill-edit'),
+                      semanticLabel: l10n.textEditorEditTitle,
+                      icon: Icons.edit_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.beginInlineEditText(singleEl.id);
+                      },
+                    ),
+                  if (canConnect)
+                    pillAction(
+                      key: const ValueKey('selection-pill-connect'),
+                      semanticLabel: l10n.connectSelectedCards,
+                      icon: Icons.hub_outlined,
+                      color: scheme.primary,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        final n = controller.connectSelectedCards(
+                          color: const Color(0xFFB4692A),
+                        );
+                        if (n > 0) {
+                          _showFeedbackBadge(l10n.connectedCardsNotice(n));
+                        }
+                      },
+                    ),
+                  if (showOutline)
+                    pillAction(
+                      key: const ValueKey('selection-pill-outline'),
+                      semanticLabel: l10n.copySelectionOutline,
+                      icon: Icons.summarize_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        widget.onCopySelectionOutline?.call();
+                      },
+                    ),
+                  if (showFlashcards)
+                    pillAction(
+                      key: const ValueKey('selection-pill-flashcards'),
+                      semanticLabel: l10n.flashcardsFromSelection,
+                      icon: Icons.style_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        widget.onCreateFlashcardsFromSelection?.call();
+                      },
+                    ),
+                  pillAction(
+                    key: const ValueKey('selection-pill-duplicate'),
+                    semanticLabel: '${l10n.copy} + ${l10n.paste}',
+                    icon: Icons.content_copy_rounded,
+                    onTap: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      controller.duplicateSelection();
+                    },
+                  ),
+                  pillAction(
+                    key: const ValueKey('selection-pill-front'),
+                    semanticLabel: l10n.bringToFront,
+                    icon: Icons.layers_outlined,
+                    onTap: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      controller.bringSelectionToFront();
+                    },
+                  ),
+                  pillAction(
+                    key: const ValueKey('selection-pill-delete'),
+                    semanticLabel: l10n.delete,
+                    icon: Icons.delete_forever_outlined,
+                    color: scheme.error,
+                    onTap: () {
+                      unawaited(HapticFeedback.mediumImpact());
+                      controller.deleteSelection();
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                ],
               ),
-              pillAction(
-                key: const ValueKey('selection-pill-front'),
-                semanticLabel: l10n.bringToFront,
-                icon: Icons.layers_outlined,
-                onTap: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  controller.bringSelectionToFront();
-                },
-              ),
-              pillAction(
-                key: const ValueKey('selection-pill-delete'),
-                semanticLabel: l10n.delete,
-                icon: Icons.delete_forever_outlined,
-                color: scheme.error,
-                onTap: () {
-                  unawaited(HapticFeedback.mediumImpact());
-                  controller.deleteSelection();
-                },
-              ),
-              const SizedBox(width: 4),
-            ],
+            ),
           ),
         ),
       ),

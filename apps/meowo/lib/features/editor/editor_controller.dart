@@ -28,6 +28,7 @@ import 'reader_page_labels.dart';
 import 'reader_text_selection.dart';
 import 'reading_pace.dart';
 import 'stamp_library.dart';
+import 'study_board_logic.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape, laser }
 
@@ -478,22 +479,10 @@ class EditorController extends ChangeNotifier {
       if (wasEditing) _notify();
       return;
     }
-    final newLayers = page.layers
-        .map(
-          (layer) => layer.elements.any((e) => e.id == id)
-              ? layer.copyWith(
-                  elements: [
-                    for (final e in layer.elements)
-                      if (e.id == id && e is TextElement)
-                        e.copyWith(markdown: markdown, h: nextH)
-                      else
-                        e,
-                  ],
-                )
-              : layer,
-        )
-        .toList();
-    _applyPageChange(page.copyWith(layers: newLayers), label: 'text');
+    _applyPageChange(
+      _replaceElements(page, {id: element.copyWith(markdown: markdown, h: nextH)}),
+      label: 'text',
+    );
   }
 
   void cancelInlineEditText() {
@@ -4739,7 +4728,17 @@ class EditorController extends ChangeNotifier {
     if (before == null || originals.isEmpty || pivot == null) return;
     final replacements = <String, CanvasElement>{};
     for (final entry in originals.entries) {
-      replacements[entry.key] = entry.value.rotated(pivot, radians);
+      final el = entry.value;
+      if (el is StrokeElement &&
+          el.isConnector &&
+          !originals.containsKey(el.fromElementId) &&
+          !originals.containsKey(el.toElementId)) {
+        // Rotating a standalone connector detaches it so it won't snap back.
+        replacements[entry.key] =
+            el.rotated(pivot, radians).copyWith(clearConnector: true);
+      } else {
+        replacements[entry.key] = el.rotated(pivot, radians);
+      }
     }
     if (replacements.isEmpty) return;
     final newPage = _replaceElements(before, replacements);
@@ -4859,7 +4858,18 @@ class EditorController extends ChangeNotifier {
     if (before == null || originals.isEmpty) return;
     final newPage = _replaceElements(
       before,
-      originals.map((id, element) => MapEntry(id, element.translated(totalDelta))),
+      originals.map((id, element) {
+        if (element is StrokeElement &&
+            element.isConnector &&
+            !originals.containsKey(element.fromElementId) &&
+            !originals.containsKey(element.toElementId)) {
+          return MapEntry(
+            id,
+            element.translated(totalDelta).copyWith(clearConnector: true),
+          );
+        }
+        return MapEntry(id, element.translated(totalDelta));
+      }),
     );
     _page = newPage;
     _cachePage(newPage);
@@ -4875,7 +4885,23 @@ class EditorController extends ChangeNotifier {
     if (start.width <= 0 || start.height <= 0) return;
     final newPage = _replaceElements(
       before,
-      originals.map((id, element) => MapEntry(id, element.scaled(start, bounds))),
+      originals.map((id, element) {
+        if (element is StrokeElement && element.isConnector) {
+          final endpointMoving =
+              originals.containsKey(element.fromElementId) ||
+              originals.containsKey(element.toElementId);
+          if (endpointMoving) {
+            // Preserve crisp connector stroke width; _rerouteConnectedStrokes
+            // regenerates its Bézier & arrowhead geometry cleanly.
+            return MapEntry(id, element);
+          }
+          return MapEntry(
+            id,
+            element.scaled(start, bounds).copyWith(clearConnector: true),
+          );
+        }
+        return MapEntry(id, element.scaled(start, bounds));
+      }),
     );
     _page = newPage;
     _cachePage(newPage);
@@ -4901,13 +4927,24 @@ class EditorController extends ChangeNotifier {
     if (originals.isEmpty) return;
     final after = _replaceElements(
       page,
-      originals.map((id, element) => MapEntry(id, element.translated(delta))),
+      originals.map((id, element) {
+        if (element is StrokeElement &&
+            element.isConnector &&
+            !originals.containsKey(element.fromElementId) &&
+            !originals.containsKey(element.toElementId)) {
+          return MapEntry(
+            id,
+            element.translated(delta).copyWith(clearConnector: true),
+          );
+        }
+        return MapEntry(id, element.translated(delta));
+      }),
     );
     _applyPageChange(after, label: 'transform');
   }
 
   PageModel _replaceElements(PageModel page, Map<String, CanvasElement> replacements) {
-    return page.copyWith(
+    final updated = page.copyWith(
       layers: [
         for (final layer in page.layers)
           if (layer.elements.any((element) => replacements.containsKey(element.id)))
@@ -4921,6 +4958,256 @@ class EditorController extends ChangeNotifier {
             layer,
       ],
     );
+    return _rerouteConnectedStrokes(updated, replacements.keys);
+  }
+
+  /// Automatically re-routes any live Study Board connector [StrokeElement]
+  /// whose source or target element moved, resized, or rotated. Fast O(1)
+  /// skip when no connectors exist on the page.
+  PageModel _rerouteConnectedStrokes(
+    PageModel page,
+    Iterable<String> movedIds,
+  ) {
+    final movedSet = movedIds is Set<String> ? movedIds : movedIds.toSet();
+    if (movedSet.isEmpty) return page;
+    var hasAffected = false;
+    for (final layer in page.layers) {
+      for (final el in layer.elements) {
+        if (el is StrokeElement &&
+            el.isConnector &&
+            (movedSet.contains(el.fromElementId) ||
+                movedSet.contains(el.toElementId))) {
+          hasAffected = true;
+          break;
+        }
+      }
+      if (hasAffected) break;
+    }
+    if (!hasAffected) return page;
+
+    final byId = <String, CanvasElement>{};
+    for (final layer in page.layers) {
+      for (final el in layer.elements) {
+        byId[el.id] = el;
+      }
+    }
+
+    return page.copyWith(
+      layers: [
+        for (final layer in page.layers)
+          if (layer.locked)
+            layer
+          else
+            layer.copyWith(
+              elements: [
+                for (final el in layer.elements)
+                  if (el is StrokeElement &&
+                      el.isConnector &&
+                      (movedSet.contains(el.fromElementId) ||
+                          movedSet.contains(el.toElementId)) &&
+                      byId.containsKey(el.fromElementId) &&
+                      byId.containsKey(el.toElementId))
+                    el.copyWith(
+                      points: buildConnectorArrowPoints(
+                        connectorElementBounds(byId[el.fromElementId!]!),
+                        connectorElementBounds(byId[el.toElementId!]!),
+                      ),
+                    )
+                  else
+                    el,
+              ],
+            ),
+      ],
+    );
+  }
+
+  /// Selected [TextElement] cards on the current page.
+  List<TextElement> get selectedTextElements {
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return const [];
+    final out = <TextElement>[];
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (el is TextElement && _selectedIds.contains(el.id)) {
+          out.add(el);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Number of selected non-stroke cards that can be linked with live
+  /// auto-routing connector arrows.
+  int get selectedConnectableCount {
+    final page = _page;
+    if (page == null || _selectedIds.length < 2) return 0;
+    var count = 0;
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (_selectedIds.contains(el.id) &&
+            (el is TextElement || el is ImageElement || el is AttachmentElement)) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  /// Pins a linked PDF/EPUB/Note excerpt card onto this page in a clean,
+  /// non-overlapping spatial masonry layout, embedding a clickable Sprint 17
+  /// `[[SourceTitle#pN]]` deep-link header pill.
+  TextElement? addExcerptCard({
+    required String sourceTitle,
+    required int sourcePageIndex,
+    required String excerpt,
+    bool isInfiniteSource = false,
+  }) {
+    if (!_requireWritable()) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    var layer = _editableLayer();
+    if (layer == null) {
+      for (final candidate in page.layers) {
+        if (candidate.visible && !candidate.locked) {
+          layer = candidate;
+          break;
+        }
+      }
+    }
+    if (layer == null) return null;
+    final markdown = formatStudyBoardExcerptMarkdown(
+      sourceTitle: sourceTitle,
+      sourcePageIndex: sourcePageIndex,
+      excerpt: excerpt,
+      isInfiniteSource: isInfiniteSource,
+    );
+    if (markdown.trim().isEmpty) return null;
+    final inkColor =
+        _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
+    final cardWidth = _meta.isInfinite
+        ? 292.0
+        : math.min(280.0, math.max(180.0, page.width - 72.0));
+    final metrics = measureMarkdownText(
+      markdown: markdown,
+      maxWidth: cardWidth,
+      fontSize: 15.0,
+      lineHeight: 1.45,
+      color: inkColor,
+      align: TextAlignment.left,
+    );
+    final cardHeight = (metrics.height + 16.0).clamp(64.0, 380.0).toDouble();
+    final origin = computeNextStudyBoardCardOrigin(
+      page,
+      cardWidth: cardWidth,
+      cardHeight: cardHeight,
+      columns: _meta.isInfinite ? 3 : 2,
+    );
+    final x = _meta.isInfinite
+        ? origin.dx
+        : origin.dx.clamp(24.0, math.max(24.0, page.width - cardWidth - 24.0));
+    final y = _meta.isInfinite
+        ? origin.dy
+        : origin.dy.clamp(24.0, math.max(24.0, page.height - cardHeight - 24.0));
+    final card = TextElement(
+      id: IdGenerator.next(),
+      x: x.toDouble(),
+      y: y.toDouble(),
+      w: cardWidth,
+      h: cardHeight,
+      markdown: markdown,
+      fontSize: 15.0,
+      lineHeight: 1.45,
+      color: inkColor,
+      align: TextAlignment.left,
+      opacity: 1.0,
+    );
+    final nextLayer = layer.copyWith(elements: [...layer.elements, card]);
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds
+      ..clear()
+      ..add(card.id);
+    _applyPageChange(after, label: 'pin_excerpt');
+    return card;
+  }
+
+  /// Connects 2+ selected cards in reading order with live auto-routing cubic
+  /// Bézier connector arrows (skipping pairs already connected). Returns the
+  /// number of new connectors created.
+  int connectSelectedCards({ui.Color? color}) {
+    if (!_requireWritable()) return 0;
+    final page = _page;
+    final layer = _editableLayer();
+    if (page == null || layer == null || _selectedIds.length < 2) return 0;
+
+    final cards = <CanvasElement>[];
+    final existingPairs = <String>{};
+    for (final l in page.layers) {
+      if (!l.visible) continue;
+      for (final el in l.elements) {
+        if (el is StrokeElement && el.isConnector) {
+          existingPairs.add('${el.fromElementId}->${el.toElementId}');
+        } else if (_selectedIds.contains(el.id) &&
+            (el is TextElement || el is ImageElement || el is AttachmentElement)) {
+          cards.add(el);
+        }
+      }
+    }
+    if (cards.length < 2) return 0;
+    final ordered = sortCardsInReadingOrder(cards);
+    final strokeColor = color ?? const ui.Color(0xFF9A5218);
+    final created = <StrokeElement>[];
+    for (var i = 0; i + 1 < ordered.length; i++) {
+      final from = ordered[i];
+      final to = ordered[i + 1];
+      final key = '${from.id}->${to.id}';
+      if (existingPairs.contains(key)) continue;
+      existingPairs.add(key);
+      created.add(
+        StrokeElement(
+          id: IdGenerator.next(),
+          color: strokeColor,
+          width: 2.2,
+          opacity: 0.92,
+          highlighter: false,
+          brush: BrushKind.ballpoint,
+          fromElementId: from.id,
+          toElementId: to.id,
+          points: buildConnectorArrowPoints(
+            connectorElementBounds(from),
+            connectorElementBounds(to),
+          ),
+        ),
+      );
+    }
+    if (created.isEmpty) return 0;
+    final nextLayer = layer.copyWith(elements: [...layer.elements, ...created]);
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _applyPageChange(after, label: 'connect_cards');
+    return created.length;
+  }
+
+  /// Builds a topologically sorted Markdown synthesis outline from the
+  /// currently selected [TextElement] cards and any connector arrows between them.
+  String buildSelectedCardsOutline() {
+    final page = _page;
+    if (page == null) return '';
+    final cards = selectedTextElements;
+    if (cards.isEmpty) return '';
+    final connectors = <StrokeElement>[];
+    for (final l in page.layers) {
+      if (!l.visible) continue;
+      for (final el in l.elements) {
+        if (el is StrokeElement && el.isConnector) connectors.add(el);
+      }
+    }
+    return synthesizeCardsToMarkdown(cards, connectors);
   }
 
   void copySelection() {
@@ -4942,12 +5229,29 @@ class EditorController extends ChangeNotifier {
     final layer = _editableLayer();
     if (page == null || layer == null || _clipboard.isEmpty) return;
     final samePage = _clipboardPageId == page.id;
-    final newElements = <CanvasElement>[];
+    final idMap = <String, String>{};
+    final clonedPairs = <({CanvasElement orig, CanvasElement cloned})>[];
     for (final item in _clipboard) {
       final moved = samePage ? item.translated(const ui.Offset(12, 12)) : item;
       final cloned = _cloneWithNewId(moved);
-      newElements.add(cloned);
+      idMap[item.id] = cloned.id;
+      clonedPairs.add((orig: item, cloned: cloned));
     }
+    // Rebind pasted connectors when both of their endpoint cards were pasted
+    // together so duplicating a connected cluster keeps live auto-routing!
+    final newElements = <CanvasElement>[
+      for (final pair in clonedPairs)
+        if (pair.orig is StrokeElement &&
+            (pair.orig as StrokeElement).isConnector &&
+            idMap.containsKey((pair.orig as StrokeElement).fromElementId) &&
+            idMap.containsKey((pair.orig as StrokeElement).toElementId))
+          (pair.cloned as StrokeElement).copyWith(
+            fromElementId: idMap[(pair.orig as StrokeElement).fromElementId],
+            toElementId: idMap[(pair.orig as StrokeElement).toElementId],
+          )
+        else
+          pair.cloned,
+    ];
     final newLayer = layer.copyWith(elements: [...layer.elements, ...newElements]);
     final after = page.copyWith(
       layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
@@ -4993,14 +5297,28 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     final page = _page;
     if (page == null || _selectedIds.isEmpty) return;
+    // Cascade-delete unlocked connectors whose endpoint card is being removed
+    // (undoable atomically in one history step alongside the deleted cards).
+    final toRemove = Set<String>.of(_selectedIds);
+    for (final layer in page.layers) {
+      if (layer.locked) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement &&
+            el.isConnector &&
+            (toRemove.contains(el.fromElementId) ||
+                toRemove.contains(el.toElementId))) {
+          toRemove.add(el.id);
+        }
+      }
+    }
     final after = page.copyWith(
       layers: [
         for (final layer in page.layers)
-          if (layer.elements.any((element) => _selectedIds.contains(element.id)))
+          if (layer.elements.any((element) => toRemove.contains(element.id)))
             layer.copyWith(
               elements: [
                 for (final element in layer.elements)
-                  if (!_selectedIds.contains(element.id)) element,
+                  if (!toRemove.contains(element.id)) element,
               ],
             )
           else
@@ -5486,30 +5804,18 @@ class EditorController extends ChangeNotifier {
       _notice('layer_locked');
       return;
     }
-    final newLayers = [
-      for (final layer in page.layers)
-        if (layer.elements.any((e) => e.id == id))
-          layer.copyWith(
-            elements: [
-              for (final e in layer.elements)
-                if (e.id == id && e is ImageElement)
-                  e.copyWith(
-                    cropLeft: cropLeft,
-                    cropTop: cropTop,
-                    cropRight: cropRight,
-                    cropBottom: cropBottom,
-                    rotation: rotation?.toDouble(),
-                    flipH: flipH,
-                    flipV: flipV,
-                  )
-                else
-                  e,
-            ],
-          )
-        else
-          layer,
-    ];
-    _applyPageChange(page.copyWith(layers: newLayers), label: 'image');
+    final existing = page.elementById(id);
+    if (existing is! ImageElement) return;
+    final updated = existing.copyWith(
+      cropLeft: cropLeft,
+      cropTop: cropTop,
+      cropRight: cropRight,
+      cropBottom: cropBottom,
+      rotation: rotation?.toDouble(),
+      flipH: flipH,
+      flipV: flipV,
+    );
+    _applyPageChange(_replaceElements(page, {id: updated}), label: 'image');
   }
 
   void addAttachmentElement({
@@ -5659,10 +5965,24 @@ class EditorController extends ChangeNotifier {
       _notice('layer_minimum');
       return;
     }
-    if (page.layerById(id) == null) return;
+    final removedLayer = page.layerById(id);
+    if (removedLayer == null) return;
+    final removedIds = {for (final el in removedLayer.elements) el.id};
     final remaining = [
       for (final layer in page.layers)
-        if (layer.id != id) layer,
+        if (layer.id != id)
+          layer.locked
+              ? layer
+              : layer.copyWith(
+                  elements: [
+                    for (final el in layer.elements)
+                      if (!(el is StrokeElement &&
+                          el.isConnector &&
+                          (removedIds.contains(el.fromElementId) ||
+                              removedIds.contains(el.toElementId))))
+                        el,
+                  ],
+                ),
     ];
     final reindexed = [
       for (var i = 0; i < remaining.length; i++) remaining[i].copyWith(index: i),

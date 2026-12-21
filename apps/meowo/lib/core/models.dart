@@ -753,6 +753,8 @@ class StrokeElement extends CanvasElement {
     required this.highlighter,
     required List<StrokePoint> points,
     this.brush = BrushKind.ballpoint,
+    this.fromElementId,
+    this.toElementId,
   }) : points = List.unmodifiable(points);
 
   final Color color;
@@ -762,6 +764,18 @@ class StrokeElement extends CanvasElement {
   final bool highlighter;
   final List<StrokePoint> points;
   final BrushKind brush;
+
+  /// Optional source element ID for live auto-routing Study Board connectors.
+  final String? fromElementId;
+
+  /// Optional target element ID for live auto-routing Study Board connectors.
+  final String? toElementId;
+
+  bool get isConnector =>
+      fromElementId != null &&
+      fromElementId!.isNotEmpty &&
+      toElementId != null &&
+      toElementId!.isNotEmpty;
 
   @override
   String get type => 'stroke';
@@ -798,6 +812,10 @@ class StrokeElement extends CanvasElement {
     'opacity': opacity,
     'highlighter': highlighter,
     if (brush != BrushKind.ballpoint) 'brush': brush.name,
+    if (fromElementId != null && fromElementId!.isNotEmpty)
+      'fromElementId': fromElementId,
+    if (toElementId != null && toElementId!.isNotEmpty)
+      'toElementId': toElementId,
     'points': [for (final p in points) p.toJson()],
   };
 
@@ -808,6 +826,8 @@ class StrokeElement extends CanvasElement {
     opacity: readDouble(json['opacity'], 1),
     highlighter: readBool(json['highlighter']),
     brush: BrushKind.parse(readNullableString(json['brush'])),
+    fromElementId: readNullableString(json['fromElementId']),
+    toElementId: readNullableString(json['toElementId']),
     points: _parseStrokePoints(json['points']),
   );
 
@@ -818,6 +838,9 @@ class StrokeElement extends CanvasElement {
     bool? highlighter,
     BrushKind? brush,
     List<StrokePoint>? points,
+    String? fromElementId,
+    String? toElementId,
+    bool clearConnector = false,
   }) => StrokeElement(
     id: id,
     color: color ?? this.color,
@@ -825,6 +848,8 @@ class StrokeElement extends CanvasElement {
     opacity: opacity ?? this.opacity,
     highlighter: highlighter ?? this.highlighter,
     brush: brush ?? this.brush,
+    fromElementId: clearConnector ? null : (fromElementId ?? this.fromElementId),
+    toElementId: clearConnector ? null : (toElementId ?? this.toElementId),
     points: points ?? this.points,
   );
 
@@ -857,13 +882,8 @@ class StrokeElement extends CanvasElement {
     if (from.width <= 0 || from.height <= 0) return this;
     final sx = to.width / from.width;
     final sy = to.height / from.height;
-    return StrokeElement(
-      id: id,
-      color: color,
+    return copyWith(
       width: width * ((sx + sy) / 2).clamp(0.05, 100),
-      opacity: opacity,
-      highlighter: highlighter,
-      brush: brush,
       points: [
         for (final p in points)
           StrokePoint(

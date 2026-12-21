@@ -157,6 +157,8 @@ PageModel decodePageMpk1(Uint8List bytes) {
             opacity: readDouble(em['opacity'], 1).clamp(0, 1).toDouble(),
             highlighter: readBool(em['highlighter']),
             brush: BrushKind.parse(readNullableString(em['brush'])),
+            fromElementId: readNullableString(em['fromElementId']),
+            toElementId: readNullableString(em['toElementId']),
             points: List.unmodifiable(strokePoints[elId]!),
           ),
         );

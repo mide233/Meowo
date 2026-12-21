@@ -2546,4 +2546,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String wikiLinkPeekPageBadge(int page, int total) {
     return 'Page $page of $total';
   }
+
+  @override
+  String get pinToStudyBoard => 'Pin to Study Board';
+
+  @override
+  String get pinnedToStudyBoard => 'Pinned to Study Board';
+
+  @override
+  String get studyBoardSuffix => 'Study Board';
+
+  @override
+  String get connectSelectedCards => 'Connect cards';
+
+  @override
+  String connectedCardsNotice(int count) {
+    return 'Connected $count link(s)';
+  }
+
+  @override
+  String get copySelectionOutline => 'Copy outline';
+
+  @override
+  String get selectionOutlineCopied => 'Synthesis outline copied';
+
+  @override
+  String get flashcardsFromSelection => 'Make flashcards';
+
+  @override
+  String flashcardsCreatedFromCards(int count) {
+    return 'Created $count flashcard(s)';
+  }
 }
