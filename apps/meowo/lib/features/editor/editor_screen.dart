@@ -287,8 +287,6 @@ class EditorScreenState extends State<EditorScreen> {
           );
         }
         final actions = _actions();
-        final width = MediaQuery.sizeOf(context).width;
-        final wide = width >= 1120;
         final canEditShortcuts =
             !controller.readOnly && !controller.readerMode && !_readerScrollActive;
         final shortcuts = <ShortcutActivator, VoidCallback>{
@@ -419,14 +417,17 @@ class EditorScreenState extends State<EditorScreen> {
                   ),
                 ),
               Expanded(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              color: Theme.of(context).colorScheme.surfaceContainerLowest,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 1040;
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  color: Theme.of(context).colorScheme.surfaceContainerLowest,
                               child: Focus(
                                 autofocus: true,
                                 focusNode: _canvasFocusNode,
@@ -471,17 +472,19 @@ class EditorScreenState extends State<EditorScreen> {
                         ],
                       ),
                     ),
-                    if (wide && _layersPanelOpen) ...[
-                      const VerticalDivider(width: 1),
-                      SizedBox(
-                        width: 268,
-                        child: LayersPanel(
-                          controller: controller,
-                          onClose: () => setState(() => _layersPanelOpen = false),
-                        ),
-                      ),
-                    ],
-                  ],
+                        if (wide && _layersPanelOpen) ...[
+                          const VerticalDivider(width: 1),
+                          SizedBox(
+                            width: 268,
+                            child: LayersPanel(
+                              controller: controller,
+                              onClose: () => setState(() => _layersPanelOpen = false),
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
@@ -1651,7 +1654,11 @@ class EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _toggleLayers() async {
-    final wide = MediaQuery.sizeOf(context).width >= 1120;
+    final renderBox = context.findRenderObject() as RenderBox?;
+    final paneWidth = renderBox?.hasSize == true
+        ? renderBox!.size.width
+        : MediaQuery.sizeOf(context).width;
+    final wide = paneWidth >= 1040;
     if (wide) {
       setState(() => _layersPanelOpen = !_layersPanelOpen);
       return;
