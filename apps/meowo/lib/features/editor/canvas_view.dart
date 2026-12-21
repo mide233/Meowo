@@ -85,7 +85,13 @@ class CanvasView extends StatefulWidget {
   State<CanvasView> createState() => CanvasViewState();
 }
 
-class CanvasViewState extends State<CanvasView> {
+class CanvasViewState extends State<CanvasView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _zoomAnimController;
+  double _animStartZoom = 1.0;
+  double _animEndZoom = 1.0;
+  Offset _animStartOffset = Offset.zero;
+  Offset _animEndOffset = Offset.zero;
   final List<Offset> _points = [];
   final List<double> _pressures = [];
   final List<Offset> _lasso = [];
@@ -296,10 +302,72 @@ class CanvasViewState extends State<CanvasView> {
   @override
   void initState() {
     super.initState();
+    _zoomAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..addListener(_onZoomAnimTick);
     controller.addListener(_onControllerChanged);
     controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
+  }
+
+  void _stopZoomAnimation() {
+    if (_zoomAnimController.isAnimating) {
+      _zoomAnimController.stop();
+    }
+  }
+
+  void _onZoomAnimTick() {
+    if (!mounted || _viewportSize.isEmpty) return;
+    final t = Curves.easeOutCubic.transform(_zoomAnimController.value);
+    final nextZoom = ui.lerpDouble(_animStartZoom, _animEndZoom, t) ?? _animEndZoom;
+    final nextScale = _fitScale * nextZoom;
+    final rawOffset = Offset.lerp(_animStartOffset, _animEndOffset, t) ?? _animEndOffset;
+    final clamped = _isInfinite
+        ? _clampInfiniteOffset(rawOffset, nextScale)
+        : _pagedClampedOffset(rawOffset, nextZoom);
+    setState(() {
+      _zoom = nextZoom;
+      _lastScale = nextScale;
+      _offset = clamped;
+      _needsFit = false;
+    });
+    _scheduleZoomPublish();
+  }
+
+  void _animateZoomAt(Offset focus, double factor) {
+    final oldScale = _lastScale;
+    if (oldScale <= 0 || _viewportSize.isEmpty) return;
+    final pagePoint = (focus - _offset) / oldScale;
+    final newZoom = _isInfinite
+        ? (_zoom * factor).clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
+        : (_zoom * factor).clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
+    final nextScale = _fitScale * newZoom;
+    var nextOffset = focus - pagePoint * nextScale;
+    if (!_isInfinite) {
+      nextOffset = _pagedClampedOffset(nextOffset, newZoom);
+    } else {
+      nextOffset = _clampInfiniteOffset(nextOffset, nextScale);
+    }
+    _animStartZoom = _zoom;
+    _animEndZoom = newZoom;
+    _animStartOffset = _offset;
+    _animEndOffset = nextOffset;
+    _zoomAnimController.forward(from: 0);
+  }
+
+  void _animateResetToFit() {
+    if (_viewportSize.isEmpty || controller.page == null) return;
+    final targetOffset = _isInfinite
+        ? _clampInfiniteOffset(kInfiniteOriginScreen, 1)
+        : _centeredPageOrigin(_viewportSize, _pageSize, _fitScale);
+    _animStartZoom = _zoom;
+    _animEndZoom = 1.0;
+    _animStartOffset = _offset;
+    _animEndOffset = targetOffset;
+    _fittedPageId = controller.page!.id;
+    _zoomAnimController.forward(from: 0);
   }
 
   void _onBrushStateChanged() {
@@ -440,6 +508,7 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void resetToFit() {
+    _stopZoomAnimation();
     if (_viewportSize.isEmpty || controller.page == null) return;
     setState(() {
       _zoom = 1.0;
@@ -763,6 +832,7 @@ class CanvasViewState extends State<CanvasView> {
 
   @override
   void dispose() {
+    _zoomAnimController.dispose();
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _feedbackTimer?.cancel();
@@ -1243,6 +1313,7 @@ class CanvasViewState extends State<CanvasView> {
   }
 
   void _zoomAt(Offset focus, double factor) {
+    _stopZoomAnimation();
     final oldScale = _lastScale;
     if (oldScale <= 0) return;
     final pagePoint = (focus - _offset) / oldScale;
@@ -2029,10 +2100,11 @@ class CanvasViewState extends State<CanvasView> {
           (localPosition - prevPos).distance <= 24.0) {
         _lastHandTapTime = null;
         _lastHandTapPos = null;
+        unawaited(HapticFeedback.selectionClick());
         if (_atFitZoom) {
-          _zoomAt(localPosition, 2.0);
+          _animateZoomAt(localPosition, 2.2);
         } else {
-          resetToFit();
+          _animateResetToFit();
         }
         return;
       }

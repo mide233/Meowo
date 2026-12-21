@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -436,6 +437,13 @@ class ReaderBottomChrome extends StatefulWidget {
 class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
   bool _disposed = false;
   int? _scrubPageIndex;
+  double _scrubTrackFraction = 0.5;
+  final LinkedHashMap<int, ui.Image> _scrubThumbCache =
+      LinkedHashMap<int, ui.Image>();
+  int? _scrubThumbInFlightSourceIndex;
+  int? _scrubThumbPendingSourceIndex;
+  ui.Image? _lastScrubThumb;
+  int _scrubThumbGeneration = 0;
 
   EditorController get controller => widget.controller;
   VoidCallback get onOpenPages => widget.onOpenPages;
@@ -449,7 +457,119 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
     return (t * (total - 1)).round().clamp(0, total - 1);
   }
 
+  void _clearScrubThumbCache() {
+    _scrubThumbInFlightSourceIndex = null;
+    _scrubThumbPendingSourceIndex = null;
+    _lastScrubThumb = null;
+    _scrubThumbGeneration++;
+    for (final img in _scrubThumbCache.values) {
+      img.dispose();
+    }
+    _scrubThumbCache.clear();
+  }
+
+  int? _sourceIndexForPageIndex(int pageIndex) {
+    if (pageIndex < 0 || pageIndex >= controller.pages.length) return null;
+    final summary = controller.pages[pageIndex];
+    if (summary.isNotePage) return null;
+    return summary.sourceIndex;
+  }
+
+  ui.Image? _cachedScrubThumb(int? sourcePageIndex) {
+    if (sourcePageIndex == null) return null;
+    final img = _scrubThumbCache.remove(sourcePageIndex);
+    if (img != null) {
+      _scrubThumbCache[sourcePageIndex] = img;
+      _lastScrubThumb = img;
+    }
+    return img;
+  }
+
+  void _scheduleScrubThumbLoad(int pageIndex) {
+    if (!controller.meta.isBook || controller.isDisposed) return;
+    final sourceIndex = _sourceIndexForPageIndex(pageIndex);
+    if (sourceIndex == null) return;
+    if (_scrubThumbCache.containsKey(sourceIndex)) {
+      _lastScrubThumb = _scrubThumbCache[sourceIndex];
+      return;
+    }
+    if (_scrubThumbInFlightSourceIndex == sourceIndex) return;
+    if (_scrubThumbInFlightSourceIndex != null) {
+      // Coalesce rapid scrub moves and fire the latest target immediately when
+      // the in-flight render finishes (never starve continuous dragging!).
+      _scrubThumbPendingSourceIndex = sourceIndex;
+      return;
+    }
+    unawaited(_loadScrubThumb(sourceIndex));
+  }
+
+  Future<void> _loadScrubThumb(int sourcePageIndex) async {
+    if (_disposed || !mounted || controller.isDisposed) return;
+    if (_scrubThumbCache.containsKey(sourcePageIndex)) return;
+    final gen = _scrubThumbGeneration;
+    final docId = controller.documentId;
+    _scrubThumbInFlightSourceIndex = sourcePageIndex;
+    try {
+      final rendered = await controller.repository.renderBookPageRgba(
+        docId,
+        sourcePageIndex,
+        scale: 0.28,
+      );
+      if (rendered == null ||
+          _disposed ||
+          !mounted ||
+          gen != _scrubThumbGeneration) {
+        return;
+      }
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        rendered.pixels,
+        rendered.width,
+        rendered.height,
+        ui.PixelFormat.rgba8888,
+        completer.complete,
+        rowBytes: rendered.stride,
+      );
+      final image = await completer.future;
+      if (_disposed || !mounted || gen != _scrubThumbGeneration) {
+        image.dispose();
+        return;
+      }
+      _scrubThumbCache.remove(sourcePageIndex)?.dispose();
+      _scrubThumbCache[sourcePageIndex] = image;
+      _lastScrubThumb = image;
+      while (_scrubThumbCache.length > 14) {
+        final oldestKey = _scrubThumbCache.keys.first;
+        final evicted = _scrubThumbCache.remove(oldestKey);
+        if (identical(_lastScrubThumb, evicted)) {
+          _lastScrubThumb = null;
+        }
+        evicted?.dispose();
+      }
+      if (mounted && _scrubPageIndex != null) {
+        setState(() {});
+      }
+    } catch (_) {
+      // Best-effort live scrubber preview; text badge still updates cleanly.
+    } finally {
+      if (_scrubThumbInFlightSourceIndex == sourcePageIndex) {
+        _scrubThumbInFlightSourceIndex = null;
+      }
+      final pending = _scrubThumbPendingSourceIndex;
+      _scrubThumbPendingSourceIndex = null;
+      if (pending != null &&
+          !_disposed &&
+          mounted &&
+          _scrubPageIndex != null &&
+          gen == _scrubThumbGeneration &&
+          !_scrubThumbCache.containsKey(pending)) {
+        unawaited(_loadScrubThumb(pending));
+      }
+    }
+  }
+
   void _commitScrub() {
+    _scrubThumbPendingSourceIndex = null;
     final target = _scrubPageIndex;
     if (target == null) return;
     setState(() => _scrubPageIndex = null);
@@ -471,6 +591,8 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
   void didUpdateWidget(covariant ReaderBottomChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _clearScrubThumbCache();
+      _scrubPageIndex = null;
       _scheduleReaderInfoLoad();
     }
   }
@@ -478,6 +600,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
   @override
   void dispose() {
     _disposed = true;
+    _clearScrubThumbCache();
     super.dispose();
   }
 
@@ -507,193 +630,309 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
         backIndex >= 0 &&
         backIndex < total &&
         backIndex != controller.pageIndex;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Material(
-          key: const ValueKey('reader-bottom-bar'),
-          color: scheme.surface.withValues(alpha: 0.84),
-          elevation: 0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  width: 0.8,
-                ),
-              ),
+    final scrubIndex = _scrubPageIndex;
+    final scrubSourceIndex = scrubIndex == null
+        ? null
+        : _sourceIndexForPageIndex(scrubIndex);
+    final scrubThumb =
+        _cachedScrubThumb(scrubSourceIndex) ??
+        (scrubSourceIndex != null ? _lastScrubThumb : null);
+    final scrubAlignX = (_scrubTrackFraction * 2.0 - 1.0).clamp(-0.86, 0.86);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 160),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+              alignment: Alignment.bottomCenter,
+              child: child,
             ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showJumpBack)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: ActionChip(
-                    key: const ValueKey('reader-jump-back'),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    avatar: const Icon(Icons.undo, size: 15),
-                    label: Text(
-                      l10n.readerJumpBack(
-                        controller.pageLabelOrNumber(backIndex),
-                      ),
-                    ),
-                    onPressed:
-                        widget.onJumpBack ?? () => unawaited(controller.jumpBack()),
-                  ),
-                ),
-              ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 140),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              child: _scrubPageIndex != null
-                  ? Padding(
-                      key: const ValueKey('reader-scrub-preview-pill'),
-                      padding: const EdgeInsets.only(top: 6, bottom: 2),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
+          ),
+          child: scrubIndex != null
+              ? Padding(
+                  key: const ValueKey('reader-scrub-preview-pill'),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Align(
+                    alignment: Alignment(scrubAlignX, 1.0),
+                    child: Container(
+                      width: controller.meta.isBook ? 132 : null,
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(alpha: 0.78),
+                          width: 0.9,
                         ),
-                        decoration: BoxDecoration(
-                          color: scheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          l10n.readingProgressFormat(pageToken, total),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onPrimaryContainer,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        boxShadow: [
+                          BoxShadow(
+                            color: scheme.shadow.withValues(alpha: 0.22),
+                            blurRadius: 20,
+                            offset: const Offset(0, 8),
                           ),
-                        ),
+                        ],
                       ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 54),
-              child: Row(
-                children: [
-                  IconButton(
-                    key: const ValueKey('reader-prev'),
-                    tooltip: l10n.previousPage,
-                    onPressed: controller.previousSummary != null
-                        ? (onPrevious ?? () => controller.turnPage(-1))
-                        : null,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final trackWidth = constraints.maxWidth;
-                        return GestureDetector(
-                          key: const ValueKey('reader-page-scrubber'),
-                          behavior: HitTestBehavior.translucent,
-                          onHorizontalDragStart: total > 1
-                              ? (details) {
-                                  unawaited(HapticFeedback.selectionClick());
-                                  setState(() {
-                                    _scrubPageIndex = _indexForLocalDx(
-                                      details.localPosition.dx,
-                                      trackWidth,
-                                      total,
-                                    );
-                                  });
-                                }
-                              : null,
-                          onHorizontalDragUpdate: total > 1
-                              ? (details) {
-                                  final next = _indexForLocalDx(
-                                    details.localPosition.dx,
-                                    trackWidth,
-                                    total,
-                                  );
-                                  if (next != _scrubPageIndex) {
-                                    unawaited(HapticFeedback.selectionClick());
-                                    setState(() => _scrubPageIndex = next);
-                                  }
-                                }
-                              : null,
-                          onHorizontalDragEnd: total > 1
-                              ? (_) => _commitScrub()
-                              : null,
-                          onHorizontalDragCancel: () {
-                            if (_scrubPageIndex != null) {
-                              setState(() => _scrubPageIndex = null);
-                            }
-                          },
-                          child: Semantics(
-                            button: true,
-                            label: l10n.pageOverview,
-                            child: InkWell(
-                              key: const ValueKey('reader-page-button'),
-                              onTap: onOpenPages,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      l10n.readingProgressFormat(
-                                        pageToken,
-                                        total,
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (controller.meta.isBook)
+                            SizedBox(
+                              width: 132,
+                              height: 164,
+                              child: ColoredBox(
+                                color: Colors.white,
+                                child: scrubThumb != null
+                                    ? RawImage(
+                                        image: scrubThumb,
+                                        fit: BoxFit.contain,
+                                        filterQuality: FilterQuality.medium,
+                                      )
+                                    : Center(
+                                        child: Icon(
+                                          scrubSourceIndex == null
+                                              ? Icons.edit_note_outlined
+                                              : Icons.menu_book_outlined,
+                                          size: 28,
+                                          color: scheme.primary
+                                              .withValues(alpha: 0.55),
+                                        ),
                                       ),
-                                      textAlign: TextAlign.center,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context).textTheme.labelLarge,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(2),
-                                      child: LinearProgressIndicator(
-                                        value: fraction,
-                                        minHeight: _scrubPageIndex != null ? 5 : 3,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              ),
+                            ),
+                          Container(
+                            width: controller.meta.isBook ? 132 : null,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            color: scheme.primaryContainer,
+                            child: Text(
+                              l10n.readingProgressFormat(pageToken, total),
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onPrimaryContainer,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
                   ),
-                  IconButton(
-                    key: const ValueKey('reader-next'),
-                    tooltip: l10n.nextPage,
-                    onPressed: controller.nextSummary != null
-                        ? (onNext ?? () => controller.turnPage(1))
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
+                )
+              : const SizedBox.shrink(),
+        ),
+        ClipRect(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Material(
+              key: const ValueKey('reader-bottom-bar'),
+              color: scheme.surface.withValues(alpha: 0.84),
+              elevation: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      width: 0.8,
+                    ),
                   ),
-                  IconButton(
-                    key: const ValueKey('reader-annotate'),
-                    tooltip: controller.readOnly ? l10n.readerTools : l10n.readerAnnotate,
-                    onPressed: onAnnotate,
-                    icon: Icon(controller.readOnly ? Icons.build_outlined : Icons.edit_outlined),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showJumpBack)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ActionChip(
+                              key: const ValueKey('reader-jump-back'),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              avatar: const Icon(Icons.undo, size: 15),
+                              label: Text(
+                                l10n.readerJumpBack(
+                                  controller.pageLabelOrNumber(backIndex),
+                                ),
+                              ),
+                              onPressed:
+                                  widget.onJumpBack ??
+                                  () => unawaited(controller.jumpBack()),
+                            ),
+                          ),
+                        ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 54),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              key: const ValueKey('reader-prev'),
+                              tooltip: l10n.previousPage,
+                              onPressed: controller.previousSummary != null
+                                  ? (onPrevious ??
+                                        () => controller.turnPage(-1))
+                                  : null,
+                              icon: const Icon(Icons.chevron_left),
+                            ),
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final trackWidth = constraints.maxWidth;
+                                  return GestureDetector(
+                                    key: const ValueKey('reader-page-scrubber'),
+                                    behavior: HitTestBehavior.translucent,
+                                    onHorizontalDragStart: total > 1
+                                        ? (details) {
+                                            unawaited(
+                                              HapticFeedback.selectionClick(),
+                                            );
+                                            final next = _indexForLocalDx(
+                                              details.localPosition.dx,
+                                              trackWidth,
+                                              total,
+                                            );
+                                            final frac = trackWidth > 0
+                                                ? (details.localPosition.dx /
+                                                          trackWidth)
+                                                      .clamp(0.0, 1.0)
+                                                : 0.5;
+                                            setState(() {
+                                              _scrubPageIndex = next;
+                                              _scrubTrackFraction = frac;
+                                            });
+                                            _scheduleScrubThumbLoad(next);
+                                          }
+                                        : null,
+                                    onHorizontalDragUpdate: total > 1
+                                        ? (details) {
+                                            final next = _indexForLocalDx(
+                                              details.localPosition.dx,
+                                              trackWidth,
+                                              total,
+                                            );
+                                            final frac = trackWidth > 0
+                                                ? (details.localPosition.dx /
+                                                          trackWidth)
+                                                      .clamp(0.0, 1.0)
+                                                : 0.5;
+                                            if (next != _scrubPageIndex) {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              _scheduleScrubThumbLoad(next);
+                                            }
+                                            setState(() {
+                                              _scrubPageIndex = next;
+                                              _scrubTrackFraction = frac;
+                                            });
+                                          }
+                                        : null,
+                                    onHorizontalDragEnd: total > 1
+                                        ? (_) => _commitScrub()
+                                        : null,
+                                    onHorizontalDragCancel: () {
+                                      _scrubThumbPendingSourceIndex = null;
+                                      if (_scrubPageIndex != null) {
+                                        setState(() => _scrubPageIndex = null);
+                                      }
+                                    },
+                                    child: Semantics(
+                                      button: true,
+                                      label: l10n.pageOverview,
+                                      child: InkWell(
+                                        key: const ValueKey(
+                                          'reader-page-button',
+                                        ),
+                                        onTap: onOpenPages,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 6,
+                                          ),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                l10n.readingProgressFormat(
+                                                  pageToken,
+                                                  total,
+                                                ),
+                                                textAlign: TextAlign.center,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.labelLarge,
+                                              ),
+                                              const SizedBox(height: 4),
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(2),
+                                                child: LinearProgressIndicator(
+                                                  value: fraction,
+                                                  minHeight:
+                                                      _scrubPageIndex != null
+                                                      ? 5
+                                                      : 3,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            IconButton(
+                              key: const ValueKey('reader-next'),
+                              tooltip: l10n.nextPage,
+                              onPressed: controller.nextSummary != null
+                                  ? (onNext ?? () => controller.turnPage(1))
+                                  : null,
+                              icon: const Icon(Icons.chevron_right),
+                            ),
+                            IconButton(
+                              key: const ValueKey('reader-annotate'),
+                              tooltip: controller.readOnly
+                                  ? l10n.readerTools
+                                  : l10n.readerAnnotate,
+                              onPressed: onAnnotate,
+                              icon: Icon(
+                                controller.readOnly
+                                    ? Icons.build_outlined
+                                    : Icons.edit_outlined,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ],
+          ),
         ),
-      ),
-    ),
-    ),
-    ),
+      ],
     );
   }
 }

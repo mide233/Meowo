@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../ui/theme.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'text_style_dialog.dart';
+import 'tool_nibs.dart';
 
 class EditorScreenActions {
   const EditorScreenActions({
@@ -86,10 +88,18 @@ class EditorScreenActions {
 }
 
 class EditorTopBar extends StatelessWidget {
-  const EditorTopBar({super.key, required this.controller, required this.actions});
+  const EditorTopBar({
+    super.key,
+    required this.controller,
+    required this.actions,
+    this.focusMode = false,
+    this.onToggleFocus,
+  });
 
   final EditorController controller;
   final EditorScreenActions actions;
+  final bool focusMode;
+  final VoidCallback? onToggleFocus;
 
   Future<void> _exportSelected(BuildContext context, String value) async {
     switch (value) {
@@ -195,6 +205,19 @@ class EditorTopBar extends StatelessWidget {
                 onPressed: actions.onToggleLayers,
                 icon: const Icon(Icons.layers_outlined, size: 21),
               ),
+              if (onToggleFocus != null && !compact)
+                IconButton(
+                  key: const ValueKey('editor-focus-toggle'),
+                  tooltip: focusMode ? l10n.close : l10n.fitPage,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onToggleFocus,
+                  icon: Icon(
+                    focusMode
+                        ? Icons.fullscreen_exit_rounded
+                        : Icons.fullscreen_rounded,
+                    size: 21,
+                  ),
+                ),
               PopupMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
                 icon: Icon(controller.meta.isBook ? Icons.more_vert : Icons.ios_share, size: 21),
@@ -747,11 +770,13 @@ class EditorBottomBar extends StatelessWidget {
     required this.controller,
     required this.actions,
     required this.zoomNotifier,
+    this.floatingOverlay = false,
   });
 
   final EditorController controller;
   final EditorScreenActions actions;
   final ValueNotifier<double> zoomNotifier;
+  final bool floatingOverlay;
 
   Future<void> _openBodyStyle(BuildContext context) async {
     final page = controller.page;
@@ -799,237 +824,167 @@ class EditorBottomBar extends StatelessWidget {
     final infinite = controller.kind == DocumentKind.infinite;
     final activeWidthText = '${controller.activeWidth.toStringAsFixed(1)} pt';
     final wideDock = MediaQuery.sizeOf(context).width >= 760;
-    return Material(
-      color: wideDock && !infinite ? scheme.surfaceContainerLow : scheme.surface,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!wideDock || infinite) const Divider(height: 1),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 38),
-              child: Builder(
-                builder: (context) {
-                  final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
-                  Widget compactIcon({
-                    Key? key,
-                    required String tooltip,
-                    required IconData icon,
-                    required VoidCallback? onPressed,
-                  }) {
-                    return IconButton(
-                      key: key,
-                      tooltip: tooltip,
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                      onPressed: onPressed,
-                      icon: Icon(icon, size: 20),
-                    );
-                  }
 
-                  return Row(
-                    children: [
-                      const SizedBox(width: 4),
-                      if (infinite) ...[
-                        const Icon(Icons.open_with, size: 16),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            l10n.infiniteCanvasLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        compactIcon(
-                          tooltip: l10n.resetOrigin,
-                          icon: Icons.my_location_outlined,
-                          onPressed: actions.onResetInfiniteOrigin,
-                        ),
-                        compactIcon(
-                          tooltip: l10n.fitContent,
-                          icon: Icons.fit_screen_outlined,
-                          onPressed: actions.onFitInfiniteContent,
-                        ),
-                        compactIcon(
-                          key: const ValueKey('page-background-button'),
-                          tooltip: l10n.pageBackground,
-                          icon: Icons.wallpaper_outlined,
-                          onPressed: controller.readOnly
-                              ? null
-                              : actions.onPickPageBackground,
-                        ),
-                      ] else ...[
-                        const SizedBox(width: 4),
-                        compactIcon(
-                          tooltip: l10n.previousPage,
-                          icon: Icons.chevron_left,
-                          onPressed: controller.previousSummary != null
-                              ? () => controller.turnPage(-1)
-                              : null,
-                        ),
-                        Flexible(
-                          fit: FlexFit.loose,
-                          child: Tooltip(
-                            message: l10n.pageOverview,
-                            child: TextButton(
-                              key: const ValueKey('page-count-button'),
-                              onPressed: actions.onOpenPagePicker,
-                              style: TextButton.styleFrom(
-                                minimumSize: Size.zero,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: Text(
-                                l10n.pageIndicator(
-                                  controller.pageLabelOrNumber(
-                                    controller.pageIndex,
-                                  ),
-                                  controller.pages.length,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                softWrap: false,
-                                style: const TextStyle(
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        compactIcon(
-                          tooltip: l10n.nextPage,
-                          icon: Icons.chevron_right,
-                          onPressed: controller.nextSummary != null
-                              ? () => controller.turnPage(1)
-                              : null,
-                        ),
-                        if (!narrowPageBar && controller.meta.isBook)
-                          compactIcon(
-                            tooltip: l10n.bookSourceHint,
-                            icon: Icons.info_outline,
-                            onPressed: () =>
-                                showMessageDialog(context, l10n.bookSourceHint),
-                          ),
-                        const Spacer(),
-                        PopupMenuButton<String>(
-                          tooltip: l10n.more,
-                          icon: const Icon(Icons.more_horiz, size: 20),
-                          padding: EdgeInsets.zero,
-                          onSelected: (value) {
-                            switch (value) {
-                              case 'add':
-                                actions.onAddPage();
-                              case 'duplicate':
-                                actions.onDuplicatePage();
-                              case 'background':
-                                actions.onPickPageBackground();
-                              case 'delete':
-                                actions.onDeletePage();
-                              case 'fit':
-                                actions.onFitPage();
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'add',
-                              enabled: !controller.readOnly,
-                              child: Text(l10n.addPage),
-                            ),
-                            PopupMenuItem(
-                              value: 'duplicate',
-                              enabled: !controller.readOnly && !controller.isBookSourcePage,
-                              child: Text(l10n.duplicatePage),
-                            ),
-                            PopupMenuItem(
-                              value: 'background',
-                              key: const ValueKey('page-more-background'),
-                              enabled: !controller.readOnly && !controller.isBookSourcePage,
-                              child: Text(l10n.pageBackground),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              enabled:
-                                  !controller.readOnly &&
-                                  controller.pages.length > 1 &&
-                                  !controller.isBookSourcePage,
-                              child: Text(l10n.deletePage),
-                            ),
-                            const PopupMenuDivider(),
-                            PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
-                          ],
-                        ),
-                        if (!narrowPageBar)
-                          compactIcon(
-                            tooltip: l10n.fitPage,
-                            icon: Icons.fit_screen_outlined,
-                            onPressed: actions.onFitPage,
-                          ),
-                      ],
-                      _ZoomLabel(notifier: zoomNotifier),
-                      const SizedBox(width: 4),
-                    ],
-                  );
-                },
+    Widget compactIcon({
+      Key? key,
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback? onPressed,
+    }) {
+      return IconButton(
+        key: key,
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 19),
+      );
+    }
+
+    Widget buildPageMoreMenu() {
+      return PopupMenuButton<String>(
+        tooltip: l10n.more,
+        icon: const Icon(Icons.more_horiz, size: 19),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        onSelected: (value) {
+          switch (value) {
+            case 'add':
+              actions.onAddPage();
+            case 'duplicate':
+              actions.onDuplicatePage();
+            case 'background':
+              actions.onPickPageBackground();
+            case 'delete':
+              actions.onDeletePage();
+            case 'fit':
+              actions.onFitPage();
+          }
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: 'add',
+            enabled: !controller.readOnly,
+            child: Text(l10n.addPage),
+          ),
+          PopupMenuItem(
+            value: 'duplicate',
+            enabled: !controller.readOnly && !controller.isBookSourcePage,
+            child: Text(l10n.duplicatePage),
+          ),
+          PopupMenuItem(
+            value: 'background',
+            key: const ValueKey('page-more-background'),
+            enabled: !controller.readOnly && !controller.isBookSourcePage,
+            child: Text(l10n.pageBackground),
+          ),
+          PopupMenuItem(
+            value: 'delete',
+            enabled:
+                !controller.readOnly &&
+                controller.pages.length > 1 &&
+                !controller.isBookSourcePage,
+            child: Text(l10n.deletePage),
+          ),
+          const PopupMenuDivider(),
+          PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
+        ],
+      );
+    }
+
+    Widget buildGlassPill({required Widget child}) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest.withValues(alpha: 0.84),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.65),
+                width: 0.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.10),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: child,
               ),
             ),
-            Builder(
-              builder: (context) {
-                final toolRow = SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.fromLTRB(
-                    wideDock ? 12 : 8,
-                    2,
-                    wideDock ? 12 : 20,
-                    2,
-                  ),
-                  child: AnimatedSize(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                      _ToolButton(
-                        icon: Icons.edit_outlined,
-                        label: l10n.toolPen,
-                        selected: controller.tool == EditorTool.pen,
-                        enabled: !controller.readOnly,
-                        inkColor: controller.penColor,
-                        onTap: () {
-                          if (controller.tool == EditorTool.pen) {
-                            unawaited(_showQuickBrushSheet(context, controller));
-                          } else {
-                            controller.setTool(EditorTool.pen);
-                          }
-                        },
-                      ),
-                      _ToolButton(
-                        icon: Icons.brush_outlined,
-                        label: l10n.toolHighlighter,
-                        selected: controller.tool == EditorTool.highlighter,
-                        enabled: !controller.readOnly,
-                        inkColor: controller.highlighterColor,
-                        onTap: () {
-                          if (controller.tool == EditorTool.highlighter) {
-                            unawaited(_showQuickBrushSheet(context, controller));
-                          } else {
-                            controller.setTool(EditorTool.highlighter);
-                          }
-                        },
-                      ),
-                      _ToolButton(
-                        icon: Icons.cleaning_services_outlined,
-                        label: l10n.toolEraser,
-                        selected: controller.tool == EditorTool.eraser,
-                        enabled: !controller.readOnly,
-                        onTap: () => controller.setTool(EditorTool.eraser),
-                      ),
+          ),
+        ),
+      );
+    }
+
+    Widget buildToolRow() {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(
+          wideDock ? 12 : 8,
+          2,
+          wideDock ? 12 : 20,
+          2,
+        ),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListenableBuilder(
+                listenable: controller.brushState,
+                builder: (context, _) => _PhysicalToolButton(
+                  key: const ValueKey('tool-pen'),
+                  kind: PhysicalToolKind.pen,
+                  label: l10n.toolPen,
+                  selected: controller.tool == EditorTool.pen,
+                  enabled: !controller.readOnly,
+                  inkColor: controller.penColor,
+                  brushKind: controller.brushState.penBrush,
+                  onTap: () {
+                    if (controller.tool == EditorTool.pen) {
+                      unawaited(_showQuickBrushSheet(context, controller));
+                    } else {
+                      controller.setTool(EditorTool.pen);
+                    }
+                  },
+                ),
+              ),
+              _PhysicalToolButton(
+                key: const ValueKey('tool-highlighter'),
+                kind: PhysicalToolKind.highlighter,
+                label: l10n.toolHighlighter,
+                selected: controller.tool == EditorTool.highlighter,
+                enabled: !controller.readOnly,
+                inkColor: controller.highlighterColor,
+                onTap: () {
+                  if (controller.tool == EditorTool.highlighter) {
+                    unawaited(_showQuickBrushSheet(context, controller));
+                  } else {
+                    controller.setTool(EditorTool.highlighter);
+                  }
+                },
+              ),
+              _PhysicalToolButton(
+                key: const ValueKey('tool-eraser'),
+                kind: PhysicalToolKind.eraser,
+                label: l10n.toolEraser,
+                selected: controller.tool == EditorTool.eraser,
+                enabled: !controller.readOnly,
+                inkColor: scheme.primary,
+                onTap: () => controller.setTool(EditorTool.eraser),
+              ),
                       // Put active ink quick colors & brush width right next to
                       // Pen/Highlighter so they are 1-tap reachable on narrow
                       // phones without horizontal scrolling!
@@ -1631,51 +1586,401 @@ class EditorBottomBar extends StatelessWidget {
                 ),
               ),
             );
-                if (!wideDock) {
-                  return ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 58),
-                    child: ShaderMask(
-                      shaderCallback: (bounds) => const LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          Colors.white,
-                          Colors.white,
-                          Colors.transparent,
-                        ],
-                        stops: [0.0, 0.94, 1.0],
-                      ).createShader(bounds),
-                      blendMode: BlendMode.dstIn,
-                      child: toolRow,
-                    ),
-                  );
-                }
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Center(
-                    child: Material(
-                      key: const ValueKey('editor-floating-dock'),
-                      color: scheme.surfaceContainerLowest,
-                      elevation: 2,
-                      shadowColor: scheme.shadow.withValues(alpha: 0.14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22),
-                        side: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: 0.72),
-                          width: 0.9,
+    }
+
+    Widget buildSculpturalDock() {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            key: const ValueKey('editor-floating-dock'),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest.withValues(alpha: 0.88),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.72),
+                width: 0.9,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.14),
+                  blurRadius: 22,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 58),
+                child: buildToolRow(),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (floatingOverlay && wideDock) {
+      final leftPill = buildGlassPill(
+        child: infinite
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 4),
+                  Icon(Icons.open_with, size: 15, color: scheme.primary),
+                  const SizedBox(width: 4),
+                  compactIcon(
+                    tooltip: l10n.resetOrigin,
+                    icon: Icons.my_location_outlined,
+                    onPressed: actions.onResetInfiniteOrigin,
+                  ),
+                  compactIcon(
+                    tooltip: l10n.fitContent,
+                    icon: Icons.fit_screen_outlined,
+                    onPressed: actions.onFitInfiniteContent,
+                  ),
+                  compactIcon(
+                    key: const ValueKey('page-background-button'),
+                    tooltip: l10n.pageBackground,
+                    icon: Icons.wallpaper_outlined,
+                    onPressed: controller.readOnly
+                        ? null
+                        : actions.onPickPageBackground,
+                  ),
+                ],
+              )
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  compactIcon(
+                    tooltip: l10n.previousPage,
+                    icon: Icons.chevron_left,
+                    onPressed: controller.previousSummary != null
+                        ? () => controller.turnPage(-1)
+                        : null,
+                  ),
+                  Tooltip(
+                    message: l10n.pageOverview,
+                    child: TextButton(
+                      key: const ValueKey('page-count-button'),
+                      onPressed: actions.onOpenPagePicker,
+                      style: TextButton.styleFrom(
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
                         ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 56),
-                        child: toolRow,
+                      child: Text(
+                        l10n.pageIndicator(
+                          controller.pageLabelOrNumber(controller.pageIndex),
+                          controller.pages.length,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
-                );
-              },
+                  compactIcon(
+                    tooltip: l10n.nextPage,
+                    icon: Icons.chevron_right,
+                    onPressed: controller.nextSummary != null
+                        ? () => controller.turnPage(1)
+                        : null,
+                  ),
+                  if (controller.meta.isBook)
+                    compactIcon(
+                      tooltip: l10n.bookSourceHint,
+                      icon: Icons.info_outline,
+                      onPressed: () =>
+                          showMessageDialog(context, l10n.bookSourceHint),
+                    ),
+                ],
+              ),
+      );
+      final rightPill = buildGlassPill(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!infinite) ...[
+              buildPageMoreMenu(),
+              compactIcon(
+                tooltip: l10n.fitPage,
+                icon: Icons.fit_screen_outlined,
+                onPressed: actions.onFitPage,
+              ),
+            ],
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: _ZoomLabel(notifier: zoomNotifier),
             ),
           ],
+        ),
+      );
+      return SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final singleRow = constraints.maxWidth >= 1040;
+            if (singleRow) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    leftPill,
+                    const SizedBox(width: 12),
+                    Expanded(child: Center(child: buildSculpturalDock())),
+                    const SizedBox(width: 12),
+                    rightPill,
+                  ],
+                ),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      leftPill,
+                      const Spacer(),
+                      rightPill,
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Center(child: buildSculpturalDock()),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    return Material(
+      color: wideDock && !infinite ? scheme.surfaceContainerLow : scheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!wideDock || infinite) const Divider(height: 1),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 38),
+              child: Builder(
+                builder: (context) {
+                  final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
+                  return Row(
+                    children: [
+                      const SizedBox(width: 4),
+                      if (infinite) ...[
+                        const Icon(Icons.open_with, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            l10n.infiniteCanvasLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        compactIcon(
+                          tooltip: l10n.resetOrigin,
+                          icon: Icons.my_location_outlined,
+                          onPressed: actions.onResetInfiniteOrigin,
+                        ),
+                        compactIcon(
+                          tooltip: l10n.fitContent,
+                          icon: Icons.fit_screen_outlined,
+                          onPressed: actions.onFitInfiniteContent,
+                        ),
+                        compactIcon(
+                          key: const ValueKey('page-background-button'),
+                          tooltip: l10n.pageBackground,
+                          icon: Icons.wallpaper_outlined,
+                          onPressed: controller.readOnly
+                              ? null
+                              : actions.onPickPageBackground,
+                        ),
+                      ] else ...[
+                        const SizedBox(width: 4),
+                        compactIcon(
+                          tooltip: l10n.previousPage,
+                          icon: Icons.chevron_left,
+                          onPressed: controller.previousSummary != null
+                              ? () => controller.turnPage(-1)
+                              : null,
+                        ),
+                        Flexible(
+                          fit: FlexFit.loose,
+                          child: Tooltip(
+                            message: l10n.pageOverview,
+                            child: TextButton(
+                              key: const ValueKey('page-count-button'),
+                              onPressed: actions.onOpenPagePicker,
+                              style: TextButton.styleFrom(
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                l10n.pageIndicator(
+                                  controller.pageLabelOrNumber(
+                                    controller.pageIndex,
+                                  ),
+                                  controller.pages.length,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                style: const TextStyle(
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        compactIcon(
+                          tooltip: l10n.nextPage,
+                          icon: Icons.chevron_right,
+                          onPressed: controller.nextSummary != null
+                              ? () => controller.turnPage(1)
+                              : null,
+                        ),
+                        if (!narrowPageBar && controller.meta.isBook)
+                          compactIcon(
+                            tooltip: l10n.bookSourceHint,
+                            icon: Icons.info_outline,
+                            onPressed: () =>
+                                showMessageDialog(context, l10n.bookSourceHint),
+                          ),
+                        const Spacer(),
+                        buildPageMoreMenu(),
+                        if (!narrowPageBar)
+                          compactIcon(
+                            tooltip: l10n.fitPage,
+                            icon: Icons.fit_screen_outlined,
+                            onPressed: actions.onFitPage,
+                          ),
+                      ],
+                      _ZoomLabel(notifier: zoomNotifier),
+                      const SizedBox(width: 4),
+                    ],
+                  );
+                },
+              ),
+            ),
+            if (!wideDock)
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 58),
+                child: ShaderMask(
+                  shaderCallback: (bounds) => const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0.0, 0.94, 1.0],
+                  ).createShader(bounds),
+                  blendMode: BlendMode.dstIn,
+                  child: buildToolRow(),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Center(child: buildSculpturalDock()),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PhysicalToolButton extends StatelessWidget {
+  const _PhysicalToolButton({
+    super.key,
+    required this.kind,
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.inkColor,
+    required this.onTap,
+    this.brushKind = BrushKind.ballpoint,
+  });
+
+  final PhysicalToolKind kind;
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final Color inkColor;
+  final BrushKind brushKind;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: selected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: enabled
+                  ? () {
+                      unawaited(HapticFeedback.selectionClick());
+                      onTap();
+                    }
+                  : null,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                width: 46,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primaryContainer.withValues(alpha: 0.72)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.bottomCenter,
+                child: PhysicalToolNib(
+                  kind: kind,
+                  selected: selected,
+                  enabled: enabled,
+                  inkColor: inkColor,
+                  brushKind: brushKind,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1690,7 +1995,6 @@ class _ToolButton extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
-    this.inkColor,
   });
 
   final IconData icon;
@@ -1698,7 +2002,6 @@ class _ToolButton extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final bool enabled;
-  final Color? inkColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1737,29 +2040,7 @@ class _ToolButton extends StatelessWidget {
                   color: selected ? scheme.primaryContainer : Colors.transparent,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(icon, size: 20, color: fgColor),
-                    if (inkColor != null) ...[
-                      const SizedBox(height: 3),
-                      Container(
-                        width: 18,
-                        height: 3.5,
-                        decoration: BoxDecoration(
-                          color: enabled
-                              ? inkColor
-                              : inkColor!.withValues(alpha: 0.32),
-                          borderRadius: BorderRadius.circular(2),
-                          border: Border.all(
-                            color: scheme.outlineVariant.withValues(alpha: 0.6),
-                            width: 0.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+                child: Center(child: Icon(icon, size: 20, color: fgColor)),
               ),
             ),
           ),
@@ -1859,10 +2140,12 @@ Future<void> _showQuickBrushSheet(
   final palette = isHighlighter
       ? AppColors.highlighterPalette
       : AppColors.penPalette;
+  final wide = MediaQuery.sizeOf(context).width >= 600;
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     useSafeArea: true,
+    constraints: wide ? const BoxConstraints(maxWidth: 460) : null,
     builder: (sheetContext) => ListenableBuilder(
       listenable: Listenable.merge([controller, controller.brushState]),
       builder: (context, _) {
@@ -1872,12 +2155,20 @@ Future<void> _showQuickBrushSheet(
         final smoothing = controller.brushState.inkSmoothing;
         return Padding(
           key: const ValueKey('brush-quick-sheet'),
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                LiveInkPreviewRibbon(
+                  key: const ValueKey('brush-live-preview'),
+                  color: controller.activeColor,
+                  strokeWidth: width,
+                  highlighter: isHighlighter,
+                  brushKind: controller.brushState.penBrush,
+                ),
+                const SizedBox(height: 14),
                 if (!isHighlighter) ...[
                   Text(
                     l10n.brushKind,
@@ -1899,8 +2190,10 @@ Future<void> _showQuickBrushSheet(
                             BrushKind.dashed => l10n.brushDashed,
                           }),
                           selected: controller.brushState.penBrush == kind,
-                          onSelected: (_) =>
-                              controller.brushState.setPenBrush(kind),
+                          onSelected: (_) {
+                            unawaited(HapticFeedback.selectionClick());
+                            controller.brushState.setPenBrush(kind);
+                          },
                         ),
                     ],
                   ),

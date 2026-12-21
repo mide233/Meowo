@@ -710,14 +710,69 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        return GridView.builder(
-          padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
-          gridDelegate: _gridDelegate(
-            context,
-            availableWidth: constraints.maxWidth - (wide ? 56 : 28),
-          ),
-          itemCount: workspace.documents.length,
-          itemBuilder: (context, index) => _buildDocumentCard(context, workspace.documents[index]),
+        final showHero =
+            wide &&
+            !_selecting &&
+            workspace.filter == LibraryFilter.all &&
+            workspace.selectedFolderId == null &&
+            workspace.query.trim().isEmpty &&
+            workspace.documents.length >= 2 &&
+            constraints.maxWidth >= 660;
+        final delegate = _gridDelegate(
+          context,
+          availableWidth: constraints.maxWidth - (wide ? 56 : 28),
+        );
+        if (!showHero) {
+          return GridView.builder(
+            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
+            gridDelegate: delegate,
+            itemCount: workspace.documents.length,
+            itemBuilder: (context, index) =>
+                _buildDocumentCard(context, workspace.documents[index]),
+          );
+        }
+        final heroDoc = workspace.documents.first;
+        final restDocs = workspace.documents.sublist(1);
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
+              sliver: SliverToBoxAdapter(
+                child: _DocumentCard(
+                  key: const ValueKey('library-hero-card'),
+                  document: heroDoc,
+                  coverCache: _coverCache,
+                  heroSpotlight: true,
+                  readingPosition: workspace.readingPositionFor(heroDoc.id),
+                  readOnly: workspace.readOnly,
+                  selectionMode: _selecting,
+                  selected: _selected.contains(heroDoc.id),
+                  snippet: _visibleSnippetFor(heroDoc),
+                  onTap: () {
+                    if (!heroDoc.isDeleted) {
+                      unawaited(_guard(() => workspace.openDocument(heroDoc.id)));
+                    }
+                  },
+                  onLongPress: workspace.readOnly
+                      ? null
+                      : () => _startSelection(heroDoc.id),
+                  onToggleSelection: () => _toggleSelection(heroDoc.id),
+                  onMenu: (value) => _handleDocumentMenu(heroDoc, value),
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
+              sliver: SliverGrid(
+                gridDelegate: delegate,
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) =>
+                      _buildDocumentCard(context, restDocs[index]),
+                  childCount: restDocs.length,
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -1768,9 +1823,11 @@ class _FilterChipButton extends StatelessWidget {
 
 class _DocumentCard extends StatelessWidget {
   const _DocumentCard({
+    super.key,
     required this.document,
     required this.coverCache,
     this.compactRow = false,
+    this.heroSpotlight = false,
     required this.readingPosition,
     required this.readOnly,
     required this.selectionMode,
@@ -1785,6 +1842,7 @@ class _DocumentCard extends StatelessWidget {
   final DocumentSummary document;
   final DocumentCoverCache coverCache;
   final bool compactRow;
+  final bool heroSpotlight;
   final ReadingPosition? readingPosition;
   final bool readOnly;
   final bool selectionMode;
@@ -1933,11 +1991,53 @@ class _DocumentCard extends StatelessWidget {
             ),
           );
         }
-        return AnimatedSwitcher(
+        final Widget switched = AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           child: coverWidget,
+        );
+        if (isMiniature || document.pageCount <= 1) {
+          return switched;
+        }
+        // Subtle physical stacked-page edge depth for multi-page books & notes.
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              left: 5,
+              top: 3,
+              right: -4,
+              bottom: -1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.7),
+                    width: 0.6,
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              left: 2.5,
+              top: 1.5,
+              right: -2,
+              bottom: -0.5,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLowest,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.72),
+                    width: 0.6,
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(child: switched),
+          ],
         );
       },
     );
@@ -2085,6 +2185,194 @@ class _DocumentCard extends StatelessWidget {
         ],
       ],
     );
+
+    if (heroSpotlight) {
+      final percent = hasProgress
+          ? ((currentPage / pageCount) * 100).round().clamp(1, 100)
+          : null;
+      return _PressScale(
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                scheme.primaryContainer.withValues(alpha: 0.44),
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+              ],
+              stops: const [0.0, 0.56, 1.0],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.72),
+              width: 0.9,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: scheme.shadow.withValues(alpha: 0.07),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 18, 18),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 112,
+                      height: 150,
+                      child: _buildCoverPreview(
+                        context,
+                        fallbackIcon: icon,
+                        isMiniature: false,
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              if (badgeLabel != null)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    badgeLabel,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              if (badgeLabel != null) const SizedBox(width: 8),
+                              Text(
+                                '$kindLabel · ${pageCountText(l10n, document.pageCount)} · $dateText',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              if (document.favorite) ...[
+                                const SizedBox(width: 6),
+                                Icon(Icons.star, size: 15, color: scheme.primary),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            document.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          if (author.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          if (hasProgress) ...[
+                            Row(
+                              children: [
+                                Text(
+                                  progressLabel,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.primary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                const Spacer(),
+                                if (percent != null)
+                                  Text(
+                                    '$percent%',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.primary,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: currentPage / pageCount,
+                                minHeight: 5,
+                                backgroundColor: scheme.surfaceContainerHighest,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          Row(
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed: onTap,
+                                icon: Icon(
+                                  isBook
+                                      ? Icons.auto_stories_outlined
+                                      : Icons.edit_outlined,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  hasProgress ? l10n.continueReading : l10n.open,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (!(deleted && readOnly))
+                                _buildMoreMenu(context, deleted),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     if (compactRow) {
       return _PressScale(
@@ -2247,7 +2535,7 @@ class _PressScaleState extends State<_PressScale> {
   bool _pressed = false;
 
   void _setPressed(bool value) {
-    if (_pressed == value) return;
+    if (!mounted || _pressed == value) return;
     setState(() => _pressed = value);
   }
 

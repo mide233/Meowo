@@ -661,14 +661,78 @@ void main() {
     final gesture = await tester.startGesture(Offset(rect.left + 16, rect.center.dy));
     await tester.pump();
     await gesture.moveTo(Offset(rect.left + rect.width * 0.65, rect.center.dy));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find
+          .descendant(
+            of: find.byKey(const ValueKey('reader-scrub-preview-pill')),
+            matching: find.byType(RawImage),
+          )
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
+    }
 
     expect(find.byKey(const ValueKey('reader-scrub-preview-pill')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('reader-scrub-preview-pill')),
+        matching: find.byType(RawImage),
+      ),
+      findsOneWidget,
+    );
 
     await gesture.up();
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('reader-scrub-preview-pill')), findsNothing);
     expect(workspace.activeTab!.pageIndex, greaterThan(3));
+  });
+
+  testWidgets('Wide tablet library shows Hero Spotlight card with zero duplicate titles and Editor supports Focus Zen mode', (tester) async {
+    _setPhoneSurface(tester, const Size(1200, 820));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    late String doc1;
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      harness.repository.createDocument(title: 'Archive Note', kind: DocumentKind.paged);
+      doc1 = harness.repository
+          .createDocument(title: 'Active Studio Book', kind: DocumentKind.paged)
+          .document
+          .id;
+      await workspace.refresh();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    // Hero Spotlight card elevates the latest document without duplicating its title.
+    expect(find.byKey(const ValueKey('library-hero-card')), findsOneWidget);
+    expect(find.text('Active Studio Book'), findsOneWidget);
+    expect(find.text('Archive Note'), findsOneWidget);
+
+    // Open the hero document and verify Focus/Zen Mode glides chrome cleanly.
+    await tester.runAsync(() => workspace.openDocument(doc1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-floating-dock')), findsOneWidget);
+    expect(find.byKey(const ValueKey('editor-focus-toggle')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('editor-focus-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-focus-exit')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('editor-focus-exit')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-focus-exit')), findsNothing);
+    expect(find.byKey(const ValueKey('editor-focus-toggle')), findsOneWidget);
   });
 }
 

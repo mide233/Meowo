@@ -59,6 +59,7 @@ class EditorScreenState extends State<EditorScreen> {
   bool _readerChromeVisible = true;
   bool _searchSheetOpen = false;
   bool _epubReflowActive = false;
+  bool _focusMode = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -83,6 +84,7 @@ class EditorScreenState extends State<EditorScreen> {
       _readerChromeVisible = true;
       _searchSheetOpen = false;
       _epubReflowActive = false;
+      _focusMode = false;
       _layersPanelOpen = true;
       _zoomNotifier.value = 1.0;
     }
@@ -447,8 +449,23 @@ class EditorScreenState extends State<EditorScreen> {
           bindings: shortcuts,
           child: Column(
             children: [
-              EditorTopBar(controller: controller, actions: actions),
-              if (controller.readOnly)
+              ClipRect(
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _focusMode
+                      ? const SizedBox.shrink()
+                      : EditorTopBar(
+                          controller: controller,
+                          actions: actions,
+                          focusMode: _focusMode,
+                          onToggleFocus: () =>
+                              setState(() => _focusMode = !_focusMode),
+                        ),
+                ),
+              ),
+              if (controller.readOnly && !_focusMode)
                 Material(
                   color: Theme.of(context).colorScheme.tertiaryContainer,
                   child: Padding(
@@ -480,67 +497,139 @@ class EditorScreenState extends State<EditorScreen> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final wide = constraints.maxWidth >= 1040;
-                    return Row(
+                    final floatingChrome = constraints.maxWidth >= 760;
+                    final canvasSurface = Container(
+                      color: controller.kind == DocumentKind.infinite
+                          ? Theme.of(context).colorScheme.surfaceContainerLowest
+                          : Theme.of(context).colorScheme.surfaceContainerLow,
+                      child: Focus(
+                        autofocus: true,
+                        focusNode: _canvasFocusNode,
+                        onKeyEvent: _handleCanvasKeyEvent,
+                        child: CanvasView(
+                          key: _canvasKey,
+                          controller: controller,
+                          zoomNotifier: _zoomNotifier,
+                          onExternalLinkTap: _openExternalLink,
+                          onSaveFailure: _notifySaveFailure,
+                        ),
+                      ),
+                    );
+                    final bottomChromeWidgets = Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Column(
-                            children: [
-                              Expanded(
-                                child: Container(
-                                  color: controller.kind == DocumentKind.infinite
-                                      ? Theme.of(context).colorScheme.surfaceContainerLowest
-                                      : Theme.of(context).colorScheme.surfaceContainerLow,
-                                  child: Focus(
-                                autofocus: true,
-                                focusNode: _canvasFocusNode,
-                                onKeyEvent: _handleCanvasKeyEvent,
-                                child: CanvasView(
-                                  key: _canvasKey,
-                                  controller: controller,
-                                  zoomNotifier: _zoomNotifier,
-                                  onExternalLinkTap: _openExternalLink,
-                                  onSaveFailure: _notifySaveFailure,
+                        if (controller.hasTextSelection)
+                          TextSelectionBar(
+                            controller: controller,
+                            onCopy: () => unawaited(_copySelectedText()),
+                            onClear: controller.clearTextSelection,
+                            onHighlight: controller.readOnly
+                                ? null
+                                : _highlightSelectedText,
+                            onQuote: controller.readOnly
+                                ? null
+                                : _quoteSelectedText,
+                          )
+                        else if (controller.hasSelection)
+                          SelectionBar(controller: controller, actions: actions),
+                        if (!controller.meta.isInfinite && !controller.readOnly)
+                          ListenableBuilder(
+                            listenable: controller.brushState,
+                            builder: (context, _) =>
+                                controller.brushState.zoomWindowOpen
+                                    ? ZoomWindowPanel(controller: controller)
+                                    : const SizedBox.shrink(),
+                          ),
+                        EditorBottomBar(
+                          controller: controller,
+                          actions: actions,
+                          zoomNotifier: _zoomNotifier,
+                          floatingOverlay: floatingChrome,
+                        ),
+                      ],
+                    );
+
+                    final Widget workspacePane;
+                    if (floatingChrome) {
+                      workspacePane = Stack(
+                        children: [
+                          Positioned.fill(child: canvasSurface),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: IgnorePointer(
+                              ignoring: _focusMode,
+                              child: AnimatedSlide(
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                                offset: _focusMode
+                                    ? const Offset(0, 1.1)
+                                    : Offset.zero,
+                                child: AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 180),
+                                  opacity: _focusMode ? 0.0 : 1.0,
+                                  child: bottomChromeWidgets,
                                 ),
                               ),
                             ),
                           ),
-                          if (controller.hasTextSelection)
-                            TextSelectionBar(
-                              controller: controller,
-                              onCopy: () => unawaited(_copySelectedText()),
-                              onClear: controller.clearTextSelection,
-                              onHighlight: controller.readOnly
-                                  ? null
-                                  : _highlightSelectedText,
-                              onQuote: controller.readOnly
-                                  ? null
-                                  : _quoteSelectedText,
-                            )
-                          else if (controller.hasSelection)
-                            SelectionBar(controller: controller, actions: actions),
-                          if (!controller.meta.isInfinite && !controller.readOnly)
-                            ListenableBuilder(
-                              listenable: controller.brushState,
-                              builder: (context, _) =>
-                                  controller.brushState.zoomWindowOpen
-                                      ? ZoomWindowPanel(controller: controller)
-                                      : const SizedBox.shrink(),
+                          if (_focusMode)
+                            Positioned(
+                              top: 12,
+                              right: 14,
+                              child: SafeArea(
+                                bottom: false,
+                                child: Material(
+                                  key: const ValueKey('editor-focus-exit'),
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerLowest
+                                      .withValues(alpha: 0.88),
+                                  elevation: 3,
+                                  shape: const StadiumBorder(),
+                                  child: InkWell(
+                                    customBorder: const StadiumBorder(),
+                                    onTap: () =>
+                                        setState(() => _focusMode = false),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      child: Icon(
+                                        Icons.fullscreen_exit_rounded,
+                                        size: 20,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                          EditorBottomBar(
-                            controller: controller,
-                            actions: actions,
-                            zoomNotifier: _zoomNotifier,
-                          ),
                         ],
-                      ),
-                    ),
+                      );
+                    } else {
+                      workspacePane = Column(
+                        children: [
+                          Expanded(child: canvasSurface),
+                          bottomChromeWidgets,
+                        ],
+                      );
+                    }
+
+                    return Row(
+                      children: [
+                        Expanded(child: workspacePane),
                         if (wide)
                           ClipRect(
                             child: AnimatedSize(
                               duration: const Duration(milliseconds: 240),
                               curve: Curves.easeOutCubic,
                               alignment: Alignment.centerLeft,
-                              child: _layersPanelOpen
+                              child: (_layersPanelOpen && !_focusMode)
                                   ? Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [

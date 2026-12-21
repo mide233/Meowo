@@ -209,10 +209,11 @@ void main() {
       final controller = harness.workspace.activeTab!;
       expect(controller.tool, EditorTool.pen);
 
-      // Re-tap active Pen icon -> opens quick brush sheet with brush kinds & smoothing slider.
-      await tester.tap(find.byIcon(Icons.edit_outlined));
+      // Re-tap active Pen nib -> opens quick brush studio with live ink preview, brush kinds & smoothing slider.
+      await tester.tap(find.byKey(const ValueKey('tool-pen')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('brush-quick-sheet')), findsOneWidget);
+      expect(find.byKey(const ValueKey('brush-live-preview')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('quick-brush-fountain')));
       await tester.pumpAndSettle();
       expect(controller.brushState.penBrush, BrushKind.fountain);
