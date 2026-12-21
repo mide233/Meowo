@@ -53,7 +53,8 @@ struct MuPdfProbe {
 // Opens a PDF/EPUB and counts pages without rendering; used for the >500-page
 // import warning before the full import job starts.
 MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
-                            const std::string& password);
+                            const std::string& password,
+                            const std::string& mimeHint = "");
 
 // Renders selected pages of a PDF path to standalone SVG documents. The path
 // form lets large book sources stay on disk/MuPDF's own stream instead of being
@@ -84,13 +85,14 @@ MuPdfEpubReflowPage render_epub_reflow_page_from_blob(
     sqlite3* db, int64_t rowid, int64_t size, int pageIndex, double width,
     double height, double fontSize);
 
-// Fast lazy-import path for unencrypted PDFs: reads page dimensions and
-// extracts bounded search text directly into memory without rendering PNGs or
-// creating temporary files on disk.
+// Fast lazy-import path for unencrypted PDFs and EPUBs: reads page dimensions
+// and extracts bounded search text directly into memory without rendering PNGs
+// or creating temporary files on disk.
 MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
                                         const std::string& password,
                                         int maxPages,
-                                        const std::string& progressPath = "");
+                                        const std::string& progressPath = "",
+                                        const std::string& mimeHint = "");
 
 // Renders a PDF or EPUB to page-0001.png ... in outputDir using MuPDF.
 // The caller owns outputDir and must clean it up. Text is written alongside
@@ -99,6 +101,7 @@ MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
 MuPdfResult render_with_mupdf(const std::string& sourcePath,
                               const std::string& outputDir,
                               const std::string& password, int maxPages,
-                              const std::string& progressPath = "");
+                              const std::string& progressPath = "",
+                              const std::string& mimeHint = "");
 
 }  // namespace meowo

@@ -38,6 +38,9 @@ constexpr double kMaxRenderScale = 12.0;
 constexpr size_t kMaxEpubSvgBytes = 24ull * 1024ull * 1024ull;
 constexpr size_t kMaxEpubTextBytes = 256ull * 1024ull;
 constexpr int kMaxSvgUnresolvedUseRefs = 800;
+constexpr double kEpubFixedWidth = 595.276;
+constexpr double kEpubFixedHeight = 841.89;
+constexpr double kEpubFixedFontSize = 12.0;
 
 std::string make_sqlite_immutable_uri(const std::filesystem::path& path) {
   std::string raw = path.string();
@@ -558,6 +561,58 @@ CachedDisplayList* get_or_build_display_list(BookSession& session,
   return &session.display_lists.front();
 }
 
+bool ensure_epub_layout(BookSession& session, double width, double height,
+                        double font_size, uint64_t* hit_counter,
+                        std::string& error_out) {
+  const bool layout_matches =
+      session.epub_laid_out &&
+      std::abs(session.epub_width - width) < 0.5 &&
+      std::abs(session.epub_height - height) < 0.5 &&
+      std::abs(session.epub_font_size - font_size) < 0.05;
+  if (layout_matches) {
+    if (hit_counter) ++(*hit_counter);
+    return true;
+  }
+
+  // Re-layout invalidates any cached display lists from a different geometry.
+  for (auto& entry : session.display_lists) {
+    if (entry.list) fz_drop_display_list(session.ctx, entry.list);
+  }
+  session.display_lists.clear();
+
+  bool ok = false;
+  std::string caught;
+  fz_var(ok);
+  fz_try(session.ctx) {
+    if (fz_is_document_reflowable(session.ctx, session.doc)) {
+      fz_layout_document(session.ctx, session.doc,
+                         static_cast<float>(width),
+                         static_cast<float>(height),
+                         static_cast<float>(font_size));
+    }
+    const int count = fz_count_pages(session.ctx, session.doc);
+    if (count <= 0) {
+      fz_throw(session.ctx, FZ_ERROR_ARGUMENT, "EPUB has no renderable pages");
+    }
+    session.page_count = count;
+    session.epub_laid_out = true;
+    session.epub_width = width;
+    session.epub_height = height;
+    session.epub_font_size = font_size;
+    ok = true;
+  }
+  fz_catch(session.ctx) {
+    const char* msg = fz_caught_message(session.ctx);
+    caught = msg ? msg : "Unable to layout EPUB";
+    ok = false;
+  }
+  if (!ok) {
+    error_out = caught;
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 struct BookSessionCache::Impl {
@@ -635,28 +690,12 @@ RgbaRenderResult BookSessionCache::render_page_rgba(
 
   TransientBlobGuard blob_guard(session->blob_state);
 
-  if (format == "epub" && !session->epub_laid_out) {
-    bool layout_ok = false;
-    std::string caught;
-    fz_var(layout_ok);
-    fz_try(session->ctx) {
-      if (fz_is_document_reflowable(session->ctx, session->doc)) {
-        fz_layout_document(session->ctx, session->doc, 595.276f, 841.89f, 12.0f);
-      }
-      session->page_count = fz_count_pages(session->ctx, session->doc);
-      session->epub_laid_out = true;
-      session->epub_width = 595.276;
-      session->epub_height = 841.89;
-      session->epub_font_size = 12.0;
-      layout_ok = true;
-    }
-    fz_catch(session->ctx) {
-      const char* msg = fz_caught_message(session->ctx);
-      caught = msg ? msg : "Unable to layout EPUB";
-    }
-    if (!layout_ok) {
+  if (format == "epub") {
+    std::string layout_err;
+    if (!ensure_epub_layout(*session, kEpubFixedWidth, kEpubFixedHeight,
+                            kEpubFixedFontSize, nullptr, layout_err)) {
       out.error_code = "source_open_failed";
-      out.error_message = caught;
+      out.error_message = layout_err;
       return out;
     }
   }
@@ -811,51 +850,11 @@ MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
 
   TransientBlobGuard blob_guard(session->blob_state);
 
-  const bool layout_matches =
-      session->epub_laid_out &&
-      std::abs(session->epub_width - width) < 0.5 &&
-      std::abs(session->epub_height - height) < 0.5 &&
-      std::abs(session->epub_font_size - font_size) < 0.05;
-
-  if (layout_matches) {
-    ++impl_->epub_hits;
-  } else {
-    // Re-layout invalidates any cached fixed-page display lists.
-    for (auto& entry : session->display_lists) {
-      if (entry.list) fz_drop_display_list(session->ctx, entry.list);
-    }
-    session->display_lists.clear();
-
-    bool ok = false;
-    std::string caught;
-    fz_var(ok);
-    fz_try(session->ctx) {
-      if (fz_is_document_reflowable(session->ctx, session->doc)) {
-        fz_layout_document(session->ctx, session->doc,
-                           static_cast<float>(width),
-                           static_cast<float>(height),
-                           static_cast<float>(font_size));
-      }
-      const int count = fz_count_pages(session->ctx, session->doc);
-      if (count <= 0) {
-        fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "EPUB has no renderable pages");
-      }
-      session->page_count = count;
-      session->epub_laid_out = true;
-      session->epub_width = width;
-      session->epub_height = height;
-      session->epub_font_size = font_size;
-      ok = true;
-    }
-    fz_catch(session->ctx) {
-      const char* msg = fz_caught_message(session->ctx);
-      caught = msg ? msg : "Unable to layout EPUB";
-      ok = false;
-    }
-    if (!ok) {
-      out.error = caught;
-      return out;
-    }
+  std::string layout_err;
+  if (!ensure_epub_layout(*session, width, height, font_size, &impl_->epub_hits,
+                          layout_err)) {
+    out.error = layout_err;
+    return out;
   }
 
   const int clamped_index =
@@ -974,6 +973,12 @@ bool BookSessionCache::render_page_png_bytes(
   if (!session) return false;
 
   TransientBlobGuard blob_guard(session->blob_state);
+  if (format == "epub") {
+    if (!ensure_epub_layout(*session, kEpubFixedWidth, kEpubFixedHeight,
+                            kEpubFixedFontSize, nullptr, error_out)) {
+      return false;
+    }
+  }
   if (page_index < 0 || page_index >= session->page_count) {
     error_out = "Page index out of range";
     return false;

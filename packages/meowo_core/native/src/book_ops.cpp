@@ -61,6 +61,35 @@ bool file_starts_with_pdf_header(const fs::path& path) {
   return in.gcount() == 5 && std::string(header, 5) == "%PDF-";
 }
 
+uint16_t read_le16(const unsigned char* p) {
+  return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
+}
+
+uint32_t read_le32(const unsigned char* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
+}
+
+uint64_t read_le64(const unsigned char* p) {
+  return static_cast<uint64_t>(read_le32(p)) |
+         (static_cast<uint64_t>(read_le32(p + 4)) << 32);
+}
+
+bool ends_with_ascii_ci(const std::string& value, const char* suffix) {
+  const size_t suffix_len = std::strlen(suffix);
+  if (value.size() < suffix_len) return false;
+  const size_t offset = value.size() - suffix_len;
+  for (size_t i = 0; i < suffix_len; ++i) {
+    unsigned char a = static_cast<unsigned char>(value[offset + i]);
+    unsigned char b = static_cast<unsigned char>(suffix[i]);
+    if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + ('a' - 'A'));
+    if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + ('a' - 'A'));
+    if (a != b) return false;
+  }
+  return true;
+}
+
 bool file_looks_like_epub(const fs::path& path) {
   if (!is_regular_file_path(path)) return false;
   std::ifstream in(path, std::ios::binary);
@@ -70,7 +99,154 @@ bool file_looks_like_epub(const fs::path& path) {
   const std::streamsize count = in.gcount();
   if (count < 4 || std::memcmp(data, "PK\x03\x04", 4) != 0) return false;
   const std::string prefix(data, static_cast<size_t>(count));
-  return prefix.find("application/epub+zip") != std::string::npos;
+  // Fast path: standard OCF EPUB stores uncompressed `mimetype` first.
+  if (prefix.find("application/epub+zip") != std::string::npos) return true;
+
+  // Fallback for valid real-world EPUBs (e.g., fixed-layout art books / manga
+  // packagers) whose `mimetype` entry appears later in the ZIP or is
+  // compressed: inspect the ZIP Central Directory (bounded, zero decompression).
+  in.clear();
+  in.seekg(0, std::ios::end);
+  const std::streamoff total_off = in.tellg();
+  if (total_off < 22) return false;
+  const uint64_t file_size = static_cast<uint64_t>(total_off);
+
+  constexpr uint64_t kMaxEocdWindow = 22ull + 65535ull;
+  const uint64_t tail_len = std::min<uint64_t>(file_size, kMaxEocdWindow);
+  const uint64_t tail_start = file_size - tail_len;
+  std::vector<unsigned char> tail(static_cast<size_t>(tail_len));
+  in.seekg(static_cast<std::streamoff>(tail_start), std::ios::beg);
+  in.read(reinterpret_cast<char*>(tail.data()), static_cast<std::streamsize>(tail_len));
+  if (static_cast<uint64_t>(in.gcount()) != tail_len) return false;
+
+  // Locate End of Central Directory record (PK\x05\x06) from the end.
+  size_t eocd_pos = std::string::npos;
+  for (size_t i = tail.size() - 22 + 1; i > 0; --i) {
+    const size_t pos = i - 1;
+    if (tail[pos] == 0x50 && tail[pos + 1] == 0x4B &&
+        tail[pos + 2] == 0x05 && tail[pos + 3] == 0x06) {
+      const uint16_t comment_len = read_le16(&tail[pos + 20]);
+      if (pos + 22 + comment_len == tail.size()) {
+        eocd_pos = pos;
+        break;
+      }
+    }
+  }
+  if (eocd_pos == std::string::npos) return false;
+
+  uint64_t cd_size = read_le32(&tail[eocd_pos + 12]);
+  uint64_t cd_offset = read_le32(&tail[eocd_pos + 16]);
+
+  // Support ZIP64 End of Central Directory Locator (PK\x06\x07) if present.
+  if ((cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) && eocd_pos >= 20) {
+    const size_t loc_pos = eocd_pos - 20;
+    if (tail[loc_pos] == 0x50 && tail[loc_pos + 1] == 0x4B &&
+        tail[loc_pos + 2] == 0x06 && tail[loc_pos + 3] == 0x07) {
+      const uint64_t z64_eocd_offset = read_le64(&tail[loc_pos + 8]);
+      if (z64_eocd_offset + 56 <= file_size) {
+        unsigned char z64[56] = {};
+        in.clear();
+        in.seekg(static_cast<std::streamoff>(z64_eocd_offset), std::ios::beg);
+        in.read(reinterpret_cast<char*>(z64), sizeof(z64));
+        if (in.gcount() == sizeof(z64) && z64[0] == 0x50 && z64[1] == 0x4B &&
+            z64[2] == 0x06 && z64[3] == 0x06) {
+          cd_size = read_le64(&z64[40]);
+          cd_offset = read_le64(&z64[48]);
+        }
+      }
+    }
+  }
+
+  constexpr uint64_t kMaxCentralDirBytes = 16ull * 1024ull * 1024ull;
+  if (cd_size < 46 || cd_size > kMaxCentralDirBytes ||
+      cd_offset > file_size || cd_size > file_size - cd_offset) {
+    return false;
+  }
+
+  std::vector<unsigned char> cd(static_cast<size_t>(cd_size));
+  in.clear();
+  in.seekg(static_cast<std::streamoff>(cd_offset), std::ios::beg);
+  in.read(reinterpret_cast<char*>(cd.data()), static_cast<std::streamsize>(cd_size));
+  if (static_cast<uint64_t>(in.gcount()) != cd_size) return false;
+
+  bool has_container_xml = false;
+  bool has_opf = false;
+  bool has_mimetype = false;
+  uint16_t mimetype_compression = 0;
+  uint32_t mimetype_size = 0;
+  uint32_t mimetype_local_offset = 0;
+
+  size_t cursor = 0;
+  constexpr size_t kMaxEntries = 65535;
+  size_t entries = 0;
+  while (cursor + 46 <= cd.size() && entries < kMaxEntries) {
+    if (cd[cursor] != 0x50 || cd[cursor + 1] != 0x4B ||
+        cd[cursor + 2] != 0x01 || cd[cursor + 3] != 0x02) {
+      break;
+    }
+    const uint16_t compression = read_le16(&cd[cursor + 10]);
+    const uint32_t uncomp_size = read_le32(&cd[cursor + 24]);
+    const uint16_t name_len = read_le16(&cd[cursor + 28]);
+    const uint16_t extra_len = read_le16(&cd[cursor + 30]);
+    const uint16_t comment_len = read_le16(&cd[cursor + 32]);
+    const uint32_t local_off = read_le32(&cd[cursor + 42]);
+    const size_t next = cursor + 46 + name_len + extra_len + comment_len;
+    if (next > cd.size()) break;
+
+    const std::string name(
+        reinterpret_cast<const char*>(&cd[cursor + 46]), name_len);
+    if (name == "META-INF/container.xml") {
+      has_container_xml = true;
+    } else if (name == "mimetype") {
+      has_mimetype = true;
+      mimetype_compression = compression;
+      mimetype_size = uncomp_size;
+      mimetype_local_offset = local_off;
+    } else if (ends_with_ascii_ci(name, ".opf")) {
+      has_opf = true;
+    }
+    cursor = next;
+    ++entries;
+  }
+
+  // Every valid EPUB (OCF 2.0/3.0) requires META-INF/container.xml; this cleanly
+  // distinguishes EPUB from generic ZIP, Office OpenXML (.docx/.xlsx), and
+  // OpenDocument (.odt/.ods/.odp) archives.
+  if (!has_container_xml) return false;
+
+  // If `mimetype` is stored uncompressed, verify its value is actually EPUB
+  // (rejects non-EPUB OCF containers such as OpenDocument).
+  if (has_mimetype && mimetype_compression == 0 && mimetype_size > 0 &&
+      mimetype_size <= 128 &&
+      static_cast<uint64_t>(mimetype_local_offset) + 30 <= file_size) {
+    unsigned char local_hdr[30] = {};
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(mimetype_local_offset), std::ios::beg);
+    in.read(reinterpret_cast<char*>(local_hdr), sizeof(local_hdr));
+    if (in.gcount() == sizeof(local_hdr) && local_hdr[0] == 0x50 &&
+        local_hdr[1] == 0x4B && local_hdr[2] == 0x03 && local_hdr[3] == 0x04) {
+      const uint16_t l_name = read_le16(&local_hdr[26]);
+      const uint16_t l_extra = read_le16(&local_hdr[28]);
+      const uint64_t payload_off =
+          static_cast<uint64_t>(mimetype_local_offset) + 30 + l_name + l_extra;
+      if (payload_off + mimetype_size <= file_size) {
+        std::string payload(mimetype_size, '\0');
+        in.seekg(static_cast<std::streamoff>(payload_off), std::ios::beg);
+        in.read(payload.data(), static_cast<std::streamsize>(mimetype_size));
+        if (static_cast<uint32_t>(in.gcount()) == mimetype_size) {
+          while (!payload.empty() &&
+                 (payload.back() == '\0' || payload.back() == ' ' ||
+                  payload.back() == '\r' || payload.back() == '\n' ||
+                  payload.back() == '\t')) {
+            payload.pop_back();
+          }
+          return payload == "application/epub+zip";
+        }
+      }
+    }
+  }
+
+  return has_mimetype || has_opf;
 }
 
 std::string source_mime_for(const fs::path& path) {
@@ -798,10 +974,11 @@ json Workspace::probe_book(const json& request) {
   const fs::path source_path(source);
   require_readable_source_file(source_path, "file_not_found", "Book file not found");
   const std::string password = optional_string_field(request, "password").value_or("");
-  if (source_mime_for(source_path).empty()) {
+  const std::string mime = source_mime_for(source_path);
+  if (mime.empty()) {
     throw CoreError("book_open_failed", "Only PDF and EPUB books are supported");
   }
-  const MuPdfProbe probe = probe_with_mupdf(source, password);
+  const MuPdfProbe probe = probe_with_mupdf(source, password, mime);
   if (!probe.ok) {
     if (probe.needsPassword) {
       throw CoreError(probe.wrongPassword ? "book_password_invalid" : "book_password_required",
@@ -840,7 +1017,7 @@ json Workspace::import_book(const json& request) {
   if (mime.empty()) {
     throw CoreError("book_import_failed", "Only PDF and EPUB books are supported");
   }
-  const MuPdfProbe probe = probe_with_mupdf(source_path.string(), password);
+  const MuPdfProbe probe = probe_with_mupdf(source_path.string(), password, mime);
   if (!probe.ok) {
     if (probe.needsPassword) {
       throw CoreError(probe.wrongPassword ? "book_password_invalid" : "book_password_required",
@@ -863,10 +1040,10 @@ json Workspace::import_book(const json& request) {
   const std::string id = new_id();
   const bool pre_render_snapshots =
       optional_bool_field(request, "preRenderSnapshots", false);
-  const bool lazy_pdf = pdf && !probe.encrypted && !pre_render_snapshots;
+  const bool lazy_book = !probe.encrypted && !pre_render_snapshots;
   const fs::path render_dir = import_dir() / id;
   TempPath render_cleanup(render_dir);
-  if (!lazy_pdf) {
+  if (!lazy_book) {
     ensure_directory(render_dir, "book_import_failed");
   }
   const fs::path temp_doc = documents_dir() / (".import-" + id + ".meowo");
@@ -874,10 +1051,10 @@ json Workspace::import_book(const json& request) {
 
   write_progress(progress_path, "rendering", 0, probe.pageCount, 0);
   const MuPdfResult rendered =
-      lazy_pdf ? inspect_pdf_for_lazy_import(source_path.string(), password, 0,
-                                             progress_path)
-               : render_with_mupdf(source_path.string(), render_dir.string(),
-                                   password, 0, progress_path);
+      lazy_book ? inspect_pdf_for_lazy_import(source_path.string(), password, 0,
+                                              progress_path, mime)
+                : render_with_mupdf(source_path.string(), render_dir.string(),
+                                    password, 0, progress_path, mime);
   if (!rendered.ok) {
     throw CoreError("book_import_failed",
                     rendered.error.empty() ? "Unable to render book pages" : rendered.error);
@@ -919,7 +1096,7 @@ json Workspace::import_book(const json& request) {
             {"title", probe_title},
             {"author", probe_author},
             {"vector", vector},
-            {"renderMode", lazy_pdf ? "native_lazy" : "snapshot"},
+            {"renderMode", lazy_book ? "native_lazy" : "snapshot"},
             {"encrypted", probe.encrypted}};
   if (!vector_reason.empty()) book["vectorFallbackReason"] = vector_reason;
 
@@ -941,7 +1118,7 @@ json Workspace::import_book(const json& request) {
       tx.commit();
     }
     write_progress(progress_path, "saving", 0, rendered.pageCount, 0);
-    if (lazy_pdf) {
+    if (lazy_book) {
       // Single atomic transaction for all page & layer metadata — zero PNG
       // raster assets, zero per-page fsync storms!
       Transaction tx(doc);

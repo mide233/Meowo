@@ -374,12 +374,34 @@ void render_pdf_page_svg(fz_context* ctx, fz_document* doc, int page_index,
   }
 }
 
+fz_document* open_mupdf_document_with_hint(fz_context* ctx,
+                                           const std::string& sourcePath,
+                                           const std::string& mimeHint) {
+  if (mimeHint.empty()) {
+    return fz_open_document(ctx, sourcePath.c_str());
+  }
+  fz_stream* stm = fz_open_file(ctx, sourcePath.c_str());
+  if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "无法打开源文档文件");
+  fz_document* doc = nullptr;
+  fz_try(ctx) {
+    doc = fz_open_document_with_stream(ctx, mimeHint.c_str(), stm);
+  }
+  fz_always(ctx) {
+    fz_drop_stream(ctx, stm);
+  }
+  fz_catch(ctx) {
+    fz_rethrow(ctx);
+  }
+  return doc;
+}
+
 }  // namespace
 
 MuPdfResult render_with_mupdf(const std::string& sourcePath,
                               const std::string& outputDir,
                               const std::string& password, int maxPages,
-                              const std::string& progressPath) {
+                              const std::string& progressPath,
+                              const std::string& mimeHint) {
   MuPdfResult result;
   result.version = FZ_VERSION;
 
@@ -416,7 +438,7 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    doc = fz_open_document(ctx, sourcePath.c_str());
+    doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
 
     if (document_is_encrypted(ctx, doc)) encrypted = true;
@@ -586,7 +608,8 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
 MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
                                         const std::string& password,
                                         int maxPages,
-                                        const std::string& progressPath) {
+                                        const std::string& progressPath,
+                                        const std::string& mimeHint) {
   MuPdfResult result;
   result.version = FZ_VERSION;
 
@@ -621,7 +644,7 @@ MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    doc = fz_open_document(ctx, sourcePath.c_str());
+    doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
 
     if (document_is_encrypted(ctx, doc)) encrypted = true;
@@ -631,6 +654,11 @@ MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
           fz_authenticate_password(ctx, doc, password.c_str()) == 0) {
         fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档已加密，需要正确的密码");
       }
+    }
+
+    if (fz_is_document_reflowable(ctx, doc)) {
+      // Fixed A4 coordinates matching BookSessionCache fixed-page layout.
+      fz_layout_document(ctx, doc, 595.276f, 841.89f, 12.0f);
     }
 
     pageCount = fz_count_pages(ctx, doc);
@@ -753,7 +781,8 @@ MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
 }
 
 MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
-                            const std::string& password) {
+                            const std::string& password,
+                            const std::string& mimeHint) {
   MuPdfProbe result;
   fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
   if (!ctx) {
@@ -781,7 +810,7 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
   fz_var(page_count);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
-    doc = fz_open_document(ctx, sourcePath.c_str());
+    doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
     if (document_is_encrypted(ctx, doc)) encrypted = true;
     if (fz_needs_password(ctx, doc)) {

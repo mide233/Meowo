@@ -243,6 +243,227 @@ TEST(Alpha23, EpubReflowSessionCacheReusesLayoutAcrossPageTurns) {
   EXPECT_GE(stats["epubLayoutHits"].get<uint64_t>(), 1u);
 }
 
+TEST(Alpha23, LazyEpubImportAndReflowToFixedLayoutRoundTrip) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path epub = fixture_path("sample.epub");
+  ASSERT_TRUE(fs::exists(epub));
+
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", epub.string()}});
+  const std::string id = imported["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  EXPECT_EQ(opened["document"]["book"]["format"], "epub");
+  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  ASSERT_GT(opened["pages"].size(), 0u);
+  EXPECT_TRUE(opened["pages"][0]["sourceAssetId"].is_null());
+
+  // Zero book_page PNG assets stored in SQLite!
+  {
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open((temp.path / "documents" / (id + ".meowo")).c_str(),
+                           &db),
+              SQLITE_OK);
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(
+        sqlite3_prepare_v2(
+            db, "SELECT COUNT(*) FROM assets WHERE kind='book_page';", -1,
+            &stmt, nullptr),
+        SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+  }
+
+  // 1. Fixed-page RGBA render -> A4 dimensions (595x842 at scale 1.0).
+  int32_t w = 0, h = 0, stride = 0;
+  char* error = nullptr;
+  uint8_t* p0 = meowo_render_book_page_rgba(core.handle(), id.c_str(), 0, 1.0,
+                                            0, 0, 0, 0, &w, &h, &stride, &error);
+  ASSERT_NE(p0, nullptr) << (error ? error : "");
+  EXPECT_NEAR(w, 595, 2);
+  EXPECT_NEAR(h, 842, 2);
+  meowo_buffer_free(p0);
+
+  // 2. Switch to Reflow with narrow phone layout (320x480, 18pt).
+  const json reflow = core.call({{"op", "get_epub_reflow_page"},
+                                 {"documentId", id},
+                                 {"pageIndex", 0},
+                                 {"width", 320.0},
+                                 {"height", 480.0},
+                                 {"fontSize", 18.0}});
+  EXPECT_GE(reflow["pageCount"].get<int>(), 1);
+  EXPECT_FALSE(reflow["svg"].get<std::string>().empty());
+
+  // 3. Switch BACK to Fixed-page RGBA render: must restore fixed A4 layout!
+  uint8_t* p0_after = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 1.0, 0, 0, 0, 0, &w, &h, &stride, &error);
+  ASSERT_NE(p0_after, nullptr) << (error ? error : "");
+  EXPECT_NEAR(w, 595, 2);
+  EXPECT_NEAR(h, 842, 2);
+  meowo_buffer_free(p0_after);
+
+  // 4. Cold-session PDF export fallback renders EPUB pages on demand.
+  core.call({{"op", "evict_book_session"}, {"documentId", id}});
+  const fs::path pdf_out = temp.path / "lazy-epub-export.pdf";
+  const json exported = core.call({{"op", "export_pdf"},
+                                   {"documentId", id},
+                                   {"targetPath", pdf_out.string()}});
+  EXPECT_TRUE(fs::exists(pdf_out));
+  EXPECT_GT(exported["outputBytes"].get<size_t>(), 100u);
+}
+
+namespace {
+
+// Minimal uncompressed ZIP writer so tests can place `mimetype` anywhere.
+void append_u16(std::string& out, uint16_t v) {
+  out.push_back(static_cast<char>(v & 0xFF));
+  out.push_back(static_cast<char>((v >> 8) & 0xFF));
+}
+void append_u32(std::string& out, uint32_t v) {
+  out.push_back(static_cast<char>(v & 0xFF));
+  out.push_back(static_cast<char>((v >> 8) & 0xFF));
+  out.push_back(static_cast<char>((v >> 16) & 0xFF));
+  out.push_back(static_cast<char>((v >> 24) & 0xFF));
+}
+uint32_t crc32_simple(const std::string& data) {
+  uint32_t crc = 0xFFFFFFFFu;
+  for (unsigned char b : data) {
+    crc ^= b;
+    for (int k = 0; k < 8; ++k) {
+      crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+  }
+  return ~crc;
+}
+void write_stored_zip(
+    const fs::path& path,
+    const std::vector<std::pair<std::string, std::string>>& entries) {
+  std::string archive;
+  std::string central;
+  for (const auto& [name, content] : entries) {
+    const uint32_t local_off = static_cast<uint32_t>(archive.size());
+    const uint32_t crc = crc32_simple(content);
+    const uint32_t sz = static_cast<uint32_t>(content.size());
+    const uint16_t nlen = static_cast<uint16_t>(name.size());
+    archive.append("PK\x03\x04", 4);
+    append_u16(archive, 20);
+    append_u16(archive, 0);
+    append_u16(archive, 0);  // stored
+    append_u16(archive, 0);
+    append_u16(archive, 0);
+    append_u32(archive, crc);
+    append_u32(archive, sz);
+    append_u32(archive, sz);
+    append_u16(archive, nlen);
+    append_u16(archive, 0);
+    archive.append(name);
+    archive.append(content);
+
+    central.append("PK\x01\x02", 4);
+    append_u16(central, 20);
+    append_u16(central, 20);
+    append_u16(central, 0);
+    append_u16(central, 0);  // stored
+    append_u16(central, 0);
+    append_u16(central, 0);
+    append_u32(central, crc);
+    append_u32(central, sz);
+    append_u32(central, sz);
+    append_u16(central, nlen);
+    append_u16(central, 0);
+    append_u16(central, 0);
+    append_u16(central, 0);
+    append_u16(central, 0);
+    append_u32(central, 0);
+    append_u32(central, local_off);
+    central.append(name);
+  }
+  const uint32_t cd_off = static_cast<uint32_t>(archive.size());
+  const uint32_t cd_sz = static_cast<uint32_t>(central.size());
+  archive.append(central);
+  archive.append("PK\x05\x06", 4);
+  append_u16(archive, 0);
+  append_u16(archive, 0);
+  append_u16(archive, static_cast<uint16_t>(entries.size()));
+  append_u16(archive, static_cast<uint16_t>(entries.size()));
+  append_u32(archive, cd_sz);
+  append_u32(archive, cd_off);
+  append_u16(archive, 0);
+  write_binary_file(path, archive);
+}
+
+}  // namespace
+
+TEST(Alpha23, DetectsLateMimetypeEpubAndRejectsNonEpubZips) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const std::string container_xml =
+      "<?xml version=\"1.0\"?>"
+      "<container version=\"1.0\" "
+      "xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+      "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" "
+      "media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+  const std::string opf =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+      "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" "
+      "unique-identifier=\"id\">"
+      "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+      "<dc:title>Late Mimetype Art Book</dc:title>"
+      "<dc:language>en</dc:language>"
+      "<dc:identifier id=\"id\">urn:uuid:1234</dc:identifier>"
+      "</metadata>"
+      "<manifest>"
+      "<item id=\"p1\" href=\"p1.xhtml\" media-type=\"application/xhtml+xml\"/>"
+      "</manifest>"
+      "<spine><itemref idref=\"p1\"/></spine></package>";
+  const std::string xhtml =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+      "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>P1</title>"
+      "</head><body><p>" +
+      std::string(2048, 'A') + "</p></body></html>";
+
+  // 1. EPUB where content comes FIRST (>2 KiB) and `mimetype` is LAST!
+  //    Also test with a misleading `.bin` extension to verify MIME hint pass.
+  const fs::path late_epub = temp.path / "late_mimetype.bin";
+  write_stored_zip(late_epub, {{"OEBPS/p1.xhtml", xhtml},
+                               {"OEBPS/content.opf", opf},
+                               {"META-INF/container.xml", container_xml},
+                               {"mimetype", "application/epub+zip"}});
+
+  const json probe =
+      core.call({{"op", "probe_book"}, {"sourcePath", late_epub.string()}});
+  EXPECT_GT(probe["pageCount"].get<int>(), 0);
+  EXPECT_EQ(probe["title"], "Late Mimetype Art Book");
+
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", late_epub.string()}});
+  const json opened =
+      core.call({{"op", "open_document"}, {"id", imported["id"]}});
+  EXPECT_EQ(opened["document"]["book"]["format"], "epub");
+  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+
+  // 2. Non-EPUB ZIP (e.g. generic archive without META-INF/container.xml).
+  const fs::path plain_zip = temp.path / "not_an_epub.epub";
+  write_stored_zip(plain_zip, {{"hello.txt", "just a plain zip"}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "probe_book"}, {"sourcePath", plain_zip.string()}}),
+      "book_open_failed");
+
+  // 3. OpenDocument-style ZIP with container.xml + non-EPUB mimetype is rejected.
+  const fs::path odt_zip = temp.path / "fake_odt.epub";
+  write_stored_zip(
+      odt_zip,
+      {{"content.xml", "<office:document/>"},
+       {"META-INF/container.xml", container_xml},
+       {"mimetype", "application/vnd.oasis.opendocument.text"}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "probe_book"}, {"sourcePath", odt_zip.string()}}),
+      "book_open_failed");
+}
+
 #endif  // MEOWO_HAS_MUPDF
 
 TEST(Alpha23, Mpk1BinaryStrokeTransportRoundTripAndCorruptGuards) {
