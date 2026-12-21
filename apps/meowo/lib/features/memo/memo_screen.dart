@@ -300,54 +300,22 @@ class _MemoScreenState extends State<MemoScreen> {
     );
   }
 
-  Widget _buildPinFilterPill(BuildContext context) {
+  Widget _buildPinFilterSwitch(BuildContext context) {
     final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final active = memoController.pinnedOnly;
-    return MeowoPressScale(
-      child: Material(
-        color: active
-            ? scheme.primaryContainer
-            : MeowoSurface.cardColor(scheme),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(MeowoRadius.pill),
-          side: BorderSide(
-            color: active
-                ? scheme.primary.withValues(alpha: 0.35)
-                : MeowoSurface.dividerColor(scheme),
-            width: 0.8,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            unawaited(HapticFeedback.selectionClick());
+    return SizedBox(
+      width: 132,
+      child: MeowoSegmentedControl<bool>(
+        height: 32,
+        value: memoController.pinnedOnly,
+        onChanged: (next) {
+          if (next != memoController.pinnedOnly) {
             memoController.togglePinnedOnly();
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  active ? Icons.push_pin : Icons.push_pin_outlined,
-                  size: MeowoIconSize.xs,
-                  color: active
-                      ? scheme.onPrimaryContainer
-                      : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  l10n.memoPinnedOnly,
-                  style: MeowoType.captionStyle(
-                    active ? scheme.onPrimaryContainer : scheme.onSurface,
-                    weight: active ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+          }
+        },
+        segments: [
+          MeowoSegment(value: false, label: l10n.allDocuments),
+          MeowoSegment(value: true, label: l10n.memoPinnedOnly),
+        ],
       ),
     );
   }
@@ -355,244 +323,255 @@ class _MemoScreenState extends State<MemoScreen> {
   Widget _buildComposer(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: MeowoSurface.chromeColor(scheme),
-        border: Border(
-          top: BorderSide(color: MeowoSurface.dividerColor(scheme), width: 0.8),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(22),
+          border: MeowoSurface.hairlineBorder(context, strong: true),
+          boxShadow: MeowoSurface.elevatedShadows(context),
         ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          MeowoReveal(
-            visible: _staged.isNotEmpty,
-            slideOffset: const Offset(0, 0.2),
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              height: 66,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(bottom: 8, left: 2, right: 2),
-                itemCount: _staged.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final item = _staged[index];
-                  return Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (item.isImage)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                          child: SizedBox(
-                            width: 56,
-                            height: 56,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.file(
-                                  File(item.picked.path),
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 160,
-                                  errorBuilder: (_, _, _) => Container(
-                                    color: MeowoSurface.blockColor(scheme),
-                                    child: const Icon(Icons.image_outlined),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MeowoReveal(
+              visible: _staged.isNotEmpty,
+              slideOffset: const Offset(0, 0.2),
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                height: 66,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.only(bottom: 8, left: 6, right: 6),
+                  itemCount: _staged.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final item = _staged[index];
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        if (item.isImage)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                            child: SizedBox(
+                              width: 56,
+                              height: 56,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.file(
+                                    File(item.picked.path),
+                                    fit: BoxFit.cover,
+                                    cacheWidth: 160,
+                                    errorBuilder: (_, _, _) => Container(
+                                      color: MeowoSurface.blockColor(scheme),
+                                      child: const Icon(Icons.image_outlined),
+                                    ),
                                   ),
+                                  MeowoSurface.imageInnerOutline(
+                                    context,
+                                    borderRadius: BorderRadius.circular(
+                                      MeowoRadius.sm,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            height: 56,
+                            constraints: const BoxConstraints(maxWidth: 156),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: MeowoSurface.blockColor(scheme),
+                              borderRadius: BorderRadius.circular(
+                                MeowoRadius.sm,
+                              ),
+                              border: MeowoSurface.hairlineBorder(context),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.attach_file,
+                                  size: MeowoIconSize.xs,
+                                  color: scheme.primary,
                                 ),
-                                MeowoSurface.imageInnerOutline(
-                                  context,
-                                  borderRadius: BorderRadius.circular(
-                                    MeowoRadius.sm,
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    item.picked.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: MeowoType.captionStyle(
+                                      scheme.onSurface,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        )
-                      else
-                        Container(
-                          height: 56,
-                          constraints: const BoxConstraints(maxWidth: 156),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: MeowoSurface.blockColor(scheme),
-                            borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                            border: MeowoSurface.hairlineBorder(context),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.attach_file,
-                                size: MeowoIconSize.xs,
-                                color: scheme.primary,
+                        Positioned(
+                          right: -5,
+                          top: -5,
+                          child: GestureDetector(
+                            onTap: () => _removeStaged(index),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: scheme.inverseSurface,
+                                shape: BoxShape.circle,
                               ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  item.picked.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: MeowoType.captionStyle(
-                                    scheme.onSurface,
-                                  ),
-                                ),
+                              child: Icon(
+                                Icons.close,
+                                size: 13,
+                                color: scheme.onInverseSurface,
                               ),
-                            ],
-                          ),
-                        ),
-                      Positioned(
-                        right: -5,
-                        top: -5,
-                        child: GestureDetector(
-                          onTap: () => _removeStaged(index),
-                          child: Container(
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              color: scheme.inverseSurface,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.close,
-                              size: 13,
-                              color: scheme.onInverseSurface,
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
-          ),
-          MeowoReveal(
-            visible: _showFormatBar && !memoController.readOnly,
-            slideOffset: const Offset(0, 0.25),
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(bottom: 8, left: 2),
-                children: [
-                  _MiniMdChip('H1', () => _prefixComposerLine('# ')),
-                  _MiniMdChip('B', () => _wrapComposer('**', '**', 'bold')),
-                  _MiniMdChip('I', () => _wrapComposer('*', '*', 'italic')),
-                  _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
-                  _MiniMdChip('>', () => _prefixComposerLine('> ')),
-                  _MiniMdChip('•', () => _prefixComposerLine('- ')),
-                  _MiniMdChip.icon(
-                    icon: Icons.check_box_outlined,
-                    onTap: () => _prefixComposerLine('- [ ] '),
+            MeowoReveal(
+              visible: _showFormatBar && !memoController.readOnly,
+              slideOffset: const Offset(0, 0.25),
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                height: 36,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.only(bottom: 8, left: 6, right: 6),
+                  children: [
+                    _MiniMdChip('H1', () => _prefixComposerLine('# ')),
+                    _MiniMdChip('B', () => _wrapComposer('**', '**', 'bold')),
+                    _MiniMdChip('I', () => _wrapComposer('*', '*', 'italic')),
+                    _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
+                    _MiniMdChip('>', () => _prefixComposerLine('> ')),
+                    _MiniMdChip('•', () => _prefixComposerLine('- ')),
+                    _MiniMdChip.icon(
+                      icon: Icons.check_box_outlined,
+                      onTap: () => _prefixComposerLine('- [ ] '),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (!memoController.readOnly) ...[
+                  IconButton(
+                    key: const ValueKey('memo-composer-image-btn'),
+                    tooltip: l10n.memoAddImage,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _pickAttachment(imageOnly: true),
+                    icon: const Icon(
+                      Icons.image_outlined,
+                      size: MeowoIconSize.md,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('memo-composer-file-btn'),
+                    tooltip: l10n.memoAddAttachment,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _pickAttachment(imageOnly: false),
+                    icon: const Icon(
+                      Icons.attach_file,
+                      size: MeowoIconSize.md,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('memo-composer-md-toggle'),
+                    tooltip: l10n.memoMarkdownBar,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        setState(() => _showFormatBar = !_showFormatBar),
+                    icon: Icon(
+                      Icons.text_format,
+                      size: MeowoIconSize.md,
+                      color: _showFormatBar ? scheme.primary : null,
+                    ),
                   ),
                 ],
-              ),
-            ),
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (!memoController.readOnly) ...[
-                IconButton(
-                  key: const ValueKey('memo-composer-image-btn'),
-                  tooltip: l10n.memoAddImage,
-                  constraints: MeowoControl.toolbarIconConstraints,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _pickAttachment(imageOnly: true),
-                  icon: const Icon(
-                    Icons.image_outlined,
-                    size: MeowoIconSize.md,
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: MeowoSurface.blockColor(scheme),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: TextField(
+                      key: const ValueKey('memo-composer-input'),
+                      controller: _composer,
+                      focusNode: _composerFocus,
+                      enabled: !memoController.readOnly,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.multiline,
+                      style: MeowoType.bodyStyle(scheme.onSurface),
+                      decoration: InputDecoration(
+                        hintText: l10n.memoComposerHint,
+                        hintMaxLines: 1,
+                        hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                      ),
+                    ),
                   ),
                 ),
-                IconButton(
-                  key: const ValueKey('memo-composer-file-btn'),
-                  tooltip: l10n.memoAddAttachment,
-                  constraints: MeowoControl.toolbarIconConstraints,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _pickAttachment(imageOnly: false),
-                  icon: const Icon(
-                    Icons.attach_file,
-                    size: MeowoIconSize.md,
-                  ),
-                ),
-                IconButton(
-                  key: const ValueKey('memo-composer-md-toggle'),
-                  tooltip: l10n.memoMarkdownBar,
-                  constraints: MeowoControl.toolbarIconConstraints,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () =>
-                      setState(() => _showFormatBar = !_showFormatBar),
-                  icon: Icon(
-                    Icons.text_format,
-                    size: MeowoIconSize.md,
-                    color: _showFormatBar ? scheme.primary : null,
-                  ),
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _composer,
+                  builder: (context, value, _) {
+                    final canSend =
+                        !memoController.readOnly &&
+                        !memoController.sending &&
+                        (value.text.trim().isNotEmpty || _staged.isNotEmpty);
+                    return MeowoPressScale(
+                      enabled: canSend,
+                      child: FilledButton(
+                        key: const ValueKey('memo-composer-send'),
+                        onPressed: canSend ? _send : null,
+                        style: FilledButton.styleFrom(
+                          shape: const CircleBorder(),
+                          minimumSize: const Size(38, 38),
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: memoController.sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: MeowoIconSize.md,
+                              ),
+                      ),
+                    );
+                  },
                 ),
               ],
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: MeowoSurface.blockColor(scheme),
-                    borderRadius: BorderRadius.circular(MeowoRadius.xl),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: TextField(
-                    key: const ValueKey('memo-composer-input'),
-                    controller: _composer,
-                    focusNode: _composerFocus,
-                    enabled: !memoController.readOnly,
-                    minLines: 1,
-                    maxLines: 5,
-                    keyboardType: TextInputType.multiline,
-                    style: MeowoType.bodyStyle(scheme.onSurface),
-                    decoration: InputDecoration(
-                      hintText: l10n.memoComposerHint,
-                      hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _composer,
-                builder: (context, value, _) {
-                  final canSend =
-                      !memoController.readOnly &&
-                      !memoController.sending &&
-                      (value.text.trim().isNotEmpty || _staged.isNotEmpty);
-                  return FilledButton(
-                    key: const ValueKey('memo-composer-send'),
-                    onPressed: canSend ? _send : null,
-                    style: FilledButton.styleFrom(
-                      shape: const CircleBorder(),
-                      minimumSize: const Size(40, 40),
-                      padding: EdgeInsets.zero,
-                    ),
-                    child: memoController.sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(
-                            Icons.arrow_upward_rounded,
-                            size: MeowoIconSize.md,
-                          ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -657,7 +636,7 @@ class _MemoScreenState extends State<MemoScreen> {
                           ],
                         ),
                       ),
-                      _buildPinFilterPill(context),
+                      _buildPinFilterSwitch(context),
                       const SizedBox(width: 10),
                       SizedBox(
                         width: 240,
@@ -696,7 +675,7 @@ class _MemoScreenState extends State<MemoScreen> {
                           ),
                         ),
                       ),
-                      _buildPinFilterPill(context),
+                      _buildPinFilterSwitch(context),
                     ],
                   ),
                 ),
@@ -770,20 +749,30 @@ class _MemoScreenState extends State<MemoScreen> {
                             );
                           }
                           final memo = entry.memo!;
-                          return _MemoBubbleCard(
+                          final nextEntry = index + 1 < entries.length
+                              ? entries[index + 1]
+                              : null;
+                          final groupedWithNext =
+                              nextEntry?.memo != null &&
+                              (nextEntry!.memo!.createdAt - memo.createdAt)
+                                      .abs() <
+                                  180000;
+                          final bubbleCard = _MemoBubbleCard(
                             key: ValueKey('memo-bubble-${memo.id}'),
                             memo: memo,
                             controller: memoController,
                             timeLabel: _timeLabel(memo.createdAt),
                             readOnly: memoController.readOnly,
+                            bottomGap: groupedWithNext ? 5.0 : 12.0,
                             onTap: () => _openDetail(memo),
                             onTogglePin: () => _guard(
                               () => memoController.togglePinned(memo),
                             ),
                             onCopyMarkdown: () {
-                              final combined = memo.detailMarkdown.trim().isNotEmpty
-                                  ? '${memo.basicMarkdown}\n\n---\n\n${memo.detailMarkdown}'
-                                  : memo.basicMarkdown;
+                              final combined =
+                                  memo.detailMarkdown.trim().isNotEmpty
+                                      ? '${memo.basicMarkdown}\n\n---\n\n${memo.detailMarkdown}'
+                                      : memo.basicMarkdown;
                               unawaited(
                                 Clipboard.setData(
                                   ClipboardData(text: combined),
@@ -804,6 +793,111 @@ class _MemoScreenState extends State<MemoScreen> {
                             },
                             onPromoteToNote: () => _promoteMemo(memo),
                             onDelete: () => _confirmDeleteMemo(memo),
+                          );
+                          return Dismissible(
+                            key: ValueKey('memo-swipe-${memo.id}'),
+                            direction: memoController.readOnly
+                                ? DismissDirection.endToStart
+                                : DismissDirection.horizontal,
+                            dismissThresholds: const {
+                              DismissDirection.startToEnd: 0.22,
+                              DismissDirection.endToStart: 0.22,
+                            },
+                            background: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 14,
+                                  bottom: 10,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(
+                                      MeowoRadius.pill,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        memo.pinned
+                                            ? Icons.push_pin_outlined
+                                            : Icons.push_pin,
+                                        size: MeowoIconSize.xs,
+                                        color: scheme.onPrimaryContainer,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        memo.pinned
+                                            ? l10n.memoUnpin
+                                            : l10n.memoPin,
+                                        style: MeowoType.captionStyle(
+                                          scheme.onPrimaryContainer,
+                                          weight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            secondaryBackground: Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  end: 14,
+                                  bottom: 10,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(
+                                      MeowoRadius.pill,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.edit_note_rounded,
+                                        size: MeowoIconSize.sm,
+                                        color: scheme.onSecondaryContainer,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        l10n.memoDetailTitle,
+                                        style: MeowoType.captionStyle(
+                                          scheme.onSecondaryContainer,
+                                          weight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            confirmDismiss: (direction) async {
+                              if (direction == DismissDirection.endToStart) {
+                                unawaited(HapticFeedback.lightImpact());
+                                unawaited(_openDetail(memo));
+                              } else if (!memoController.readOnly) {
+                                unawaited(HapticFeedback.selectionClick());
+                                await _guard(
+                                  () => memoController.togglePinned(memo),
+                                );
+                              }
+                              return false;
+                            },
+                            child: bubbleCard,
                           );
                         },
                       ),
@@ -877,6 +971,7 @@ class _MemoBubbleCard extends StatelessWidget {
     required this.onOpenCanvas,
     required this.onPromoteToNote,
     required this.onDelete,
+    this.bottomGap = 10.0,
   });
 
   final MemoItemModel memo;
@@ -889,6 +984,7 @@ class _MemoBubbleCard extends StatelessWidget {
   final VoidCallback onOpenCanvas;
   final VoidCallback onPromoteToNote;
   final VoidCallback onDelete;
+  final double bottomGap;
 
   String _detailPreviewLine(AppLocalizations l10n) {
     final trimmed = memo.detailMarkdown.trim();
@@ -936,7 +1032,7 @@ class _MemoBubbleCard extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxBubbleW),
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: EdgeInsets.only(bottom: bottomGap),
           child: MeowoPressScale(
             child: Material(
               color: bubbleColor,
@@ -1138,34 +1234,52 @@ class _MemoBubbleCard extends StatelessWidget {
                             itemBuilder: (context) => [
                               PopupMenuItem(
                                 value: 'detail',
-                                child: Text(l10n.memoDetailTitle),
+                                child: MeowoMenuRow(
+                                  icon: Icons.edit_note_rounded,
+                                  label: l10n.memoDetailTitle,
+                                ),
                               ),
                               if (!readOnly)
                                 PopupMenuItem(
                                   value: 'pin',
-                                  child: Text(
-                                    memo.pinned ? l10n.memoUnpin : l10n.memoPin,
+                                  child: MeowoMenuRow(
+                                    icon: memo.pinned
+                                        ? Icons.push_pin_outlined
+                                        : Icons.push_pin,
+                                    label: memo.pinned
+                                        ? l10n.memoUnpin
+                                        : l10n.memoPin,
                                   ),
                                 ),
                               PopupMenuItem(
                                 value: 'copy',
-                                child: Text(l10n.memoCopyMarkdown),
+                                child: MeowoMenuRow(
+                                  icon: Icons.copy_all_outlined,
+                                  label: l10n.memoCopyMarkdown,
+                                ),
                               ),
                               PopupMenuItem(
                                 value: 'canvas',
-                                child: Text(l10n.memoOpenCanvas),
+                                child: MeowoMenuRow(
+                                  icon: Icons.draw_outlined,
+                                  label: l10n.memoOpenCanvas,
+                                ),
                               ),
                               if (!readOnly) ...[
                                 PopupMenuItem(
                                   value: 'promote',
-                                  child: Text(l10n.memoPromoteToNote),
+                                  child: MeowoMenuRow(
+                                    icon: Icons.note_add_outlined,
+                                    label: l10n.memoPromoteToNote,
+                                  ),
                                 ),
                                 const PopupMenuDivider(),
                                 PopupMenuItem(
                                   value: 'delete',
-                                  child: Text(
-                                    l10n.memoDelete,
-                                    style: TextStyle(color: scheme.error),
+                                  child: MeowoMenuRow(
+                                    icon: Icons.delete_outline,
+                                    label: l10n.memoDelete,
+                                    destructive: true,
                                   ),
                                 ),
                               ],

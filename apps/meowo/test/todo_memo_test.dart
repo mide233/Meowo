@@ -268,4 +268,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-nav-bar')), findsOneWidget);
   });
+
+  testWidgets('Portrait To Do uses adaptive Lists sheet with zero sidebar drawer', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('To Do'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('todo-drawer-button')), findsNothing);
+    expect(find.byType(Drawer), findsNothing);
+    expect(find.byKey(const ValueKey('todo-heading-selector')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('todo-heading-selector')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-sheet-new-list')), findsOneWidget);
+  });
 }

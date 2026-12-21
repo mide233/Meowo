@@ -1,12 +1,19 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../app/workspace_controller.dart';
 import '../l10n/l10n.dart';
 import 'motion.dart';
+import 'surfaces.dart';
 import 'tokens.dart';
 
 /// Shared Meowo brand mark used consistently across Library, To Do, Memos,
-/// drawers, and sidebars.
+/// sheets, and sidebars.
 class MeowoLogo extends StatelessWidget {
   const MeowoLogo({super.key, this.size = 38});
 
@@ -31,9 +38,9 @@ class MeowoLogo extends StatelessWidget {
   }
 }
 
-/// Unified narrow-screen home top bar shared by Library, To Do, and Memos so
-/// switching bottom tabs keeps the exact same brand rhythm, height, margins,
-/// drawer affordance, and settings entry point.
+/// Unified portrait home top bar shared across home sections.
+/// When [onOpenDrawer] is null (default for portrait Todo & Memo), renders
+/// without any hamburger drawer button for a clean, edge-aligned FlClash feel.
 class MeowoHomeTopBar extends StatelessWidget {
   const MeowoHomeTopBar({
     super.key,
@@ -52,7 +59,7 @@ class MeowoHomeTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+      padding: EdgeInsets.fromLTRB(onOpenDrawer != null ? 8 : 14, 8, 8, 2),
       child: Row(
         children: [
           if (onOpenDrawer != null) ...[
@@ -63,8 +70,7 @@ class MeowoHomeTopBar extends StatelessWidget {
               icon: const Icon(Icons.menu),
             ),
             const SizedBox(width: 2),
-          ] else
-            const SizedBox(width: 8),
+          ],
           const MeowoLogo(size: 32),
           const SizedBox(width: 10),
           Expanded(
@@ -137,6 +143,499 @@ class MeowoSheetHandle extends StatelessWidget {
         decoration: BoxDecoration(
           color: scheme.onSurfaceVariant.withValues(alpha: 0.28),
           borderRadius: BorderRadius.circular(MeowoRadius.pill),
+        ),
+      ),
+    );
+  }
+}
+
+/// Consistent icon + label row for [MeowoAnchoredMenuButton] entries.
+class MeowoMenuRow extends StatelessWidget {
+  const MeowoMenuRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = destructive ? scheme.error : scheme.onSurface;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          icon,
+          size: MeowoIconSize.sm,
+          color: destructive ? scheme.error : scheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: MeowoType.bodyStyle(color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// FlClash / Prism UI inspired adaptive sheet:
+/// - On phones (`width < 680`): presents a smooth draggable bottom sheet with
+///   24dp top corners and [MeowoSheetHandle].
+/// - On tablets/desktop (`width >= 680`): presents a centered elevated
+///   FormSheet dialog card (`maxWidth: 520`, 24dp radius).
+Future<T?> showMeowoAdaptiveSheet<T>({
+  required BuildContext context,
+  required Widget Function(
+    BuildContext sheetContext,
+    ScrollController? scrollController,
+  )
+  builder,
+  double initialChildSize = 0.74,
+  double minChildSize = 0.42,
+  double maxChildSize = 0.94,
+  double maxDialogHeight = 640,
+}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final scheme = Theme.of(context).colorScheme;
+  if (width >= 680) {
+    return showMeowoDialog<T>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: MeowoSurface.floatingColor(scheme),
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(
+            color: MeowoSurface.dividerColor(scheme),
+            width: 0.85,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 520,
+            maxHeight: math.min(
+              maxDialogHeight,
+              MediaQuery.sizeOf(dialogContext).height * 0.84,
+            ),
+          ),
+          child: builder(dialogContext, null),
+        ),
+      ),
+    );
+  }
+
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: MeowoSurface.floatingColor(scheme),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+      ),
+      child: DraggableScrollableSheet(
+        initialChildSize: initialChildSize,
+        minChildSize: minChildSize,
+        maxChildSize: maxChildSize,
+        expand: false,
+        builder: (context, scrollController) => Column(
+          children: [
+            const MeowoSheetHandle(),
+            Expanded(child: builder(sheetContext, scrollController)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Descriptor for a destination in [MeowoFloatingNavBar].
+class MeowoNavItem {
+  const MeowoNavItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+  });
+
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+}
+
+class _NavRepaint extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
+/// FlClash / Prism UI inspired floating pill bottom navigation bar with a
+/// physics-spring sliding thumb indicator, direct horizontal drag-to-switch
+/// with velocity-coupled stretch, and haptic segment ticks — built with zero
+/// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
+class MeowoFloatingNavBar extends StatefulWidget {
+  const MeowoFloatingNavBar({
+    super.key,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final List<MeowoNavItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  @override
+  State<MeowoFloatingNavBar> createState() => _MeowoFloatingNavBarState();
+}
+
+class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
+    with SingleTickerProviderStateMixin {
+  static const double _barHeight = 56.0;
+  static const double _inset = 4.0;
+  static const double _slideK = 320.0;
+  static const double _slideC = 30.0;
+  static const double _followK = 560.0;
+  static const double _followC = 44.0;
+  static const double _stretchK = 180.0;
+  static const double _stretchC = 11.5;
+  static const double _stretchGain = 8.5e-5;
+  static const double _reach = 10.0;
+
+  final _repaint = _NavRepaint();
+  late final Ticker _ticker = createTicker(_tick);
+  Duration _lastElapsed = Duration.zero;
+
+  double _x = 0;
+  double _vx = 0;
+  double _stretch = 1.0;
+  double _vstretch = 0;
+  double _width = 0;
+  double _slotW = 1;
+  bool _rtl = false;
+  bool _reduced = false;
+  bool _dragging = false;
+  double _grabOffset = 0;
+  double _fingerX = 0;
+  late int _targetIndex;
+  int _lastHoverIndex = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetIndex = widget.selectedIndex;
+    _lastHoverIndex = _targetIndex;
+  }
+
+  double _centerOf(int index) {
+    final center = _inset + (index + 0.5) * _slotW;
+    return _rtl ? _width - center : center;
+  }
+
+  double get _leftmost => _centerOf(_rtl ? widget.items.length - 1 : 0);
+  double get _rightmost => _centerOf(_rtl ? 0 : widget.items.length - 1);
+
+  int _indexAt(double x) {
+    final fromStart = _rtl ? _width - x : x;
+    return ((fromStart - _inset) / _slotW).floor().clamp(
+      0,
+      widget.items.length - 1,
+    );
+  }
+
+  double get _goalX =>
+      _dragging ? _fingerX : _centerOf(_targetIndex.clamp(0, widget.items.length - 1));
+
+  @override
+  void didUpdateWidget(covariant MeowoFloatingNavBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_dragging) return;
+    if (widget.selectedIndex != _targetIndex) {
+      _targetIndex = widget.selectedIndex;
+      _wake();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _repaint.dispose();
+    super.dispose();
+  }
+
+  void _wake() {
+    if (_reduced) {
+      _snapToGoal();
+      _repaint.notify();
+    } else if (!_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
+    }
+  }
+
+  void _snapToGoal() {
+    _x = _goalX;
+    _vx = 0;
+    _stretch = 1.0;
+    _vstretch = 0;
+  }
+
+  void _tick(Duration elapsed) {
+    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _lastElapsed = elapsed;
+    if (dt > 0) {
+      final steps = (dt / 0.004).ceil();
+      final h = dt / steps;
+      final k = _dragging ? _followK : _slideK;
+      final c = _dragging ? _followC : _slideC;
+      for (var i = 0; i < steps; i++) {
+        _vx += (k * (_goalX - _x) - c * _vx) * h;
+        _x += _vx * h;
+        final targetStretch = 1.0 + _stretchGain * _vx.abs();
+        _vstretch +=
+            (_stretchK * (targetStretch - _stretch) - _stretchC * _vstretch) *
+            h;
+        _stretch += _vstretch * h;
+      }
+    }
+    if ((_goalX - _x).abs() < 0.05 &&
+        _vx.abs() < 0.1 &&
+        (_stretch - 1.0).abs() < 0.003 &&
+        _vstretch.abs() < 0.05) {
+      _snapToGoal();
+      _ticker.stop();
+    }
+    _repaint.notify();
+  }
+
+  Rect get _thumbRect {
+    final stretch = _stretch.clamp(0.90, 1.16);
+    final h = _barHeight - _inset * 2;
+    final w = math.max(24.0, _slotW * stretch);
+    final effH = h / math.sqrt(stretch);
+    return Rect.fromCenter(
+      center: Offset(_x, _barHeight / 2),
+      width: w,
+      height: effH,
+    );
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    if (widget.items.length < 2) return;
+    _dragging = true;
+    _grabOffset = details.localPosition.dx - _x;
+    _fingerX = _x;
+    _lastHoverIndex = _indexAt(_x);
+    _wake();
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    if (!_dragging) return;
+    final raw = details.localPosition.dx - _grabOffset;
+    if (raw < _leftmost) {
+      final over = _leftmost - raw;
+      _fingerX = _leftmost - _reach * (1 - 1 / (over * 0.05 + 1));
+    } else if (raw > _rightmost) {
+      final over = raw - _rightmost;
+      _fingerX = _rightmost + _reach * (1 - 1 / (over * 0.05 + 1));
+    } else {
+      _fingerX = raw;
+    }
+    final hovered = _indexAt(_fingerX);
+    if (hovered != _lastHoverIndex) {
+      _lastHoverIndex = hovered;
+      unawaited(HapticFeedback.selectionClick());
+    }
+    _wake();
+  }
+
+  void _finishDrag(int index) {
+    _dragging = false;
+    final clamped = index.clamp(0, widget.items.length - 1);
+    _targetIndex = clamped;
+    _wake();
+    if (clamped != widget.selectedIndex) {
+      widget.onSelected(clamped);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isLight = scheme.brightness == Brightness.light;
+    _reduced = MeowoMotion.reduce(context);
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final count = widget.items.length;
+    if (count == 0) return const SizedBox.shrink();
+
+    final pillBg = MeowoSurface.floatingColor(scheme);
+    final thumbBg = isLight
+        ? scheme.primaryContainer
+        : scheme.primaryContainer.withValues(alpha: 0.72);
+
+    return ColoredBox(
+      color: MeowoSurface.pageColor(scheme),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SizedBox(
+              height: _barHeight,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final slotW = math.max(1.0, (width - _inset * 2) / count);
+                  if (width != _width || slotW != _slotW || rtl != _rtl) {
+                    _width = width;
+                    _slotW = slotW;
+                    _rtl = rtl;
+                    if (!_ticker.isActive && !_dragging) {
+                      _x = _goalX;
+                    }
+                  }
+                  return GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    dragStartBehavior: DragStartBehavior.down,
+                    onHorizontalDragStart: _onDragStart,
+                    onHorizontalDragUpdate: _onDragUpdate,
+                    onHorizontalDragEnd: (_) => _finishDrag(_indexAt(_fingerX)),
+                    onHorizontalDragCancel: () =>
+                        _finishDrag(widget.selectedIndex),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(MeowoRadius.pill),
+                        border: MeowoSurface.hairlineBorder(
+                          context,
+                          strong: true,
+                        ),
+                        boxShadow: MeowoSurface.elevatedShadows(
+                          context,
+                          floating: true,
+                        ),
+                      ),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          ListenableBuilder(
+                            listenable: _repaint,
+                            builder: (context, child) => Positioned.fromRect(
+                              rect: _thumbRect,
+                              child: child!,
+                            ),
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: thumbBg,
+                                  borderRadius: BorderRadius.circular(
+                                    MeowoRadius.pill,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(_inset),
+                            child: Row(
+                              children: [
+                                for (var i = 0; i < count; i++)
+                                  Expanded(
+                                    child: _FloatingNavItem(
+                                      item: widget.items[i],
+                                      selected: i == widget.selectedIndex,
+                                      onTap: () {
+                                        if (i != widget.selectedIndex) {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          widget.onSelected(i);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingNavItem extends StatelessWidget {
+  const _FloatingNavItem({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final MeowoNavItem item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = selected
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: Material(
+        color: Colors.transparent,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: scheme.onSurface.withValues(alpha: 0.05),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  selected ? item.selectedIcon : item.icon,
+                  size: MeowoIconSize.md,
+                  color: color,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: MeowoType.labelStyle(
+                      color,
+                      weight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

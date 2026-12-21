@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -462,44 +463,54 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       );
     }
 
-    return Container(
-      height: 46,
-      decoration: BoxDecoration(
-        color: MeowoSurface.chromeColor(scheme),
-        border: Border(
-          top: BorderSide(color: MeowoSurface.dividerColor(scheme), width: 0.8),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: MeowoSurface.floatingColor(scheme),
+          borderRadius: BorderRadius.circular(MeowoRadius.pill),
+          border: MeowoSurface.hairlineBorder(context, strong: true),
+          boxShadow: MeowoSurface.elevatedShadows(context),
         ),
-      ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        children: [
-          chip('H1', () => _prefixLine('# ')),
-          chip('H2', () => _prefixLine('## ')),
-          chip('B', () => _wrapSelection('**', '**', 'bold')),
-          chip('I', () => _wrapSelection('*', '*', 'italic')),
-          chip('~~', () => _wrapSelection('~~', '~~', 'text')),
-          chip('</>', () => _wrapSelection('`', '`', 'code')),
-          chip('>', () => _prefixLine('> ')),
-          chip('•', () => _prefixLine('- ')),
-          chip('', () => _prefixLine('- [ ] '), icon: Icons.check_box_outlined),
-          chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
-          chip(
-            '',
-            () => _prefixLine('| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n'),
-            icon: Icons.grid_on_outlined,
-          ),
-          chip(
-            l10n.memoAddImage,
-            () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: true),
-            icon: Icons.image_outlined,
-          ),
-          chip(
-            l10n.memoAddAttachment,
-            () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: false),
-            icon: Icons.attach_file,
-          ),
-        ],
+        clipBehavior: Clip.antiAlias,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          children: [
+            chip('H1', () => _prefixLine('# ')),
+            chip('H2', () => _prefixLine('## ')),
+            chip('B', () => _wrapSelection('**', '**', 'bold')),
+            chip('I', () => _wrapSelection('*', '*', 'italic')),
+            chip('~~', () => _wrapSelection('~~', '~~', 'text')),
+            chip('</>', () => _wrapSelection('`', '`', 'code')),
+            chip('>', () => _prefixLine('> ')),
+            chip('•', () => _prefixLine('- ')),
+            chip(
+              '',
+              () => _prefixLine('- [ ] '),
+              icon: Icons.check_box_outlined,
+            ),
+            chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
+            chip(
+              '',
+              () => _prefixLine(
+                '| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n',
+              ),
+              icon: Icons.grid_on_outlined,
+            ),
+            chip(
+              l10n.memoAddImage,
+              () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: true),
+              icon: Icons.image_outlined,
+            ),
+            chip(
+              l10n.memoAddAttachment,
+              () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: false),
+              icon: Icons.attach_file,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -805,27 +816,40 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                       itemBuilder: (context) => [
                         PopupMenuItem(
                           value: 'copy',
-                          child: Text(l10n.memoCopyMarkdown),
+                          child: MeowoMenuRow(
+                            icon: Icons.copy_all_outlined,
+                            label: l10n.memoCopyMarkdown,
+                          ),
                         ),
                         PopupMenuItem(
                           value: 'exportMd',
-                          child: Text(l10n.exportMarkdown),
+                          child: MeowoMenuRow(
+                            icon: Icons.description_outlined,
+                            label: l10n.exportMarkdown,
+                          ),
                         ),
                         PopupMenuItem(
                           value: 'canvas',
-                          child: Text(l10n.memoOpenCanvas),
+                          child: MeowoMenuRow(
+                            icon: Icons.draw_outlined,
+                            label: l10n.memoOpenCanvas,
+                          ),
                         ),
                         if (!_readOnly) ...[
                           PopupMenuItem(
                             value: 'promote',
-                            child: Text(l10n.memoPromoteToNote),
+                            child: MeowoMenuRow(
+                              icon: Icons.note_add_outlined,
+                              label: l10n.memoPromoteToNote,
+                            ),
                           ),
                           const PopupMenuDivider(),
                           PopupMenuItem(
                             value: 'delete',
-                            child: Text(
-                              l10n.memoDelete,
-                              style: TextStyle(color: scheme.error),
+                            child: MeowoMenuRow(
+                              icon: Icons.delete_outline,
+                              label: l10n.memoDelete,
+                              destructive: true,
                             ),
                           ),
                         ],

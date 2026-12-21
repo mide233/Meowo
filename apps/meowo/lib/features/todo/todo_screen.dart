@@ -42,8 +42,6 @@ class TodoScreen extends StatefulWidget {
 }
 
 class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
-  final GlobalKey<ScaffoldState> _narrowScaffoldKey =
-      GlobalKey<ScaffoldState>();
   final TextEditingController _quickAdd = TextEditingController();
   final FocusNode _quickAddFocus = FocusNode();
   final TextEditingController _search = TextEditingController();
@@ -202,6 +200,107 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<bool> _confirmDeleteTask(TodoItemModel item) async {
+    final l10n = context.l10n;
+    final ok = await showMeowoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.todoDeleteTask),
+        content: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    await _guard(() {
+      todo.deleteTask(item.id);
+      if (_selectedTaskId == item.id) {
+        setState(() => _selectedTaskId = null);
+      }
+    });
+    return true;
+  }
+
+  /// FlClash-style adaptive sheet replacing the portrait sidebar/drawer so
+  /// users can jump to any smart view or manage custom lists in one tap.
+  Future<void> _openListsSheet() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showMeowoAdaptiveSheet<void>(
+      context: context,
+      initialChildSize: 0.62,
+      minChildSize: 0.38,
+      maxChildSize: 0.88,
+      maxDialogHeight: 540,
+      builder: (sheetContext, scrollController) => ListenableBuilder(
+        listenable: todo,
+        builder: (context, _) {
+          final l10n = context.l10n;
+          final scheme = Theme.of(context).colorScheme;
+          return Column(
+            children: [
+              SizedBox(
+                height: MeowoControl.inspectorHeaderHeight,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.todoLists,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (!todo.readOnly)
+                        TextButton.icon(
+                          key: const ValueKey('todo-sheet-new-list'),
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(_showCreateListDialog());
+                          },
+                          icon: const Icon(
+                            Icons.add,
+                            size: MeowoIconSize.sm,
+                          ),
+                          label: Text(l10n.todoNewList),
+                        ),
+                      IconButton(
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+              Expanded(
+                child: _buildNavigationList(
+                  context,
+                  scrollController: scrollController,
+                  showCreateButton: false,
+                  onAfterSelect: () => Navigator.of(sheetContext).pop(),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openTaskDetail(
     TodoItemModel item, {
     required bool inlineDetail,
@@ -211,38 +310,17 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       setState(() => _selectedTaskId = item.id);
       return;
     }
-    await showModalBottomSheet<void>(
+    await showMeowoAdaptiveSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: MeowoSurface.floatingColor(Theme.of(context).colorScheme),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(MeowoRadius.xl)),
-      ),
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-        ),
-        child: DraggableScrollableSheet(
-          initialChildSize: 0.74,
-          minChildSize: 0.45,
-          maxChildSize: 0.94,
-          expand: false,
-          builder: (context, scrollController) => Column(
-            children: [
-              const MeowoSheetHandle(),
-              Expanded(
-                child: _TodoDetailPanel(
-                  key: ValueKey('todo-detail-sheet-${item.id}'),
-                  controller: todo,
-                  taskId: item.id,
-                  scrollController: scrollController,
-                  onClose: () => Navigator.of(sheetContext).pop(),
-                ),
-              ),
-            ],
-          ),
-        ),
+      initialChildSize: 0.74,
+      minChildSize: 0.45,
+      maxChildSize: 0.94,
+      builder: (sheetContext, scrollController) => _TodoDetailPanel(
+        key: ValueKey('todo-detail-sheet-${item.id}'),
+        controller: todo,
+        taskId: item.id,
+        scrollController: scrollController,
+        onClose: () => Navigator.of(sheetContext).pop(),
       ),
     );
   }
@@ -309,6 +387,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   Widget _buildNavigationList(
     BuildContext context, {
+    ScrollController? scrollController,
+    bool showCreateButton = true,
     VoidCallback? onAfterSelect,
   }) {
     final l10n = context.l10n;
@@ -324,7 +404,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     }
 
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      controller: scrollController,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
         Stack(
           children: [
@@ -387,7 +468,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Row(
           children: [
             const SizedBox(width: 8),
@@ -401,7 +482,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            if (!todo.readOnly)
+            if (!todo.readOnly && showCreateButton)
               IconButton(
                 tooltip: l10n.todoNewList,
                 visualDensity: VisualDensity.compact,
@@ -418,10 +499,36 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         ),
         if (todo.lists.isEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
-            child: Text(
-              l10n.todoNewList,
-              style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+            padding: const EdgeInsets.fromLTRB(12, 6, 8, 12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(MeowoRadius.sm),
+              onTap: todo.readOnly
+                  ? null
+                  : () {
+                      onAfterSelect?.call();
+                      unawaited(_showCreateListDialog());
+                    },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_circle_outline,
+                      size: MeowoIconSize.xs,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      l10n.todoNewList,
+                      style: MeowoType.captionStyle(
+                        scheme.primary,
+                        weight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           )
         else
@@ -461,13 +568,17 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       itemBuilder: (context) => [
                         PopupMenuItem(
                           value: 'rename',
-                          child: Text(l10n.todoRenameList),
+                          child: MeowoMenuRow(
+                            icon: Icons.drive_file_rename_outline,
+                            label: l10n.todoRenameList,
+                          ),
                         ),
                         PopupMenuItem(
                           value: 'delete',
-                          child: Text(
-                            l10n.todoDeleteList,
-                            style: TextStyle(color: scheme.error),
+                          child: MeowoMenuRow(
+                            icon: Icons.delete_outline,
+                            label: l10n.todoDeleteList,
+                            destructive: true,
                           ),
                         ),
                       ],
@@ -565,7 +676,10 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 onTap();
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -674,124 +788,285 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         _quickImportant ||
         _quickDueDate != null;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: MeowoSurface.chromeColor(scheme),
-        border: Border(
-          top: BorderSide(color: MeowoSurface.dividerColor(scheme), width: 0.8),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(22),
+          border: MeowoSurface.hairlineBorder(context, strong: true),
+          boxShadow: MeowoSurface.elevatedShadows(context),
         ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          MeowoReveal(
-            visible: showOptions,
-            slideOffset: const Offset(0, 0.25),
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  _QuickOptionPill(
-                    icon: Icons.wb_sunny_outlined,
-                    label: l10n.todoMyDay,
-                    active: _quickMyDay || todo.filter == TodoSmartFilter.myDay,
-                    onTap: () => setState(() => _quickMyDay = !_quickMyDay),
-                  ),
-                  const SizedBox(width: 6),
-                  _QuickOptionPill(
-                    icon: _quickImportant ? Icons.star : Icons.star_border,
-                    label: l10n.todoImportant,
-                    active:
-                        _quickImportant ||
-                        todo.filter == TodoSmartFilter.important,
-                    onTap: () =>
-                        setState(() => _quickImportant = !_quickImportant),
-                  ),
-                  const SizedBox(width: 6),
-                  _QuickOptionPill(
-                    icon: Icons.calendar_today_outlined,
-                    label: _quickDueDate == null
-                        ? l10n.todoDueToday
-                        : _quickDueDate!,
-                    active: _quickDueDate != null,
-                    onTap: () => setState(() {
-                      _quickDueDate = _quickDueDate == null ? today : null;
-                    }),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: MeowoSurface.blockColor(scheme),
-                    borderRadius: BorderRadius.circular(MeowoRadius.xl),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.add_circle_outline,
-                        size: MeowoIconSize.md,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('todo-quick-add-input'),
-                          controller: _quickAdd,
-                          focusNode: _quickAddFocus,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitQuickAdd(),
-                          style: MeowoType.bodyStyle(scheme.onSurface),
-                          decoration: InputDecoration(
-                            hintText: l10n.todoAddTaskHint,
-                            hintStyle: MeowoType.bodyStyle(
-                              scheme.onSurfaceVariant,
-                            ),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            filled: false,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 10,
-                            ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MeowoReveal(
+              visible: showOptions,
+              slideOffset: const Offset(0, 0.2),
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _QuickOptionPill(
+                          icon: Icons.wb_sunny_outlined,
+                          label: l10n.todoMyDay,
+                          active:
+                              _quickMyDay ||
+                              todo.filter == TodoSmartFilter.myDay,
+                          onTap: () =>
+                              setState(() => _quickMyDay = !_quickMyDay),
+                        ),
+                        const SizedBox(width: 6),
+                        _QuickOptionPill(
+                          icon: _quickImportant
+                              ? Icons.star
+                              : Icons.star_border,
+                          label: l10n.todoImportant,
+                          active:
+                              _quickImportant ||
+                              todo.filter == TodoSmartFilter.important,
+                          onTap: () => setState(
+                            () => _quickImportant = !_quickImportant,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        _QuickOptionPill(
+                          icon: Icons.calendar_today_outlined,
+                          label: _quickDueDate == null
+                              ? l10n.todoDueToday
+                              : _quickDueDate!,
+                          active: _quickDueDate != null,
+                          onTap: () => setState(() {
+                            _quickDueDate =
+                                _quickDueDate == null ? today : null;
+                          }),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
+            ),
+            Row(
+              children: [
+                Icon(
+                  Icons.add_circle_outline,
+                  size: MeowoIconSize.md,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('todo-quick-add-input'),
+                    controller: _quickAdd,
+                    focusNode: _quickAddFocus,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _submitQuickAdd(),
+                    style: MeowoType.bodyStyle(scheme.onSurface),
+                    decoration: InputDecoration(
+                      hintText: l10n.todoAddTaskHint,
+                      hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _quickAdd,
+                  builder: (context, value, _) {
+                    final canSubmit = value.text.trim().isNotEmpty;
+                    return MeowoPressScale(
+                      enabled: canSubmit,
+                      child: FilledButton(
+                        key: const ValueKey('todo-quick-add-submit'),
+                        onPressed: canSubmit ? _submitQuickAdd : null,
+                        style: FilledButton.styleFrom(
+                          shape: const CircleBorder(),
+                          minimumSize: const Size(38, 38),
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: const Icon(
+                          Icons.arrow_upward_rounded,
+                          size: MeowoIconSize.md,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompletionRing(
+    BuildContext context, {
+    required int completedCount,
+    required int totalCount,
+  }) {
+    if (totalCount <= 0) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final progress = (completedCount / totalCount).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: MeowoSurface.cardColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.pill),
+        border: MeowoSurface.hairlineBorder(context),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: progress),
+              duration: MeowoMotion.enterMedium,
+              curve: MeowoMotion.standard,
+              builder: (context, val, _) => CircularProgressIndicator(
+                value: val,
+                strokeWidth: 2.2,
+                backgroundColor: scheme.surfaceContainerHighest,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$completedCount/$totalCount',
+            style: MeowoType.captionStyle(
+              scheme.onSurfaceVariant,
+              weight: FontWeight.w600,
+              tabularFigures: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskItem(
+    BuildContext context,
+    TodoItemModel item, {
+    required String today,
+    required bool inlineDetail,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final tile = _TodoTaskTile(
+      key: ValueKey('todo-item-${item.id}'),
+      item: item,
+      today: today,
+      list: item.listId != null ? todo.listById(item.listId) : null,
+      selected: inlineDetail && _selectedTaskId == item.id,
+      readOnly: todo.readOnly,
+      onTap: () => _openTaskDetail(item, inlineDetail: inlineDetail),
+      onToggleComplete: () {
+        unawaited(HapticFeedback.selectionClick());
+        unawaited(_guard(() => todo.toggleCompleted(item)));
+      },
+      onToggleImportant: () {
+        unawaited(HapticFeedback.selectionClick());
+        unawaited(_guard(() => todo.toggleImportant(item)));
+      },
+    );
+    if (todo.readOnly) return tile;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Dismissible(
+        key: ValueKey('todo-swipe-${item.id}'),
+        dismissThresholds: const {
+          DismissDirection.startToEnd: 0.25,
+          DismissDirection.endToStart: 0.32,
+        },
+        background: Container(
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsetsDirectional.only(start: 20),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(MeowoRadius.md),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                item.isInMyDay(today)
+                    ? Icons.star_outline
+                    : Icons.wb_sunny_outlined,
+                size: MeowoIconSize.md,
+                color: scheme.onPrimaryContainer,
+              ),
               const SizedBox(width: 8),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _quickAdd,
-                builder: (context, value, _) {
-                  final canSubmit = value.text.trim().isNotEmpty;
-                  return FilledButton(
-                    key: const ValueKey('todo-quick-add-submit'),
-                    onPressed: canSubmit ? _submitQuickAdd : null,
-                    style: FilledButton.styleFrom(
-                      shape: const CircleBorder(),
-                      minimumSize: const Size(40, 40),
-                      padding: EdgeInsets.zero,
-                    ),
-                    child: const Icon(
-                      Icons.arrow_upward_rounded,
-                      size: MeowoIconSize.md,
-                    ),
-                  );
-                },
+              Text(
+                item.isInMyDay(today)
+                    ? l10n.todoImportant
+                    : l10n.todoAddToMyDay,
+                style: MeowoType.labelStyle(
+                  scheme.onPrimaryContainer,
+                  weight: FontWeight.w600,
+                ),
               ),
             ],
           ),
-        ],
+        ),
+        secondaryBackground: Container(
+          alignment: AlignmentDirectional.centerEnd,
+          padding: const EdgeInsetsDirectional.only(end: 20),
+          decoration: BoxDecoration(
+            color: scheme.errorContainer,
+            borderRadius: BorderRadius.circular(MeowoRadius.md),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                l10n.delete,
+                style: MeowoType.labelStyle(
+                  scheme.onErrorContainer,
+                  weight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.delete_outline,
+                size: MeowoIconSize.md,
+                color: scheme.onErrorContainer,
+              ),
+            ],
+          ),
+        ),
+        confirmDismiss: (direction) async {
+          if (direction == DismissDirection.startToEnd) {
+            unawaited(HapticFeedback.lightImpact());
+            await _guard(() {
+              if (item.isInMyDay(today)) {
+                todo.toggleImportant(item);
+              } else {
+                todo.toggleMyDay(item);
+              }
+            });
+            return false;
+          }
+          unawaited(HapticFeedback.mediumImpact());
+          return _confirmDeleteTask(item);
+        },
+        child: tile,
       ),
     );
   }
@@ -845,6 +1120,12 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+                _buildCompletionRing(
+                  context,
+                  completedCount: completed.length,
+                  totalCount: totalCount,
+                ),
+                const SizedBox(width: 10),
                 SizedBox(
                   width: 240,
                   child: _buildSearchField(context),
@@ -863,13 +1144,17 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     itemBuilder: (context) => [
                       PopupMenuItem(
                         value: 'rename',
-                        child: Text(l10n.todoRenameList),
+                        child: MeowoMenuRow(
+                          icon: Icons.drive_file_rename_outline,
+                          label: l10n.todoRenameList,
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'delete',
-                        child: Text(
-                          l10n.todoDeleteList,
-                          style: TextStyle(color: scheme.error),
+                        child: MeowoMenuRow(
+                          icon: Icons.delete_outline,
+                          label: l10n.todoDeleteList,
+                          destructive: true,
                         ),
                       ),
                     ],
@@ -879,33 +1164,85 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             ),
           ),
         ] else ...[
+          // Portrait: ZERO sidebar/drawer. Clean FlClash top bar with direct
+          // Lists sheet trigger + Settings.
           MeowoHomeTopBar(
             workspace: widget.workspace,
-            drawerButtonKey: const ValueKey('todo-drawer-button'),
-            onOpenDrawer: () => _narrowScaffoldKey.currentState?.openDrawer(),
+            trailingActions: [
+              IconButton(
+                key: const ValueKey('todo-lists-sheet-btn'),
+                tooltip: l10n.todoLists,
+                onPressed: _openListsSheet,
+                icon: const Icon(
+                  Icons.format_list_bulleted_rounded,
+                  size: MeowoIconSize.md,
+                ),
+              ),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
             child: _buildSearchField(context),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    todo.filter == TodoSmartFilter.myDay
-                        ? '$heading · $today'
-                        : '$heading · $totalCount',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: MeowoType.labelStyle(
-                      scheme.onSurfaceVariant,
-                      tabularFigures: true,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: MeowoPressScale(
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                        child: InkWell(
+                          key: const ValueKey('todo-heading-selector'),
+                          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                          onTap: _openListsSheet,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 3,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    todo.filter == TodoSmartFilter.myDay
+                                        ? '$heading · $today'
+                                        : '$heading · $totalCount',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: MeowoType.labelStyle(
+                                      scheme.onSurface,
+                                      weight: FontWeight.w600,
+                                      tabularFigures: true,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: MeowoIconSize.sm,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                if (!todo.readOnly && selectedList != null)
+                const SizedBox(width: 8),
+                _buildCompletionRing(
+                  context,
+                  completedCount: completed.length,
+                  totalCount: totalCount,
+                ),
+                if (!todo.readOnly && selectedList != null) ...[
+                  const SizedBox(width: 4),
                   MeowoAnchoredMenuButton<String>(
                     icon: const Icon(Icons.more_horiz, size: MeowoIconSize.md),
                     iconConstraints: MeowoControl.toolbarIconConstraints,
@@ -919,31 +1256,22 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     itemBuilder: (context) => [
                       PopupMenuItem(
                         value: 'rename',
-                        child: Text(l10n.todoRenameList),
+                        child: MeowoMenuRow(
+                          icon: Icons.drive_file_rename_outline,
+                          label: l10n.todoRenameList,
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'delete',
-                        child: Text(
-                          l10n.todoDeleteList,
-                          style: TextStyle(color: scheme.error),
+                        child: MeowoMenuRow(
+                          icon: Icons.delete_outline,
+                          label: l10n.todoDeleteList,
+                          destructive: true,
                         ),
                       ),
                     ],
-                  )
-                else if (!todo.readOnly)
-                  IconButton(
-                    tooltip: l10n.todoNewList,
-                    constraints: MeowoControl.toolbarIconConstraints,
-                    visualDensity: VisualDensity.compact,
-                    style: IconButton.styleFrom(
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () => _showCreateListDialog(),
-                    icon: const Icon(
-                      Icons.playlist_add,
-                      size: MeowoIconSize.md,
-                    ),
                   ),
+                ],
               ],
             ),
           ),
@@ -984,34 +1312,18 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     wide ? 28 : 14,
                     4,
                     wide ? 28 : 14,
-                    24,
+                    16,
                   ),
                   children: [
                     for (final item in active)
-                      _TodoTaskTile(
-                        key: ValueKey('todo-item-${item.id}'),
-                        item: item,
+                      _buildTaskItem(
+                        context,
+                        item,
                         today: today,
-                        list: item.listId != null
-                            ? todo.listById(item.listId)
-                            : null,
-                        selected: inlineDetail && _selectedTaskId == item.id,
-                        readOnly: todo.readOnly,
-                        onTap: () => _openTaskDetail(
-                          item,
-                          inlineDetail: inlineDetail,
-                        ),
-                        onToggleComplete: () {
-                          unawaited(HapticFeedback.selectionClick());
-                          unawaited(_guard(() => todo.toggleCompleted(item)));
-                        },
-                        onToggleImportant: () {
-                          unawaited(HapticFeedback.selectionClick());
-                          unawaited(_guard(() => todo.toggleImportant(item)));
-                        },
+                        inlineDetail: inlineDetail,
                       ),
                     if (completed.isNotEmpty) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: Material(
@@ -1068,32 +1380,11 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         child: Column(
                           children: [
                             for (final item in completed)
-                              _TodoTaskTile(
-                                key: ValueKey('todo-item-${item.id}'),
-                                item: item,
+                              _buildTaskItem(
+                                context,
+                                item,
                                 today: today,
-                                list: item.listId != null
-                                    ? todo.listById(item.listId)
-                                    : null,
-                                selected:
-                                    inlineDetail && _selectedTaskId == item.id,
-                                readOnly: todo.readOnly,
-                                onTap: () => _openTaskDetail(
-                                  item,
-                                  inlineDetail: inlineDetail,
-                                ),
-                                onToggleComplete: () {
-                                  unawaited(HapticFeedback.selectionClick());
-                                  unawaited(
-                                    _guard(() => todo.toggleCompleted(item)),
-                                  );
-                                },
-                                onToggleImportant: () {
-                                  unawaited(HapticFeedback.selectionClick());
-                                  unawaited(
-                                    _guard(() => todo.toggleImportant(item)),
-                                  );
-                                },
+                                inlineDetail: inlineDetail,
                               ),
                           ],
                         ),
@@ -1124,88 +1415,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     .where((i) => i.id == _selectedTaskId)
                     .firstOrNull;
 
-            if (!wide) {
-              return Scaffold(
-                key: _narrowScaffoldKey,
-                onDrawerChanged: (isOpened) {
-                  widget.workspace.setHomeDrawerOpen(isOpened);
-                },
-                backgroundColor: MeowoSurface.pageColor(scheme),
-                drawer: Drawer(
-                  width: 288,
-                  backgroundColor: scheme.surface,
-                  surfaceTintColor: Colors.transparent,
-                  child: SafeArea(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 18, 14, 10),
-                          child: Row(
-                            children: [
-                              const MeowoLogo(size: 34),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  context.l10n.appTitle,
-                                  style: Theme.of(context).textTheme.titleLarge
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: _buildNavigationList(
-                            context,
-                            onAfterSelect: () =>
-                                Navigator.of(context).maybePop(),
-                          ),
-                        ),
-                        const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: ListTile(
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                MeowoRadius.sm,
-                              ),
-                            ),
-                            leading: const Icon(Icons.settings_outlined),
-                            title: Text(context.l10n.settings),
-                            dense: true,
-                            onTap: () {
-                              Navigator.of(context).maybePop();
-                              unawaited(
-                                showMeowoSettingsDialog(
-                                  context,
-                                  widget.workspace,
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                body: _buildMainColumn(
-                  context,
-                  wide: false,
-                  inlineDetail: false,
-                ),
-              );
-            }
-
             return ColoredBox(
               color: MeowoSurface.pageColor(scheme),
               child: Row(
                 children: [
-                  _buildWideSidebar(context),
+                  if (wide) _buildWideSidebar(context),
                   Expanded(
                     child: _buildMainColumn(
                       context,
-                      wide: true,
+                      wide: wide,
                       inlineDetail: inlineDetail,
                     ),
                   ),
@@ -1413,206 +1631,203 @@ class _TodoTaskTile extends StatelessWidget {
         item.steps.isNotEmpty ||
         item.note.trim().isNotEmpty;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: MeowoPressScale(
-        child: Material(
-          color: selected
-              ? scheme.primaryContainer.withValues(alpha: 0.36)
-              : MeowoSurface.cardColor(scheme),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(MeowoRadius.md),
-            side: BorderSide(
-              color: selected
-                  ? scheme.primary
-                  : MeowoSurface.dividerColor(scheme),
-              width: selected ? 1.4 : 0.75,
-            ),
+    return MeowoPressScale(
+      child: Material(
+        color: selected
+            ? scheme.primaryContainer.withValues(alpha: 0.36)
+            : MeowoSurface.cardColor(scheme),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          side: BorderSide(
+            color: selected
+                ? scheme.primary
+                : MeowoSurface.dividerColor(scheme),
+            width: selected ? 1.4 : 0.75,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Semantics(
-                    button: true,
-                    checked: item.completed,
-                    label: item.title,
-                    child: InkResponse(
-                      radius: 20,
-                      onTap: readOnly ? null : onToggleComplete,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: MeowoIconSwap(
-                          child: Container(
-                            key: ValueKey(item.completed),
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Semantics(
+                  button: true,
+                  checked: item.completed,
+                  label: item.title,
+                  child: InkResponse(
+                    radius: 20,
+                    onTap: readOnly ? null : onToggleComplete,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: MeowoIconSwap(
+                        child: Container(
+                          key: ValueKey(item.completed),
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: item.completed
+                                ? scheme.primary
+                                : Colors.transparent,
+                            border: Border.all(
                               color: item.completed
                                   ? scheme.primary
-                                  : Colors.transparent,
-                              border: Border.all(
-                                color: item.completed
-                                    ? scheme.primary
-                                    : scheme.outline,
-                                width: 1.75,
-                              ),
+                                  : scheme.outline,
+                              width: 1.75,
                             ),
-                            child: item.completed
-                                ? Icon(
-                                    Icons.check,
-                                    size: 13,
-                                    color: scheme.onPrimary,
-                                  )
-                                : null,
                           ),
+                          child: item.completed
+                              ? Icon(
+                                  Icons.check,
+                                  size: 13,
+                                  color: scheme.onPrimary,
+                                )
+                              : null,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: MeowoType.bodyStyle(
-                            item.completed
-                                ? scheme.onSurfaceVariant
-                                : scheme.onSurface,
-                            weight: FontWeight.w500,
-                          ).copyWith(
-                            decoration: item.completed
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: MeowoType.bodyStyle(
+                          item.completed
+                              ? scheme.onSurfaceVariant
+                              : scheme.onSurface,
+                          weight: FontWeight.w500,
+                        ).copyWith(
+                          decoration: item.completed
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
-                        if (hasMeta) ...[
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 3,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (list != null)
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        color: list!.color != null
-                                            ? Color(list!.color!)
-                                            : scheme.primary,
-                                        shape: BoxShape.circle,
-                                      ),
+                      ),
+                      if (hasMeta) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 3,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (list != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: list!.color != null
+                                          ? Color(list!.color!)
+                                          : scheme.primary,
+                                      shape: BoxShape.circle,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      list!.name,
-                                      style: MeowoType.captionStyle(
-                                        scheme.onSurfaceVariant,
-                                      ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    list!.name,
+                                    style: MeowoType.captionStyle(
+                                      scheme.onSurfaceVariant,
                                     ),
-                                  ],
-                                ),
-                              if (item.isInMyDay(today))
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.wb_sunny_outlined,
-                                      size: 13,
-                                      color: scheme.primary,
+                                  ),
+                                ],
+                              ),
+                            if (item.isInMyDay(today))
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.wb_sunny_outlined,
+                                    size: 13,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    l10n.todoMyDay,
+                                    style: MeowoType.captionStyle(
+                                      scheme.primary,
                                     ),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      l10n.todoMyDay,
-                                      style: MeowoType.captionStyle(
-                                        scheme.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              if (item.dueDate != null)
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.calendar_today_outlined,
-                                      size: 12,
-                                      color: overdue
+                                  ),
+                                ],
+                              ),
+                            if (item.dueDate != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.calendar_today_outlined,
+                                    size: 12,
+                                    color: overdue
+                                        ? scheme.error
+                                        : (dueToday
+                                            ? scheme.primary
+                                            : scheme.onSurfaceVariant),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    dueToday
+                                        ? l10n.todoDueToday
+                                        : item.dueDate!,
+                                    style: MeowoType.captionStyle(
+                                      overdue
                                           ? scheme.error
                                           : (dueToday
                                               ? scheme.primary
                                               : scheme.onSurfaceVariant),
+                                      weight: overdue
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      tabularFigures: true,
                                     ),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      dueToday
-                                          ? l10n.todoDueToday
-                                          : item.dueDate!,
-                                      style: MeowoType.captionStyle(
-                                        overdue
-                                            ? scheme.error
-                                            : (dueToday
-                                                ? scheme.primary
-                                                : scheme.onSurfaceVariant),
-                                        weight: overdue
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                        tabularFigures: true,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              if (item.steps.isNotEmpty)
-                                Text(
-                                  '${item.completedStepCount}/${item.steps.length}',
-                                  style: MeowoType.captionStyle(
-                                    scheme.onSurfaceVariant,
-                                    tabularFigures: true,
                                   ),
+                                ],
+                              ),
+                            if (item.steps.isNotEmpty)
+                              Text(
+                                '${item.completedStepCount}/${item.steps.length}',
+                                style: MeowoType.captionStyle(
+                                  scheme.onSurfaceVariant,
+                                  tabularFigures: true,
                                 ),
-                              if (item.note.trim().isNotEmpty)
-                                Icon(
-                                  Icons.notes_rounded,
-                                  size: 14,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                            ],
-                          ),
-                        ],
+                              ),
+                            if (item.note.trim().isNotEmpty)
+                              Icon(
+                                Icons.notes_rounded,
+                                size: 14,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                          ],
+                        ),
                       ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.todoImportant,
+                  constraints: MeowoControl.cardIconConstraints,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: readOnly ? null : onToggleImportant,
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      item.important ? Icons.star : Icons.star_border,
+                      key: ValueKey(item.important),
+                      size: MeowoIconSize.md,
+                      color: item.important
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
                     ),
                   ),
-                  IconButton(
-                    tooltip: l10n.todoImportant,
-                    constraints: MeowoControl.cardIconConstraints,
-                    visualDensity: VisualDensity.compact,
-                    onPressed: readOnly ? null : onToggleImportant,
-                    icon: MeowoIconSwap(
-                      child: Icon(
-                        item.important ? Icons.star : Icons.star_border,
-                        key: ValueKey(item.important),
-                        size: MeowoIconSize.md,
-                        color: item.important
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1820,7 +2035,6 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                 controller: widget.scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                 children: [
-                  // Section 1: Title + Sub-steps
                   _sectionBox(
                     context,
                     child: Padding(
@@ -1831,7 +2045,8 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                           Row(
                             children: [
                               IconButton(
-                                constraints: MeowoControl.toolbarIconConstraints,
+                                constraints:
+                                    MeowoControl.toolbarIconConstraints,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: readOnly
                                     ? null
@@ -1876,7 +2091,8 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 ),
                               ),
                               IconButton(
-                                constraints: MeowoControl.toolbarIconConstraints,
+                                constraints:
+                                    MeowoControl.toolbarIconConstraints,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: readOnly
                                     ? null
@@ -2017,7 +2233,6 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  // Section 2: Unified Schedule (My Day + Due Date)
                   _sectionBox(
                     context,
                     child: Column(
@@ -2149,7 +2364,6 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  // Section 3: Move to list
                   if (!readOnly && widget.controller.lists.isNotEmpty) ...[
                     _sectionBox(
                       context,
@@ -2199,7 +2413,6 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  // Section 4: Notes
                   _sectionBox(
                     context,
                     child: Padding(

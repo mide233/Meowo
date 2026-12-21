@@ -16,6 +16,7 @@ import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
+import '../ui/home_chrome.dart';
 import '../ui/motion.dart';
 import '../ui/surfaces.dart';
 import '../ui/theme.dart';
@@ -973,8 +974,7 @@ class _MeowoShellState extends State<MeowoShell>
             canPop:
                 currentTab == null &&
                 !importing &&
-                (workspace.homeSection == HomeSection.library ||
-                    workspace.homeDrawerOpen),
+                workspace.homeSection == HomeSection.library,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
@@ -2038,44 +2038,29 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       children: [
         Expanded(child: body),
         if (!widget.keyboardOpen)
-          Container(
-            decoration: BoxDecoration(
-              color: MeowoSurface.chromeColor(scheme),
-              border: Border(
-                top: BorderSide(
-                  color: MeowoSurface.dividerColor(scheme),
-                  width: 0.8,
-                ),
+          MeowoFloatingNavBar(
+            key: const ValueKey('home-nav-bar'),
+            selectedIndex: section.index,
+            onSelected: (idx) {
+              widget.workspace.setHomeSection(HomeSection.values[idx]);
+            },
+            items: [
+              MeowoNavItem(
+                icon: Icons.auto_stories_outlined,
+                selectedIcon: Icons.auto_stories,
+                label: l10n.navLibrary,
               ),
-            ),
-            child: NavigationBar(
-              key: const ValueKey('home-nav-bar'),
-              height: 62,
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              selectedIndex: section.index,
-              onDestinationSelected: (idx) {
-                unawaited(HapticFeedback.selectionClick());
-                widget.workspace.setHomeSection(HomeSection.values[idx]);
-              },
-              destinations: [
-                NavigationDestination(
-                  icon: const Icon(Icons.auto_stories_outlined, size: MeowoIconSize.md),
-                  selectedIcon: const Icon(Icons.auto_stories, size: MeowoIconSize.md),
-                  label: l10n.navLibrary,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.check_circle_outline, size: MeowoIconSize.md),
-                  selectedIcon: const Icon(Icons.check_circle, size: MeowoIconSize.md),
-                  label: l10n.navTodo,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: MeowoIconSize.md),
-                  selectedIcon: const Icon(Icons.chat_bubble_rounded, size: MeowoIconSize.md),
-                  label: l10n.navMemo,
-                ),
-              ],
-            ),
+              MeowoNavItem(
+                icon: Icons.check_circle_outline,
+                selectedIcon: Icons.check_circle,
+                label: l10n.navTodo,
+              ),
+              MeowoNavItem(
+                icon: Icons.chat_bubble_outline_rounded,
+                selectedIcon: Icons.chat_bubble_rounded,
+                label: l10n.navMemo,
+              ),
+            ],
           ),
       ],
     );
