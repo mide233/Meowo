@@ -508,7 +508,7 @@ class EditorScreenState extends State<EditorScreen> {
       children: [
         Positioned.fill(
           child: Container(
-            color: Theme.of(context).colorScheme.surfaceContainerLowest,
+            color: Theme.of(context).colorScheme.surface,
             child: useScroll
                 ? Focus(
                     autofocus: true,

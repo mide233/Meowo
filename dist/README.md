@@ -1,8 +1,8 @@
-# Meowo Alpha.23 构建产物（`1.0.0-alpha.23+23`）
+# Meowo Alpha.24 构建产物（`1.0.0-alpha.24+24`）
 
-- 版本：`1.0.0-alpha.23+23`（核心 `1.0.0-alpha.23`，文档 Schema **v3**，向后兼容读取 v2 `.meowo`）
+- 版本：`1.0.0-alpha.24+24`（核心 `1.0.0-alpha.23`，文档 Schema **v3**，向后兼容读取 v2 `.meowo`）
 - 日期：2026-12-21
-- 分支：`dev-agent`（基线 Alpha.22 `d78cf08`）
+- 分支：`dev-agent`（基线 Alpha.23 `0bbb0cf`）
 - 说明：本目录只包含本地内部测试产物，不是正式发布；APK 使用 Android Debug 证书签名，不能用于商店发布。
 - 二进制文件由 `.gitignore` 忽略（`dist/*.apk`、`dist/*.tar.gz`）；版本库只跟踪本说明与 `SHA256SUMS`。
 
@@ -10,24 +10,21 @@
 
 | 产物 | 大小 | SHA256 |
 |---|---:|---|
-| `meowo-1.0.0-alpha.23-linux-x64.tar.gz` | 42,194,252 B (42.2 MB) | `ea3ce5362623dc5f393fb80289823b1c145d0c3132705627703caed142f5df63` |
-| `meowo-1.0.0-alpha.23-android-arm64.apk` | 33,311,014 B (33.3 MB) | `0ecfb5abe2d9e4244462a8ba20ee6aff3f8554477fedde1cff99248c8402c2ca` |
+| `meowo-1.0.0-alpha.24-linux-x64.tar.gz` | 42,207,770 B (42.2 MB) | `d716de32ea0a26a5ce0f3accaa259bc4d6c546def03111e0c58a74cf4e2a3ee3` |
+| `meowo-1.0.0-alpha.24-android-arm64.apk` | 33,311,138 B (33.3 MB) | `517d4257b139baa3e4bd035cf26cf54676a9d37da0b1b8f20f9d3e4482e710ba` |
 
-- 旧 Alpha.22 二进制已移除；`SHA256SUMS` 已更新，`sha256sum -c SHA256SUMS` 通过。
-- Linux 包顶层目录 `bundle/meowo`；8 秒 `xvfb-run` 冒烟 `exit 124`（正常超时无崩溃）。
-- Android APK：`scripts/build_android_apk.sh --verify-only` 通过（`arm64-v8a`，`1.0.0-alpha.23+23`）。
+- 旧 Alpha.23 二进制已移除；`SHA256SUMS` 已更新，`sha256sum -c SHA256SUMS` 通过。
+- Android APK：`scripts/build_android_apk.sh --verify-only` 通过（`arm64-v8a`，`1.0.0-alpha.24+24`），且已在 **Google Pixel 3 XL（Android 15）** 真机实测全套新版 MD3 UI 并核验 Logcat 零异常。
 
-## Alpha.23 核心架构升级（导入、渲染与跨 ABI 传输重构）
+## Alpha.24 核心升级（旗舰级 Material Design 3 UI 重构）
 
-1. **Native MuPDF 直出 RGBA 分块渲染引擎（`meowo_render_book_page_rgba` + `BookSessionCache` + `BookRasterCache`）**：
-   - 彻底摆脱 PDF 渲染的「MuPDF → SVG XML 字符串 → JSON IPC → Dart XML 编译」瓶颈，原生 MuPDF DisplayList LRU（8 页/会话）+ 瞬态零锁 SQLite BLOB 流直出 RGBA8888 像素，经持久化 `NativeRenderWorker` + `TransferableTypedData` 零拷贝送入 Flutter `ui.decodeImageFromPixels`。
-   - 支持任意缩放倍率（2×–8×）下的视口裁剪高清瓦片叠加（`BookRasterTile`），突破旧 128 MiB 矢量上限（支持至 512 MiB），100% 还原 PDF 混合模式/遮罩/渐变/复杂字体。
-   - 会话在调用间保持 0 打开文件句柄与 0 SQLite 读锁，彻底避免 WAL 写入竞争与 Windows 文件占用问题。
-2. **PDF 秒级懒导入（去导入期全量预渲染 PNG）**：
-   - 未加密 PDF 导入走 `inspect_pdf_for_lazy_import` + 单事务写入元数据与全文索引，零 `book_page` PNG 快照存储（`sourceAssetId = null`, `renderMode = "native_lazy"`），大幅缩减导入耗时与 `.meowo` 体积（加密 PDF 与 EPUB 固定页快照不受影响，`export_pdf` 兜底轨支持从 `book_source` BLOB 按需渲染）。
-3. **跨 C ABI 二进制笔迹传输（`MPK1`：`meowo_get_page_packed` / `meowo_save_document_packed`）**：
-   - 直接在 SQLite `MPT1` `points_blob` 与 Flutter `ByteData` 间传输紧凑 little-endian `float32[3]` 点列，彻底消除 20,000 笔巨型笔记页的 JSON 数组序列化/反序列化；Release 实测 20k 笔加载由 `179.75 ms` 降至 **`69.72 ms`（2.58× 加速）**。
-4. **EPUB 重排 Native 布局会话缓存**：
-   - 复用 `BookSessionCache` 缓存已排版 `fz_document*`，同视口/字号翻页跳过全书 `fz_layout_document` 重排。
-5. **`.meowo` 笔记包完整反向导入闭环（`import_document`）与资产临时目录自动清理**：
-   - 新增只读校验 → SQLite 在线拷贝 → v2→v3 自动迁移 → 分配新 ID → 原子发布并同步搜索索引的 `import_document` 与资料库导入 UI；启动/恢复时自动回收过期 `meowo-assets-*` 临时目录。
+1. **校调后的 MD3 暖石纸面色阶体系（`theme.dart`）**：去除 `ColorScheme.fromSeed` 自动派生的肉粉/肤色偏调，采用 `#FAF8F4` 暖纸底 + `#FFFFFF` 纯净卡片 + `#F4F1EB` 中性暖石色阶与 `#B4692A` 焦糖琥珀点缀，同步更新亮/暗色 MD3 卡片、弹窗、菜单、BottomSheet 与等宽数字排版。
+2. **资料库书架重构（`library_screen.dart` + `document_cover_cache.dart`）**：
+   - 手机端升级为 **2 列竖向真实封面书架**（平板/桌面自适应 3–5 列；200% 大字号或搜索片段时自动单列防裁切）+ 一键 **网格 / 紧凑列表视图切换**；
+   - 接入有界 LRU `DocumentCoverCache`：PDF/EPUB 复用原生 MuPDF RGBA 引擎直出首页封面，手写笔记实时渲染第 1 页纸张模板与真实笔迹缩略图；
+   - 优化元信息文案与微徽章（`PDF` / `EPUB` 徽章 + `书籍`/`笔记`/`无限画布`）。
+3. **编辑页沉浸空间与墨水色感知工具栏（`meowo_app.dart` + `editor_bars.dart`）**：
+   - 手机窄屏单文档编辑时自动隐藏冗余标签栏（消除重复文档标题，多标签/分屏/大屏保持完整标签切换）；
+   - 笔/荧光笔图标新增实时**墨水色条指示**；将 **4 枚高频快捷色点 + 44dp `pt` 粗细 MD3 色调胶囊** 前置至首屏零滑动直达，并为横向工具栏增加尾部渐隐溢出提示。
+4. **EPUB 重排 MD3 `Aa` 排版与主题弹窗（`epub_reflow_view.dart`）**：
+   - 顶栏精简为 `原版页面` + `Aa · 15pt` 胶囊按钮 + `复制`（360dp 窄屏零裁切），点击展开 28dp 圆角 MD3 Modal Bottom Sheet（含 `A-`/`A+` 色调按钮、字号 `Slider` 与 4 张真实底色护眼主题预览卡片）。

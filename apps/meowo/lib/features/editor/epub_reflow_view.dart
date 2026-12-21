@@ -125,15 +125,6 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     }
   }
 
-  void _adjustFontSize(double delta) {
-    final next = (_fontSize + delta).clamp(10.0, 28.0);
-    if (next == _fontSize) return;
-    setState(() => _fontSize = next);
-    if (_lastLayoutSize != Size.zero) {
-      unawaited(_loadPage(_lastLayoutSize));
-    }
-  }
-
   Color get _bgColor => switch (_theme) {
     EpubTheme.paper => const Color(0xFFFFFFFF),
     EpubTheme.sepia => const Color(0xFFF6EFE0),
@@ -178,6 +169,175 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     );
   }
 
+  Future<void> _showTypographySheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final l10n = context.l10n;
+          final scheme = Theme.of(context).colorScheme;
+          void updateFont(double next) {
+            final clamped = next.clamp(10.0, 28.0);
+            if ((clamped - _fontSize).abs() < 0.01) return;
+            setState(() => _fontSize = clamped);
+            setSheetState(() {});
+            if (_lastLayoutSize != Size.zero) {
+              unawaited(_loadPage(_lastLayoutSize));
+            }
+          }
+
+          void updateTheme(EpubTheme next) {
+            if (next == _theme) return;
+            setState(() => _theme = next);
+            setSheetState(() {});
+          }
+
+          return Padding(
+            key: const ValueKey('epub-typography-sheet'),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.epubTypography,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    IconButton.filledTonal(
+                      key: const ValueKey('epub-font-decrease'),
+                      tooltip: '${l10n.fontSize} -',
+                      onPressed: _fontSize > 10
+                          ? () => updateFont(_fontSize - 2)
+                          : null,
+                      icon: const Icon(Icons.text_decrease, size: 20),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: _fontSize,
+                        min: 10,
+                        max: 28,
+                        divisions: 9,
+                        label: '${_fontSize.round()} pt',
+                        onChanged: updateFont,
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      key: const ValueKey('epub-font-increase'),
+                      tooltip: '${l10n.fontSize} +',
+                      onPressed: _fontSize < 28
+                          ? () => updateFont(_fontSize + 2)
+                          : null,
+                      icon: const Icon(Icons.text_increase, size: 20),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        '${_fontSize.round()} pt',
+                        key: const ValueKey('epub-font-size-label'),
+                        textAlign: TextAlign.end,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    for (final entry in <(EpubTheme, Color, Color, String)>[
+                      (
+                        EpubTheme.paper,
+                        const Color(0xFFFFFFFF),
+                        const Color(0xFF23211E),
+                        l10n.epubThemePaper,
+                      ),
+                      (
+                        EpubTheme.sepia,
+                        const Color(0xFFF6EFE0),
+                        const Color(0xFF3E3022),
+                        l10n.epubThemeSepia,
+                      ),
+                      (
+                        EpubTheme.mint,
+                        const Color(0xFFE5F1E3),
+                        const Color(0xFF1F3624),
+                        l10n.epubThemeMint,
+                      ),
+                      (
+                        EpubTheme.dark,
+                        const Color(0xFF1A1B1E),
+                        const Color(0xFFE5E2DC),
+                        l10n.epubThemeDark,
+                      ),
+                    ])
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: InkWell(
+                            key: ValueKey('epub-theme-${entry.$1.name}'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => updateTheme(entry.$1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                                horizontal: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: entry.$2,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: _theme == entry.$1
+                                      ? scheme.primary
+                                      : scheme.outlineVariant,
+                                  width: _theme == entry.$1 ? 2.2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _theme == entry.$1
+                                        ? Icons.check_circle
+                                        : Icons.text_fields,
+                                    size: 18,
+                                    color: _theme == entry.$1
+                                        ? scheme.primary
+                                        : entry.$3.withValues(alpha: 0.75),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    entry.$4,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: entry.$3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -197,7 +357,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
           color: _bgColor,
           child: Column(
             children: [
-              // Compact typography & theme bar
+              // Clean MD3 reflow top bar: never overflows even on 360dp portrait phones.
               Material(
                 color: _theme == EpubTheme.dark
                     ? const Color(0xFF242529)
@@ -205,115 +365,81 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                 elevation: 0.5,
                 child: SafeArea(
                   bottom: false,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  child: Padding(
+                    key: const ValueKey('epub-reflow-controls'),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 8,
                       vertical: 4,
                     ),
                     child: Row(
-                      key: const ValueKey('epub-reflow-controls'),
                       children: [
-                        TextButton.icon(
-                          key: const ValueKey('epub-exit-reflow'),
-                          onPressed: widget.onExitReflow,
-                          icon: Icon(
-                            Icons.edit_note_outlined,
-                            size: 18,
-                            color: _fgColor,
-                          ),
-                          label: Text(
-                            l10n.epubFixedMode,
-                            style: TextStyle(color: _fgColor, fontSize: 13),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          key: const ValueKey('epub-font-decrease'),
-                          tooltip: '${l10n.fontSize} -',
-                          icon: Icon(Icons.text_decrease, color: _fgColor),
-                          onPressed: _fontSize > 10
-                              ? () => _adjustFontSize(-2)
-                              : null,
-                        ),
-                        Text(
-                          '${_fontSize.round()} pt',
-                          key: const ValueKey('epub-font-size-label'),
-                          style: TextStyle(
-                            color: _fgColor,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        IconButton(
-                          key: const ValueKey('epub-font-increase'),
-                          tooltip: '${l10n.fontSize} +',
-                          icon: Icon(Icons.text_increase, color: _fgColor),
-                          onPressed: _fontSize < 28
-                              ? () => _adjustFontSize(2)
-                              : null,
-                        ),
-                        const SizedBox(width: 8),
-                        for (final entry in <(EpubTheme, Color, String)>[
-                          (
-                            EpubTheme.paper,
-                            const Color(0xFFFFFFFF),
-                            l10n.epubThemePaper,
-                          ),
-                          (
-                            EpubTheme.sepia,
-                            const Color(0xFFF6EFE0),
-                            l10n.epubThemeSepia,
-                          ),
-                          (
-                            EpubTheme.mint,
-                            const Color(0xFFE5F1E3),
-                            l10n.epubThemeMint,
-                          ),
-                          (
-                            EpubTheme.dark,
-                            const Color(0xFF1A1B1E),
-                            l10n.epubThemeDark,
-                          ),
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            child: Tooltip(
-                              message: entry.$3,
-                              child: InkResponse(
-                                key: ValueKey('epub-theme-${entry.$1.name}'),
-                                radius: 16,
-                                onTap: () => setState(() => _theme = entry.$1),
-                                child: Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                    color: entry.$2,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: _theme == entry.$1
-                                          ? Theme.of(context).colorScheme.primary
-                                          : const Color(0xFF9E9A92),
-                                      width: _theme == entry.$1 ? 2.2 : 1,
-                                    ),
-                                  ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              key: const ValueKey('epub-exit-reflow'),
+                              onPressed: widget.onExitReflow,
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
                                 ),
+                                minimumSize: const Size(0, 36),
+                              ),
+                              icon: Icon(
+                                Icons.edit_note_outlined,
+                                size: 18,
+                                color: _fgColor,
+                              ),
+                              label: Text(
+                                l10n.epubFixedMode,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: _fgColor, fontSize: 13),
                               ),
                             ),
                           ),
-                        if ((page?.text.trim().isNotEmpty ?? false)) ...[
-                          const SizedBox(width: 6),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          key: const ValueKey('epub-typography-button'),
+                          onPressed: _showTypographySheet,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _fgColor,
+                            side: BorderSide(
+                              color: _fgColor.withValues(alpha: 0.25),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 36),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          icon: const Icon(Icons.text_fields, size: 16),
+                          label: Text(
+                            'Aa · ${_fontSize.round()}pt',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                        if ((page?.text.trim().isNotEmpty ?? false))
                           IconButton(
                             key: const ValueKey('epub-copy-text'),
                             tooltip: l10n.copy,
+                            visualDensity: VisualDensity.compact,
                             icon: Icon(
                               Icons.copy_outlined,
-                              size: 18,
+                              size: 19,
                               color: _fgColor,
                             ),
                             onPressed: _copyPageText,
                           ),
-                        ],
                       ],
                     ),
                   ),

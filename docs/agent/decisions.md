@@ -215,3 +215,16 @@
   - Release 基准：`load_20k_strokes_packed_ms` **69.72 ms**（对比 JSON `179.75 ms`，2.58× 加速）、`open_500_page_doc_ms` **4.23 ms**、`save_single_element_avg_ms` **4.87 ms**、峰值 RSS **139.32 MiB**；
   - `scripts/stress_large_pdf.sh` exit 0：120 MiB PDF 导入 **615.7 ms** / 峰值 RSS **16.61 MiB**；329 MiB PDF 懒导入 **1614.8 ms** / 峰值 RSS **22.54 MiB**（含按需 BLOB 兜底 PDF 导出）；
   - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.23-android-arm64.apk` **33.3 MB**（`--verify-only` 通过）、`dist/meowo-1.0.0-alpha.23-linux-x64.tar.gz` **42.2 MB**（8s `xvfb-run` 冒烟 `exit 124` 无崩溃）；尚未在本轮重新上真机/平板 AVD 实测（待设备重新授权或需要时执行）。
+
+## D-057 · Alpha.24 旗舰级 Material Design 3 UI/UX 重构与 Pixel 3 XL 真机验收
+
+- 状态：`Delivered / Real-Device Verified（2026-12-21；分支 dev-agent，版本 1.0.0-alpha.24+24，核心 1.0.0-alpha.23，文档 Schema v3；未 push、未发布）`
+- 决策与实现：
+  1. **MD3 暖石纸面色阶校调**：重写 `lib/ui/theme.dart` 亮/暗 `ColorScheme` 的 `surfaceContainerLowest..Highest` 与 `primaryContainer`，去除 `fromSeed` 肉粉偏色，建立纯净纸白卡片、中性暖石分层与柔和阴影。
+  2. **真实封面书架 + 网格/列表双视图**：新增 `lib/features/library/document_cover_cache.dart`（有界 48 项 LRU，PDF/EPUB 走原生 MuPDF RGBA 直出第 1 页封面，笔记渲染首页纸张模板与真实笔迹），资料库升级为手机 2 列 / 平板 3–5 列 MD3 书架（大字号/搜索片段自动回落 1 列）+ 紧凑列表切换，同步优化格式文案（`书籍`/`笔记`/`无限画布`）与 `PDF`/`EPUB` 徽章（新增 ARB 键 `viewGrid`/`viewList`/`epubTypography`）。
+  3. **手机编辑页单顶栏 + 墨水色感知工具栏**：窄屏单文档隐藏冗余 `_TabsBar` 消除标题重复；笔/荧光笔工具按钮增加实时墨水色条；4 枚快捷色点与 44dp 线宽色调胶囊前置至首屏零滑动直达，并加边缘渐隐提示。
+  4. **EPUB 重排 MD3 `Aa` 浮动排版面板**：彻底解决窄屏手机顶栏右端裁切，提供 MD3 Modal Bottom Sheet（`A-`/`A+`、字号 `Slider` 与 4 张主题预览卡片）。
+- 验证结果：
+  - `flutter gen-l10n` + `flutter analyze`（No issues found）；Flutter 既有用例 551/551 + 新增 `alpha24_md3_ui_test.dart` 4/4（共 **555/555** 全部通过）；
+  - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.24-android-arm64.apk` **33.3 MB**（`--verify-only` 通过）、`dist/meowo-1.0.0-alpha.24-linux-x64.tar.gz` **42.2 MB**；
+  - **Pixel 3 XL（Android 15）真机实测**：先后完成 Alpha.23（12 页 PDF 懒导入、原生 RGBA 与 2.5× 放大书写窗、缩略图、冷重启 `MPK1` 持久化、历史 Alpha.17 v2 `.meowo` 导入自动迁移、导出 64 KiB 零 `book_page` SQLite 核验）与 Alpha.24（双列真实封面书架、紧凑列表视图、单顶栏+首屏墨水色编辑器、EPUB `Aa` 排版弹窗）完整实拍与 Logcat 零异常核验。

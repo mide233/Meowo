@@ -14,6 +14,7 @@ import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/text_limits.dart';
 import '../editor/study_dialogs.dart';
+import 'document_cover_cache.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.workspace});
@@ -28,7 +29,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
   bool _selecting = false;
+  bool _listView = false;
   final Set<String> _selected = {};
+  late DocumentCoverCache _coverCache;
 
   WorkspaceController get workspace => widget.workspace;
 
@@ -36,10 +39,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _search.text = workspace.query;
+    _coverCache = DocumentCoverCache(repository: workspace.repository);
+  }
+
+  @override
+  void didUpdateWidget(covariant LibraryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace.repository != workspace.repository) {
+      _coverCache.dispose();
+      _coverCache = DocumentCoverCache(repository: workspace.repository);
+    }
   }
 
   @override
   void dispose() {
+    _coverCache.dispose();
     _search.dispose();
     _debounce?.cancel();
     super.dispose();
@@ -369,7 +383,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               SizedBox(width: 250, child: _searchField(context)),
               const SizedBox(width: 10),
               _sortButton(context),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
+              _viewToggleButton(context),
+              const SizedBox(width: 4),
               _selectButton(context),
               const SizedBox(width: 6),
               if (!workspace.readOnly) ...[
@@ -499,6 +515,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               _sortButton(context),
+              _viewToggleButton(context),
               _selectButton(context),
               if (!workspace.readOnly) ...[
                 const SizedBox(width: 4),
@@ -542,23 +559,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final delegate = _gridDelegate(
-          context,
-          availableWidth: constraints.maxWidth - 28,
-        );
+        final availW = constraints.maxWidth - 28;
+        final delegate = _gridDelegate(context, availableWidth: availW);
         return CustomScrollView(
           slivers: [
             ...header,
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
-              sliver: SliverGrid(
-                gridDelegate: delegate,
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _buildDocumentCard(context, docs[index]),
-                  childCount: docs.length,
+            if (_listView)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _buildDocumentCard(
+                        context,
+                        docs[index],
+                        compactRow: true,
+                      ),
+                    ),
+                    childCount: docs.length,
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                sliver: SliverGrid(
+                  gridDelegate: delegate,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _buildDocumentCard(context, docs[index]),
+                    childCount: docs.length,
+                  ),
                 ),
               ),
-            ),
           ],
         );
       },
@@ -569,21 +602,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
     BuildContext context, {
     required double availableWidth,
   }) {
-    final columns = availableWidth >= 1120
-        ? 4
-        : availableWidth >= 840
-        ? 3
-        : availableWidth >= 520
-        ? 2
-        : 1;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
     final snippetsActive = workspace.snippetsActive;
-    final snippetExtent = snippetsActive ? 36.0 * textScale + 10.0 : 0.0;
-    final cardExtent = 190.0 + (textScale - 1.0) * 110.0 + snippetExtent;
+    // Flagship MD3 bookshelf: 2 vertical cover columns on standard phones
+    // (dropping to 1 column at large accessibility text scales or when search
+    // snippets need full width), scaling cleanly up to 5 columns on tablets/desktop.
+    final int columns;
+    if (availableWidth >= 1120) {
+      columns = 5;
+    } else if (availableWidth >= 840) {
+      columns = 4;
+    } else if (availableWidth >= 560) {
+      columns = 3;
+    } else if (availableWidth >= 320 && textScale < 1.65 && !snippetsActive) {
+      columns = 2;
+    } else {
+      columns = 1;
+    }
+    final snippetExtent = snippetsActive ? 38.0 * textScale + 12.0 : 0.0;
+    final baseExtent = columns == 1 ? 210.0 : 254.0;
+    final cardExtent = baseExtent + (textScale - 1.0) * 96.0 + snippetExtent;
     return SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: columns,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
       mainAxisExtent: cardExtent,
     );
   }
@@ -601,9 +643,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return null;
   }
 
-  Widget _buildDocumentCard(BuildContext context, DocumentSummary document) {
+  Widget _buildDocumentCard(
+    BuildContext context,
+    DocumentSummary document, {
+    bool compactRow = false,
+  }) {
     return _DocumentCard(
       document: document,
+      coverCache: _coverCache,
+      compactRow: compactRow,
       readingPosition: workspace.readingPositionFor(document.id),
       readOnly: workspace.readOnly,
       selectionMode: _selecting,
@@ -622,6 +670,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Widget _viewToggleButton(BuildContext context) {
+    final l10n = context.l10n;
+    return IconButton(
+      key: const ValueKey('library-view-toggle'),
+      tooltip: _listView ? l10n.viewGrid : l10n.viewList,
+      visualDensity: VisualDensity.compact,
+      onPressed: () => setState(() => _listView = !_listView),
+      icon: Icon(
+        _listView ? Icons.grid_view_outlined : Icons.view_agenda_outlined,
+        size: 20,
+      ),
+    );
+  }
+
   Widget _buildList(BuildContext context, {required bool wide}) {
     if (workspace.loading && workspace.documents.isEmpty) {
       return const Center(child: CircularProgressIndicator());
@@ -631,6 +693,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: _buildEmptyStateContent(context),
+        ),
+      );
+    }
+    if (_listView) {
+      return ListView.separated(
+        padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
+        itemCount: workspace.documents.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (context, index) => _buildDocumentCard(
+          context,
+          workspace.documents[index],
+          compactRow: true,
         ),
       );
     }
@@ -1674,6 +1748,8 @@ class _FilterChipButton extends StatelessWidget {
 class _DocumentCard extends StatelessWidget {
   const _DocumentCard({
     required this.document,
+    required this.coverCache,
+    this.compactRow = false,
     required this.readingPosition,
     required this.readOnly,
     required this.selectionMode,
@@ -1686,6 +1762,8 @@ class _DocumentCard extends StatelessWidget {
   });
 
   final DocumentSummary document;
+  final DocumentCoverCache coverCache;
+  final bool compactRow;
   final ReadingPosition? readingPosition;
   final bool readOnly;
   final bool selectionMode;
@@ -1695,6 +1773,113 @@ class _DocumentCard extends StatelessWidget {
   final VoidCallback? onLongPress;
   final VoidCallback onToggleSelection;
   final ValueChanged<String> onMenu;
+
+  String? _distinctFormatBadge() {
+    if (document.kind == DocumentKind.book) {
+      final fmt = document.bookFormat?.toUpperCase();
+      if (fmt == 'PDF' || fmt == 'EPUB') return fmt;
+      return null;
+    }
+    return null;
+  }
+
+  Widget _buildMoreMenu(BuildContext context, bool deleted) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      padding: EdgeInsets.zero,
+      iconSize: 19,
+      tooltip: l10n.more,
+      icon: Icon(Icons.more_horiz, color: scheme.onSurfaceVariant),
+      onSelected: onMenu,
+      itemBuilder: (context) => deleted
+          ? [
+              if (!readOnly) ...[
+                PopupMenuItem(value: 'restore', child: Text(l10n.restore)),
+                PopupMenuItem(value: 'purge', child: Text(l10n.deleteForever)),
+              ],
+            ]
+          : [
+              PopupMenuItem(value: 'open', child: Text(l10n.open)),
+              PopupMenuItem(value: 'export', child: Text(l10n.exportSnapshot)),
+              if (!readOnly) ...[
+                PopupMenuItem(value: 'rename', child: Text(l10n.rename)),
+                PopupMenuItem(
+                  value: 'favorite',
+                  child: Text(document.favorite ? l10n.unfavorite : l10n.favorite),
+                ),
+                PopupMenuItem(value: 'move', child: Text(l10n.moveToFolder)),
+                const PopupMenuDivider(),
+                PopupMenuItem(value: 'trash', child: Text(l10n.moveToTrash)),
+              ],
+            ],
+    );
+  }
+
+  Widget _buildCoverPreview(
+    BuildContext context, {
+    required IconData fallbackIcon,
+    required bool isMiniature,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    coverCache.ensureLoaded(document);
+    return ListenableBuilder(
+      listenable: coverCache,
+      builder: (context, _) {
+        final image = coverCache.peek(document);
+        if (image != null) {
+          return Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(isMiniature ? 6 : 8),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.75),
+                width: 0.6,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.12),
+                  blurRadius: isMiniature ? 4 : 10,
+                  offset: Offset(0, isMiniature ? 1.5 : 3),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: RawImage(
+              image: image,
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              filterQuality: FilterQuality.medium,
+            ),
+          );
+        }
+        return Container(
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(isMiniature ? 6 : 8),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.8),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: scheme.shadow.withValues(alpha: 0.08),
+                blurRadius: isMiniature ? 3 : 8,
+                offset: Offset(0, isMiniature ? 1 : 2.5),
+              ),
+            ],
+          ),
+          child: Center(
+            child: Icon(
+              fallbackIcon,
+              size: isMiniature ? 22 : 30,
+              color: scheme.primary.withValues(alpha: 0.72),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1718,6 +1903,7 @@ class _DocumentCard extends StatelessWidget {
       DocumentKind.infinite => l10n.kindInfinite,
       DocumentKind.paged => l10n.kindPaged,
     };
+    final badgeLabel = _distinctFormatBadge();
     final icon = switch (document.kind) {
       DocumentKind.book => Icons.menu_book_outlined,
       DocumentKind.infinite => Icons.open_with,
@@ -1726,6 +1912,160 @@ class _DocumentCard extends StatelessWidget {
     final updated = DateTime.fromMillisecondsSinceEpoch(document.updatedAt);
     final dateText =
         '${updated.year}-${updated.month.toString().padLeft(2, '0')}-${updated.day.toString().padLeft(2, '0')}';
+
+    Widget buildMetaSection() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          document.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        if (author.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            author,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ],
+        if (activeSnippet != null) ...[
+          const SizedBox(height: 4),
+          Semantics(
+            container: true,
+            label: l10n.searchMatchContext(activeSnippet.text),
+            child: ExcludeSemantics(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: activeSnippet.before),
+                    TextSpan(
+                      text: activeSnippet.match,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        backgroundColor: scheme.tertiaryContainer,
+                        color: scheme.onTertiaryContainer,
+                      ),
+                    ),
+                    TextSpan(text: activeSnippet.after),
+                  ],
+                ),
+                key: ValueKey('document-snippet-${document.id}'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+            Text(
+              dateText,
+              style: TextStyle(
+                fontSize: 11,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        if (hasProgress) ...[
+          const SizedBox(height: 6),
+          Semantics(
+            key: ValueKey('document-progress-${document.id}'),
+            container: true,
+            label: '${l10n.continueReading}: $progressLabel',
+            child: ExcludeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    progressLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: currentPage / pageCount,
+                      minHeight: 3.5,
+                      backgroundColor: scheme.surfaceContainerHigh,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (compactRow) {
+      return Card(
+        color: selected ? scheme.secondaryContainer : null,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+            child: Row(
+              children: [
+                if (selectionMode)
+                  Checkbox(
+                    value: selected,
+                    semanticLabel: document.title,
+                    onChanged: (_) => onToggleSelection(),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                SizedBox(
+                  width: 54,
+                  height: 70,
+                  child: _buildCoverPreview(
+                    context,
+                    fallbackIcon: icon,
+                    isMiniature: true,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: buildMetaSection()),
+                if (document.favorite && !selectionMode)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: Icon(Icons.star, size: 17, color: scheme.primary),
+                  ),
+                if (!selectionMode && !(deleted && readOnly))
+                  _buildMoreMenu(context, deleted),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Card(
       color: selected ? scheme.secondaryContainer : null,
       child: InkWell(
@@ -1738,22 +2078,19 @@ class _DocumentCard extends StatelessWidget {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            scheme.primaryContainer.withValues(alpha: 0.55),
-                            scheme.surfaceContainerHigh,
-                          ],
-                        ),
-                      ),
-                      child: Center(
-                        child: Icon(
-                          icon,
-                          size: 38,
-                          color: scheme.primary.withValues(alpha: 0.85),
+                    child: ColoredBox(
+                      color: scheme.surfaceContainerLow,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: 0.75,
+                            child: _buildCoverPreview(
+                              context,
+                              fallbackIcon: icon,
+                              isMiniature: false,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1769,154 +2106,61 @@ class _DocumentCard extends StatelessWidget {
                         visualDensity: VisualDensity.compact,
                       ),
                     ),
+                  if (!selectionMode && (badgeLabel != null || document.favorite))
+                    Positioned(
+                      left: 8,
+                      top: 8,
+                      child: ExcludeSemantics(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLowest.withValues(
+                              alpha: 0.92,
+                            ),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(alpha: 0.8),
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (document.favorite) ...[
+                                Icon(Icons.star, size: 11, color: scheme.primary),
+                                if (badgeLabel != null) const SizedBox(width: 3),
+                              ],
+                              if (badgeLabel != null)
+                                Text(
+                                  badgeLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.3,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   if (!selectionMode && !(deleted && readOnly))
                     Positioned(
                       right: 2,
                       top: 2,
-                      child: PopupMenuButton<String>(
-                        padding: EdgeInsets.zero,
-                        iconSize: 20,
-                        tooltip: l10n.more,
-                        icon: Icon(Icons.more_horiz, color: scheme.onSurfaceVariant),
-                        onSelected: onMenu,
-                        itemBuilder: (context) => deleted
-                            ? [
-                                if (!readOnly) ...[
-                                  PopupMenuItem(value: 'restore', child: Text(l10n.restore)),
-                                  PopupMenuItem(value: 'purge', child: Text(l10n.deleteForever)),
-                                ],
-                              ]
-                            : [
-                                PopupMenuItem(value: 'open', child: Text(l10n.open)),
-                                PopupMenuItem(value: 'export', child: Text(l10n.exportSnapshot)),
-                                if (!readOnly) ...[
-                                  PopupMenuItem(value: 'rename', child: Text(l10n.rename)),
-                                  PopupMenuItem(
-                                    value: 'favorite',
-                                    child: Text(document.favorite ? l10n.unfavorite : l10n.favorite),
-                                  ),
-                                  PopupMenuItem(value: 'move', child: Text(l10n.moveToFolder)),
-                                  const PopupMenuDivider(),
-                                  PopupMenuItem(value: 'trash', child: Text(l10n.moveToTrash)),
-                                ],
-                              ],
-                      ),
-                    ),
-                  if (document.favorite && !selectionMode)
-                    Positioned(
-                      left: 12,
-                      top: 12,
-                      child: Icon(Icons.star, size: 18, color: scheme.tertiary),
+                      child: _buildMoreMenu(context, deleted),
                     ),
                 ],
               ),
             ),
+            const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    document.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  if (author.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      author,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                  if (activeSnippet != null) ...[
-                    const SizedBox(height: 4),
-                    Semantics(
-                      container: true,
-                      label: l10n.searchMatchContext(activeSnippet.text),
-                      child: ExcludeSemantics(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(text: activeSnippet.before),
-                              TextSpan(
-                                text: activeSnippet.match,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  backgroundColor: scheme.tertiaryContainer,
-                                  color: scheme.onTertiaryContainer,
-                                ),
-                              ),
-                              TextSpan(text: activeSnippet.after),
-                            ],
-                          ),
-                          key: ValueKey('document-snippet-${document.id}'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.3,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
-                        style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                      ),
-                      Text(
-                        dateText,
-                        style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                  if (hasProgress) ...[
-                    const SizedBox(height: 6),
-                    Semantics(
-                      key: ValueKey('document-progress-${document.id}'),
-                      container: true,
-                      label: '${l10n.continueReading}: $progressLabel',
-                      child: ExcludeSemantics(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              progressLabel,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.primary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(2),
-                              child: LinearProgressIndicator(
-                                value: currentPage / pageCount,
-                                minHeight: 4,
-                                backgroundColor: scheme.surfaceContainerHighest,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+              padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
+              child: buildMetaSection(),
             ),
           ],
         ),

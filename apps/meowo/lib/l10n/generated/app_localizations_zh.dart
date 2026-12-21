@@ -222,13 +222,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get exportSnapshot => '导出 .meowo 副本';
 
   @override
-  String get kindPaged => '书页';
+  String get kindPaged => '笔记';
 
   @override
-  String get kindInfinite => '无极画布';
+  String get kindInfinite => '无限画布';
 
   @override
-  String get kindBook => '喵书籍';
+  String get kindBook => '书籍';
+
+  @override
+  String get viewGrid => '网格视图';
+
+  @override
+  String get viewList => '列表视图';
+
+  @override
+  String get epubTypography => '排版与主题';
 
   @override
   String pageCount(Object n) {

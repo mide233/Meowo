@@ -296,6 +296,11 @@ class _MeowoShellState extends State<MeowoShell> {
               workspace: workspace,
             );
           }
+          final hideRedundantSinglePhoneTab =
+              MediaQuery.sizeOf(context).width < 600 &&
+              currentTab != null &&
+              workspace.tabs.length == 1 &&
+              !workspace.isSplitScreen;
           return PopScope(
             canPop: currentTab == null && !importing,
             onPopInvokedWithResult: (didPop, _) {
@@ -309,7 +314,9 @@ class _MeowoShellState extends State<MeowoShell> {
               body: SafeArea(
                 child: Column(
                   children: [
-                    if (workspace.tabs.isNotEmpty && !hideTabs)
+                    if (workspace.tabs.isNotEmpty &&
+                        !hideTabs &&
+                        !hideRedundantSinglePhoneTab)
                       _TabsBar(
                         key: const ValueKey('meowo-tabs-bar'),
                         workspace: workspace,

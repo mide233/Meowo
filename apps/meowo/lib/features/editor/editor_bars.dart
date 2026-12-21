@@ -970,88 +970,180 @@ class EditorBottomBar extends StatelessWidget {
             ),
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 58),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                child: Row(
-                  children: [
-                    _ToolButton(
-                      icon: Icons.edit_outlined,
-                      label: l10n.toolPen,
-                      selected: controller.tool == EditorTool.pen,
-                      enabled: !controller.readOnly,
-                      onTap: () {
-                        if (controller.tool == EditorTool.pen) {
-                          unawaited(_showQuickBrushSheet(context, controller));
-                        } else {
-                          controller.setTool(EditorTool.pen);
-                        }
-                      },
-                    ),
-                    _ToolButton(
-                      icon: Icons.brush_outlined,
-                      label: l10n.toolHighlighter,
-                      selected: controller.tool == EditorTool.highlighter,
-                      enabled: !controller.readOnly,
-                      onTap: () {
-                        if (controller.tool == EditorTool.highlighter) {
-                          unawaited(_showQuickBrushSheet(context, controller));
-                        } else {
-                          controller.setTool(EditorTool.highlighter);
-                        }
-                      },
-                    ),
-                    _ToolButton(
-                      icon: Icons.cleaning_services_outlined,
-                      label: l10n.toolEraser,
-                      selected: controller.tool == EditorTool.eraser,
-                      enabled: !controller.readOnly,
-                      onTap: () => controller.setTool(EditorTool.eraser),
-                    ),
-                    _ToolButton(
-                      icon: Icons.highlight_alt,
-                      label: l10n.toolSelect,
-                      selected: controller.tool == EditorTool.select,
-                      onTap: () => controller.setTool(EditorTool.select),
-                    ),
-                    _ToolButton(
-                      icon: Icons.text_fields,
-                      label: l10n.toolTextSelect,
-                      selected: controller.tool == EditorTool.textSelect,
-                      onTap: () => controller.setTool(EditorTool.textSelect),
-                    ),
-                    _ToolButton(
-                      icon: Icons.pan_tool_outlined,
-                      label: l10n.toolHand,
-                      selected: controller.tool == EditorTool.hand,
-                      onTap: () => controller.setTool(EditorTool.hand),
-                    ),
-                    _ToolButton(
-                      icon: Icons.category_outlined,
-                      label: l10n.toolShape,
-                      selected: controller.tool == EditorTool.shape,
-                      enabled: !controller.readOnly,
-                      onTap: () => controller.setTool(EditorTool.shape),
-                    ),
-                    if (!infinite && !controller.readOnly)
-                      ListenableBuilder(
-                        listenable: controller.brushState,
-                        builder: (context, _) => _ToolButton(
-                          key: const ValueKey('tool-zoom-window'),
-                          icon: Icons.zoom_in_map_outlined,
-                          label: l10n.zoomWindow,
-                          selected: controller.brushState.zoomWindowOpen,
-                          onTap: () {
-                            final page = controller.page;
-                            controller.brushState.toggleZoomWindow(
-                              pageSize: page == null
-                                  ? null
-                                  : Size(page.width, page.height),
-                            );
-                          },
-                        ),
+              child: ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Colors.white,
+                    Colors.white,
+                    Colors.transparent,
+                  ],
+                  stops: [0.0, 0.94, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(8, 2, 20, 2),
+                  child: Row(
+                    children: [
+                      _ToolButton(
+                        icon: Icons.edit_outlined,
+                        label: l10n.toolPen,
+                        selected: controller.tool == EditorTool.pen,
+                        enabled: !controller.readOnly,
+                        inkColor: controller.penColor,
+                        onTap: () {
+                          if (controller.tool == EditorTool.pen) {
+                            unawaited(_showQuickBrushSheet(context, controller));
+                          } else {
+                            controller.setTool(EditorTool.pen);
+                          }
+                        },
                       ),
-                    const SizedBox(height: 22, child: VerticalDivider(width: 18)),
+                      _ToolButton(
+                        icon: Icons.brush_outlined,
+                        label: l10n.toolHighlighter,
+                        selected: controller.tool == EditorTool.highlighter,
+                        enabled: !controller.readOnly,
+                        inkColor: controller.highlighterColor,
+                        onTap: () {
+                          if (controller.tool == EditorTool.highlighter) {
+                            unawaited(_showQuickBrushSheet(context, controller));
+                          } else {
+                            controller.setTool(EditorTool.highlighter);
+                          }
+                        },
+                      ),
+                      _ToolButton(
+                        icon: Icons.cleaning_services_outlined,
+                        label: l10n.toolEraser,
+                        selected: controller.tool == EditorTool.eraser,
+                        enabled: !controller.readOnly,
+                        onTap: () => controller.setTool(EditorTool.eraser),
+                      ),
+                      // Put active ink quick colors & brush width right next to
+                      // Pen/Highlighter so they are 1-tap reachable on narrow
+                      // phones without horizontal scrolling!
+                      if ((controller.tool == EditorTool.pen ||
+                              controller.tool == EditorTool.highlighter) &&
+                          !controller.readOnly) ...[
+                        const SizedBox(height: 22, child: VerticalDivider(width: 12)),
+                        for (final quickColor in _quickBrushColors(controller))
+                          _QuickColorDot(
+                            color: quickColor,
+                            selected:
+                                quickColor.toARGB32() ==
+                                controller.activeColor.toARGB32(),
+                            enabled: !controller.readOnly,
+                            label: localizedColorName(l10n, quickColor),
+                            onTap: () => controller.setActiveColor(quickColor),
+                          ),
+                        Semantics(
+                          button: true,
+                          enabled: !controller.readOnly,
+                          label: l10n.strokeWidth,
+                          value: activeWidthText,
+                          onTap: controller.readOnly ? null : actions.onPickWidth,
+                          child: ExcludeSemantics(
+                            child: Tooltip(
+                              message: l10n.strokeWidth,
+                              excludeFromSemantics: true,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 2),
+                                child: Material(
+                                  color: scheme.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: controller.readOnly
+                                        ? null
+                                        : actions.onPickWidth,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 44,
+                                        minHeight: 44,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.line_weight,
+                                              size: 15,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              activeWidthText,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: scheme.onSurface,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 22, child: VerticalDivider(width: 12)),
+                      ],
+                      _ToolButton(
+                        icon: Icons.highlight_alt,
+                        label: l10n.toolSelect,
+                        selected: controller.tool == EditorTool.select,
+                        onTap: () => controller.setTool(EditorTool.select),
+                      ),
+                      _ToolButton(
+                        icon: Icons.text_fields,
+                        label: l10n.toolTextSelect,
+                        selected: controller.tool == EditorTool.textSelect,
+                        onTap: () => controller.setTool(EditorTool.textSelect),
+                      ),
+                      _ToolButton(
+                        icon: Icons.pan_tool_outlined,
+                        label: l10n.toolHand,
+                        selected: controller.tool == EditorTool.hand,
+                        onTap: () => controller.setTool(EditorTool.hand),
+                      ),
+                      _ToolButton(
+                        icon: Icons.category_outlined,
+                        label: l10n.toolShape,
+                        selected: controller.tool == EditorTool.shape,
+                        enabled: !controller.readOnly,
+                        onTap: () => controller.setTool(EditorTool.shape),
+                      ),
+                      if (!infinite && !controller.readOnly)
+                        ListenableBuilder(
+                          listenable: controller.brushState,
+                          builder: (context, _) => _ToolButton(
+                            key: const ValueKey('tool-zoom-window'),
+                            icon: Icons.zoom_in_map_outlined,
+                            label: l10n.zoomWindow,
+                            selected: controller.brushState.zoomWindowOpen,
+                            onTap: () {
+                              final page = controller.page;
+                              controller.brushState.toggleZoomWindow(
+                                pageSize: page == null
+                                    ? null
+                                    : Size(page.width, page.height),
+                              );
+                            },
+                          ),
+                        ),
+                      const SizedBox(height: 22, child: VerticalDivider(width: 18)),
                     if (controller.tool == EditorTool.shape) ...[
                       PopupMenuButton<String>(
                         key: const ValueKey('shape-kind-menu'),
@@ -1250,42 +1342,43 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      for (final quickColor in _quickBrushColors(controller))
-                        _QuickColorDot(
-                          color: quickColor,
-                          selected:
-                              quickColor.toARGB32() ==
-                              controller.activeColor.toARGB32(),
-                          enabled: !controller.readOnly,
-                          label: localizedColorName(l10n, quickColor),
-                          onTap: () => controller.setActiveColor(quickColor),
-                        ),
-                      Semantics(
-                        button: true,
-                        enabled: !controller.readOnly,
-                        label: l10n.strokeWidth,
-                        value: activeWidthText,
-                        onTap: controller.readOnly ? null : actions.onPickWidth,
-                        child: ExcludeSemantics(
-                          child: Tooltip(
-                            message: l10n.strokeWidth,
-                            excludeFromSemantics: true,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 44),
-                              child: TextButton.icon(
-                                onPressed: controller.readOnly ? null : actions.onPickWidth,
-                                icon: const Icon(Icons.line_weight, size: 17),
-                                label: Text(activeWidthText),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  minimumSize: const Size(0, 44),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                      if (controller.readOnly) ...[
+                        for (final quickColor in _quickBrushColors(controller))
+                          _QuickColorDot(
+                            color: quickColor,
+                            selected:
+                                quickColor.toARGB32() ==
+                                controller.activeColor.toARGB32(),
+                            enabled: false,
+                            label: localizedColorName(l10n, quickColor),
+                            onTap: () {},
+                          ),
+                        Semantics(
+                          button: true,
+                          enabled: false,
+                          label: l10n.strokeWidth,
+                          value: activeWidthText,
+                          child: ExcludeSemantics(
+                            child: Tooltip(
+                              message: l10n.strokeWidth,
+                              excludeFromSemantics: true,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 44),
+                                child: TextButton.icon(
+                                  onPressed: null,
+                                  icon: const Icon(Icons.line_weight, size: 17),
+                                  label: Text(activeWidthText),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    minimumSize: const Size(0, 44),
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                       IconButton(
                         tooltip: l10n.pressureCurve,
                         visualDensity: VisualDensity.compact,
@@ -1529,6 +1622,7 @@ class EditorBottomBar extends StatelessWidget {
                   ],
                 ),
               ),
+              ),
             ),
           ],
         ),
@@ -1545,6 +1639,7 @@ class _ToolButton extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
+    this.inkColor,
   });
 
   final IconData icon;
@@ -1552,10 +1647,14 @@ class _ToolButton extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final bool enabled;
+  final Color? inkColor;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final fgColor = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.32)
+        : (selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant);
     return Semantics(
       button: true,
       enabled: enabled,
@@ -1567,18 +1666,36 @@ class _ToolButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Material(
-            color: selected ? scheme.secondaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            color: selected ? scheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
             child: InkWell(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
               onTap: enabled ? onTap : null,
               child: SizedBox(
                 width: 44,
-                height: 48,
-                child: Icon(
-                  icon,
-                  size: 21,
-                  color: enabled ? null : scheme.onSurface.withValues(alpha: 0.32),
+                height: 46,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 20, color: fgColor),
+                    if (inkColor != null) ...[
+                      const SizedBox(height: 3),
+                      Container(
+                        width: 18,
+                        height: 3.5,
+                        decoration: BoxDecoration(
+                          color: enabled
+                              ? inkColor
+                              : inkColor!.withValues(alpha: 0.32),
+                          borderRadius: BorderRadius.circular(2),
+                          border: Border.all(
+                            color: scheme.outlineVariant.withValues(alpha: 0.6),
+                            width: 0.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),

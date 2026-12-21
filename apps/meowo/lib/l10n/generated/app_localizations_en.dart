@@ -224,13 +224,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exportSnapshot => 'Export .meowo copy';
 
   @override
-  String get kindPaged => 'Paged';
+  String get kindPaged => 'Note';
 
   @override
-  String get kindInfinite => 'Infinite';
+  String get kindInfinite => 'Canvas';
 
   @override
   String get kindBook => 'Book';
+
+  @override
+  String get viewGrid => 'Grid view';
+
+  @override
+  String get viewList => 'List view';
+
+  @override
+  String get epubTypography => 'Reading settings';
 
   @override
   String pageCount(Object n) {

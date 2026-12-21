@@ -509,13 +509,13 @@ abstract class AppLocalizations {
   /// No description provided for @kindPaged.
   ///
   /// In en, this message translates to:
-  /// **'Paged'**
+  /// **'Note'**
   String get kindPaged;
 
   /// No description provided for @kindInfinite.
   ///
   /// In en, this message translates to:
-  /// **'Infinite'**
+  /// **'Canvas'**
   String get kindInfinite;
 
   /// No description provided for @kindBook.
@@ -523,6 +523,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Book'**
   String get kindBook;
+
+  /// No description provided for @viewGrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Grid view'**
+  String get viewGrid;
+
+  /// No description provided for @viewList.
+  ///
+  /// In en, this message translates to:
+  /// **'List view'**
+  String get viewList;
+
+  /// No description provided for @epubTypography.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading settings'**
+  String get epubTypography;
 
   /// No description provided for @pageCount.
   ///
