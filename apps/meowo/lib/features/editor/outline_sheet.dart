@@ -8,10 +8,12 @@ class OutlineSheet extends StatefulWidget {
     super.key,
     required this.controller,
     this.embedded = false,
+    this.keepOpenOnNavigate = false,
   });
 
   final EditorController controller;
   final bool embedded;
+  final bool keepOpenOnNavigate;
 
   @override
   State<OutlineSheet> createState() => _OutlineSheetState();
@@ -108,7 +110,9 @@ class _OutlineSheetState extends State<OutlineSheet> {
         if (controller.pageIndex != origin) {
           controller.recordJumpOrigin(origin);
         }
-        Navigator.of(context).pop();
+        if (!widget.keepOpenOnNavigate) {
+          Navigator.of(context).pop();
+        }
       } else {
         setState(() {
           _actionError = controller.saveStatus == SaveStatus.failed
@@ -214,140 +218,199 @@ class _OutlineSheetState extends State<OutlineSheet> {
                   ),
                 ),
               ),
-            if (rows.isEmpty && lowerQuery.isNotEmpty)
-              Expanded(
-                child: _centeredState(
-                  icon: Icons.search_off,
-                  iconColor: scheme.outline,
-                  title: l10n.searchNoResults,
-                  body: '',
-                ),
-              )
-            else
-              Expanded(
-                child: ListView.builder(
-                  key: const ValueKey('outline-list'),
-                          itemCount: rows.length,
-                          itemBuilder: (context, index) {
-                            final row = rows[index];
-                            final node = row.node;
-                            final selected =
-                                node.pageIndex != null && node.pageIndex == currentSource;
-                            final title = node.title.trim().isEmpty
-                                ? l10n.untitled
-                                : node.title;
-                            final docIndex = node.pageIndex == null
-                                ? -1
-                                : controller.pages.indexWhere(
-                                    (page) =>
-                                        !page.isNotePage &&
-                                        page.sourceIndex == node.pageIndex,
-                                  );
-                            return Material(
-                              color: selected
-                                  ? scheme.secondaryContainer.withValues(alpha: 0.6)
-                                  : Colors.transparent,
-                              child: InkWell(
-                                key: ValueKey('outline-node-${row.path}'),
-                                onTap: () {
-                                  if (node.pageIndex == null &&
-                                      node.uri.isEmpty &&
-                                      row.hasChildren) {
-                                    setState(() {
-                                      if (!_expanded.add(row.path)) {
-                                        _expanded.remove(row.path);
-                                      }
-                                    });
-                                  } else {
-                                    unawaited(_activate(node));
-                                  }
-                                },
-                                child: Padding(
-                                  padding: EdgeInsetsDirectional.only(
-                                    start: 8 + math.min(row.depth, 6) * 16,
-                                    end: 12,
-                                    top: 2,
-                                    bottom: 2,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      if (row.hasChildren)
-                                        IconButton(
-                                          key: ValueKey('outline-toggle-${row.path}'),
-                                          onPressed: () {
-                                            setState(() {
-                                              if (!_expanded.add(row.path)) {
-                                                _expanded.remove(row.path);
-                                              }
-                                            });
-                                          },
-                                          icon: Icon(
-                                            row.expanded
-                                                ? Icons.expand_more
-                                                : Icons.chevron_right,
-                                            size: 20,
-                                          ),
-                                        )
-                                      else
-                                        const SizedBox(width: 40),
-                                      Expanded(
-                                        child: Semantics(
-                                          button: true,
-                                          selected: selected,
-                                          label: title,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(vertical: 12),
-                                            child: Text(
-                                              title,
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontWeight: selected
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w400,
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: MeowoMotion.reduce(context)
+                    ? Duration.zero
+                    : MeowoMotion.enterFast,
+                reverseDuration: MeowoMotion.exitFast,
+                switchInCurve: MeowoMotion.standard,
+                switchOutCurve: MeowoMotion.exit,
+                child: rows.isEmpty && lowerQuery.isNotEmpty
+                    ? KeyedSubtree(
+                        key: const ValueKey('outline-no-match'),
+                        child: _centeredState(
+                          icon: Icons.search_off,
+                          iconColor: scheme.outline,
+                          title: l10n.searchNoResults,
+                          body: '',
+                        ),
+                      )
+                    : ListView.builder(
+                        key: const ValueKey('outline-list'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        itemCount: rows.length,
+                        itemBuilder: (context, index) {
+                          final row = rows[index];
+                          final node = row.node;
+                          final selected =
+                              node.pageIndex != null &&
+                              node.pageIndex == currentSource;
+                          final title = node.title.trim().isEmpty
+                              ? l10n.untitled
+                              : node.title;
+                          final docIndex = node.pageIndex == null
+                              ? -1
+                              : controller.pages.indexWhere(
+                                  (page) =>
+                                      !page.isNotePage &&
+                                      page.sourceIndex == node.pageIndex,
+                                );
+                          final reduced = MeowoMotion.reduce(context);
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1),
+                            child: AnimatedContainer(
+                              duration: reduced
+                                  ? Duration.zero
+                                  : MeowoMotion.enterFast,
+                              curve: MeowoMotion.standard,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? scheme.primaryContainer.withValues(
+                                        alpha: 0.55,
+                                      )
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Material(
+                                type: MaterialType.transparency,
+                                borderRadius: BorderRadius.circular(10),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  key: ValueKey('outline-node-${row.path}'),
+                                  onTap: () {
+                                    if (node.pageIndex == null &&
+                                        node.uri.isEmpty &&
+                                        row.hasChildren) {
+                                      setState(() {
+                                        if (!_expanded.add(row.path)) {
+                                          _expanded.remove(row.path);
+                                        }
+                                      });
+                                    } else {
+                                      unawaited(_activate(node));
+                                    }
+                                  },
+                                  child: Padding(
+                                    padding: EdgeInsetsDirectional.only(
+                                      start: 4 + math.min(row.depth, 6) * 16,
+                                      end: 10,
+                                      top: 2,
+                                      bottom: 2,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        if (row.hasChildren)
+                                          IconButton(
+                                            key: ValueKey(
+                                              'outline-toggle-${row.path}',
+                                            ),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: () {
+                                              setState(() {
+                                                if (!_expanded.add(row.path)) {
+                                                  _expanded.remove(row.path);
+                                                }
+                                              });
+                                            },
+                                            icon: AnimatedRotation(
+                                              turns: row.expanded ? 0.25 : 0.0,
+                                              duration: reduced
+                                                  ? Duration.zero
+                                                  : MeowoMotion.enterFast,
+                                              curve: MeowoMotion.standard,
+                                              child: const Icon(
+                                                Icons.chevron_right,
+                                                size: 20,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          const SizedBox(width: 36),
+                                        Expanded(
+                                          child: Semantics(
+                                            button: true,
+                                            selected: selected,
+                                            label: title,
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 10,
+                                                  ),
+                                              child: Text(
+                                                title,
+                                                maxLines: 3,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontWeight: selected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w400,
+                                                  color: selected
+                                                      ? scheme
+                                                            .onPrimaryContainer
+                                                      : scheme.onSurface,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                      if (docIndex >= 0)
-                                        Padding(
-                                          padding: const EdgeInsets.only(left: 8),
-                                          child: ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxWidth: 120,
+                                        if (docIndex >= 0)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 8,
                                             ),
-                                            child: Text(
-                                              controller.pageLabelOrNumber(docIndex),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: scheme.onSurfaceVariant,
-                                                fontFeatures: const [
-                                                  FontFeature.tabularFigures(),
-                                                ],
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 120,
+                                              ),
+                                              child: Text(
+                                                controller.pageLabelOrNumber(
+                                                  docIndex,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: selected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w400,
+                                                  color: selected
+                                                      ? scheme.primary
+                                                      : scheme.onSurfaceVariant,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      if (node.pageIndex == null && node.uri.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(left: 6),
-                                          child: Icon(
-                                            Icons.open_in_new,
-                                            size: 15,
-                                            color: scheme.onSurfaceVariant,
+                                        if (node.pageIndex == null &&
+                                            node.uri.isNotEmpty)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 6,
+                                            ),
+                                            child: Icon(
+                                              Icons.open_in_new,
+                                              size: 15,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
                                           ),
-                                        ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          );
+                        },
                       ),
+              ),
+            ),
                     ],
                   );
                 },

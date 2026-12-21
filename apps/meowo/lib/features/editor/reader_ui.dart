@@ -220,6 +220,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.onToggleEpubReflow,
     this.onScrollAnnotate,
     this.onPickPageMargins,
+    this.navPanelOpen = false,
   });
 
   final EditorController controller;
@@ -230,6 +231,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback? onToggleEpubReflow;
   final VoidCallback? onScrollAnnotate;
   final VoidCallback? onPickPageMargins;
+  final bool navPanelOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -260,8 +262,25 @@ class ReaderTopChrome extends StatelessWidget {
                     IconButton(
                       key: const ValueKey('reader-back'),
                       tooltip: l10n.backToLibrary,
+                      visualDensity: VisualDensity.compact,
                       onPressed: actions.onBack,
                       icon: const Icon(Icons.arrow_back),
+                    ),
+                    IconButton(
+                      key: const ValueKey('reader-outline'),
+                      tooltip: l10n.readerOutline,
+                      visualDensity: VisualDensity.compact,
+                      isSelected: navPanelOpen,
+                      onPressed: actions.onOpenOutline,
+                      icon: MeowoIconSwap(
+                        child: Icon(
+                          navPanelOpen
+                              ? Icons.view_sidebar
+                              : Icons.view_sidebar_outlined,
+                          key: ValueKey(navPanelOpen),
+                          color: navPanelOpen ? scheme.primary : null,
+                        ),
+                      ),
                     ),
                     Expanded(
                 child: Row(
@@ -300,13 +319,6 @@ class ReaderTopChrome extends StatelessWidget {
                 icon: const Icon(Icons.search),
               ),
               IconButton(
-                key: const ValueKey('reader-outline'),
-                tooltip: l10n.readerOutline,
-                visualDensity: VisualDensity.compact,
-                onPressed: actions.onOpenOutline,
-                icon: const Icon(Icons.toc),
-              ),
-              IconButton(
                 key: const ValueKey('reader-bookmark'),
                 tooltip: controller.isCurrentPageBookmarked
                     ? l10n.readerBookmarkRemove
@@ -325,25 +337,6 @@ class ReaderTopChrome extends StatelessWidget {
                   ),
                 ),
               ),
-              if (controller.meta.isBook &&
-                  onToggleReaderLayout != null &&
-                  MediaQuery.sizeOf(context).width >= 600)
-                IconButton(
-                  key: const ValueKey('reader-layout-bar-toggle'),
-                  tooltip: controller.readerLayout == ReaderLayout.scroll
-                      ? l10n.readerLayoutPaged
-                      : l10n.readerLayoutScroll,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onToggleReaderLayout,
-                  icon: MeowoIconSwap(
-                    child: Icon(
-                      controller.readerLayout == ReaderLayout.scroll
-                          ? Icons.auto_stories_outlined
-                          : Icons.view_day_outlined,
-                      key: ValueKey(controller.readerLayout),
-                    ),
-                  ),
-                ),
               IconButton(
                 key: const ValueKey('reader-annotate'),
                 tooltip: controller.readOnly

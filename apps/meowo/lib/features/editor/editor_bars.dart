@@ -97,6 +97,9 @@ class EditorTopBar extends StatelessWidget {
     this.leadingTabsSlot,
     this.focusMode = false,
     this.onToggleFocus,
+    this.navPanelOpen = false,
+    this.layersPanelOpen = false,
+    this.onToggleNavPanel,
   });
 
   final EditorController controller;
@@ -104,6 +107,9 @@ class EditorTopBar extends StatelessWidget {
   final Widget? leadingTabsSlot;
   final bool focusMode;
   final VoidCallback? onToggleFocus;
+  final bool navPanelOpen;
+  final bool layersPanelOpen;
+  final VoidCallback? onToggleNavPanel;
 
   Future<void> _exportSelected(BuildContext context, String value) async {
     switch (value) {
@@ -135,6 +141,8 @@ class EditorTopBar extends StatelessWidget {
         actions.onEnterReadingMode();
       case 'margins':
         actions.onPickPageMargins?.call();
+      case 'focus':
+        onToggleFocus?.call();
     }
   }
 
@@ -157,6 +165,26 @@ class EditorTopBar extends StatelessWidget {
                 onPressed: actions.onBack,
                 icon: const Icon(Icons.arrow_back, size: 21),
               ),
+              if (onToggleNavPanel != null && !controller.meta.isInfinite)
+                IconButton(
+                  key: const ValueKey('editor-nav-toggle'),
+                  tooltip: controller.meta.isBook
+                      ? l10n.readerOutline
+                      : l10n.pageOverview,
+                  visualDensity: VisualDensity.compact,
+                  isSelected: navPanelOpen,
+                  onPressed: onToggleNavPanel,
+                  icon: MeowoIconSwap(
+                    child: Icon(
+                      navPanelOpen
+                          ? Icons.view_sidebar
+                          : Icons.view_sidebar_outlined,
+                      key: ValueKey(navPanelOpen),
+                      size: 20,
+                      color: navPanelOpen ? scheme.primary : null,
+                    ),
+                  ),
+                ),
               if (leadingTabsSlot != null)
                 Expanded(child: leadingTabsSlot!)
               else
@@ -206,19 +234,24 @@ class EditorTopBar extends StatelessWidget {
                 tooltip: l10n.undo,
                 visualDensity: VisualDensity.compact,
                 onPressed: controller.canUndo ? controller.undo : null,
-                icon: const Icon(Icons.undo, size: 21),
+                icon: const Icon(Icons.undo, size: 20),
               ),
               IconButton(
                 tooltip: l10n.redo,
                 visualDensity: VisualDensity.compact,
                 onPressed: controller.canRedo ? controller.redo : null,
-                icon: const Icon(Icons.redo, size: 21),
+                icon: const Icon(Icons.redo, size: 20),
               ),
               IconButton(
                 tooltip: l10n.layers,
                 visualDensity: VisualDensity.compact,
+                isSelected: layersPanelOpen,
                 onPressed: actions.onToggleLayers,
-                icon: const Icon(Icons.layers_outlined, size: 21),
+                icon: Icon(
+                  layersPanelOpen ? Icons.layers : Icons.layers_outlined,
+                  size: 20,
+                  color: layersPanelOpen ? scheme.primary : null,
+                ),
               ),
               if (controller.meta.isBook && !compact)
                 IconButton(
@@ -226,23 +259,7 @@ class EditorTopBar extends StatelessWidget {
                   tooltip: l10n.readingMode,
                   visualDensity: VisualDensity.compact,
                   onPressed: actions.onEnterReadingMode,
-                  icon: const Icon(Icons.chrome_reader_mode_outlined, size: 21),
-                ),
-              if (onToggleFocus != null && !compact)
-                IconButton(
-                  key: const ValueKey('editor-focus-toggle'),
-                  tooltip: focusMode ? l10n.exitFocusMode : l10n.focusMode,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onToggleFocus,
-                  icon: MeowoIconSwap(
-                    child: Icon(
-                      focusMode
-                          ? Icons.fullscreen_exit_rounded
-                          : Icons.fullscreen_rounded,
-                      key: ValueKey(focusMode),
-                      size: 21,
-                    ),
-                  ),
+                  icon: const Icon(Icons.chrome_reader_mode_outlined, size: 20),
                 ),
               PopupMenuButton<String>(
                 tooltip: controller.meta.isBook ? l10n.readerMenu : l10n.export,
@@ -303,6 +320,19 @@ class EditorTopBar extends StatelessWidget {
                     ),
                     const PopupMenuDivider(height: 10),
                   ],
+                  if (onToggleFocus != null && !compact)
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('editor-focus-toggle'),
+                      value: 'focus',
+                      child: _EditorMenuRow(
+                        icon: focusMode
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        label: focusMode ? l10n.exitFocusMode : l10n.focusMode,
+                        selected: focusMode,
+                      ),
+                    ),
                   PopupMenuItem(
                     height: 40,
                     value: 'attachments',

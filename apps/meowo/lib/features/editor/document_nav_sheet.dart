@@ -11,8 +11,150 @@ import 'reader_sheets.dart';
 
 enum DocumentNavTab { pages, outline }
 
-/// Opens the unified left-docked navigation side sheet combining Pages (页面)
-/// and Outline (目录) for books, or Pages directly for notes.
+/// Reusable unified navigation panel combining Pages (页面) and Outline (目录).
+///
+/// Used both as a non-blocking docked left sidebar coexisting alongside the live
+/// document on tablet/desktop viewports (`docked: true`) and inside the left
+/// slide-over modal sheet on narrow phones (`docked: false`).
+class DocumentNavPanel extends StatelessWidget {
+  const DocumentNavPanel({
+    super.key,
+    required this.controller,
+    required this.tab,
+    required this.onTabChanged,
+    required this.onClose,
+    this.onSelectPage,
+    this.docked = false,
+  });
+
+  final EditorController controller;
+  final DocumentNavTab tab;
+  final ValueChanged<DocumentNavTab> onTabChanged;
+  final VoidCallback onClose;
+  final ValueChanged<int>? onSelectPage;
+  final bool docked;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final isBook = controller.meta.isBook;
+    final effectiveTab = isBook ? tab : DocumentNavTab.pages;
+    final reduced = MeowoMotion.reduce(context);
+
+    return Material(
+      color: scheme.surfaceContainerLowest,
+      surfaceTintColor: Colors.transparent,
+      child: Column(
+        key: ValueKey(
+          effectiveTab == DocumentNavTab.outline
+              ? 'outline-sheet'
+              : 'page-picker-sheet',
+        ),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 6, 8),
+            child: Row(
+              children: [
+                if (isBook)
+                  Expanded(
+                    child: _NavSegmentBar(
+                      selected: effectiveTab,
+                      pagesLabel: l10n.pagePickerTitle,
+                      outlineLabel: l10n.readerOutline,
+                      onChanged: onTabChanged,
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.grid_view_outlined,
+                          size: 19,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.pagePickerTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (isBook && effectiveTab == DocumentNavTab.pages)
+                  IconButton(
+                    tooltip: l10n.bookSourceHint,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        showMessageDialog(context, l10n.bookSourceHint),
+                    icon: const Icon(Icons.info_outline, size: 19),
+                  ),
+                IconButton(
+                  key: const ValueKey('page-picker-close'),
+                  tooltip: l10n.close,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                  icon: const Icon(Icons.close, size: 20),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+              reverseDuration: reduced ? Duration.zero : MeowoMotion.exitFast,
+              switchInCurve: MeowoMotion.standard,
+              switchOutCurve: MeowoMotion.exit,
+              transitionBuilder: (child, anim) {
+                if (reduced) {
+                  return FadeTransition(opacity: anim, child: child);
+                }
+                final isOutline =
+                    child.key == const ValueKey('nav-body-outline');
+                final beginDx = isOutline ? 0.06 : -0.06;
+                return FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: Offset(beginDx, 0),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                );
+              },
+              child: effectiveTab == DocumentNavTab.outline && isBook
+                  ? OutlineSheet(
+                      key: const ValueKey('nav-body-outline'),
+                      controller: controller,
+                      embedded: true,
+                      keepOpenOnNavigate: docked,
+                    )
+                  : PagePickerSheet(
+                      key: const ValueKey('nav-body-pages'),
+                      controller: controller,
+                      embedded: true,
+                      onSelectPage: docked ? onSelectPage : null,
+                      keepOpenOnInsert: docked,
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Modal left slide-over presentation used on narrow phone screens where a
+/// persistent docked sidebar would leave too little space for the document.
 Future<int?> showDocumentNavigationSideSheet(
   BuildContext context, {
   required EditorController controller,
@@ -29,7 +171,7 @@ Future<int?> showDocumentNavigationSideSheet(
     barrierColor: Colors.black.withValues(alpha: 0.34),
     transitionDuration: reduced ? Duration.zero : MeowoMotion.enterMedium,
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
-      return _DocumentNavSideSheet(
+      return _ModalDocumentNavSheet(
         controller: controller,
         initialTab: effectiveTab,
       );
@@ -54,8 +196,8 @@ Future<int?> showDocumentNavigationSideSheet(
   );
 }
 
-class _DocumentNavSideSheet extends StatefulWidget {
-  const _DocumentNavSideSheet({
+class _ModalDocumentNavSheet extends StatefulWidget {
+  const _ModalDocumentNavSheet({
     required this.controller,
     required this.initialTab,
   });
@@ -64,23 +206,18 @@ class _DocumentNavSideSheet extends StatefulWidget {
   final DocumentNavTab initialTab;
 
   @override
-  State<_DocumentNavSideSheet> createState() => _DocumentNavSideSheetState();
+  State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
 }
 
-class _DocumentNavSideSheetState extends State<_DocumentNavSideSheet> {
+class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
   late DocumentNavTab _tab = widget.initialTab;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final media = MediaQuery.of(context);
     final screenWidth = media.size.width;
-    final panelWidth = screenWidth >= 600
-        ? math.min(420.0, math.max(340.0, screenWidth * 0.42))
-        : math.min(380.0, screenWidth * 0.90);
-    final isBook = widget.controller.meta.isBook;
-    final reduced = MeowoMotion.reduce(context);
+    final panelWidth = math.min(380.0, screenWidth * 0.90);
 
     return Align(
       alignment: AlignmentDirectional.centerStart,
@@ -105,100 +242,14 @@ class _DocumentNavSideSheetState extends State<_DocumentNavSideSheet> {
           child: SafeArea(
             child: Padding(
               padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-              child: Column(
-                key: ValueKey(
-                  _tab == DocumentNavTab.outline
-                      ? 'outline-sheet'
-                      : 'page-picker-sheet',
-                ),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
-                    child: Row(
-                      children: [
-                        if (isBook)
-                          Expanded(
-                            child: _NavSegmentBar(
-                              selected: _tab,
-                              pagesLabel: l10n.pagePickerTitle,
-                              outlineLabel: l10n.readerOutline,
-                              onChanged: (next) {
-                                if (next == _tab) return;
-                                setState(() => _tab = next);
-                              },
-                            ),
-                          )
-                        else
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.grid_view_outlined,
-                                  size: 20,
-                                  color: scheme.primary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    l10n.pagePickerTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (isBook && _tab == DocumentNavTab.pages)
-                          IconButton(
-                            tooltip: l10n.bookSourceHint,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () =>
-                                showMessageDialog(context, l10n.bookSourceHint),
-                            icon: const Icon(Icons.info_outline, size: 20),
-                          ),
-                        IconButton(
-                          key: const ValueKey('page-picker-close'),
-                          tooltip: l10n.close,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close, size: 20),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: reduced
-                          ? Duration.zero
-                          : MeowoMotion.enterFast,
-                      reverseDuration: reduced
-                          ? Duration.zero
-                          : MeowoMotion.exitFast,
-                      switchInCurve: MeowoMotion.standard,
-                      switchOutCurve: MeowoMotion.exit,
-                      transitionBuilder: (child, anim) =>
-                          FadeTransition(opacity: anim, child: child),
-                      child: _tab == DocumentNavTab.outline && isBook
-                          ? OutlineSheet(
-                              key: const ValueKey('nav-body-outline'),
-                              controller: widget.controller,
-                              embedded: true,
-                            )
-                          : PagePickerSheet(
-                              key: const ValueKey('nav-body-pages'),
-                              controller: widget.controller,
-                              embedded: true,
-                            ),
-                    ),
-                  ),
-                ],
+              child: DocumentNavPanel(
+                controller: widget.controller,
+                tab: _tab,
+                onTabChanged: (next) {
+                  if (next != _tab) setState(() => _tab = next);
+                },
+                onClose: () => Navigator.of(context).pop(),
+                docked: false,
               ),
             ),
           ),
@@ -225,7 +276,7 @@ class _NavSegmentBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final reduced = MeowoMotion.reduce(context);
-    Widget buildItem({
+    Widget buildLabel({
       required Key key,
       required DocumentNavTab tab,
       required IconData icon,
@@ -240,23 +291,8 @@ class _NavSegmentBar extends StatelessWidget {
           child: InkWell(
             key: key,
             onTap: () => onChanged(tab),
-            child: AnimatedContainer(
-              duration: reduced ? Duration.zero : MeowoMotion.enterFast,
-              curve: MeowoMotion.standard,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-              decoration: BoxDecoration(
-                color: active ? scheme.surfaceContainerLowest : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: active
-                    ? [
-                        BoxShadow(
-                          color: scheme.shadow.withValues(alpha: 0.08),
-                          blurRadius: 6,
-                          offset: const Offset(0, 1),
-                        ),
-                      ]
-                    : const [],
-              ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -267,16 +303,20 @@ class _NavSegmentBar extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: AnimatedDefaultTextStyle(
+                      duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+                      curve: MeowoMotion.standard,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                         color: active
                             ? scheme.onSurface
                             : scheme.onSurfaceVariant,
+                      ),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ),
@@ -289,6 +329,7 @@ class _NavSegmentBar extends StatelessWidget {
     }
 
     return Container(
+      height: 38,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
@@ -298,20 +339,47 @@ class _NavSegmentBar extends StatelessWidget {
           width: 0.8,
         ),
       ),
-      child: Row(
+      child: Stack(
         children: [
-          buildItem(
-            key: const ValueKey('nav-tab-pages'),
-            tab: DocumentNavTab.pages,
-            icon: Icons.grid_view_outlined,
-            label: pagesLabel,
+          AnimatedAlign(
+            duration: reduced ? Duration.zero : MeowoMotion.enterFast,
+            curve: MeowoMotion.standard,
+            alignment: selected == DocumentNavTab.pages
+                ? AlignmentDirectional.centerStart
+                : AlignmentDirectional.centerEnd,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              heightFactor: 1.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.shadow.withValues(alpha: 0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          const SizedBox(width: 2),
-          buildItem(
-            key: const ValueKey('nav-tab-outline'),
-            tab: DocumentNavTab.outline,
-            icon: Icons.toc,
-            label: outlineLabel,
+          Row(
+            children: [
+              buildLabel(
+                key: const ValueKey('nav-tab-pages'),
+                tab: DocumentNavTab.pages,
+                icon: Icons.grid_view_outlined,
+                label: pagesLabel,
+              ),
+              buildLabel(
+                key: const ValueKey('nav-tab-outline'),
+                tab: DocumentNavTab.outline,
+                icon: Icons.toc,
+                label: outlineLabel,
+              ),
+            ],
           ),
         ],
       ),

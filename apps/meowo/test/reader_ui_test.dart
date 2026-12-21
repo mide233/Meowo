@@ -1186,10 +1186,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('outline-node-0/0')));
     await tester.pumpAndSettle();
     await _pumpUntil(tester, () => controller.pageIndex == 1);
-    expect(find.byKey(const ValueKey('outline-sheet')), findsNothing);
+    // On wide tablet screens, docked outline sidebar stays open alongside document.
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('reader-outline')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('outline-node-1')));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
@@ -1357,11 +1356,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('page-jump-go')));
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 1);
-    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
+    // Docked sidebar stays open alongside document on wide viewports.
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
 
     // Invalid jump validation.
-    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
-    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('page-jump-field')), '9');
     await tester.tap(find.byKey(const ValueKey('page-jump-go')));
     await tester.pumpAndSettle();
@@ -1376,13 +1374,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('insert-note-confirm')));
     await tester.pumpAndSettle();
     await _pumpUntil(tester, () => controller.pages.length == 3);
-    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
     expect(controller.pageIndex, 2);
     expect(controller.currentSummary.isNotePage, isTrue);
     final noteId = controller.pages[2].id;
 
-    await tester.tap(find.byKey(const ValueKey('reader-page-button')));
-    await tester.pumpAndSettle();
     expect(find.byKey(ValueKey(noteId)), findsOneWidget);
     expect(
       find.ancestor(
@@ -3308,7 +3304,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('page-jump-go')));
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 1);
-    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+    final dockedJumpMetrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      closeTo(
+        dockedJumpMetrics
+            .offsetForPage(1)
+            .clamp(0.0, state.scrollController!.position.maxScrollExtent),
+        0.5,
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
 
     // Page text uses the committed anchor page.
     await tester.tap(find.byKey(const ValueKey('reader-more')));
@@ -3331,7 +3338,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('outline-node-0/0')));
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 1);
-    expect(state.debugScrollOffset, closeTo(metrics.offsetForPage(1), 0.5));
+    final dockedMetrics = state.debugMetrics!;
+    expect(
+      state.debugScrollOffset,
+      closeTo(
+        dockedMetrics
+            .offsetForPage(1)
+            .clamp(0.0, state.scrollController!.position.maxScrollExtent),
+        0.5,
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
 
     // Inserting and deleting a note page rebuilds extents safely.
     expect(controller.addPageAfterCurrent(), isTrue);
@@ -3497,6 +3515,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('outline-node-0')));
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 0);
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('outline-sheet')), findsNothing);
 
     final links = controller.readerLinksForDocumentPage(0);
@@ -6396,8 +6417,11 @@ void main() {
     expect(tester.widget<TextField>(jumpField).controller?.text, '2');
     await tester.tap(find.byKey(const ValueKey('page-jump-go')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
     expect(controller.pageIndex, 1);
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
 
     // Inserting a note page keeps source labels on their source pages and
     // falls back to the numeric document page for the note page.

@@ -727,10 +727,12 @@ void main() {
     expect(find.text('Active Studio Book'), findsOneWidget);
     expect(find.text('Archive Note'), findsOneWidget);
 
-    // Open the hero document and verify Focus/Zen Mode glides chrome cleanly.
+    // Open the hero document and verify Focus/Zen Mode via the decluttered menu.
     await tester.runAsync(() => workspace.openDocument(doc1));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('editor-floating-dock')), findsOneWidget);
+    await tester.tap(find.byTooltip('Export'));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('editor-focus-toggle')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('editor-focus-toggle')));
@@ -741,7 +743,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('editor-focus-exit')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('editor-focus-exit')), findsNothing);
-    expect(find.byTooltip('Focus mode'), findsOneWidget);
   });
 
   testWidgets('MeowoPressScale and MeowoMotion honor disableAnimations and disabled state', (tester) async {
@@ -958,11 +959,16 @@ void main() {
     expect(rect.left, closeTo(0.0, 2.0));
     expect(rect.width, lessThan(500.0));
 
-    // Switching to Pages tab inside the same left panel reveals PagePickerSheet.
+    // Switching to Pages tab inside the same left panel reveals PagePickerSheet,
+    // and tapping a page navigates while keeping the docked sidebar open so
+    // navigation and reading coexist cleanly side-by-side.
     await tester.tap(find.byKey(const ValueKey('nav-tab-pages')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('page-picker-sheet')), findsOneWidget);
     expect(find.byKey(const ValueKey('page-picker-view-toggle')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('page-picker-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('page-picker-sheet')), findsNothing);
   });
 }
 

@@ -100,6 +100,8 @@ class EditorScreenState extends State<EditorScreen>
   final _zoomNotifier = ValueNotifier<double>(1.0);
   final _readerBottomStackKey = GlobalKey();
   bool _layersPanelOpen = true;
+  bool _navPanelOpen = false;
+  DocumentNavTab _navPanelTab = DocumentNavTab.pages;
   bool _exportBusy = false;
   bool _readerChromeVisible = true;
   bool _searchSheetOpen = false;
@@ -143,6 +145,8 @@ class EditorScreenState extends State<EditorScreen>
       _epubReflowActive = false;
       _focusMode = false;
       _layersPanelOpen = true;
+      _navPanelOpen = false;
+      _navPanelTab = DocumentNavTab.pages;
       _zoomNotifier.value = 1.0;
       if (oldWidget.controller.documentId != widget.controller.documentId &&
           _lastTransitionDocId != widget.controller.documentId) {
@@ -184,6 +188,10 @@ class EditorScreenState extends State<EditorScreen>
   bool handleBack() {
     if (_epubReflowActive) {
       setState(() => _epubReflowActive = false);
+      return true;
+    }
+    if (_navPanelOpen) {
+      setState(() => _navPanelOpen = false);
       return true;
     }
     if (controller.hasTextSelection) {
@@ -577,6 +585,61 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
+  bool _canDockNavPanel(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= 760 &&
+      controller.kind != DocumentKind.infinite;
+
+  Widget _buildDockedNavPanel(BuildContext context, {required bool allowShow}) {
+    if (!_canDockNavPanel(context)) return const SizedBox.shrink();
+    final open = _navPanelOpen && allowShow;
+    final reduced = MeowoMotion.reduce(context);
+    final panelWidth = MediaQuery.sizeOf(context).width >= 1040 ? 324.0 : 296.0;
+    return ClipRect(
+      child: AnimatedSize(
+        duration: reduced
+            ? Duration.zero
+            : (open ? MeowoMotion.enterMedium : MeowoMotion.exitFast),
+        curve: open ? MeowoMotion.standard : MeowoMotion.exit,
+        alignment: AlignmentDirectional.centerEnd,
+        child: AnimatedSlide(
+          duration: reduced
+              ? Duration.zero
+              : (open ? MeowoMotion.enterMedium : MeowoMotion.exitFast),
+          curve: open ? MeowoMotion.standard : MeowoMotion.exit,
+          offset: (open || reduced) ? Offset.zero : const Offset(-0.16, 0),
+          child: AnimatedOpacity(
+            duration: open ? MeowoMotion.enterFast : MeowoMotion.exitFast,
+            opacity: open ? 1.0 : 0.0,
+            child: open
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: panelWidth,
+                        child: DocumentNavPanel(
+                          controller: controller,
+                          tab: _navPanelTab,
+                          docked: true,
+                          onTabChanged: (next) {
+                            if (next != _navPanelTab) {
+                              setState(() => _navPanelTab = next);
+                            }
+                          },
+                          onSelectPage: (index) =>
+                              unawaited(_navigateToPage(index)),
+                          onClose: () => setState(() => _navPanelOpen = false),
+                        ),
+                      ),
+                      const VerticalDivider(width: 1),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildAnnotateMode(
     BuildContext context,
     EditorScreenActions actions,
@@ -611,6 +674,15 @@ class EditorScreenState extends State<EditorScreen>
                       focusMode: _focusMode,
                       onToggleFocus: () =>
                           setState(() => _focusMode = !_focusMode),
+                      navPanelOpen: _navPanelOpen,
+                      layersPanelOpen: _layersPanelOpen,
+                      onToggleNavPanel: controller.meta.isInfinite
+                          ? null
+                          : () => unawaited(
+                              controller.meta.isBook
+                                  ? _openOutline()
+                                  : _openPagePicker(),
+                            ),
                     ),
             ),
           ),
@@ -900,6 +972,7 @@ class EditorScreenState extends State<EditorScreen>
 
                     return Row(
                       children: [
+                        _buildDockedNavPanel(context, allowShow: !_focusMode),
                         Expanded(child: workspacePane),
                         if (wide)
                           ClipRect(
@@ -1008,41 +1081,45 @@ class EditorScreenState extends State<EditorScreen>
       scrollOverlayBottom = safeBottom + 104.0 + searchExtra + jumpBackExtra;
     }
     return _wrapTabViewportTransition(
-      Stack(
+      Row(
         children: [
-          Positioned.fill(
-            child: Container(
-              color: Theme.of(context).colorScheme.surface,
-              child: useScroll
-                  ? Focus(
-                      autofocus: true,
-                      focusNode: _readerScrollFocusNode,
-                      onKeyEvent: _handleCanvasKeyEvent,
-                      child: ReaderScrollView(
-                        key: _readerScrollKey,
-                        controller: controller,
-                        keyboardFocusNode: _readerScrollFocusNode,
-                        bottomOverlayInset: scrollOverlayBottom,
-                        onReaderChromeToggle: _toggleReaderChrome,
-                        onExternalLinkTap: _openExternalLink,
-                        onSaveFailure: _notifySaveFailure,
-                      ),
-                    )
-                  : Focus(
-                      autofocus: true,
-                      focusNode: _canvasFocusNode,
-                      onKeyEvent: _handleCanvasKeyEvent,
-                      child: CanvasView(
-                        key: _canvasKey,
-                        controller: controller,
-                        zoomNotifier: _zoomNotifier,
-                        onReaderChromeToggle: _toggleReaderChrome,
-                        onExternalLinkTap: _openExternalLink,
-                        onSaveFailure: _notifySaveFailure,
-                      ),
-                    ),
-            ),
-          ),
+          _buildDockedNavPanel(context, allowShow: true),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Container(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: useScroll
+                        ? Focus(
+                            autofocus: true,
+                            focusNode: _readerScrollFocusNode,
+                            onKeyEvent: _handleCanvasKeyEvent,
+                            child: ReaderScrollView(
+                              key: _readerScrollKey,
+                              controller: controller,
+                              keyboardFocusNode: _readerScrollFocusNode,
+                              bottomOverlayInset: scrollOverlayBottom,
+                              onReaderChromeToggle: _toggleReaderChrome,
+                              onExternalLinkTap: _openExternalLink,
+                              onSaveFailure: _notifySaveFailure,
+                            ),
+                          )
+                        : Focus(
+                            autofocus: true,
+                            focusNode: _canvasFocusNode,
+                            onKeyEvent: _handleCanvasKeyEvent,
+                            child: CanvasView(
+                              key: _canvasKey,
+                              controller: controller,
+                              zoomNotifier: _zoomNotifier,
+                              onReaderChromeToggle: _toggleReaderChrome,
+                              onExternalLinkTap: _openExternalLink,
+                              onSaveFailure: _notifySaveFailure,
+                            ),
+                          ),
+                  ),
+                ),
         Positioned(
           top: 0,
           left: 0,
@@ -1064,6 +1141,7 @@ class EditorScreenState extends State<EditorScreen>
               child: ReaderTopChrome(
                 controller: controller,
                 actions: actions,
+                navPanelOpen: _navPanelOpen,
                 onExitReadingMode: () {
                   unawaited(_exitReaderMode());
                 },
@@ -1153,8 +1231,11 @@ class EditorScreenState extends State<EditorScreen>
           ),
         ),
         ),
-      ],
-    ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1518,6 +1599,17 @@ class EditorScreenState extends State<EditorScreen>
     if (!controller.meta.isBook) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
+    if (_canDockNavPanel(context)) {
+      setState(() {
+        if (_navPanelOpen && _navPanelTab == DocumentNavTab.outline) {
+          _navPanelOpen = false;
+        } else {
+          _navPanelTab = DocumentNavTab.outline;
+          _navPanelOpen = true;
+        }
+      });
+      return;
+    }
     final selected = await showDocumentNavigationSideSheet(
       context,
       controller: controller,
@@ -2165,6 +2257,17 @@ class EditorScreenState extends State<EditorScreen>
     if (controller.kind == DocumentKind.infinite) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
+    if (_canDockNavPanel(context)) {
+      setState(() {
+        if (_navPanelOpen && _navPanelTab == DocumentNavTab.pages) {
+          _navPanelOpen = false;
+        } else {
+          _navPanelTab = DocumentNavTab.pages;
+          _navPanelOpen = true;
+        }
+      });
+      return;
+    }
     final selected = await showDocumentNavigationSideSheet(
       context,
       controller: controller,

@@ -5,10 +5,14 @@ class PagePickerSheet extends StatefulWidget {
     super.key,
     required this.controller,
     this.embedded = false,
+    this.onSelectPage,
+    this.keepOpenOnInsert = false,
   });
 
   final EditorController controller;
   final bool embedded;
+  final ValueChanged<int>? onSelectPage;
+  final bool keepOpenOnInsert;
 
   @override
   State<PagePickerSheet> createState() => _PagePickerSheetState();
@@ -155,6 +159,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     };
   }
 
+  void _selectPage(int index) {
+    if (widget.onSelectPage != null) {
+      widget.onSelectPage!(index);
+    } else {
+      Navigator.of(context).pop(index);
+    }
+  }
+
   void _submitJump() {
     final total = controller.pages.length;
     final value = int.tryParse(_jumpController.text.trim());
@@ -163,7 +175,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       return;
     }
     setState(() => _jumpError = null);
-    Navigator.of(context).pop(value - 1);
+    _selectPage(value - 1);
   }
 
   Future<bool> _ensureCurrent(int index) async {
@@ -210,7 +222,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       setState(() => _errorText = context.l10n.insertPageFailed);
       return;
     }
-    Navigator.of(context).pop();
+    if (!widget.keepOpenOnInsert) {
+      Navigator.of(context).pop();
+    }
   }
 
   void _applyReorder(int from, int to) {
@@ -565,8 +579,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                   ),
                                   listLayout: listMode,
                                   canReorder: canReorder,
-                                  onTap: () =>
-                                      Navigator.of(context).pop(entry.index),
+                                  onTap: () => _selectPage(entry.index),
                                   onAction: (action) => _runPageAction(
                                     action,
                                     summary,
@@ -1223,40 +1236,46 @@ class _PageTileState extends State<_PageTile> {
                           const SizedBox(height: 6),
                           Row(
                             children: [
-                              Container(
-                                key: ValueKey('page-annotations-${summary.id}'),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.surfaceContainerLow,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: scheme.outlineVariant.withValues(
-                                      alpha: 0.7,
-                                    ),
+                              Flexible(
+                                child: Container(
+                                  key: ValueKey('page-annotations-${summary.id}'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
                                   ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.edit_note,
-                                      size: 13,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    ExcludeSemantics(
-                                      child: Text(
-                                        annotations,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerLow,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: scheme.outlineVariant.withValues(
+                                        alpha: 0.7,
                                       ),
                                     ),
-                                  ],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.edit_note,
+                                        size: 13,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: ExcludeSemantics(
+                                          child: Text(
+                                            annotations,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                               if (summary.hasBody) ...[
