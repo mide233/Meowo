@@ -2065,4 +2065,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pageBulkDelete => 'Delete';
+
+  @override
+  String get inlineEditExpand => 'Full editor';
+
+  @override
+  String get memoSketchAction => 'Sketch';
+
+  @override
+  String get memoSketchTitle => 'Quick sketch';
+
+  @override
+  String get memoSketchDone => 'Attach sketch';
+
+  @override
+  String get memoSketchClear => 'Clear';
+
+  @override
+  String get pastedFromClipboard => 'Pasted text from clipboard';
 }

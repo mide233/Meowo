@@ -49,7 +49,7 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
   late double _top = widget.element.cropTop;
   late double _right = widget.element.cropRight;
   late double _bottom = widget.element.cropBottom;
-  late int _rotation = normalizeImageRotation(widget.element.rotation);
+  late int _rotation = normalizeImageRotation(widget.element.rotation.round());
   late bool _flipH = widget.element.flipH;
   late bool _flipV = widget.element.flipV;
 

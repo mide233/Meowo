@@ -15,11 +15,13 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
+import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'memo_controller.dart';
 import 'memo_detail_screen.dart';
+import 'memo_sketch_sheet.dart';
 
 class MemoScreen extends StatefulWidget {
   const MemoScreen({
@@ -132,6 +134,21 @@ class _MemoScreenState extends State<MemoScreen> {
       final isImg = imageOnly || picked.mime.startsWith('image/');
       setState(() {
         _staged.add(StagedMemoAttachment(picked: picked, isImage: isImg));
+      });
+    });
+  }
+
+  Future<void> _openSketchPad() async {
+    if (memoController.readOnly) return;
+    await _guard(() async {
+      final picked = await showMemoSketchSheet(context);
+      if (picked == null) return;
+      if (!mounted) {
+        await discardPickedFile(picked);
+        return;
+      }
+      setState(() {
+        _staged.add(StagedMemoAttachment(picked: picked, isImage: true));
       });
     });
   }
@@ -569,6 +586,17 @@ class _MemoScreenState extends State<MemoScreen> {
                     onPressed: () => _pickAttachment(imageOnly: true),
                     icon: const Icon(
                       Icons.image_outlined,
+                      size: MeowoIconSize.md,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('memo-composer-sketch-btn'),
+                    tooltip: l10n.memoSketchAction,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _openSketchPad,
+                    icon: const Icon(
+                      Icons.draw_outlined,
                       size: MeowoIconSize.md,
                     ),
                   ),
@@ -1245,10 +1273,18 @@ class _MemoBubbleCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (memo.basicMarkdown.trim().isNotEmpty)
-                        MarkdownBody(
+                        MeowoRichMarkdownView(
                           data: memo.basicMarkdown,
                           shrinkWrap: true,
-                          softLineBreak: true,
+                          onMarkdownChanged: controller.readOnly
+                              ? null
+                              : (next) {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  controller.updateMemo(
+                                    id: memo.id,
+                                    basicMarkdown: next,
+                                  );
+                                },
                           styleSheet: MarkdownStyleSheet.fromTheme(
                             Theme.of(context),
                           ).copyWith(

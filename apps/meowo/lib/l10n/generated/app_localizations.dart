@@ -3907,6 +3907,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete'**
   String get pageBulkDelete;
+
+  /// No description provided for @inlineEditExpand.
+  ///
+  /// In en, this message translates to:
+  /// **'Full editor'**
+  String get inlineEditExpand;
+
+  /// No description provided for @memoSketchAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Sketch'**
+  String get memoSketchAction;
+
+  /// No description provided for @memoSketchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick sketch'**
+  String get memoSketchTitle;
+
+  /// No description provided for @memoSketchDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach sketch'**
+  String get memoSketchDone;
+
+  /// No description provided for @memoSketchClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get memoSketchClear;
+
+  /// No description provided for @pastedFromClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Pasted text from clipboard'**
+  String get pastedFromClipboard;
 }
 
 class _AppLocalizationsDelegate

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,22 @@ import 'math_text.dart';
 // =============================================================================
 
 const int _kMaxMathDepth = 10;
+const int _kMaxMathAstCache = 64;
+final LinkedHashMap<String, _MathNode> _mathAstCache = LinkedHashMap();
+
+_MathNode _parseMathCached(String latex) {
+  final hit = _mathAstCache.remove(latex);
+  if (hit != null) {
+    _mathAstCache[latex] = hit;
+    return hit;
+  }
+  final parsed = _MathParser(latex).parse();
+  _mathAstCache[latex] = parsed;
+  while (_mathAstCache.length > _kMaxMathAstCache) {
+    _mathAstCache.remove(_mathAstCache.keys.first);
+  }
+  return parsed;
+}
 
 sealed class _MathNode {
   const _MathNode();
@@ -379,7 +396,7 @@ MathBoxLayout layoutMathBox(
   required Color color,
   double? maxWidth,
 }) {
-  final root = _MathParser(latex.trim()).parse();
+  final root = _parseMathCached(latex.trim());
   final raw = _layoutNode(root, fontSize: fontSize, color: color, depth: 0);
   if (maxWidth != null && maxWidth > 1 && raw.width > maxWidth) {
     final scale = (maxWidth / raw.width).clamp(0.45, 1.0);

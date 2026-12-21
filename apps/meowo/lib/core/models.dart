@@ -55,11 +55,6 @@ String colorToHex(Color color) {
   return '#${rgb.toRadixString(16).padLeft(6, '0')}';
 }
 
-int _normalizeRotation(int degrees) {
-  final turns = (degrees / 90).round();
-  return (((turns % 4) + 4) % 4) * 90;
-}
-
 enum DocumentKind {
   paged,
   infinite,
@@ -655,6 +650,43 @@ List<StrokePoint> _parseStrokePoints(dynamic raw) {
   return points;
 }
 
+double normalizeElementRotation(double degrees) {
+  if (!degrees.isFinite) return 0;
+  final mod = degrees % 360.0;
+  return mod < 0 ? mod + 360.0 : mod;
+}
+
+Offset _rotatePointAround(Offset point, Offset pivot, double radians) {
+  final cosA = math.cos(radians);
+  final sinA = math.sin(radians);
+  final dx = point.dx - pivot.dx;
+  final dy = point.dy - pivot.dy;
+  return Offset(
+    pivot.dx + dx * cosA - dy * sinA,
+    pivot.dy + dx * sinA + dy * cosA,
+  );
+}
+
+Rect _rotatedRectBounds(Rect rect, double degrees) {
+  final norm = normalizeElementRotation(degrees);
+  if (norm < 1e-4 || (360.0 - norm) < 1e-4) return rect;
+  if ((norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4) {
+    return Rect.fromCenter(
+      center: rect.center,
+      width: rect.height,
+      height: rect.width,
+    );
+  }
+  final rad = norm * math.pi / 180.0;
+  final cosA = math.cos(rad).abs();
+  final sinA = math.sin(rad).abs();
+  return Rect.fromCenter(
+    center: rect.center,
+    width: rect.width * cosA + rect.height * sinA,
+    height: rect.width * sinA + rect.height * cosA,
+  );
+}
+
 sealed class CanvasElement {
   const CanvasElement({required this.id});
   final String id;
@@ -665,11 +697,12 @@ sealed class CanvasElement {
 
   Rect get bounds;
 
-  /// Visible bounds after element transforms (e.g. image rotation).
+  /// Visible bounds after element transforms (e.g. rotation).
   Rect get visualBounds => bounds;
   Offset get position;
   CanvasElement translated(Offset delta);
   CanvasElement scaled(Rect from, Rect to);
+  CanvasElement rotated(Offset pivot, double radians);
 
   static CanvasElement? tryFromJson(Map<String, dynamic> json) {
     final id = readString(json['id']);
@@ -792,6 +825,7 @@ class StrokeElement extends CanvasElement {
     points: [for (final p in points) StrokePoint(p.offset + delta, p.pressure)],
   );
 
+  @override
   StrokeElement rotated(Offset pivot, double radians) {
     if (!radians.isFinite || radians.abs() < 1e-7) return this;
     final cosA = math.cos(radians);
@@ -848,6 +882,7 @@ class TextElement extends CanvasElement {
     this.lineHeight = 1.5,
     this.color = const Color(0xFF222222),
     this.align = TextAlignment.left,
+    this.rotation = 0,
     this.opacity = 1,
   });
 
@@ -860,6 +895,7 @@ class TextElement extends CanvasElement {
   final double lineHeight;
   final Color color;
   final TextAlignment align;
+  final double rotation;
   @override
   final double opacity;
 
@@ -868,6 +904,9 @@ class TextElement extends CanvasElement {
 
   @override
   Rect get bounds => Rect.fromLTWH(x, y, w, h);
+
+  @override
+  Rect get visualBounds => _rotatedRectBounds(bounds, rotation);
 
   @override
   Offset get position => Offset(x, y);
@@ -885,6 +924,8 @@ class TextElement extends CanvasElement {
     'lineHeight': lineHeight,
     'color': colorToHex(color),
     'align': align.name,
+    if (normalizeElementRotation(rotation) != 0)
+      'rotation': normalizeElementRotation(rotation),
     'opacity': opacity,
   };
 
@@ -899,6 +940,7 @@ class TextElement extends CanvasElement {
     lineHeight: readDouble(json['lineHeight'], 1.5),
     color: colorFromHex(readString(json['color'], '#222222')),
     align: TextAlignment.parse(readNullableString(json['align'])),
+    rotation: readDouble(json['rotation'], 0),
     opacity: readDouble(json['opacity'], 1),
   );
 
@@ -912,6 +954,7 @@ class TextElement extends CanvasElement {
     double? lineHeight,
     Color? color,
     TextAlignment? align,
+    double? rotation,
     double? opacity,
   }) => TextElement(
     id: id,
@@ -924,6 +967,7 @@ class TextElement extends CanvasElement {
     lineHeight: lineHeight ?? this.lineHeight,
     color: color ?? this.color,
     align: align ?? this.align,
+    rotation: rotation ?? this.rotation,
     opacity: opacity ?? this.opacity,
   );
 
@@ -931,16 +975,45 @@ class TextElement extends CanvasElement {
   TextElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
 
   @override
+  TextElement rotated(Offset pivot, double radians) {
+    if (!radians.isFinite || radians.abs() < 1e-7) return this;
+    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
+    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
+    return copyWith(
+      x: nextCenter.dx - w / 2,
+      y: nextCenter.dy - h / 2,
+      rotation: nextRot,
+    );
+  }
+
+  @override
   TextElement scaled(Rect from, Rect to) {
     if (from.width <= 0 || from.height <= 0) return this;
     final sx = to.width / from.width;
     final sy = to.height / from.height;
+    final visual = visualBounds;
+    final center = Offset(
+      to.left + (visual.center.dx - from.left) * sx,
+      to.top + (visual.center.dy - from.top) * sy,
+    );
+    final norm = normalizeElementRotation(rotation);
+    final uniform = ((sx + sy) / 2);
+    final newW = (norm < 1e-4 || (360.0 - norm) < 1e-4)
+        ? w * sx
+        : ((norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4)
+            ? w * sy
+            : w * uniform;
+    final newH = (norm < 1e-4 || (360.0 - norm) < 1e-4)
+        ? h * sy
+        : ((norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4)
+            ? h * sx
+            : h * uniform;
     return copyWith(
-      x: to.left + (x - from.left) * sx,
-      y: to.top + (y - from.top) * sy,
-      w: w * sx,
-      h: h * sy,
-      fontSize: (fontSize * ((sx + sy) / 2)).clamp(4.0, 200.0),
+      x: center.dx - newW / 2,
+      y: center.dy - newH / 2,
+      w: newW,
+      h: newH,
+      fontSize: (fontSize * uniform).clamp(4.0, 200.0),
     );
   }
 }
@@ -972,7 +1045,7 @@ class ImageElement extends CanvasElement {
   final double cropTop;
   final double cropRight;
   final double cropBottom;
-  final int rotation;
+  final double rotation;
   final bool flipH;
   final bool flipV;
   @override
@@ -987,35 +1060,32 @@ class ImageElement extends CanvasElement {
   Rect get bounds => Rect.fromLTWH(x, y, w, h);
 
   @override
-  Rect get visualBounds {
-    final normalized = _normalizeRotation(rotation);
-    if (normalized == 90 || normalized == 270) {
-      return Rect.fromCenter(center: bounds.center, width: h, height: w);
-    }
-    return bounds;
-  }
+  Rect get visualBounds => _rotatedRectBounds(bounds, rotation);
 
   @override
   Offset get position => Offset(x, y);
 
   @override
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'type': type,
-    'assetId': assetId,
-    'x': x,
-    'y': y,
-    'w': w,
-    'h': h,
-    'cropLeft': cropLeft,
-    'cropTop': cropTop,
-    'cropRight': cropRight,
-    'cropBottom': cropBottom,
-    'rotation': rotation,
-    'flipH': flipH,
-    'flipV': flipV,
-    'opacity': opacity,
-  };
+  Map<String, dynamic> toJson() {
+    final norm = normalizeElementRotation(rotation);
+    return {
+      'id': id,
+      'type': type,
+      'assetId': assetId,
+      'x': x,
+      'y': y,
+      'w': w,
+      'h': h,
+      'cropLeft': cropLeft,
+      'cropTop': cropTop,
+      'cropRight': cropRight,
+      'cropBottom': cropBottom,
+      'rotation': norm == norm.roundToDouble() ? norm.round() : norm,
+      'flipH': flipH,
+      'flipV': flipV,
+      'opacity': opacity,
+    };
+  }
 
   factory ImageElement.fromJson(Map<String, dynamic> json, {String? id}) => ImageElement(
     id: id ?? readString(json['id']),
@@ -1028,7 +1098,7 @@ class ImageElement extends CanvasElement {
     cropTop: readDouble(json['cropTop'], 0),
     cropRight: readDouble(json['cropRight'], 1),
     cropBottom: readDouble(json['cropBottom'], 1),
-    rotation: readInt(json['rotation']),
+    rotation: readDouble(json['rotation'], 0),
     flipH: readBool(json['flipH']),
     flipV: readBool(json['flipV']),
     opacity: readDouble(json['opacity'], 1),
@@ -1044,7 +1114,7 @@ class ImageElement extends CanvasElement {
     double? cropTop,
     double? cropRight,
     double? cropBottom,
-    int? rotation,
+    double? rotation,
     bool? flipH,
     bool? flipV,
     double? opacity,
@@ -1069,6 +1139,18 @@ class ImageElement extends CanvasElement {
   ImageElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
 
   @override
+  ImageElement rotated(Offset pivot, double radians) {
+    if (!radians.isFinite || radians.abs() < 1e-7) return this;
+    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
+    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
+    return copyWith(
+      x: nextCenter.dx - w / 2,
+      y: nextCenter.dy - h / 2,
+      rotation: nextRot,
+    );
+  }
+
+  @override
   ImageElement scaled(Rect from, Rect to) {
     if (from.width <= 0 || from.height <= 0) return this;
     final sx = to.width / from.width;
@@ -1078,11 +1160,22 @@ class ImageElement extends CanvasElement {
       to.left + (visual.center.dx - from.left) * sx,
       to.top + (visual.center.dy - from.top) * sy,
     );
-    final rotated = _normalizeRotation(rotation);
-    final newVisualWidth = visual.width * sx;
-    final newVisualHeight = visual.height * sy;
-    final newW = (rotated == 90 || rotated == 270) ? newVisualHeight : newVisualWidth;
-    final newH = (rotated == 90 || rotated == 270) ? newVisualWidth : newVisualHeight;
+    final norm = normalizeElementRotation(rotation);
+    final isQuarter = (norm - 90.0).abs() < 1e-4 || (norm - 270.0).abs() < 1e-4;
+    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
+    final double newW;
+    final double newH;
+    if (isAxis) {
+      newW = w * sx;
+      newH = h * sy;
+    } else if (isQuarter) {
+      newW = visual.height * sy;
+      newH = visual.width * sx;
+    } else {
+      final uniform = (sx + sy) * 0.5;
+      newW = w * uniform;
+      newH = h * uniform;
+    }
     return copyWith(
       x: center.dx - newW / 2,
       y: center.dy - newH / 2,
@@ -1103,6 +1196,7 @@ class AttachmentElement extends CanvasElement {
     required this.name,
     required this.mime,
     required this.size,
+    this.rotation = 0,
     this.opacity = 1,
   });
 
@@ -1114,6 +1208,7 @@ class AttachmentElement extends CanvasElement {
   final String name;
   final String mime;
   final int size;
+  final double rotation;
   @override
   final double opacity;
 
@@ -1122,6 +1217,9 @@ class AttachmentElement extends CanvasElement {
 
   @override
   Rect get bounds => Rect.fromLTWH(x, y, w, h);
+
+  @override
+  Rect get visualBounds => _rotatedRectBounds(bounds, rotation);
 
   @override
   Offset get position => Offset(x, y);
@@ -1138,6 +1236,8 @@ class AttachmentElement extends CanvasElement {
     'y': y,
     'w': w,
     'h': h,
+    if (normalizeElementRotation(rotation) != 0)
+      'rotation': normalizeElementRotation(rotation),
     'opacity': opacity,
   };
 
@@ -1152,6 +1252,7 @@ class AttachmentElement extends CanvasElement {
         name: readString(json['name'], 'file'),
         mime: readString(json['mime'], 'application/octet-stream'),
         size: readInt(json['size']),
+        rotation: readDouble(json['rotation'], 0),
         opacity: readDouble(json['opacity'], 1),
       );
 
@@ -1164,6 +1265,7 @@ class AttachmentElement extends CanvasElement {
     String? name,
     String? mime,
     int? size,
+    double? rotation,
     double? opacity,
   }) => AttachmentElement(
     id: id,
@@ -1175,6 +1277,7 @@ class AttachmentElement extends CanvasElement {
     name: name ?? this.name,
     mime: mime ?? this.mime,
     size: size ?? this.size,
+    rotation: rotation ?? this.rotation,
     opacity: opacity ?? this.opacity,
   );
 
@@ -1182,15 +1285,37 @@ class AttachmentElement extends CanvasElement {
   AttachmentElement translated(Offset delta) => copyWith(x: x + delta.dx, y: y + delta.dy);
 
   @override
+  AttachmentElement rotated(Offset pivot, double radians) {
+    if (!radians.isFinite || radians.abs() < 1e-7) return this;
+    final nextCenter = _rotatePointAround(bounds.center, pivot, radians);
+    final nextRot = normalizeElementRotation(rotation + radians * 180.0 / math.pi);
+    return copyWith(
+      x: nextCenter.dx - w / 2,
+      y: nextCenter.dy - h / 2,
+      rotation: nextRot,
+    );
+  }
+
+  @override
   AttachmentElement scaled(Rect from, Rect to) {
     if (from.width <= 0 || from.height <= 0) return this;
     final sx = to.width / from.width;
     final sy = to.height / from.height;
+    final visual = visualBounds;
+    final center = Offset(
+      to.left + (visual.center.dx - from.left) * sx,
+      to.top + (visual.center.dy - from.top) * sy,
+    );
+    final uniform = (sx + sy) * 0.5;
+    final norm = normalizeElementRotation(rotation);
+    final isAxis = norm < 1e-4 || (360.0 - norm) < 1e-4 || (norm - 180.0).abs() < 1e-4;
+    final newW = isAxis ? w * sx : w * uniform;
+    final newH = isAxis ? h * sy : h * uniform;
     return copyWith(
-      x: to.left + (x - from.left) * sx,
-      y: to.top + (y - from.top) * sy,
-      w: w * sx,
-      h: h * sy,
+      x: center.dx - newW / 2,
+      y: center.dy - newH / 2,
+      w: newW,
+      h: newH,
     );
   }
 }

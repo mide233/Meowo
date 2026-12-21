@@ -13,6 +13,7 @@ import '../../ui/motion.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
+import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
 import 'ink_smoother.dart';
 import 'page_painter.dart';
@@ -122,15 +123,25 @@ class CanvasViewState extends State<CanvasView>
   // Selection rotation state.
   Offset? _rotatePivot;
   double _rotateStartAngle = 0;
+  double? _rotateLiveDegrees;
+
+  // Text side-reflow handle state (0 = left, 1 = right).
+  int _textReflowHandle = -1;
+  Rect? _textReflowStartBounds;
+
+  // Double-tap on TextElement to launch inline editing.
+  DateTime? _lastSelectTapTime;
+  Offset? _lastSelectTapPos;
+  String? _lastSelectTapId;
 
   // Zoom Window target box drag state.
   bool _draggingZoomBox = false;
   Offset? _zoomBoxDragLast;
 
-  // Draw-and-hold QuickShape state.
+  // Draw-and-hold QuickShape state (with live post-snap drag refinement).
   Timer? _quickShapeTimer;
   List<Offset>? _snappedShapePoints;
-  Offset? _quickShapeHoldOrigin;
+  QuickShapeMatch? _quickShapeMatch;
   Offset? _quickShapeLastLocal;
 
   // Palm-before-stylus preemption & multi-finger tap Undo/Redo.
@@ -611,7 +622,7 @@ class CanvasViewState extends State<CanvasView>
     _eraserCursor = null;
     _cancelQuickShapeTimer();
     _snappedShapePoints = null;
-    _quickShapeHoldOrigin = null;
+    _quickShapeMatch = null;
     _quickShapeLastLocal = null;
     _touchStrokeStartTime = null;
     _selecting = false;
@@ -775,6 +786,7 @@ class CanvasViewState extends State<CanvasView>
     if (prevKey.kind != nextKey.kind ||
         prevKey.readingTheme != nextKey.readingTheme ||
         prevKey.paperTone != nextKey.paperTone ||
+        prevKey.hiddenElementId != nextKey.hiddenElementId ||
         !identical(prevKey.paper, nextKey.paper) ||
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
@@ -857,13 +869,13 @@ class CanvasViewState extends State<CanvasView>
   void _trySnapQuickShape() {
     _quickShapeTimer = null;
     if (!mounted || !_drawing || _points.length < 4) return;
-    final snapped = recognizeQuickShape(
+    final match = recognizeQuickShapeMatch(
       _points,
       lineOnly: _drawingHighlighter,
     );
-    if (snapped == null || snapped.length < 2) return;
-    _snappedShapePoints = snapped;
-    _quickShapeHoldOrigin = _points.last;
+    if (match == null || match.points.length < 2) return;
+    _quickShapeMatch = match;
+    _snappedShapePoints = match.points;
     _notifyLiveInk();
     unawaited(HapticFeedback.selectionClick());
     _showFeedbackBadge(context.l10n.quickShapeSnapped);
@@ -1365,12 +1377,27 @@ class CanvasViewState extends State<CanvasView>
                                 offset: _offset,
                                 scale: _lastScale,
                                 swipeDx: 0,
-                                selectionBounds: controller.selectionBounds,
+                                selectionBounds: controller.isInlineEditing
+                                    ? null
+                                    : controller.selectionBounds,
                                 accentColor:
                                     Theme.of(context).colorScheme.primary,
                                 showRotateHandle:
                                     !controller.readOnly &&
-                                    controller.hasSelectedStroke,
+                                    !controller.isInlineEditing &&
+                                    controller.hasSelection,
+                                showTextReflowHandles:
+                                    !controller.readOnly &&
+                                    !controller.isInlineEditing &&
+                                    controller.singleSelectedElement
+                                        is TextElement &&
+                                    normalizeElementRotation(
+                                          (controller.singleSelectedElement!
+                                                  as TextElement)
+                                              .rotation,
+                                        ) <
+                                        1e-3,
+                                rotateLiveDegrees: _rotateLiveDegrees,
                                 lassoRectangle: controller.lassoRectangle,
                                 brushes: document.brushes,
                                 textSelectionQuads: textSelectionQuads,
@@ -1393,6 +1420,7 @@ class CanvasViewState extends State<CanvasView>
                 ),
                 if (!controller.readOnly &&
                     !controller.readerMode &&
+                    !controller.isInlineEditing &&
                     controller.hasSelection &&
                     controller.selectionBounds != null &&
                     !_drawing &&
@@ -1401,6 +1429,20 @@ class CanvasViewState extends State<CanvasView>
                   _buildSelectionFloatingPill(
                     context,
                     bounds: controller.selectionBounds!,
+                    viewport: viewport,
+                  ),
+                if (!controller.readOnly &&
+                    !controller.readerMode &&
+                    controller.inlineEditingElementId != null &&
+                    page.elementById(controller.inlineEditingElementId!)
+                        is TextElement)
+                  InlineCanvasTextOverlay(
+                    controller: controller,
+                    element:
+                        page.elementById(controller.inlineEditingElementId!)!
+                            as TextElement,
+                    canvasOffset: _offset,
+                    scale: _lastScale,
                     viewport: viewport,
                   ),
                 Positioned(
@@ -1493,6 +1535,7 @@ class CanvasViewState extends State<CanvasView>
       for (final entry in images.entries)
         '${entry.key}:${identityHashCode(entry.value)}',
     ]..sort();
+    final hiddenElementId = controller.inlineEditingElementId;
     final key = _StaticSceneKey(
       kind: kind,
       paper: paper,
@@ -1504,6 +1547,7 @@ class CanvasViewState extends State<CanvasView>
       imageTokens: imageTokens,
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
+      hiddenElementId: hiddenElementId,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -1529,6 +1573,7 @@ class CanvasViewState extends State<CanvasView>
         page: page,
         images: images,
         paintStrokes: true,
+        hiddenElementId: hiddenElementId,
       );
     } else {
       paintPagedContent(
@@ -1543,6 +1588,7 @@ class CanvasViewState extends State<CanvasView>
         paintStrokes: true,
         readingTheme: controller.readingTheme,
         paperTone: controller.paperTone,
+        hiddenElementId: hiddenElementId,
       );
     }
     _staticPicture = recorder.endRecording();
@@ -1573,7 +1619,9 @@ class CanvasViewState extends State<CanvasView>
     final topPx = _offset.dy + bounds.top * _lastScale;
     final bottomPx = _offset.dy + bounds.bottom * _lastScale;
     final centerX = (leftPx + rightPx) * 0.5;
-    const pillEstWidth = 144.0;
+    final singleEl = controller.singleSelectedElement;
+    final hasTextEdit = singleEl is TextElement;
+    final pillEstWidth = hasTextEdit ? 188.0 : 144.0;
     const pillHeight = 44.0;
     final clampedLeft = (centerX - pillEstWidth * 0.5)
         .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
@@ -1632,6 +1680,16 @@ class CanvasViewState extends State<CanvasView>
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(width: 4),
+              if (hasTextEdit)
+                pillAction(
+                  key: const ValueKey('selection-pill-edit'),
+                  semanticLabel: l10n.textEditorEditTitle,
+                  icon: Icons.edit_outlined,
+                  onTap: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    controller.beginInlineEditText(singleEl.id);
+                  },
+                ),
               pillAction(
                 key: const ValueKey('selection-pill-duplicate'),
                 semanticLabel: '${l10n.copy} + ${l10n.paste}',
@@ -1911,7 +1969,7 @@ class CanvasViewState extends State<CanvasView>
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _snappedShapePoints = null;
-    _quickShapeHoldOrigin = null;
+    _quickShapeMatch = null;
     _quickShapeLastLocal = null;
     _touchStrokeStartTime = null;
     _draggingZoomBox = false;
@@ -1941,7 +1999,8 @@ class CanvasViewState extends State<CanvasView>
     if (_selecting) {
       if (_selectGesture == 'move' ||
           _selectGesture == 'scale' ||
-          _selectGesture == 'rotate') {
+          _selectGesture == 'rotate' ||
+          _selectGesture == 'reflow') {
         controller.endSelectionTransform();
       }
       _resetSelectionGesture();
@@ -2009,7 +2068,7 @@ class CanvasViewState extends State<CanvasView>
       _points.clear();
       _pressures.clear();
       _snappedShapePoints = null;
-      _quickShapeHoldOrigin = null;
+      _quickShapeMatch = null;
       _quickShapeLastLocal = null;
       _touchStrokeStartTime = null;
       _toolPointer = null;
@@ -2121,7 +2180,7 @@ class CanvasViewState extends State<CanvasView>
         _toolKind = event.kind;
         _cancelQuickShapeTimer();
         _snappedShapePoints = null;
-        _quickShapeHoldOrigin = null;
+        _quickShapeMatch = null;
         _quickShapeLastLocal = event.localPosition;
         _touchStrokeStartTime =
             event.kind == PointerDeviceKind.touch ? DateTime.now() : null;
@@ -2296,14 +2355,10 @@ class CanvasViewState extends State<CanvasView>
       case EditorTool.pen:
       case EditorTool.highlighter:
         if (!_drawing || event.pointer != _toolPointer) return;
-        if (_snappedShapePoints != null && _quickShapeHoldOrigin != null) {
-          if ((point - _quickShapeHoldOrigin!).distance >
-              14.0 / math.max(_lastScale, 0.25)) {
-            _snappedShapePoints = null;
-            _quickShapeHoldOrigin = null;
-          } else {
-            return;
-          }
+        if (_quickShapeMatch != null) {
+          _snappedShapePoints = refineQuickShape(_quickShapeMatch!, point);
+          _notifyLiveInk();
+          return;
         }
         final isNonStylus =
             event.kind == PointerDeviceKind.touch ||
@@ -2470,7 +2525,7 @@ class CanvasViewState extends State<CanvasView>
         final highlighter = _drawingHighlighter;
         final brush = _drawingBrush;
         _snappedShapePoints = null;
-        _quickShapeHoldOrigin = null;
+        _quickShapeMatch = null;
         _quickShapeLastLocal = null;
         setState(() {
           _drawing = false;
@@ -2567,6 +2622,23 @@ class CanvasViewState extends State<CanvasView>
           (localPosition - prevPos).distance <= 24.0) {
         _lastHandTapTime = null;
         _lastHandTapPos = null;
+        // Double-tap on a TextElement in Hand mode opens direct inline editing!
+        if (!controller.readOnly) {
+          final page = controller.page;
+          if (page != null) {
+            for (final layer in page.layers.reversed) {
+              if (!layer.visible || layer.locked) continue;
+              for (final el in layer.elements.reversed) {
+                if (el is TextElement &&
+                    rotatedRectContains(el.bounds, el.rotation, pagePoint, inflate: 4)) {
+                  unawaited(HapticFeedback.selectionClick());
+                  controller.beginInlineEditText(el.id);
+                  return;
+                }
+              }
+            }
+          }
+        }
         unawaited(HapticFeedback.selectionClick());
         if (_atFitZoom) {
           _animateZoomAt(localPosition, 2.2);
@@ -2691,7 +2763,7 @@ class CanvasViewState extends State<CanvasView>
     _toolKind = null;
     _cancelQuickShapeTimer();
     _snappedShapePoints = null;
-    _quickShapeHoldOrigin = null;
+    _quickShapeMatch = null;
     _quickShapeLastLocal = null;
     _touchStrokeStartTime = null;
     if (_erasing) {
@@ -2715,7 +2787,8 @@ class CanvasViewState extends State<CanvasView>
     if (_selecting) {
       if (_selectGesture == 'move' ||
           _selectGesture == 'scale' ||
-          _selectGesture == 'rotate') {
+          _selectGesture == 'rotate' ||
+          _selectGesture == 'reflow') {
         controller.endSelectionTransform();
       }
       _resetSelectionGesture();
@@ -2798,10 +2871,23 @@ class CanvasViewState extends State<CanvasView>
   // ---------------------------------------------------------------------------
 
   bool _hitRotateHandle(Offset point, Rect bounds) {
-    if (!controller.hasSelectedStroke) return false;
+    if (!controller.hasSelection || controller.isInlineEditing) return false;
     final center = Offset(bounds.center.dx, bounds.top - 24 / math.max(_lastScale, 0.01));
     final threshold = 16 / math.max(_lastScale, 0.01);
     return (point - center).distance <= threshold;
+  }
+
+  int _hitTextReflowHandle(Offset point, Rect bounds) {
+    final single = controller.singleSelectedElement;
+    if (single is! TextElement ||
+        controller.isInlineEditing ||
+        normalizeElementRotation(single.rotation) >= 1e-3) {
+      return -1;
+    }
+    final threshold = 14 / math.max(_lastScale, 0.01);
+    if ((point - bounds.centerLeft).distance <= threshold) return 0;
+    if ((point - bounds.centerRight).distance <= threshold) return 1;
+    return -1;
   }
 
   bool _beginSelectionTransform(Offset point) {
@@ -2815,6 +2901,18 @@ class CanvasViewState extends State<CanvasView>
         _selectGesture = 'rotate';
         _rotatePivot = pivot;
         _rotateStartAngle = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
+        _rotateLiveDegrees = 0;
+      });
+      return true;
+    }
+    final reflowHandle = _hitTextReflowHandle(point, bounds);
+    if (reflowHandle >= 0) {
+      controller.beginSelectionTransform();
+      setState(() {
+        _selecting = true;
+        _selectGesture = 'reflow';
+        _textReflowHandle = reflowHandle;
+        _textReflowStartBounds = bounds;
       });
       return true;
     }
@@ -2885,6 +2983,20 @@ class CanvasViewState extends State<CanvasView>
       controller.updateSelectionScale(_resizedBounds(startBounds, _scaleHandle, point));
       return;
     }
+    if (_selectGesture == 'reflow') {
+      final startBounds = _textReflowStartBounds;
+      if (startBounds == null) return;
+      const minW = 60.0;
+      var left = startBounds.left;
+      var right = startBounds.right;
+      if (_textReflowHandle == 0) {
+        left = math.min(point.dx, right - minW);
+      } else {
+        right = math.max(point.dx, left + minW);
+      }
+      controller.updateSelectionTextReflow(left, right);
+      return;
+    }
     if (_selectGesture == 'rotate') {
       final pivot = _rotatePivot;
       if (pivot == null) return;
@@ -2900,6 +3012,7 @@ class CanvasViewState extends State<CanvasView>
           delta = nearest;
         }
       }
+      _rotateLiveDegrees = normalizeElementRotation(delta * 180.0 / math.pi);
       controller.updateSelectionRotation(delta);
       return;
     }
@@ -2915,9 +3028,36 @@ class CanvasViewState extends State<CanvasView>
     if (!_selecting) return;
     if (_selectGesture == 'move' ||
         _selectGesture == 'scale' ||
-        _selectGesture == 'rotate') {
+        _selectGesture == 'rotate' ||
+        _selectGesture == 'reflow') {
+      final wasTapMove =
+          _selectGesture == 'move' &&
+          _selectStart != null &&
+          (point - _selectStart!).distance <= 6 / math.max(_lastScale, 0.25);
       controller.endSelectionTransform();
       _resetSelectionGesture();
+      if (wasTapMove && !controller.readOnly && !controller.readerMode) {
+        final single = controller.singleSelectedElement;
+        if (single is TextElement) {
+          final now = DateTime.now();
+          if (_lastSelectTapId == single.id &&
+              _lastSelectTapTime != null &&
+              _lastSelectTapPos != null &&
+              now.difference(_lastSelectTapTime!) <=
+                  const Duration(milliseconds: 340) &&
+              (point - _lastSelectTapPos!).distance <=
+                  20 / math.max(_lastScale, 0.25)) {
+            _lastSelectTapId = null;
+            _lastSelectTapTime = null;
+            _lastSelectTapPos = null;
+            controller.beginInlineEditText(single.id);
+          } else {
+            _lastSelectTapId = single.id;
+            _lastSelectTapTime = now;
+            _lastSelectTapPos = point;
+          }
+        }
+      }
       return;
     }
     if (_selectGesture == 'lasso') {
@@ -2961,6 +3101,9 @@ class CanvasViewState extends State<CanvasView>
       _scaleStartBounds = null;
       _rotatePivot = null;
       _rotateStartAngle = 0;
+      _rotateLiveDegrees = null;
+      _textReflowHandle = -1;
+      _textReflowStartBounds = null;
       _selectAdditive = false;
       _lasso.clear();
     });
@@ -3035,6 +3178,7 @@ class _StaticSceneKey {
     required this.imageTokens,
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
+    this.hiddenElementId,
   });
 
   final DocumentKind kind;
@@ -3047,6 +3191,7 @@ class _StaticSceneKey {
   final List<String> imageTokens;
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
+  final String? hiddenElementId;
 
   @override
   bool operator ==(Object other) {
@@ -3055,6 +3200,7 @@ class _StaticSceneKey {
     if (kind != other.kind ||
         readingTheme != other.readingTheme ||
         paperTone != other.paperTone ||
+        hiddenElementId != other.hiddenElementId ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -3082,6 +3228,7 @@ class _StaticSceneKey {
     Object.hashAll(imageTokens),
     readingTheme,
     paperTone,
+    hiddenElementId,
   );
 }
 
@@ -3114,6 +3261,8 @@ class _CanvasPainter extends CustomPainter {
     required this.selectionBounds,
     required this.accentColor,
     this.showRotateHandle = false,
+    this.showTextReflowHandles = false,
+    this.rotateLiveDegrees,
     required this.lassoRectangle,
     required this.brushes,
     required this.textSelectionQuads,
@@ -3134,6 +3283,8 @@ class _CanvasPainter extends CustomPainter {
   final Rect? selectionBounds;
   final Color accentColor;
   final bool showRotateHandle;
+  final bool showTextReflowHandles;
+  final double? rotateLiveDegrees;
   final bool lassoRectangle;
   final BrushSettings brushes;
   final List<TextQuad> textSelectionQuads;
@@ -3291,13 +3442,57 @@ class _CanvasPainter extends CustomPainter {
       canvas.drawRect(handle, fill);
       canvas.drawRect(handle, paint);
     }
+    if (showTextReflowHandles) {
+      final pillW = 4.5 / math.max(scale, 0.01);
+      final pillH = math.min(bounds.height * 0.45, 22 / math.max(scale, 0.01));
+      final pillRadius = Radius.circular(pillW * 0.5);
+      for (final edgeCenter in [bounds.centerLeft, bounds.centerRight]) {
+        final pill = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: edgeCenter, width: pillW, height: pillH),
+          pillRadius,
+        );
+        canvas.drawRRect(pill, fill);
+        canvas.drawRRect(pill, paint);
+      }
+    }
     if (showRotateHandle) {
+      final invScale = 1.0 / math.max(scale, 0.01);
       final topCenter = bounds.topCenter;
-      final rotCenter = Offset(topCenter.dx, topCenter.dy - 24 / math.max(scale, 0.01));
+      final rotCenter = Offset(topCenter.dx, topCenter.dy - 24 * invScale);
       canvas.drawLine(topCenter, rotCenter, paint);
-      final r = 5.5 / math.max(scale, 0.01);
+      final r = 5.5 * invScale;
       canvas.drawCircle(rotCenter, r, fill);
       canvas.drawCircle(rotCenter, r, paint);
+      if (rotateLiveDegrees != null) {
+        final label = '${rotateLiveDegrees!.round()}°';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(
+              color: const Color(0xFFFFFCF5),
+              fontSize: 11 * invScale,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final padX = 6 * invScale;
+        final padY = 2.5 * invScale;
+        final badge = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(rotCenter.dx, rotCenter.dy - 18 * invScale),
+            width: tp.width + padX * 2,
+            height: tp.height + padY * 2,
+          ),
+          Radius.circular(10 * invScale),
+        );
+        canvas.drawRRect(badge, Paint()..color = accent);
+        tp.paint(
+          canvas,
+          Offset(badge.left + padX, badge.top + padY),
+        );
+        tp.dispose();
+      }
     }
   }
 
@@ -3317,6 +3512,8 @@ class _CanvasPainter extends CustomPainter {
     if (selectionBounds != oldDelegate.selectionBounds ||
         accentColor != oldDelegate.accentColor ||
         showRotateHandle != oldDelegate.showRotateHandle ||
+        showTextReflowHandles != oldDelegate.showTextReflowHandles ||
+        rotateLiveDegrees != oldDelegate.rotateLiveDegrees ||
         lassoRectangle != oldDelegate.lassoRectangle) {
       return true;
     }

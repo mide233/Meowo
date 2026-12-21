@@ -480,10 +480,14 @@ class EditorScreenState extends State<EditorScreen>
           const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
               _handleCopyShortcut,
           const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
-            if (canEditShortcuts) controller.pasteClipboard();
+            if (canEditShortcuts) {
+              unawaited(controller.pasteClipboardSmart(center: _insertionCenter));
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
-            if (canEditShortcuts) controller.pasteClipboard();
+            if (canEditShortcuts) {
+              unawaited(controller.pasteClipboardSmart(center: _insertionCenter));
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
             unawaited(controller.flush());

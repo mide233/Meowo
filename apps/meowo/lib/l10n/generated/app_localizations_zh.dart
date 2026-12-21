@@ -2024,4 +2024,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pageBulkDelete => '批量删除';
+
+  @override
+  String get inlineEditExpand => '全屏编辑';
+
+  @override
+  String get memoSketchAction => '随手画';
+
+  @override
+  String get memoSketchTitle => '随手涂鸦';
+
+  @override
+  String get memoSketchDone => '插入涂鸦';
+
+  @override
+  String get memoSketchClear => '清空';
+
+  @override
+  String get pastedFromClipboard => '已从剪贴板粘贴文本';
 }

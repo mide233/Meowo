@@ -672,6 +672,12 @@
   "pageMultiSelect": "Select pages",
   "pageBulkDuplicate": "Duplicate",
   "pageBulkDelete": "Delete",
+  "inlineEditExpand": "Full editor",
+  "memoSketchAction": "Sketch",
+  "memoSketchTitle": "Quick sketch",
+  "memoSketchDone": "Attach sketch",
+  "memoSketchClear": "Clear",
+  "pastedFromClipboard": "Pasted text from clipboard",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

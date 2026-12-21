@@ -127,11 +127,15 @@ Future<PickedFile?> pickFileForImport({
 /// Does nothing on desktop platforms where [PickedFile.path] is the original
 /// user file.
 Future<void> discardPickedFile(PickedFile file) async {
-  if (!Platform.isAndroid) return;
   try {
     final picked = File(file.path);
     final parent = picked.parent;
     final parentName = parent.path.split(Platform.pathSeparator).last;
+    if (parentName.startsWith('meowo-sketch-')) {
+      await parent.delete(recursive: true);
+      return;
+    }
+    if (!Platform.isAndroid) return;
     if (parentName.startsWith('meowo-picked-')) {
       await parent.delete(recursive: true);
     } else if (await picked.exists()) {

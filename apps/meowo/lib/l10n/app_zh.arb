@@ -672,6 +672,12 @@
   "pageMultiSelect": "批量选择页面",
   "pageBulkDuplicate": "批量复制",
   "pageBulkDelete": "批量删除",
+  "inlineEditExpand": "全屏编辑",
+  "memoSketchAction": "随手画",
+  "memoSketchTitle": "随手涂鸦",
+  "memoSketchDone": "插入涂鸦",
+  "memoSketchClear": "清空",
+  "pastedFromClipboard": "已从剪贴板粘贴文本",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

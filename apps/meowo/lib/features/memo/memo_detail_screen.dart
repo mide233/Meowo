@@ -14,6 +14,7 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
+import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -949,13 +950,19 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           ),
                           const SizedBox(height: 6),
                           if (_previewMode || _readOnly)
-                            MarkdownBody(
+                            MeowoRichMarkdownView(
                               data: _basic.text.trim().isEmpty
                                   ? '—'
                                   : _basic.text,
                               selectable: true,
-                              softLineBreak: true,
                               styleSheet: previewSheet,
+                              onMarkdownChanged: _readOnly
+                                  ? null
+                                  : (next) {
+                                      _basic.text = next;
+                                      _scheduleSave();
+                                      setState(() {});
+                                    },
                             )
                           else
                             TextField(
@@ -1011,13 +1018,19 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           ),
                           const SizedBox(height: 8),
                           if (_previewMode || _readOnly)
-                            MarkdownBody(
+                            MeowoRichMarkdownView(
                               data: _detail.text.trim().isEmpty
                                   ? '—'
                                   : _detail.text,
                               selectable: true,
-                              softLineBreak: true,
                               styleSheet: previewSheet,
+                              onMarkdownChanged: _readOnly
+                                  ? null
+                                  : (next) {
+                                      _detail.text = next;
+                                      _scheduleSave();
+                                      setState(() {});
+                                    },
                             )
                           else
                             TextField(

@@ -240,11 +240,122 @@ bool strokeIntersectsPolygon(StrokeElement stroke, List<Offset> polygon) {
   return false;
 }
 
-/// Recognizes a hand-drawn straight line, rectangle, or circle/ellipse when
-/// the user pauses at the end of a pen or highlighter stroke (QuickShape).
-///
-/// Returns null if the stroke does not closely match a clean geometric shape.
-List<Offset>? recognizeQuickShape(
+enum QuickShapeKind { line, arrow, rectangle, ellipse, triangle }
+
+/// Structured QuickShape recognition result enabling live post-snap drag
+/// refinement (endpoint/angle/scale) before lifting the pen.
+class QuickShapeMatch {
+  const QuickShapeMatch({
+    required this.kind,
+    required this.anchor,
+    required this.handle,
+    required this.points,
+    this.isCircle = false,
+    this.vertices,
+  });
+
+  final QuickShapeKind kind;
+  final Offset anchor;
+  final Offset handle;
+  final List<Offset> points;
+  final bool isCircle;
+  final List<Offset>? vertices;
+}
+
+Offset _snapLineEndpoint(Offset anchor, Offset rawEnd) {
+  final dx = rawEnd.dx - anchor.dx;
+  final dy = rawEnd.dy - anchor.dy;
+  final dist = math.sqrt(dx * dx + dy * dy);
+  if (!dist.isFinite || dist < 1e-4) return rawEnd;
+  final angle = math.atan2(dy, dx);
+  const step = math.pi / 4.0; // 45° steps (0°, 45°, 90°, 135°, ...)
+  final nearest = (angle / step).round() * step;
+  const snapRad = 5.0 * math.pi / 180.0;
+  if ((angle - nearest).abs() <= snapRad) {
+    return Offset(
+      anchor.dx + dist * math.cos(nearest),
+      anchor.dy + dist * math.sin(nearest),
+    );
+  }
+  return rawEnd;
+}
+
+/// Refines a snapped [QuickShapeMatch] live as the user drags after holding.
+List<Offset> refineQuickShape(QuickShapeMatch match, Offset dragged) {
+  if (!dragged.dx.isFinite || !dragged.dy.isFinite) return match.points;
+  switch (match.kind) {
+    case QuickShapeKind.line:
+      final end = _snapLineEndpoint(match.anchor, dragged);
+      if ((end - match.anchor).distance < 6.0) return match.points;
+      return [match.anchor, end];
+    case QuickShapeKind.arrow:
+      final end = _snapLineEndpoint(match.anchor, dragged);
+      if ((end - match.anchor).distance < 12.0) return match.points;
+      return shapePolyline(ShapeKind.arrow, match.anchor, end) ?? match.points;
+    case QuickShapeKind.rectangle:
+      final cx = match.anchor.dx;
+      final cy = match.anchor.dy;
+      final halfW = math.max(8.0, (dragged.dx - cx).abs());
+      final halfH = math.max(8.0, (dragged.dy - cy).abs());
+      return shapePolyline(
+            ShapeKind.rectangle,
+            Offset(cx - halfW, cy - halfH),
+            Offset(cx + halfW, cy + halfH),
+          ) ??
+          match.points;
+    case QuickShapeKind.ellipse:
+      final cx = match.anchor.dx;
+      final cy = match.anchor.dy;
+      if (match.isCircle) {
+        final r = math.max(8.0, (dragged - match.anchor).distance);
+        return shapePolyline(
+              ShapeKind.ellipse,
+              Offset(cx - r, cy - r),
+              Offset(cx + r, cy + r),
+            ) ??
+            match.points;
+      }
+      final rx = math.max(8.0, (dragged.dx - cx).abs());
+      final ry = math.max(8.0, (dragged.dy - cy).abs());
+      return shapePolyline(
+            ShapeKind.ellipse,
+            Offset(cx - rx, cy - ry),
+            Offset(cx + rx, cy + ry),
+          ) ??
+          match.points;
+    case QuickShapeKind.triangle:
+      final verts = match.vertices;
+      if (verts == null || verts.length != 3) return match.points;
+      final origVec = match.handle - match.anchor;
+      final curVec = dragged - match.anchor;
+      final origLen = origVec.distance;
+      final curLen = curVec.distance;
+      if (origLen < 4.0 || curLen < 8.0) return match.points;
+      final scale = (curLen / origLen).clamp(0.25, 4.0);
+      final deltaAngle =
+          math.atan2(curVec.dy, curVec.dx) - math.atan2(origVec.dy, origVec.dx);
+      final cosA = math.cos(deltaAngle);
+      final sinA = math.sin(deltaAngle);
+      Offset xform(Offset v) {
+        final dx = (v.dx - match.anchor.dx) * scale;
+        final dy = (v.dy - match.anchor.dy) * scale;
+        return Offset(
+          match.anchor.dx + dx * cosA - dy * sinA,
+          match.anchor.dy + dx * sinA + dy * cosA,
+        );
+      }
+      final a = xform(verts[0]);
+      final b = xform(verts[1]);
+      final c = xform(verts[2]);
+      return [a, b, c, a];
+  }
+}
+
+/// Recognizes a hand-drawn straight line, arrow, triangle, rectangle, or
+/// circle/ellipse when the user pauses at the end of a pen or highlighter
+/// stroke (QuickShape). Returns structured anchor/handle geometry for live
+/// post-snap drag refinement.
+QuickShapeMatch? recognizeQuickShapeMatch(
   List<Offset> rawPoints, {
   bool lineOnly = false,
 }) {
@@ -263,7 +374,7 @@ List<Offset>? recognizeQuickShape(
   final bounds = boundsOfPoints(rawPoints);
   final maxDim = math.max(bounds.width, bounds.height);
 
-  // 1. Straight line & single-stroke arrow recognition.
+  // 1. Straight line recognition.
   if (chord >= 24.0) {
     var maxDev = 0.0;
     for (final p in rawPoints) {
@@ -285,13 +396,18 @@ List<Offset>? recognizeQuickShape(
       } else if ((math.pi / 2 - angle).abs() <= snapRad) {
         snappedEnd = Offset(first.dx, last.dy);
       }
-      return [first, snappedEnd];
+      return QuickShapeMatch(
+        kind: QuickShapeKind.line,
+        anchor: first,
+        handle: snappedEnd,
+        points: [first, snappedEnd],
+      );
     }
   }
   if (lineOnly) return null;
 
   // 1b. Single-stroke arrow recognition: straight shaft up to the furthest
-  // apex from `first`, followed by a short hooked barb back at 18°-75°.
+  // apex from `first`, followed by a short hooked barb back at 12°-72°.
   if (rawPoints.length >= 6 && maxDim >= 36.0) {
     var apexIndex = 0;
     var apexDist = 0.0;
@@ -323,12 +439,19 @@ List<Offset>? recognizeQuickShape(
         final barbLen = barbVec.distance;
         if (barbLen > 0) {
           final barbDir = barbVec / barbLen;
-          // Angle between reverse-shaft (-shaftDir) and barbDir.
           final cosA = (-(shaftDir.dx * barbDir.dx + shaftDir.dy * barbDir.dy))
               .clamp(-1.0, 1.0);
           final barbAngleDeg = math.acos(cosA) * 180.0 / math.pi;
           if (barbAngleDeg >= 12.0 && barbAngleDeg <= 72.0) {
-            return shapePolyline(ShapeKind.arrow, first, apex);
+            final pts = shapePolyline(ShapeKind.arrow, first, apex);
+            if (pts != null) {
+              return QuickShapeMatch(
+                kind: QuickShapeKind.arrow,
+                anchor: first,
+                handle: apex,
+                points: pts,
+              );
+            }
           }
         }
       }
@@ -389,7 +512,6 @@ List<Offset>? recognizeQuickShape(
     normTriErr = (triErrSum / rawPoints.length) / (minDimTri * 0.5);
   }
 
-  // Compute average normalized error to bounding rectangle vs bounding ellipse.
   var rectErrSum = 0.0;
   var ellipseErrSum = 0.0;
   for (final p in rawPoints) {
@@ -413,26 +535,68 @@ List<Offset>? recognizeQuickShape(
   if (normTriErr < normRectErr * 0.85 &&
       normTriErr < avgEllipseErr * 0.85 &&
       normTriErr <= 0.22) {
-    return [v0, v1, v2, v0];
+    final centroid = Offset(
+      (v0.dx + v1.dx + v2.dx) / 3.0,
+      (v0.dy + v1.dy + v2.dy) / 3.0,
+    );
+    return QuickShapeMatch(
+      kind: QuickShapeKind.triangle,
+      anchor: centroid,
+      handle: last,
+      points: [v0, v1, v2, v0],
+      vertices: [v0, v1, v2],
+    );
   }
   if (normRectErr <= avgEllipseErr && normRectErr <= 0.24) {
-    return shapePolyline(ShapeKind.rectangle, bounds.topLeft, bounds.bottomRight);
+    final pts = shapePolyline(ShapeKind.rectangle, bounds.topLeft, bounds.bottomRight);
+    if (pts != null) {
+      return QuickShapeMatch(
+        kind: QuickShapeKind.rectangle,
+        anchor: bounds.center,
+        handle: last,
+        points: pts,
+      );
+    }
   }
   if (avgEllipseErr <= 0.24) {
-    // Gently snap nearly-circular loops into an exact circle.
     final aspect = bounds.width / bounds.height;
     if (aspect >= 0.85 && aspect <= 1.18) {
       final r = (rx + ry) * 0.5;
-      return shapePolyline(
+      final pts = shapePolyline(
         ShapeKind.ellipse,
         Offset(cx - r, cy - r),
         Offset(cx + r, cy + r),
       );
+      if (pts != null) {
+        return QuickShapeMatch(
+          kind: QuickShapeKind.ellipse,
+          anchor: bounds.center,
+          handle: last,
+          points: pts,
+          isCircle: true,
+        );
+      }
     }
-    return shapePolyline(ShapeKind.ellipse, bounds.topLeft, bounds.bottomRight);
+    final pts = shapePolyline(ShapeKind.ellipse, bounds.topLeft, bounds.bottomRight);
+    if (pts != null) {
+      return QuickShapeMatch(
+        kind: QuickShapeKind.ellipse,
+        anchor: bounds.center,
+        handle: last,
+        points: pts,
+      );
+    }
   }
   return null;
 }
+
+/// Recognizes a hand-drawn straight line, arrow, triangle, rectangle, or
+/// circle/ellipse when the user pauses at the end of a pen or highlighter
+/// stroke (QuickShape).
+List<Offset>? recognizeQuickShape(
+  List<Offset> rawPoints, {
+  bool lineOnly = false,
+}) => recognizeQuickShapeMatch(rawPoints, lineOnly: lineOnly)?.points;
 
 Rect boundsOfPoints(Iterable<Offset> points) {
   var minX = double.infinity, minY = double.infinity;
@@ -693,6 +857,79 @@ Rect normalizeImageCrop(ImageElement element) {
 int normalizeImageRotation(int degrees) {
   final turns = (degrees / 90).round();
   return ((turns % 4) + 4) % 4 * 90;
+}
+
+/// Inverse-rotated hit-test for rotated rectangular canvas elements (text,
+/// image, attachment). Transforms [point] into the element's unrotated local
+/// box around [rect.center].
+bool rotatedRectContains(
+  Rect rect,
+  double rotationDegrees,
+  Offset point, {
+  double inflate = 0,
+}) {
+  final norm = normalizeElementRotation(rotationDegrees);
+  if (norm < 1e-4 || (360.0 - norm) < 1e-4) {
+    return rect.inflate(inflate).contains(point);
+  }
+  final rad = -norm * math.pi / 180.0;
+  final cosA = math.cos(rad);
+  final sinA = math.sin(rad);
+  final c = rect.center;
+  final dx = point.dx - c.dx;
+  final dy = point.dy - c.dy;
+  final local = Offset(
+    c.dx + dx * cosA - dy * sinA,
+    c.dy + dx * sinA + dy * cosA,
+  );
+  return rect.inflate(inflate).contains(local);
+}
+
+/// Returns the 4 world-space corners of [rect] rotated by [rotationDegrees]
+/// around its center.
+List<Offset> rotatedRectCorners(Rect rect, double rotationDegrees) {
+  final norm = normalizeElementRotation(rotationDegrees);
+  if (norm < 1e-4 || (360.0 - norm) < 1e-4) {
+    return [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft];
+  }
+  final rad = norm * math.pi / 180.0;
+  final cosA = math.cos(rad);
+  final sinA = math.sin(rad);
+  final c = rect.center;
+  Offset rot(Offset o) {
+    final dx = o.dx - c.dx;
+    final dy = o.dy - c.dy;
+    return Offset(c.dx + dx * cosA - dy * sinA, c.dy + dx * sinA + dy * cosA);
+  }
+  return [
+    rot(rect.topLeft),
+    rot(rect.topRight),
+    rot(rect.bottomRight),
+    rot(rect.bottomLeft),
+  ];
+}
+
+bool rotatedRectIntersectsPolygon(
+  Rect rect,
+  double rotationDegrees,
+  List<Offset> polygon,
+) {
+  if (polygon.isEmpty) return false;
+  final corners = rotatedRectCorners(rect, rotationDegrees);
+  for (final p in polygon) {
+    if (rotatedRectContains(rect, rotationDegrees, p)) return true;
+  }
+  for (final corner in corners) {
+    if (pointInPolygon(corner, polygon)) return true;
+  }
+  for (var i = 0; i < polygon.length; i++) {
+    final a = polygon[i];
+    final b = polygon[(i + 1) % polygon.length];
+    for (var j = 0; j < 4; j++) {
+      if (_segmentsIntersect(a, b, corners[j], corners[(j + 1) % 4])) return true;
+    }
+  }
+  return false;
 }
 
 bool hasInfiniteContent(PageModel page) {

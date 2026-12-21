@@ -528,7 +528,7 @@ void paintImageElementContent(
   Rect destination,
   ui.Image image, {
   required Rect crop,
-  required int rotation,
+  required num rotation,
   required bool flipH,
   required bool flipV,
   required double opacity,
@@ -540,13 +540,13 @@ void paintImageElementContent(
     crop.bottom * image.height,
   );
   if (source.isEmpty || source.width <= 0 || source.height <= 0) return;
-  final normalizedRotation = normalizeImageRotation(rotation);
+  final normalizedRotation = normalizeElementRotation(rotation.toDouble());
   final paint = Paint()
     ..filterQuality = FilterQuality.medium
     ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0));
   canvas.save();
   canvas.translate(destination.center.dx, destination.center.dy);
-  if (normalizedRotation != 0) {
+  if (normalizedRotation > 1e-4 && (360.0 - normalizedRotation) > 1e-4) {
     canvas.rotate(normalizedRotation * math.pi / 180);
   }
   if (flipH || flipV) {
@@ -598,7 +598,20 @@ void paintImageElement(
   final rect = element.bounds;
   final opacity = (layerOpacity * element.opacity).clamp(0.0, 1.0);
   if (image == null) {
-    _paintMissingImage(canvas, rect, opacity);
+    final rot = normalizeElementRotation(element.rotation);
+    if (rot > 1e-4 && (360.0 - rot) > 1e-4) {
+      canvas.save();
+      canvas.translate(rect.center.dx, rect.center.dy);
+      canvas.rotate(rot * math.pi / 180);
+      _paintMissingImage(
+        canvas,
+        Rect.fromCenter(center: Offset.zero, width: rect.width, height: rect.height),
+        opacity,
+      );
+      canvas.restore();
+    } else {
+      _paintMissingImage(canvas, rect, opacity);
+    }
     return;
   }
   paintImageElementContent(
@@ -619,8 +632,18 @@ void paintAttachmentElement(
   double layerOpacity,
 ) {
   final opacity = (layerOpacity * element.opacity).clamp(0.0, 1.0);
-  final rect = element.bounds;
-  if (rect.width <= 0 || rect.height <= 0) return;
+  final rawRect = element.bounds;
+  if (rawRect.width <= 0 || rawRect.height <= 0) return;
+  final rot = normalizeElementRotation(element.rotation);
+  final rotated = rot > 1e-4 && (360.0 - rot) > 1e-4;
+  final rect = rotated
+      ? Rect.fromCenter(center: Offset.zero, width: rawRect.width, height: rawRect.height)
+      : rawRect;
+  if (rotated) {
+    canvas.save();
+    canvas.translate(rawRect.center.dx, rawRect.center.dy);
+    canvas.rotate(rot * math.pi / 180);
+  }
   final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10));
   canvas.drawRRect(rrect, Paint()..color = const Color(0xFFF1E6D6).withValues(alpha: opacity));
   canvas.drawRRect(
@@ -663,6 +686,7 @@ void paintAttachmentElement(
     canvas,
     Offset(rect.left + 32, rect.top + (rect.height - textPainter.height) / 2),
   );
+  if (rotated) canvas.restore();
 }
 
 void paintPageLayers(
@@ -673,11 +697,13 @@ void paintPageLayers(
   required bool paintStrokes,
   Rect? visibleWorld,
   bool darkSurface = false,
+  String? hiddenElementId,
 }) {
   if (!document.isInfinite) paintBody(canvas, page, document);
   for (final layer in page.layers) {
     if (!layer.visible || layer.opacity <= 0.01) continue;
     for (final element in layer.elements) {
+      if (hiddenElementId != null && element.id == hiddenElementId) continue;
       if (visibleWorld != null) {
         final bounds = visualElementBounds(element);
         if (!bounds.inflate(24).overlaps(visibleWorld)) continue;
@@ -694,16 +720,35 @@ void paintPageLayers(
             );
           }
         case TextElement():
-          paintTextBlock(
-            canvas,
-            rect: element.bounds,
-            markdown: element.markdown,
-            fontSize: element.fontSize,
-            lineHeight: element.lineHeight,
-            color: element.color,
-            align: element.align,
-            opacity: layer.opacity * element.opacity,
-          );
+          final rot = normalizeElementRotation(element.rotation);
+          if (rot > 1e-4 && (360.0 - rot) > 1e-4) {
+            final b = element.bounds;
+            canvas.save();
+            canvas.translate(b.center.dx, b.center.dy);
+            canvas.rotate(rot * math.pi / 180);
+            paintTextBlock(
+              canvas,
+              rect: Rect.fromCenter(center: Offset.zero, width: b.width, height: b.height),
+              markdown: element.markdown,
+              fontSize: element.fontSize,
+              lineHeight: element.lineHeight,
+              color: element.color,
+              align: element.align,
+              opacity: layer.opacity * element.opacity,
+            );
+            canvas.restore();
+          } else {
+            paintTextBlock(
+              canvas,
+              rect: element.bounds,
+              markdown: element.markdown,
+              fontSize: element.fontSize,
+              lineHeight: element.lineHeight,
+              color: element.color,
+              align: element.align,
+              opacity: layer.opacity * element.opacity,
+            );
+          }
         case ImageElement():
           paintImageElement(canvas, element, images[element.assetId], layer.opacity);
         case AttachmentElement():
@@ -726,6 +771,7 @@ void paintPagedContent(
   required bool paintStrokes,
   ReadingTheme readingTheme = ReadingTheme.paper,
   PaperTone paperTone = PaperTone.paper,
+  String? hiddenElementId,
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
   final expandedRect = page.expandedRect;
@@ -806,6 +852,7 @@ void paintPagedContent(
     images: images,
     paintStrokes: paintStrokes,
     darkSurface: isBookSource ? activeTheme.isDark : paperTone.isDark,
+    hiddenElementId: hiddenElementId,
   );
   canvas.restore();
 }

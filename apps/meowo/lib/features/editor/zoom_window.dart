@@ -46,7 +46,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
 
   Timer? _quickShapeTimer;
   List<Offset>? _snappedPoints;
-  Offset? _holdOrigin;
+  QuickShapeMatch? _quickShapeMatch;
   Offset? _lastLocal;
   Timer? _autoAdvanceTimer;
   ui.Picture? _staticPicture;
@@ -144,13 +144,13 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   void _trySnapQuickShape() {
     _quickShapeTimer = null;
     if (!mounted || !_drawing || _points.length < 4) return;
-    final snapped = recognizeQuickShape(
+    final match = recognizeQuickShapeMatch(
       _points,
       lineOnly: _drawingHighlighter,
     );
-    if (snapped == null || snapped.length < 2) return;
-    _snappedPoints = snapped;
-    _holdOrigin = _points.last;
+    if (match == null || match.points.length < 2) return;
+    _quickShapeMatch = match;
+    _snappedPoints = match.points;
     _syncLiveInk();
     unawaited(HapticFeedback.selectionClick());
   }
@@ -200,7 +200,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _drawingColor = controller.activeColor;
     _drawingWidth = controller.activeWidth;
     _snappedPoints = null;
-    _holdOrigin = null;
+    _quickShapeMatch = null;
     _lastLocal = event.localPosition;
     _smoother.smoothing = controller.brushState.inkSmoothing;
     _smoother.reset();
@@ -246,13 +246,10 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       return;
     }
     if (!_drawing) return;
-    if (_snappedPoints != null && _holdOrigin != null) {
-      if ((pt - _holdOrigin!).distance > 14.0 / math.max(scale, 0.25)) {
-        _snappedPoints = null;
-        _holdOrigin = null;
-      } else {
-        return;
-      }
+    if (_quickShapeMatch != null) {
+      _snappedPoints = refineQuickShape(_quickShapeMatch!, pt);
+      _syncLiveInk();
+      return;
     }
     final isNonStylus =
         event.kind == PointerDeviceKind.touch ||
@@ -310,7 +307,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _points.clear();
     _pressures.clear();
     _snappedPoints = null;
-    _holdOrigin = null;
+    _quickShapeMatch = null;
     _lastLocal = null;
     _syncLiveInk();
 
@@ -349,7 +346,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _points.clear();
     _pressures.clear();
     _snappedPoints = null;
-    _holdOrigin = null;
+    _quickShapeMatch = null;
     _syncLiveInk();
   }
 

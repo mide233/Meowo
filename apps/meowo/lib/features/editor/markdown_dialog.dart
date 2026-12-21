@@ -4,6 +4,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
+import '../../ui/rich_markdown_view.dart';
 
 Future<String?> showMarkdownEditor(
   BuildContext context, {
@@ -163,12 +164,9 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
       ),
       padding: const EdgeInsets.all(14),
       child: SingleChildScrollView(
-        child: MarkdownBody(
+        child: MeowoRichMarkdownView(
           data: _controller.text,
           selectable: true,
-          // Intentional parity with canvas rich Markdown: single newlines stay
-          // line breaks instead of flutter_markdown collapsing them to spaces.
-          softLineBreak: true,
           styleSheet: MarkdownStyleSheet.fromTheme(theme),
         ),
       ),

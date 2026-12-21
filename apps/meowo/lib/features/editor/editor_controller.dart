@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/errors.dart';
 import '../../core/ids.dart';
@@ -266,6 +267,100 @@ class EditorController extends ChangeNotifier {
   bool get canRedo => _redoStack.isNotEmpty;
   bool get hasSelection => _selectedIds.isNotEmpty;
   bool get isDisposed => _disposed;
+  String? _inlineEditingElementId;
+  VoidCallback? _inlineCommitHook;
+  bool _committingInline = false;
+  String? get inlineEditingElementId => _inlineEditingElementId;
+  bool get isInlineEditing => _inlineEditingElementId != null;
+
+  void registerInlineCommitHook(VoidCallback? hook) {
+    _inlineCommitHook = hook;
+  }
+
+  /// Opens direct on-canvas inline editing for a [TextElement] on the active page.
+  bool beginInlineEditText(String id) {
+    if (!_requireWritable()) return false;
+    if (_inlineEditingElementId == id) return true;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return false;
+    final owner = _layerContainingElement(page, id);
+    if (owner == null) return false;
+    if (!owner.visible) {
+      _notice('layer_hidden');
+      return false;
+    }
+    if (owner.locked) {
+      _notice('layer_locked');
+      return false;
+    }
+    final element = page.elementById(id);
+    if (element is! TextElement) return false;
+    _selectedIds
+      ..clear()
+      ..add(id);
+    _inlineEditingElementId = id;
+    _notify();
+    return true;
+  }
+
+  /// Commits inline text edits atomically into one undoable history entry.
+  void commitInlineEditText(String id, String markdown, {double? height}) {
+    final wasEditing = _inlineEditingElementId == id;
+    if (wasEditing) {
+      _inlineEditingElementId = null;
+      _inlineCommitHook = null;
+    }
+    if (_disposed || readOnly) {
+      if (wasEditing) _notify();
+      return;
+    }
+    final page = _page;
+    if (page == null) {
+      if (wasEditing) _notify();
+      return;
+    }
+    final owner = _layerContainingElement(page, id);
+    if (owner == null || !owner.visible || owner.locked) {
+      if (wasEditing) _notify();
+      return;
+    }
+    final element = page.elementById(id);
+    if (element is! TextElement) {
+      if (wasEditing) _notify();
+      return;
+    }
+    final nextH = (height != null && height.isFinite && height > element.h)
+        ? height.clamp(element.h, _meta.isInfinite ? 4000.0 : math.max(element.h, page.height - element.y)).toDouble()
+        : element.h;
+    if (element.markdown == markdown && (nextH - element.h).abs() < 0.5) {
+      if (wasEditing) _notify();
+      return;
+    }
+    final newLayers = page.layers
+        .map(
+          (layer) => layer.elements.any((e) => e.id == id)
+              ? layer.copyWith(
+                  elements: [
+                    for (final e in layer.elements)
+                      if (e.id == id && e is TextElement)
+                        e.copyWith(markdown: markdown, h: nextH)
+                      else
+                        e,
+                  ],
+                )
+              : layer,
+        )
+        .toList();
+    _applyPageChange(page.copyWith(layers: newLayers), label: 'text');
+  }
+
+  void cancelInlineEditText() {
+    if (_inlineEditingElementId == null) return;
+    _inlineEditingElementId = null;
+    _inlineCommitHook = null;
+    _notify();
+  }
   Set<String> get selectedIds => UnmodifiableSetView(_selectedIds);
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
@@ -687,6 +782,20 @@ class EditorController extends ChangeNotifier {
 
   void _commitLiveGestures() {
     if (_disposed) return;
+    if (_inlineEditingElementId != null && !_committingInline) {
+      _committingInline = true;
+      try {
+        final hook = _inlineCommitHook;
+        _inlineCommitHook = null;
+        if (hook != null) {
+          hook();
+        } else {
+          _inlineEditingElementId = null;
+        }
+      } finally {
+        _committingInline = false;
+      }
+    }
     if (_eraseBeforePage != null) {
       eraseEnd();
     }
@@ -3968,9 +4077,36 @@ class EditorController extends ChangeNotifier {
     for (final layer in page.layers.reversed) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements.reversed) {
-        final hit = element is StrokeElement
-            ? strokeTouches(element, point, math.max(8.0, element.width * 0.5 + 6.0))
-            : element.visualBounds.inflate(4).contains(point);
+        final bool hit;
+        switch (element) {
+          case StrokeElement():
+            hit = strokeTouches(
+              element,
+              point,
+              math.max(8.0, element.width * 0.5 + 6.0),
+            );
+          case TextElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+          case ImageElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+          case AttachmentElement():
+            hit = rotatedRectContains(
+              element.bounds,
+              element.rotation,
+              point,
+              inflate: 4,
+            );
+        }
         if (hit) {
           if (!additive) {
             _selectedIds
@@ -4009,10 +4145,13 @@ class EditorController extends ChangeNotifier {
               ? strokeIntersectsRect(element, bounds)
               : strokeIntersectsPolygon(element, polygon);
         } else {
-          final rect = element.visualBounds;
-          hit = rectangle
-              ? rect.overlaps(bounds)
-              : rectIntersectsPolygon(rect, polygon);
+          final double rot = switch (element) {
+            TextElement() => element.rotation,
+            ImageElement() => element.rotation,
+            AttachmentElement() => element.rotation,
+            StrokeElement() => 0,
+          };
+          hit = rotatedRectIntersectsPolygon(element.bounds, rot, polygon);
         }
         if (hit) hits.add(element.id);
       }
@@ -4223,13 +4362,38 @@ class EditorController extends ChangeNotifier {
     if (before == null || originals.isEmpty || pivot == null) return;
     final replacements = <String, CanvasElement>{};
     for (final entry in originals.entries) {
-      final element = entry.value;
-      if (element is StrokeElement) {
-        replacements[entry.key] = element.rotated(pivot, radians);
-      }
+      replacements[entry.key] = entry.value.rotated(pivot, radians);
     }
     if (replacements.isEmpty) return;
     final newPage = _replaceElements(before, replacements);
+    _page = newPage;
+    _cachePage(newPage);
+    _notify();
+  }
+
+  /// Reflows a single selected [TextElement]'s horizontal bounds without
+  /// altering its [fontSize], auto-expanding height to keep content visible.
+  void updateSelectionTextReflow(double left, double right) {
+    if (_disposed || readOnly || !left.isFinite || !right.isFinite) return;
+    final before = _transformBeforePage;
+    final originals = _transformOriginals;
+    if (before == null || originals.length != 1) return;
+    final entry = originals.entries.first;
+    final orig = entry.value;
+    if (orig is! TextElement) return;
+    final nextW = (right - left).clamp(60.0, 2400.0).toDouble();
+    final metrics = measureMarkdownText(
+      markdown: orig.markdown,
+      maxWidth: nextW,
+      fontSize: orig.fontSize,
+      lineHeight: orig.lineHeight,
+      color: orig.color,
+      align: orig.align,
+      opacity: orig.opacity,
+    );
+    final nextH = math.max(40.0, metrics.height + 12.0);
+    final updated = orig.copyWith(x: left, w: nextW, h: nextH);
+    final newPage = _replaceElements(before, {entry.key: updated});
     _page = newPage;
     _cachePage(newPage);
     _notify();
@@ -4417,6 +4581,30 @@ class EditorController extends ChangeNotifier {
     _applyPageChange(after, label: 'paste');
   }
 
+  /// Pastes internal canvas elements if available, otherwise falls back to
+  /// system clipboard text creating a cleanly sized [TextElement].
+  Future<bool> pasteClipboardSmart({ui.Offset? center}) async {
+    if (!_requireWritable()) return false;
+    if (_clipboard.isNotEmpty) {
+      pasteClipboard();
+      return true;
+    }
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (_disposed || readOnly) return false;
+      final text = data?.text;
+      if (text == null || text.trim().isEmpty) return false;
+      addTextBox(
+        text.trimRight(),
+        center: center ?? ui.Offset.zero,
+        infinite: _meta.isInfinite,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void duplicateSelection() {
     if (!_requireWritable() || _selectedIds.isEmpty) return;
     copySelection();
@@ -4471,6 +4659,7 @@ class EditorController extends ChangeNotifier {
           lineHeight: element.lineHeight,
           color: element.color,
           align: element.align,
+          rotation: element.rotation,
           opacity: element.opacity,
         );
       case ImageElement():
@@ -4501,6 +4690,7 @@ class EditorController extends ChangeNotifier {
           name: element.name,
           mime: element.mime,
           size: element.size,
+          rotation: element.rotation,
           opacity: element.opacity,
         );
     }
@@ -4901,7 +5091,7 @@ class EditorController extends ChangeNotifier {
     double? cropTop,
     double? cropRight,
     double? cropBottom,
-    int? rotation,
+    num? rotation,
     bool? flipH,
     bool? flipV,
   }) {
@@ -4931,7 +5121,7 @@ class EditorController extends ChangeNotifier {
                     cropTop: cropTop,
                     cropRight: cropRight,
                     cropBottom: cropBottom,
-                    rotation: rotation,
+                    rotation: rotation?.toDouble(),
                     flipH: flipH,
                     flipV: flipV,
                   )
