@@ -33,6 +33,7 @@ class MemoController extends ChangeNotifier {
 
   bool _disposed = false;
   bool _initialized = false;
+  int _refreshGen = 0;
   bool sending = false;
   String query = '';
   bool pinnedOnly = false;
@@ -47,6 +48,7 @@ class MemoController extends ChangeNotifier {
   static const int _maxConcurrentThumbLoads = 3;
   static const Duration _retireGrace = Duration(milliseconds: 800);
   final LinkedHashMap<String, ui.Image> _thumbs = LinkedHashMap();
+  final Map<String, ValueNotifier<ui.Image?>> _thumbNotifiers = {};
   final Set<String> _loadingThumbs = {};
   final Queue<({String documentId, MemoAssetRef asset, String key})>
       _thumbQueue = Queue();
@@ -78,6 +80,7 @@ class MemoController extends ChangeNotifier {
 
   void refresh() {
     if (_disposed) return;
+    _refreshGen++;
     final result = repository.listMemos(
       query: query,
       pinnedOnly: pinnedOnly,
@@ -88,10 +91,41 @@ class MemoController extends ChangeNotifier {
     _notify();
   }
 
+  /// Off-UI-thread worker refresh used for live search queries.
+  Future<void> refreshAsync() async {
+    if (_disposed) return;
+    final gen = ++_refreshGen;
+    final result = await repository.listMemosAsync(
+      query: query,
+      pinnedOnly: pinnedOnly,
+    );
+    if (_disposed || gen != _refreshGen) return;
+    memos = result.memos;
+    total = result.total;
+    _initialized = true;
+    _notify();
+  }
+
   void setQuery(String value) {
     if (query == value) return;
     query = value;
     refresh();
+  }
+
+  Future<void> setQueryAsync(String value) async {
+    if (query == value) return;
+    query = value;
+    await refreshAsync();
+  }
+
+  /// Returns a per-asset [ValueNotifier] so thumbnail arrival repaints only
+  /// the single [MemoImageThumbTile] without rebuilding the whole chat list.
+  ValueNotifier<ui.Image?> thumbNotifierFor(String documentId, String assetId) {
+    final key = '$documentId:$assetId';
+    return _thumbNotifiers.putIfAbsent(
+      key,
+      () => ValueNotifier<ui.Image?>(_thumbs[key]),
+    );
   }
 
   void togglePinnedOnly() {
@@ -369,11 +403,13 @@ class MemoController extends ChangeNotifier {
       }
       _retireImage(_thumbs.remove(key));
       _thumbs[key] = frame.image;
+      _thumbNotifiers[key]?.value = frame.image;
       while (_thumbs.length > _maxThumbEntries) {
         final oldest = _thumbs.keys.first;
-        _retireImage(_thumbs.remove(oldest));
+        final evicted = _thumbs.remove(oldest);
+        _thumbNotifiers[oldest]?.value = null;
+        _retireImage(evicted);
       }
-      _notify();
     } catch (_) {
       _failedThumbs.add(key);
     } finally {
@@ -396,6 +432,7 @@ class MemoController extends ChangeNotifier {
       final removeKeys =
           _thumbs.keys.where((k) => k.startsWith(prefix)).toList();
       for (final k in removeKeys) {
+        _thumbNotifiers[k]?.value = null;
         _retireImage(_thumbs.remove(k));
       }
     }
@@ -426,6 +463,10 @@ class MemoController extends ChangeNotifier {
       entry.image.dispose();
     }
     _retiredImages.clear();
+    for (final n in _thumbNotifiers.values) {
+      n.dispose();
+    }
+    _thumbNotifiers.clear();
     for (final img in _thumbs.values) {
       img.dispose();
     }

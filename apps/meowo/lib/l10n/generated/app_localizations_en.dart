@@ -1583,6 +1583,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get brushCalligraphy => 'Brush pen';
 
   @override
+  String get brushMarker => 'Marker';
+
+  @override
+  String get brushPencil => 'Pencil';
+
+  @override
   String get brushDashed => 'Dashed line';
 
   @override

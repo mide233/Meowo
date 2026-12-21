@@ -921,6 +921,13 @@ class MeowoRepository {
         .toList(growable: false);
   }
 
+  Future<List<TodoListModel>> listTodoListsAsync() async {
+    final result = await _worker('list_todo_lists', const {});
+    return asList(result['lists'])
+        .map((raw) => TodoListModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+  }
+
   TodoListModel createTodoList({
     required String name,
     int? color,
@@ -972,6 +979,27 @@ class MeowoRepository {
     bool includeCompleted = true,
   }) {
     final result = core.call('list_todo_items', {
+      'filter': filter.wire,
+      if (listId != null && listId.isNotEmpty) 'listId': listId,
+      if (today != null && today.isNotEmpty) 'today': today,
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'includeCompleted': includeCompleted,
+    });
+    final items = asList(result['items'])
+        .map((raw) => TodoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    final counts = TodoCounts.fromJson(asMap(result['counts']));
+    return TodoListResult(items: items, counts: counts);
+  }
+
+  Future<TodoListResult> listTodoItemsAsync({
+    TodoSmartFilter filter = TodoSmartFilter.all,
+    String? listId,
+    String? today,
+    String? query,
+    bool includeCompleted = true,
+  }) async {
+    final result = await _worker('list_todo_items', {
       'filter': filter.wire,
       if (listId != null && listId.isNotEmpty) 'listId': listId,
       if (today != null && today.isNotEmpty) 'today': today,
@@ -1054,6 +1082,24 @@ class MeowoRepository {
     int offset = 0,
   }) {
     final result = core.call('list_memos', {
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'pinnedOnly': pinnedOnly,
+      'limit': limit,
+      'offset': offset,
+    });
+    final memos = asList(result['memos'])
+        .map((raw) => MemoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    return (memos: memos, total: readInt(result['total'], memos.length));
+  }
+
+  Future<({List<MemoItemModel> memos, int total})> listMemosAsync({
+    String? query,
+    bool pinnedOnly = false,
+    int limit = 500,
+    int offset = 0,
+  }) async {
+    final result = await _worker('list_memos', {
       if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
       'pinnedOnly': pinnedOnly,
       'limit': limit,

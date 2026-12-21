@@ -2972,6 +2972,18 @@ abstract class AppLocalizations {
   /// **'Brush pen'**
   String get brushCalligraphy;
 
+  /// No description provided for @brushMarker.
+  ///
+  /// In en, this message translates to:
+  /// **'Marker'**
+  String get brushMarker;
+
+  /// No description provided for @brushPencil.
+  ///
+  /// In en, this message translates to:
+  /// **'Pencil'**
+  String get brushPencil;
+
   /// No description provided for @brushDashed.
   ///
   /// In en, this message translates to:

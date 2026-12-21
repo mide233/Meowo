@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -291,13 +292,13 @@ class _MemoScreenState extends State<MemoScreen> {
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {
-          if (mounted) memoController.setQuery(value);
+          if (mounted) unawaited(memoController.setQueryAsync(value));
         });
       },
       onClear: () {
         _searchDebounce?.cancel();
         _search.clear();
-        memoController.setQuery('');
+        unawaited(memoController.setQueryAsync(''));
       },
     );
   }
@@ -1364,8 +1365,8 @@ class MemoImageThumbTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final img = controller.peekImageThumb(documentId, asset.assetId);
-    if (img == null) {
+    final notifier = controller.thumbNotifierFor(documentId, asset.assetId);
+    if (notifier.value == null) {
       controller.ensureImageThumb(documentId, asset);
     }
     final radius = BorderRadius.circular(MeowoRadius.sm);
@@ -1384,18 +1385,21 @@ class MemoImageThumbTile extends StatelessWidget {
                 children: [
                   ColoredBox(
                     color: MeowoSurface.blockColor(scheme),
-                    child: img != null
-                        ? RawImage(
-                            image: img,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.medium,
-                          )
-                        : Center(
-                            child: Icon(
-                              Icons.image_outlined,
-                              color: scheme.onSurfaceVariant,
+                    child: ValueListenableBuilder<ui.Image?>(
+                      valueListenable: notifier,
+                      builder: (context, img, _) => img != null
+                          ? RawImage(
+                              image: img,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.medium,
+                            )
+                          : Center(
+                              child: Icon(
+                                Icons.image_outlined,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                   MeowoSurface.imageInnerOutline(context, borderRadius: radius),
                 ],

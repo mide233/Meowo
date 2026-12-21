@@ -160,6 +160,29 @@ class _PhysicalNibPainter extends CustomPainter {
           ..quadraticBezierTo(cx - 4.0, 5.5, cx, 1.5)
           ..close();
         canvas.drawPath(brush, tipPaint);
+      case BrushKind.marker:
+        // Broad beveled chisel tip.
+        final chisel = Path()
+          ..moveTo(cx - 3.6, 4.6)
+          ..lineTo(cx + 3.6, 2.2)
+          ..lineTo(cx + 3.6, 9.6)
+          ..lineTo(cx - 3.6, 9.6)
+          ..close();
+        canvas.drawPath(chisel, tipPaint);
+      case BrushKind.pencil:
+        // Sharpened wood collar + graphite core tip.
+        final wood = Path()
+          ..moveTo(cx, 2.6)
+          ..lineTo(cx + 3.4, 10.6)
+          ..lineTo(cx - 3.4, 10.6)
+          ..close();
+        canvas.drawPath(wood, Paint()..color = const Color(0xFFE5C49F));
+        final lead = Path()
+          ..moveTo(cx, 2.6)
+          ..lineTo(cx + 1.5, 6.2)
+          ..lineTo(cx - 1.5, 6.2)
+          ..close();
+        canvas.drawPath(lead, tipPaint);
       case BrushKind.dashed:
         final tip = Path()
           ..moveTo(cx, 2.8)
@@ -548,12 +571,19 @@ class _LiveInkRibbonPainter extends CustomPainter {
         final edge = math.pow(math.sin(midT * math.pi), 0.65).toDouble();
         final angleFactor = 0.55 + 0.75 * math.sin(midT * math.pi * 2.0).abs();
         factor = (edge * angleFactor).clamp(0.18, 1.45);
+      } else if (brushKind == BrushKind.marker) {
+        final chisel = 0.45 + 0.85 * math.cos(midT * math.pi * 2.0).abs();
+        factor = chisel.clamp(0.42, 1.35);
+      } else if (brushKind == BrushKind.pencil) {
+        factor = 0.85 + 0.25 * math.sin(midT * math.pi);
       }
       canvas.drawLine(
         p0,
         p1,
         Paint()
-          ..color = color
+          ..color = brushKind == BrushKind.pencil
+              ? color.withValues(alpha: (0.68 + 0.22 * (i % 2)).clamp(0.0, 1.0))
+              : color
           ..strokeWidth = (displayW * factor).clamp(0.8, 22.0)
           ..strokeCap = StrokeCap.round,
       );

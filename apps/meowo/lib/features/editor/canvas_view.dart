@@ -1264,7 +1264,6 @@ class CanvasViewState extends State<CanvasView>
                                 offset: _offset,
                                 scale: _lastScale,
                                 swipeDx: 0,
-                                staticPicture: picture,
                                 selectionBounds: controller.selectionBounds,
                                 accentColor:
                                     Theme.of(context).colorScheme.primary,
@@ -1898,6 +1897,9 @@ class CanvasViewState extends State<CanvasView>
             : controller.brushState.penBrush;
         _smoother.smoothing = controller.brushState.inkSmoothing;
         _smoother.reset();
+        final isNonStylus =
+            event.kind == PointerDeviceKind.touch ||
+            event.kind == PointerDeviceKind.mouse;
         final firstSample = _smoother.sample(
           point,
           _pressureOf(event),
@@ -1905,7 +1907,9 @@ class CanvasViewState extends State<CanvasView>
           simulateVelocityPressure:
               !isHighlighter &&
               (activeBrush == BrushKind.fountain ||
-                  activeBrush == BrushKind.brush),
+                  activeBrush == BrushKind.brush ||
+                  activeBrush == BrushKind.pencil),
+          forceVelocityPressure: isNonStylus,
         );
         setState(() {
           _drawing = true;
@@ -2067,6 +2071,9 @@ class CanvasViewState extends State<CanvasView>
             return;
           }
         }
+        final isNonStylus =
+            event.kind == PointerDeviceKind.touch ||
+            event.kind == PointerDeviceKind.mouse;
         final sample = _smoother.sample(
           point,
           _pressureOf(event),
@@ -2074,7 +2081,9 @@ class CanvasViewState extends State<CanvasView>
           simulateVelocityPressure:
               !_drawingHighlighter &&
               (_drawingBrush == BrushKind.fountain ||
-                  _drawingBrush == BrushKind.brush),
+                  _drawingBrush == BrushKind.brush ||
+                  _drawingBrush == BrushKind.pencil),
+          forceVelocityPressure: isNonStylus,
         );
         _points.add(sample.point);
         _pressures.add(sample.pressure);
@@ -2150,18 +2159,6 @@ class CanvasViewState extends State<CanvasView>
         _notifyLiveInk();
         controller.eraseEnd();
       }
-      return;
-    }
-    if (_draggingZoomBox && event.pointer == _handPointer) {
-      final pagePt = _toPage(event.localPosition);
-      final prev = _zoomBoxDragLast;
-      if (prev != null) {
-        controller.brushState.moveZoomWindowBy(
-          pagePt - prev,
-          pageSize: _pageSize,
-        );
-      }
-      _zoomBoxDragLast = pagePt;
       return;
     }
     if (_swipePending || _swiping) {
@@ -2867,7 +2864,6 @@ class _CanvasPainter extends CustomPainter {
     required this.offset,
     required this.scale,
     required this.swipeDx,
-    required this.staticPicture,
     required this.selectionBounds,
     required this.accentColor,
     this.showRotateHandle = false,
@@ -2887,7 +2883,6 @@ class _CanvasPainter extends CustomPainter {
   final Offset offset;
   final double scale;
   final double swipeDx;
-  final ui.Picture staticPicture;
   final Rect? selectionBounds;
   final Color accentColor;
   final bool showRotateHandle;
@@ -2903,7 +2898,6 @@ class _CanvasPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (isInfinite) {
-      paintInfiniteBackdrop(canvas, size, page.background, offset, scale);
       canvas.save();
       canvas.clipRect(Offset.zero & size);
       canvas.translate(offset.dx, offset.dy);
@@ -3066,7 +3060,6 @@ class _CanvasPainter extends CustomPainter {
       return true;
     }
     if (!identical(page, oldDelegate.page) ||
-        !identical(staticPicture, oldDelegate.staticPicture) ||
         !identical(brushes, oldDelegate.brushes) ||
         !identical(liveInk, oldDelegate.liveInk)) {
       return true;
@@ -3112,6 +3105,7 @@ class _CanvasStaticPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (isInfinite) {
+      paintInfiniteBackdrop(canvas, size, page.background, offset, scale);
       canvas.save();
       canvas.clipRect(Offset.zero & size);
       canvas.translate(offset.dx, offset.dy);

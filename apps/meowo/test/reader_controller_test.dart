@@ -523,6 +523,9 @@ class _FakeRepository implements MeowoRepository {
   List<TodoListModel> listTodoLists() => const [];
 
   @override
+  Future<List<TodoListModel>> listTodoListsAsync() async => listTodoLists();
+
+  @override
   TodoListModel createTodoList({
     required String name,
     int? color,
@@ -584,6 +587,23 @@ class _FakeRepository implements MeowoRepository {
 
   @override
   void deleteTodoItem(String id) => throw UnimplementedError();
+
+  @override
+  Future<TodoListResult> listTodoItemsAsync({
+    TodoSmartFilter filter = TodoSmartFilter.all,
+    String? listId,
+    String? today,
+    String? query,
+    bool includeCompleted = true,
+  }) async => const TodoListResult(items: [], counts: TodoCounts());
+
+  @override
+  Future<({List<MemoItemModel> memos, int total})> listMemosAsync({
+    String? query,
+    bool pinnedOnly = false,
+    int limit = 500,
+    int offset = 0,
+  }) async => (memos: const <MemoItemModel>[], total: 0);
 
   @override
   ({List<MemoItemModel> memos, int total}) listMemos({

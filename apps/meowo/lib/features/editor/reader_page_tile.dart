@@ -466,9 +466,13 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       pt,
       rawP,
       event.timeStamp,
-      simulateVelocityPressure: !isStylus &&
+      simulateVelocityPressure:
+          !isStylus &&
           !isHl &&
-          (_inkBrush == BrushKind.fountain || _inkBrush == BrushKind.brush),
+          (_inkBrush == BrushKind.fountain ||
+              _inkBrush == BrushKind.brush ||
+              _inkBrush == BrushKind.pencil),
+      forceVelocityPressure: !isStylus,
     );
     _inkPoints
       ..clear()
@@ -509,9 +513,13 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       pt,
       rawP,
       event.timeStamp,
-      simulateVelocityPressure: event.kind != PointerDeviceKind.stylus &&
+      simulateVelocityPressure:
+          event.kind != PointerDeviceKind.stylus &&
           !_inkHighlighter &&
-          (_inkBrush == BrushKind.fountain || _inkBrush == BrushKind.brush),
+          (_inkBrush == BrushKind.fountain ||
+              _inkBrush == BrushKind.brush ||
+              _inkBrush == BrushKind.pencil),
+      forceVelocityPressure: event.kind != PointerDeviceKind.stylus,
     );
     if (_inkPoints.isNotEmpty &&
         (filtered.point - _inkPoints.last).distance < 0.8 / scale) {
@@ -719,42 +727,42 @@ class ReaderPageTileState extends State<ReaderPageTile> {
           : const <TextQuad>[];
       final selectionStart = hasSelection ? controller.selectionStart : null;
       final selectionEnd = hasSelection ? controller.selectionEnd : null;
-      pageChild = RepaintBoundary(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            RepaintBoundary(
-              child: CustomPaint(
-                key: ValueKey(
-                  'reader-page-static-${controller.documentId}-${widget.summary.id}',
-                ),
-                painter: _ReaderStaticPagePainter(
-                  picture: picture,
-                  scale: scale,
-                  margins: model.margins,
-                ),
-              ),
-            ),
-            CustomPaint(
+      // Single RepaintBoundary isolating the static PDF/ink layer from live
+      // overlay/ink paints (eliminates the redundant outer FBO on Adreno 630).
+      pageChild = Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: CustomPaint(
               key: ValueKey(
-                'reader-page-overlay-${controller.documentId}-${widget.summary.id}',
+                'reader-page-static-${controller.documentId}-${widget.summary.id}',
               ),
-              painter: _ReaderOverlayPainter(
-                liveInk: _liveInk,
-                brushes: document.brushes,
+              painter: _ReaderStaticPagePainter(
+                picture: picture,
                 scale: scale,
                 margins: model.margins,
-                searchHighlights: highlights,
-                bookLinks: links,
-                showLinkOverlays:
-                    controller.meta.isBook && controller.readerMode,
-                textSelectionQuads: selectionQuads,
-                textSelectionStart: selectionStart,
-                textSelectionEnd: selectionEnd,
               ),
             ),
-          ],
-        ),
+          ),
+          CustomPaint(
+            key: ValueKey(
+              'reader-page-overlay-${controller.documentId}-${widget.summary.id}',
+            ),
+            painter: _ReaderOverlayPainter(
+              liveInk: _liveInk,
+              brushes: document.brushes,
+              scale: scale,
+              margins: model.margins,
+              searchHighlights: highlights,
+              bookLinks: links,
+              showLinkOverlays:
+                  controller.meta.isBook && controller.readerMode,
+              textSelectionQuads: selectionQuads,
+              textSelectionStart: selectionStart,
+              textSelectionEnd: selectionEnd,
+            ),
+          ),
+        ],
       );
       if (controller.tool == EditorTool.textSelect) {
         pageChild = _wrapTextSelection(pageChild, model, scale);

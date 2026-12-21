@@ -8,6 +8,7 @@ import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'ink_geometry.dart';
+import 'ink_ribbon.dart';
 import 'markdown_text.dart';
 
 export 'markdown_text.dart' show plainTextFromMarkdown;
@@ -193,6 +194,29 @@ void paintInfiniteBackdrop(
     }
     return;
   }
+  if (background == PageBackground.isometric) {
+    const tan30 = 0.5773502691896257;
+    final isoPaint = Paint()
+      ..color = AppColors.ruledLine.withValues(alpha: 0.36 * fade)
+      ..strokeWidth = 0.65;
+    for (double x = startX; x <= size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), isoPaint);
+    }
+    final spanY = size.width * tan30;
+    for (double y = startY - spanY; y <= size.height + spanY; y += step) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y + spanY),
+        isoPaint,
+      );
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y - spanY),
+        isoPaint,
+      );
+    }
+    return;
+  }
   final dot = Paint()..color = AppColors.ruledLine.withValues(alpha: 0.55 * fade);
   for (double y = startY; y <= size.height; y += step) {
     for (double x = startX; x <= size.width; x += step) {
@@ -251,35 +275,41 @@ void _paintStrokeData(
   }
 
   final normalizedCurve = _normalizeStrokeCurve(curve);
+  double curvedPressureAt(int index) =>
+      _applyNormalizedPressureCurve(rawPressureAt(index), normalizedCurve);
+
   if (count == 1) {
-    final pressure = _applyNormalizedPressureCurve(
-      rawPressureAt(0),
-      normalizedCurve,
-    );
+    final pressure = curvedPressureAt(0);
+    final paint = Paint()
+      ..color = color.withValues(alpha: effectiveAlpha)
+      ..style = PaintingStyle.fill;
+    if (highlighter) {
+      paint.blendMode = BlendMode.multiply;
+    }
     canvas.drawCircle(
       pointAt(0),
       width * (0.45 + pressure * 0.85) * 0.5,
-      Paint()
-        ..color = color.withValues(alpha: effectiveAlpha)
-        ..style = PaintingStyle.fill,
+      paint,
     );
     return;
   }
 
   final isDashed = !highlighter && brush == BrushKind.dashed;
-  final isFountain = !highlighter && brush == BrushKind.fountain;
-  final isCalligraphy = !highlighter && brush == BrushKind.brush;
+  final isRibbonBrush =
+      !highlighter &&
+      (brush == BrushKind.fountain ||
+          brush == BrushKind.brush ||
+          brush == BrushKind.marker ||
+          brush == BrushKind.pencil);
 
   // Check whether stroke width is effectively uniform (always true for
   // highlighters, dashed lines, shapes, mouse/finger ballpoint strokes, and
   // steady stylus strokes).
   var minWidth = double.infinity;
   var maxWidth = -double.infinity;
-  if (!highlighter && !isDashed && !isFountain && !isCalligraphy) {
+  if (!highlighter && !isDashed && !isRibbonBrush) {
     for (var i = 0; i < count; i++) {
-      final p = _applyNormalizedPressureCurve(rawPressureAt(i), normalizedCurve)
-          .clamp(0.05, 1.0)
-          .toDouble();
+      final p = curvedPressureAt(i).clamp(0.05, 1.0).toDouble();
       final w = width * (0.45 + p * 0.85);
       if (w < minWidth) minWidth = w;
       if (w > maxWidth) maxWidth = w;
@@ -289,12 +319,10 @@ void _paintStrokeData(
   final uniform =
       highlighter ||
       isDashed ||
-      (!isFountain && !isCalligraphy && (maxWidth - minWidth <= 0.2));
+      (!isRibbonBrush && (maxWidth - minWidth <= 0.2));
 
   if (uniform) {
-    final p0 = _applyNormalizedPressureCurve(rawPressureAt(0), normalizedCurve)
-        .clamp(0.05, 1.0)
-        .toDouble();
+    final p0 = curvedPressureAt(0).clamp(0.05, 1.0).toDouble();
     final strokeWidth = (highlighter || isDashed)
         ? width * (0.45 + p0 * 0.85)
         : (minWidth + maxWidth) * 0.5;
@@ -306,78 +334,44 @@ void _paintStrokeData(
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
+    if (highlighter) {
+      // Multiply blend keeps underlying PDF/note ink razor-sharp instead of
+      // washing black text into grey (matches PDF export /BM /Multiply).
+      paint.blendMode = BlendMode.multiply;
+    }
     canvas.drawPath(path, paint);
     return;
   }
 
-  // Variable-pressure / calligraphic / fountain-pen stroke: render smooth
-  // quadratic sub-segments with interpolated widths and tapered tips.
-  final needsLayer = effectiveAlpha < 0.995;
-  if (needsLayer) {
-    var minX = double.infinity, minY = double.infinity;
-    var maxX = -double.infinity, maxY = -double.infinity;
-    for (var i = 0; i < count; i++) {
-      final o = pointAt(i);
-      if (o.dx < minX) minX = o.dx;
-      if (o.dy < minY) minY = o.dy;
-      if (o.dx > maxX) maxX = o.dx;
-      if (o.dy > maxY) maxY = o.dy;
-    }
-    final pad = width * 1.1 + 2;
-    canvas.saveLayer(
-      Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad),
-      Paint()..color = Color.fromRGBO(255, 255, 255, effectiveAlpha),
-    );
-  }
+  // Single-contour filled variable-width ribbon (1 drawPath call per stroke,
+  // zero round-cap scalloping, zero saveLayer self-overlap artifacts).
+  final ribbon = buildVariableWidthRibbonPath(
+    count: count,
+    pointAt: pointAt,
+    pressureAt: curvedPressureAt,
+    baseWidth: width,
+    brush: brush,
+  );
   final paint = Paint()
-    ..color = needsLayer ? color.withValues(alpha: 1.0) : color.withValues(alpha: effectiveAlpha)
-    ..style = PaintingStyle.stroke
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
-
-  var prevAnchor = pointAt(0);
-  var prevPressure =
-      _applyNormalizedPressureCurve(rawPressureAt(0), normalizedCurve);
-  for (var i = 1; i < count; i++) {
-    final current = pointAt(i);
-    final currPressure =
-        _applyNormalizedPressureCurve(rawPressureAt(i), normalizedCurve);
-    final avgPressure = ((prevPressure + currPressure) * 0.5)
-        .clamp(0.05, 1.0)
-        .toDouble();
-    double segWidth;
-    if (isFountain) {
-      var taper = 1.0;
-      if (count >= 6) {
-        final edge = math.min(i, count - i).toDouble();
-        if (edge < 3.0) taper = 0.45 + 0.55 * (edge / 3.0);
-      }
-      segWidth = width * (0.40 + avgPressure * 0.95) * taper;
-    } else if (isCalligraphy) {
-      var taper = 1.0;
-      if (count >= 6) {
-        final edge = math.min(i, count - i).toDouble();
-        if (edge < 3.0) taper = 0.35 + 0.65 * (edge / 3.0);
-      }
-      segWidth = width * (0.25 + avgPressure * 1.45) * taper;
+    ..color = color.withValues(alpha: effectiveAlpha)
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  if (brush == BrushKind.pencil) {
+    final grain = PencilGrainCache.shaderFor(color);
+    if (grain != null) {
+      paint
+        ..shader = grain
+        ..colorFilter = ColorFilter.mode(
+          color.withValues(alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0)),
+          BlendMode.srcIn,
+        );
     } else {
-      segWidth = width * (0.45 + avgPressure * 0.85);
+      paint.color = color.withValues(
+        alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+      );
     }
-    paint.strokeWidth = segWidth;
-    if (i == count - 1) {
-      canvas.drawLine(prevAnchor, current, paint);
-    } else {
-      final next = pointAt(i + 1);
-      final mid = Offset((current.dx + next.dx) * 0.5, (current.dy + next.dy) * 0.5);
-      final seg = Path()
-        ..moveTo(prevAnchor.dx, prevAnchor.dy)
-        ..quadraticBezierTo(current.dx, current.dy, mid.dx, mid.dy);
-      canvas.drawPath(seg, paint);
-      prevAnchor = mid;
-    }
-    prevPressure = currPressure;
   }
-  if (needsLayer) canvas.restore();
+  canvas.drawPath(ribbon, paint);
 }
 
 Path _dashPath(Path source, double strokeWidth) {

@@ -12,6 +12,7 @@ class TodoController extends ChangeNotifier {
 
   bool _disposed = false;
   bool _initialized = false;
+  int _refreshGen = 0;
   bool showCompleted = true;
 
   TodoSmartFilter filter = TodoSmartFilter.myDay;
@@ -45,6 +46,7 @@ class TodoController extends ChangeNotifier {
 
   void refresh() {
     if (_disposed) return;
+    _refreshGen++;
     lists = repository.listTodoLists();
     if (filter == TodoSmartFilter.list && listById(selectedListId) == null) {
       filter = TodoSmartFilter.tasks;
@@ -57,6 +59,37 @@ class TodoController extends ChangeNotifier {
       query: query,
       includeCompleted: true,
     );
+    items = result.items;
+    counts = result.counts;
+    _initialized = true;
+    _notify();
+  }
+
+  /// Off-UI-thread worker refresh used for live search queries so SQLite
+  /// full-text/JSON scans never stall the 16.6ms UI frame budget.
+  Future<void> refreshAsync() async {
+    if (_disposed) return;
+    final gen = ++_refreshGen;
+    final nextLists = await repository.listTodoListsAsync();
+    if (_disposed || gen != _refreshGen) return;
+    var nextFilter = filter;
+    var nextListId = selectedListId;
+    if (nextFilter == TodoSmartFilter.list &&
+        !nextLists.any((l) => l.id == nextListId)) {
+      nextFilter = TodoSmartFilter.tasks;
+      nextListId = null;
+    }
+    final result = await repository.listTodoItemsAsync(
+      filter: nextFilter,
+      listId: nextListId,
+      today: today,
+      query: query,
+      includeCompleted: true,
+    );
+    if (_disposed || gen != _refreshGen) return;
+    lists = nextLists;
+    filter = nextFilter;
+    selectedListId = nextListId;
     items = result.items;
     counts = result.counts;
     _initialized = true;
@@ -79,6 +112,12 @@ class TodoController extends ChangeNotifier {
     if (query == value) return;
     query = value;
     refresh();
+  }
+
+  Future<void> setQueryAsync(String value) async {
+    if (query == value) return;
+    query = value;
+    await refreshAsync();
   }
 
   void toggleShowCompleted() {

@@ -487,6 +487,8 @@
   "brushBallpoint": "圆珠笔",
   "brushFountain": "钢笔",
   "brushCalligraphy": "毛笔",
+  "brushMarker": "马克笔",
+  "brushPencil": "铅笔",
   "brushDashed": "虚线笔",
   "inkSmoothing": "防抖平滑",
   "zoomWindow": "放大书写窗",

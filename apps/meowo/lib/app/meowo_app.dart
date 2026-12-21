@@ -1978,9 +1978,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           case HomeSection.library:
             unawaited(widget.workspace.setQuery(value));
           case HomeSection.todo:
-            widget.workspace.todoController.setQuery(value);
+            unawaited(widget.workspace.todoController.setQueryAsync(value));
           case HomeSection.memo:
-            widget.workspace.memoController.setQuery(value);
+            unawaited(widget.workspace.memoController.setQueryAsync(value));
         }
       },
     );

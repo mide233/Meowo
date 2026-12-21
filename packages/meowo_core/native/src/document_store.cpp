@@ -371,7 +371,7 @@ void validate_element_payload(const json& data) {
   if (data.contains("brush") && !data["brush"].is_null()) {
     const std::string& brush = data["brush"].get_ref<const std::string&>();
     if (brush != "ballpoint" && brush != "fountain" && brush != "brush" &&
-        brush != "dashed") {
+        brush != "marker" && brush != "pencil" && brush != "dashed") {
       throw CoreError("bad_request", "Unknown stroke brush kind: " + brush);
     }
   }

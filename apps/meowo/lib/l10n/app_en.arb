@@ -487,6 +487,8 @@
   "brushBallpoint": "Ballpoint",
   "brushFountain": "Fountain pen",
   "brushCalligraphy": "Brush pen",
+  "brushMarker": "Marker",
+  "brushPencil": "Pencil",
   "brushDashed": "Dashed line",
   "inkSmoothing": "Smoothing",
   "zoomWindow": "Zoom window",

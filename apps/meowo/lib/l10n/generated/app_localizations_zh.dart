@@ -1547,6 +1547,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get brushCalligraphy => '毛笔';
 
   @override
+  String get brushMarker => '马克笔';
+
+  @override
+  String get brushPencil => '铅笔';
+
+  @override
   String get brushDashed => '虚线笔';
 
   @override

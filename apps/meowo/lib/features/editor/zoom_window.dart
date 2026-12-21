@@ -156,6 +156,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _lastLocal = event.localPosition;
     _smoother.smoothing = controller.brushState.inkSmoothing;
     _smoother.reset();
+    final isNonStylus =
+        event.kind == PointerDeviceKind.touch ||
+        event.kind == PointerDeviceKind.mouse;
     final first = _smoother.sample(
       pt,
       _pressureOf(event),
@@ -163,7 +166,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       simulateVelocityPressure:
           !isHighlighter &&
           (_drawingBrush == BrushKind.fountain ||
-              _drawingBrush == BrushKind.brush),
+              _drawingBrush == BrushKind.brush ||
+              _drawingBrush == BrushKind.pencil),
+      forceVelocityPressure: isNonStylus,
     );
     _points
       ..clear()
@@ -201,6 +206,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         return;
       }
     }
+    final isNonStylus =
+        event.kind == PointerDeviceKind.touch ||
+        event.kind == PointerDeviceKind.mouse;
     final filtered = _smoother.sample(
       pt,
       _pressureOf(event),
@@ -208,7 +216,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       simulateVelocityPressure:
           !_drawingHighlighter &&
           (_drawingBrush == BrushKind.fountain ||
-              _drawingBrush == BrushKind.brush),
+              _drawingBrush == BrushKind.brush ||
+              _drawingBrush == BrushKind.pencil),
+      forceVelocityPressure: isNonStylus,
     );
     _points.add(filtered.point);
     _pressures.add(filtered.pressure);

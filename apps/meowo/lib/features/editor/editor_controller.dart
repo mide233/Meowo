@@ -143,6 +143,18 @@ class EditorController extends ChangeNotifier {
   Timer? _saveTimer;
   Timer? _maxSaveTimer;
   SaveStatus _saveStatus = SaveStatus.saved;
+  /// Granular notifier for [_SaveIndicator] so routine `saving -> saved`
+  /// autosave ticks never rebuild the whole editor tree or canvas.
+  final ValueNotifier<SaveStatus> saveStatusNotifier = ValueNotifier(
+    SaveStatus.saved,
+  );
+
+  void _setSaveStatus(SaveStatus next) {
+    _saveStatus = next;
+    if (!_disposed && saveStatusNotifier.value != next) {
+      saveStatusNotifier.value = next;
+    }
+  }
   String? _saveError;
   int _saveGeneration = 0;
 
@@ -3085,8 +3097,7 @@ class EditorController extends ChangeNotifier {
       _saveNow();
     });
     if (_saveStatus != SaveStatus.saving) {
-      _saveStatus = SaveStatus.saving;
-      _notify();
+      _setSaveStatus(SaveStatus.saving);
     }
   }
 
@@ -3098,8 +3109,7 @@ class EditorController extends ChangeNotifier {
       _maxSaveTimer?.cancel();
       _maxSaveTimer = null;
       if (_saveStatus != SaveStatus.saved) {
-        _saveStatus = SaveStatus.saved;
-        _notify();
+        _setSaveStatus(SaveStatus.saved);
       }
       return true;
     }
@@ -3107,24 +3117,25 @@ class EditorController extends ChangeNotifier {
     // Replace the accumulator before calling into the repository so the
     // snapshot is not mutated by edits arriving while/after saving.
     _pending = SaveBatch();
-    _saveStatus = SaveStatus.saving;
+    final wasFailed = _saveStatus == SaveStatus.failed;
+    _setSaveStatus(SaveStatus.saving);
     _saveError = null;
-    _notify();
+    if (wasFailed) _notify();
     try {
       final updatedAt = repository.saveDocument(documentId, snapshot);
       _meta = _meta.copyWith(updatedAt: updatedAt);
-      _saveStatus = SaveStatus.saved;
+      _setSaveStatus(SaveStatus.saved);
       _maxSaveTimer?.cancel();
       _maxSaveTimer = null;
       onDocumentChanged?.call(_meta);
-      _notify();
+      if (wasFailed) _notify();
       return true;
     } catch (error) {
       // Preserve chronological merge order: any edits added while saving
       // apply on top of the failed snapshot rather than being overwritten.
       snapshot.absorb(_pending);
       _pending = snapshot;
-      _saveStatus = SaveStatus.failed;
+      _setSaveStatus(SaveStatus.failed);
       _saveError = error.toString();
       _maxSaveTimer?.cancel();
       _maxSaveTimer = null;
@@ -5535,6 +5546,7 @@ class EditorController extends ChangeNotifier {
     _deferredNotifyTimer = null;
     _thumbnails.clear();
     brushState.dispose();
+    saveStatusNotifier.dispose();
     notice.dispose();
     super.dispose();
   }

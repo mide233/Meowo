@@ -699,37 +699,48 @@ class _SaveIndicatorState extends State<_SaveIndicator> {
   void initState() {
     super.initState();
     _lastStatus = widget.controller.saveStatus;
+    widget.controller.saveStatusNotifier.addListener(_onStatusChanged);
+  }
+
+  void _onStatusChanged() {
+    if (!mounted) return;
+    final next = widget.controller.saveStatus;
+    if (next == _lastStatus) return;
+    setState(() {
+      if (_lastStatus == SaveStatus.saving && next == SaveStatus.saved) {
+        _hideTimer?.cancel();
+        _showSavedBrief = true;
+        _hideTimer = Timer(const Duration(milliseconds: 900), () {
+          if (!mounted) return;
+          setState(() => _showSavedBrief = false);
+        });
+      } else if (next == SaveStatus.saving || next == SaveStatus.failed) {
+        _hideTimer?.cancel();
+        _hideTimer = null;
+        _showSavedBrief = false;
+      }
+      _lastStatus = next;
+    });
   }
 
   @override
   void didUpdateWidget(covariant _SaveIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final next = widget.controller.saveStatus;
     if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.saveStatusNotifier.removeListener(_onStatusChanged);
+      widget.controller.saveStatusNotifier.addListener(_onStatusChanged);
       _hideTimer?.cancel();
       _hideTimer = null;
       _showSavedBrief = false;
-      _lastStatus = next;
+      _lastStatus = widget.controller.saveStatus;
       return;
     }
-    if (next == _lastStatus) return;
-    if (_lastStatus == SaveStatus.saving && next == SaveStatus.saved) {
-      _hideTimer?.cancel();
-      _showSavedBrief = true;
-      _hideTimer = Timer(const Duration(milliseconds: 900), () {
-        if (!mounted) return;
-        setState(() => _showSavedBrief = false);
-      });
-    } else if (next == SaveStatus.saving || next == SaveStatus.failed) {
-      _hideTimer?.cancel();
-      _hideTimer = null;
-      _showSavedBrief = false;
-    }
-    _lastStatus = next;
+    _onStatusChanged();
   }
 
   @override
   void dispose() {
+    widget.controller.saveStatusNotifier.removeListener(_onStatusChanged);
     _hideTimer?.cancel();
     super.dispose();
   }
@@ -1042,6 +1053,10 @@ class SelectionBar extends StatelessWidget {
                               controller.setSelectedStrokesBrush(BrushKind.fountain);
                             case 'brush':
                               controller.setSelectedStrokesBrush(BrushKind.brush);
+                            case 'marker':
+                              controller.setSelectedStrokesBrush(BrushKind.marker);
+                            case 'pencil':
+                              controller.setSelectedStrokesBrush(BrushKind.pencil);
                             case 'dashed':
                               controller.setSelectedStrokesBrush(BrushKind.dashed);
                             case 'w15':
@@ -1060,6 +1075,8 @@ class SelectionBar extends StatelessWidget {
                           PopupMenuItem(value: 'ballpoint', child: Text(l10n.brushBallpoint)),
                           PopupMenuItem(value: 'fountain', child: Text(l10n.brushFountain)),
                           PopupMenuItem(value: 'brush', child: Text(l10n.brushCalligraphy)),
+                          PopupMenuItem(value: 'marker', child: Text(l10n.brushMarker)),
+                          PopupMenuItem(value: 'pencil', child: Text(l10n.brushPencil)),
                           PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
                           const PopupMenuDivider(),
                           const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
@@ -1729,6 +1746,18 @@ class EditorBottomBar extends StatelessWidget {
                                   value: BrushKind.brush,
                                   checked: currentBrush == BrushKind.brush,
                                   child: Text(l10n.brushCalligraphy),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-marker'),
+                                  value: BrushKind.marker,
+                                  checked: currentBrush == BrushKind.marker,
+                                  child: Text(l10n.brushMarker),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-pencil'),
+                                  value: BrushKind.pencil,
+                                  checked: currentBrush == BrushKind.pencil,
+                                  child: Text(l10n.brushPencil),
                                 ),
                                 CheckedPopupMenuItem(
                                   key: const ValueKey('brush-kind-dashed'),
@@ -2483,6 +2512,8 @@ IconData _brushKindIcon(BrushKind kind) {
     BrushKind.ballpoint => Icons.create_outlined,
     BrushKind.fountain => Icons.draw_outlined,
     BrushKind.brush => Icons.brush,
+    BrushKind.marker => Icons.border_color_outlined,
+    BrushKind.pencil => Icons.edit_outlined,
     BrushKind.dashed => Icons.more_horiz,
   };
 }
@@ -2554,6 +2585,8 @@ Future<void> _showQuickBrushSheet(
                                   BrushKind.ballpoint => l10n.brushBallpoint,
                                   BrushKind.fountain => l10n.brushFountain,
                                   BrushKind.brush => l10n.brushCalligraphy,
+                                  BrushKind.marker => l10n.brushMarker,
+                                  BrushKind.pencil => l10n.brushPencil,
                                   BrushKind.dashed => l10n.brushDashed,
                                 },
                                 style: TextStyle(
