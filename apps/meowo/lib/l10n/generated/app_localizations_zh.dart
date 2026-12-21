@@ -2393,4 +2393,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get coverStyleLeather => '皮面手账';
+
+  @override
+  String get vaultBackupTitle => '本地知识库备份';
+
+  @override
+  String get vaultBackupExport => '导出完整备份';
+
+  @override
+  String get vaultBackupRestore => '从备份恢复';
+
+  @override
+  String vaultBackupExportSuccess(int count, String size) {
+    return '备份已保存（$count 个文档，$size）';
+  }
+
+  @override
+  String get vaultBackupRestoreTitle => '确认恢复知识库备份？';
+
+  @override
+  String vaultBackupRestoreBody(int count, String size) {
+    return '此备份包含 $count 个文档（$size）。恢复前会自动归档当前资料库，数据不会丢失。';
+  }
+
+  @override
+  String get vaultBackupRestoreConfirm => '立即恢复';
+
+  @override
+  String vaultBackupRestoreSuccess(int count) {
+    return '已恢复知识库（$count 个文档）';
+  }
+
+  @override
+  String get vaultBackupInvalid => '备份文件无效或已损坏';
 }

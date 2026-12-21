@@ -6,6 +6,7 @@ import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../platform/export_target.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -43,6 +44,10 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
   Object? _error;
   bool _loading = true;
   bool _optimizing = false;
+  bool _backingUp = false;
+  bool _restoring = false;
+
+  bool get _busy => _optimizing || _backingUp || _restoring;
 
   @override
   void initState() {
@@ -74,7 +79,7 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
   }
 
   Future<void> _optimize() async {
-    if (_optimizing || widget.workspace.readOnly) return;
+    if (_busy || widget.workspace.readOnly) return;
     setState(() => _optimizing = true);
     try {
       final res = await widget.workspace.repository.optimizeWorkspaceAsync();
@@ -103,14 +108,166 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
     }
   }
 
+  Future<void> _exportBackup() async {
+    if (_busy) return;
+    setState(() => _backingUp = true);
+    ExportDestination? destination;
+    var committed = false;
+    try {
+      final now = DateTime.now();
+      final stamp =
+          '${now.year.toString().padLeft(4, '0')}'
+          '${now.month.toString().padLeft(2, '0')}'
+          '${now.day.toString().padLeft(2, '0')}';
+      destination = await chooseExportDestination(
+        suggestedName: 'meowo-backup-$stamp.meowo-vault',
+        mime: 'application/octet-stream',
+      );
+      if (destination == null || !mounted) return;
+      if (!destination.usesSaf && destination.exists) {
+        final confirmed = await showMeowoDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(ctx.l10n.exportOverwriteTitle),
+            content: SelectableText(
+              ctx.l10n.exportOverwriteBody(destination!.filePath),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(ctx.l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(ctx.l10n.replace),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      final res = await widget.workspace.repository.exportWorkspaceBackupAsync(
+        destination.filePath,
+        overwrite: destination.exists || destination.usesSaf,
+      );
+      await commitExportDestination(destination);
+      committed = true;
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.vaultBackupExportSuccess(
+                res.documentCount,
+                _formatBytes(res.size),
+              ),
+            ),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, e))),
+        );
+    } finally {
+      if (destination != null && !committed) {
+        await discardExportDestination(destination);
+      }
+      if (mounted) setState(() => _backingUp = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    if (_busy || widget.workspace.readOnly) return;
+    setState(() => _restoring = true);
+    PickedFile? picked;
+    try {
+      picked = await pickFileForImport(
+        extensions: const ['meowo-vault'],
+        mimeTypes: const ['application/octet-stream'],
+      );
+      if (picked == null || !mounted) return;
+      final info = await widget.workspace.repository
+          .inspectWorkspaceBackupAsync(picked.path);
+      if (!mounted) return;
+      if (!info.valid) {
+        final detail = info.error;
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                detail != null && detail.isNotEmpty
+                    ? '${context.l10n.vaultBackupInvalid} ($detail)'
+                    : context.l10n.vaultBackupInvalid,
+              ),
+            ),
+          );
+        return;
+      }
+      final confirmed = await showMeowoDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ctx.l10n.vaultBackupRestoreTitle),
+          content: Text(
+            ctx.l10n.vaultBackupRestoreBody(
+              info.documentCount,
+              _formatBytes(info.totalBytes),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(ctx.l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(ctx.l10n.vaultBackupRestoreConfirm),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final result = await widget.workspace.restoreFromBackup(picked.path);
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.vaultBackupRestoreSuccess(result.documentCount),
+            ),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, e))),
+        );
+    } finally {
+      if (picked != null) {
+        await discardPickedFile(picked);
+      }
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final h = _health;
 
-    return AlertDialog(
-      key: const ValueKey('workspace-health-dialog'),
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        key: const ValueKey('workspace-health-dialog'),
       scrollable: true,
       title: Row(
         children: [
@@ -234,6 +391,46 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                       ),
                     ],
                   ),
+                  const Divider(height: 20),
+                  Text(
+                    l10n.vaultBackupTitle,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('vault-backup-export-btn'),
+                        onPressed: _busy ? null : () => unawaited(_exportBackup()),
+                        icon: _backingUp
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.archive_outlined, size: 17),
+                        label: Text(l10n.vaultBackupExport),
+                      ),
+                      if (!widget.workspace.readOnly)
+                        OutlinedButton.icon(
+                          key: const ValueKey('vault-backup-restore-btn'),
+                          onPressed: _busy ? null : () => unawaited(_restoreBackup()),
+                          icon: _restoring
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.restore_rounded, size: 17),
+                          label: Text(l10n.vaultBackupRestore),
+                        ),
+                    ],
+                  ),
                 ],
               ),
       ),
@@ -241,7 +438,7 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
         if (!widget.workspace.readOnly)
           OutlinedButton.icon(
             key: const ValueKey('workspace-health-optimize-btn'),
-            onPressed: _optimizing ? null : () => unawaited(_optimize()),
+            onPressed: _busy ? null : () => unawaited(_optimize()),
             icon: _optimizing
                 ? const SizedBox(
                     width: 14,
@@ -252,10 +449,11 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
             label: Text(l10n.workspaceHealthOptimize),
           ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: Text(l10n.close),
         ),
       ],
+    ),
     );
   }
 }

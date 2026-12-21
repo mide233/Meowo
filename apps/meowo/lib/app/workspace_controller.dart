@@ -39,6 +39,11 @@ class WorkspaceController extends ChangeNotifier {
   final Map<String, ReadingPosition> _readingPositions = {};
   final Set<String> _purgedDocumentIds = {};
   final Map<String, DocumentSummary> _knownActiveDocs = {};
+  int _workspaceEpoch = 0;
+
+  /// Incremented whenever the underlying workspace database is swapped (e.g.
+  /// after an atomic backup restore) so UI caches invalidate cleanly.
+  int get workspaceEpoch => _workspaceEpoch;
   int _allDocumentCount = 0;
   int _favoriteDocumentCount = 0;
   int _trashDocumentCount = 0;
@@ -972,6 +977,78 @@ class WorkspaceController extends ChangeNotifier {
     _syncReadingPositions(syncIds);
     _notify();
     await refresh(reloadReadingProgress: false);
+  }
+
+  /// Atomically restores the entire local workspace from a verified
+  /// `.meowo-vault` backup file. Verifies every open tab flushes cleanly first
+  /// (aborting without destroying unsaved edits if any flush fails), closes all
+  /// open tabs & background render workers, preserves the previous workspace in
+  /// `archive/pre-restore-*`, and reloads library, folders, preferences,
+  /// reading progress, todos, and memos.
+  Future<WorkspaceBackupRestoreResult> restoreFromBackup(
+    String sourcePath,
+  ) async {
+    if (readOnly) {
+      throw MeowoException(
+        'workspace_read_only',
+        'The library is open read-only in another instance',
+      );
+    }
+    // 1. Flush ALL open tabs before disposing any of them or touching disk.
+    final tabsSnapshot = List<EditorController>.of(_tabs);
+    for (final tab in tabsSnapshot) {
+      final saved = await tab.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save open documents before restoring backup.',
+        );
+      }
+      if (_disposed) {
+        throw MeowoException('invalid_handle', 'Workspace has been disposed.');
+      }
+    }
+
+    // 2. Shut down persistent render isolate so no pre-restore file handles survive.
+    await repository.resetRenderWorker();
+    if (_disposed) {
+      throw MeowoException('invalid_handle', 'Workspace has been disposed.');
+    }
+
+    // 3. Dispose and clear open tabs + stale session caches.
+    for (final tab in List<EditorController>.of(_tabs)) {
+      tab.dispose();
+    }
+    _tabs.clear();
+    activeTab = null;
+    secondaryTab = null;
+    _readingPositions.clear();
+    _purgedDocumentIds.clear();
+    _knownActiveDocs.clear();
+    _readingProgressGeneration++;
+
+    final result = repository.restoreWorkspaceBackup(sourcePath);
+    if (_disposed) return result;
+
+    _workspaceEpoch++;
+    info = repository.workspaceInfo();
+    _loadPreferences();
+    _themeLocaleNotifier.emit();
+
+    await refresh(reloadFolders: true, reloadReadingProgress: true);
+    if (selectedFolderId != null &&
+        !folders.any((f) => f.id == selectedFolderId)) {
+      selectedFolderId = null;
+      await refresh(reloadFolders: false, reloadReadingProgress: false);
+    }
+    if (_todoController != null) {
+      _todoController!.refresh();
+    }
+    if (_memoController != null) {
+      _memoController!.refresh();
+    }
+    _notify();
+    return result;
   }
 
   Future<void> _flushTabs(Iterable<String> ids) async {

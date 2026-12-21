@@ -866,6 +866,32 @@
   "coverStyleLinen": "布纹",
   "coverStyleMinimal": "极简",
   "coverStyleLeather": "皮面手账",
+  "vaultBackupTitle": "本地知识库备份",
+  "vaultBackupExport": "导出完整备份",
+  "vaultBackupRestore": "从备份恢复",
+  "vaultBackupExportSuccess": "备份已保存（{count} 个文档，{size}）",
+  "@vaultBackupExportSuccess": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "vaultBackupRestoreTitle": "确认恢复知识库备份？",
+  "vaultBackupRestoreBody": "此备份包含 {count} 个文档（{size}）。恢复前会自动归档当前资料库，数据不会丢失。",
+  "@vaultBackupRestoreBody": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "vaultBackupRestoreConfirm": "立即恢复",
+  "vaultBackupRestoreSuccess": "已恢复知识库（{count} 个文档）",
+  "@vaultBackupRestoreSuccess": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "vaultBackupInvalid": "备份文件无效或已损坏",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

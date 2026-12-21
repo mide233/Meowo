@@ -3,6 +3,15 @@
 本地优先的手写笔记、文档与 PDF/EPUB 阅读批注应用。  
 Flutter（Material 3 UI）+ C++23 核心 + SQLite + MuPDF，支持 Android（手机 + 平板，`arm64-v8a`，Android 12+）、Linux x64 与 Windows x64（跨平台原生 `platform_fs` + Windows Ink）。
 
+当前版本：**Flagship Evolution（Sprints 1–13，分支 `feat/flagship-evolution`；基线 Alpha.24，文档与工作区 Schema v3，向后兼容只读 v2 `.meowo`）**。在 Alpha.19–Alpha.24 基础上持续演进交付：
+- **旗舰墨水与精密绘图**：变宽丝带墨水引擎、O(1) 增量 GPU 墨水缓存、学习胶带（`BrushKind.tape`）+ 3 模式 WYSIWYG 贝塞尔/丝带 PDF 导出、120Hz 激光笔、磁吸对齐参考线 & 45° 角度 HUD、触感虚拟直尺（mm/cm 刻度与边锁绘图）、矢量印章库（内置 + 自定义）。
+- **学术排版与双向知识库**：纯 Dart 2D LaTeX 盒式渲染 + 统一 STEM 5 分类公式栏（笔记 / 闪卡 / 便签）、画布原位 Markdown 编辑与实时中英字数/阅读时长/标题大纲、自适应双页阅读（`ReaderLayout.spread`）与阅读速度 ETA、几何高亮/胶带摘录 + Readwise 导出 + 一键填空卡、离线 SM-2 记忆卡片 & 12 周学习热力图 + Anki TSV、Todo + IM 便签 + 双向知识反链检视器、`Ctrl+K` 全局命令面板、番茄专注计时器、纯矢量 0 KB 笔记本封面工作室。
+- **本地存储健康与整库备份（`.meowo-vault`）**：只读事务型 SQLite 健康检查与存储占用统计、异步 WAL 压缩优化、零外部依赖 CRC32 校验流式整库备份与非破坏性原子恢复（恢复前自动归档当前资料库）。
+
+> Flagship Evolution Sprints 1–13 最终验证（2026-12-22）：C++23 零警告、GTest **153/153**、`flutter analyze` **No issues found**、Flutter **641/641**、Android `arm64-v8a` Release APK **35.7 MB**（`< 50 MB`），Pixel 3 XL（Android 15）真机冷启动 **440–574 ms** 且全套新特性实拍与 Logcat 零异常。详见 [Flagship Evolution 交付报告](docs/agent/reports/2026-12-22-flagship-evolution-sprints-1-13.md) 与 D-058。
+
+<details><summary>历史版本摘要（Alpha.19–Alpha.22）</summary>
+
 当前版本：**1.0.0-alpha.22**（`1.0.0-alpha.22+22`，核心 `1.0.0-alpha.22`，文档 Schema **v3**，向后兼容只读 v2 `.meowo`；分支 `dev-agent`）。Alpha.19–Alpha.22 已按 [总体架构路线图](docs/agent/plans/2026-12-20-alpha19-plus-master-roadmap.md)（D-054/D-055）全量落地：
 - **Alpha.19（旗舰手写引擎 + 平板 AVD）**：多笔型（圆珠笔/钢笔/毛笔/虚线）+ One-Euro 防抖平滑 + `BrushState` 状态切片 + 笔迹旋转/套索改色/改粗细/转图形 + GoodNotes 式局部放大书写窗 + 单路径/虚线 PDF 导出 + Devcontainer Android 15 2560×1600 Pixel Tablet AVD 验收基建。
 - **Alpha.20（Schema v3 + 阅读与 PDF/EPUB 突破）**：Schema v2 → v3 原子无损在线自动迁移（只读 v2 零写入）+ 二进制 `"MPT1"` 紧凑笔迹点 BLOB + 坐标原点不变的 `margin_insets` 页面留白（支持 PDF 源页）+ 保留可选中文本层的 PDF 导出 + 零拷贝 SQLite BLOB 重排 EPUB 引擎（字号/4 种护眼主题）+ 连续滚动直接批注/橡皮/触控笔自动墨水/缩放。
@@ -10,6 +19,8 @@ Flutter（Material 3 UI）+ C++23 核心 + SQLite + MuPDF，支持 Android（手
 - **Alpha.22（三端矩阵与 Windows Ink）**：跨平台原生 `platform_fs.h/.cpp`（POSIX/Win32 文件锁/独占写/原子发布统一封装）+ `MEOWO_API` DLL 导出 + Windows MSVC CMake / `scripts/build_windows.ps1` + Flutter Windows x64 Runner + Windows Ink / S-Pen 悬停笔尖预览 + 分屏局部宽度 `LayoutBuilder` 图层自适应。
 
 > Alpha.22 最终验证（2026-12-21）：`scripts/verify.sh --bench` **exit 0**（Android bridge 静态校验、C++23 零警告、CTest **1/1**、GTest **132/132**、`flutter gen-l10n`、`flutter analyze` **No issues found**、Flutter **547/547**；Release 基准 `load_20k_strokes_ms` **169.45 ms**、`save_single_element_avg_ms` **4.77 ms**、峰值 RSS **139.07 MiB**）；`scripts/stress_large_pdf.sh` exit 0（120 MiB SVG 187.37 ms / 16.39 MiB 峰值 RSS）；产物均 `< 50 MB`（Android arm64 APK **33.1 MB**、Linux x64 **42.1 MB**；Linux 8s 冒烟 `exit 124` 无崩溃）；Pixel 3 XL 真机已实测 Alpha.19/Alpha.20（含既有 v2 PDF 自动升级 v3 + 右留白 + 滚动批注），2560×1600 Pixel Tablet AVD 已实测 Alpha.19/Alpha.22（等轴网格 + 一键分屏康奈尔伴随笔记本 + 双屏独立手写）；Windows x64 尚未在真实 Windows 主机编译运行。详见 [Alpha.19–Alpha.22 交付报告](docs/agent/reports/2026-12-21-alpha19-to-alpha22-delivery.md)。
+
+</details>
 
 <details><summary>历史版本摘要（Alpha.18）</summary>
 

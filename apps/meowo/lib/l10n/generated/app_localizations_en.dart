@@ -2441,4 +2441,37 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get coverStyleLeather => 'Journal';
+
+  @override
+  String get vaultBackupTitle => 'Local vault backup';
+
+  @override
+  String get vaultBackupExport => 'Export backup';
+
+  @override
+  String get vaultBackupRestore => 'Restore backup';
+
+  @override
+  String vaultBackupExportSuccess(int count, String size) {
+    return 'Backup saved ($count docs, $size)';
+  }
+
+  @override
+  String get vaultBackupRestoreTitle => 'Restore workspace backup?';
+
+  @override
+  String vaultBackupRestoreBody(int count, String size) {
+    return 'This backup contains $count documents ($size). Your current workspace will be safely archived before restoring.';
+  }
+
+  @override
+  String get vaultBackupRestoreConfirm => 'Restore';
+
+  @override
+  String vaultBackupRestoreSuccess(int count) {
+    return 'Workspace restored ($count docs)';
+  }
+
+  @override
+  String get vaultBackupInvalid => 'Invalid or corrupted backup file';
 }

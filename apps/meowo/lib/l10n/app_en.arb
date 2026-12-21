@@ -866,6 +866,32 @@
   "coverStyleLinen": "Linen",
   "coverStyleMinimal": "Minimal",
   "coverStyleLeather": "Journal",
+  "vaultBackupTitle": "Local vault backup",
+  "vaultBackupExport": "Export backup",
+  "vaultBackupRestore": "Restore backup",
+  "vaultBackupExportSuccess": "Backup saved ({count} docs, {size})",
+  "@vaultBackupExportSuccess": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "vaultBackupRestoreTitle": "Restore workspace backup?",
+  "vaultBackupRestoreBody": "This backup contains {count} documents ({size}). Your current workspace will be safely archived before restoring.",
+  "@vaultBackupRestoreBody": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "size": { "type": "String" }
+    }
+  },
+  "vaultBackupRestoreConfirm": "Restore",
+  "vaultBackupRestoreSuccess": "Workspace restored ({count} docs)",
+  "@vaultBackupRestoreSuccess": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "vaultBackupInvalid": "Invalid or corrupted backup file",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

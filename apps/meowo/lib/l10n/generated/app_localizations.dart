@@ -4597,6 +4597,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Journal'**
   String get coverStyleLeather;
+
+  /// No description provided for @vaultBackupTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Local vault backup'**
+  String get vaultBackupTitle;
+
+  /// No description provided for @vaultBackupExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Export backup'**
+  String get vaultBackupExport;
+
+  /// No description provided for @vaultBackupRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get vaultBackupRestore;
+
+  /// No description provided for @vaultBackupExportSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup saved ({count} docs, {size})'**
+  String vaultBackupExportSuccess(int count, String size);
+
+  /// No description provided for @vaultBackupRestoreTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore workspace backup?'**
+  String get vaultBackupRestoreTitle;
+
+  /// No description provided for @vaultBackupRestoreBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This backup contains {count} documents ({size}). Your current workspace will be safely archived before restoring.'**
+  String vaultBackupRestoreBody(int count, String size);
+
+  /// No description provided for @vaultBackupRestoreConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get vaultBackupRestoreConfirm;
+
+  /// No description provided for @vaultBackupRestoreSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace restored ({count} docs)'**
+  String vaultBackupRestoreSuccess(int count);
+
+  /// No description provided for @vaultBackupInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid or corrupted backup file'**
+  String get vaultBackupInvalid;
 }
 
 class _AppLocalizationsDelegate

@@ -319,6 +319,17 @@ class MeowoRepository {
     _renderWorker = null;
   }
 
+  /// Shuts down any persistent background render isolate so no cached SQLite or
+  /// MuPDF handles remain attached to pre-restore files before a workspace
+  /// backup swap. A fresh worker is spawned lazily on the next render.
+  Future<void> resetRenderWorker() async {
+    final w = _renderWorker;
+    _renderWorker = null;
+    w?.dispose();
+    // Yield a microtask so isolate termination propagates cleanly.
+    await Future<void>.delayed(Duration.zero);
+  }
+
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
     'delete_asset',
@@ -1369,4 +1380,35 @@ class MeowoRepository {
 
   Future<WorkspaceOptimizeResult> optimizeWorkspaceAsync() async =>
       WorkspaceOptimizeResult.fromJson(await _worker('optimize_workspace', {}));
+
+  /// Streams a CRC32-checksummed `.meowo-vault` backup in a background worker.
+  /// Must stay outside [_workerWriteOps] so read-only workspaces can back up.
+  Future<WorkspaceBackupExportResult> exportWorkspaceBackupAsync(
+    String targetPath, {
+    bool overwrite = false,
+  }) async {
+    final raw = await _worker('export_workspace_backup', {
+      'targetPath': targetPath,
+      'overwrite': overwrite,
+    });
+    return _parseResponse(
+      'export_workspace_backup',
+      () => WorkspaceBackupExportResult.fromJson(raw),
+    );
+  }
+
+  /// Verifies a `.meowo-vault` archive in a background worker without touching
+  /// the active workspace.
+  Future<WorkspaceBackupInfo> inspectWorkspaceBackupAsync(
+    String sourcePath,
+  ) async => WorkspaceBackupInfo.fromJson(
+    await _worker('inspect_workspace_backup', {'sourcePath': sourcePath}),
+  );
+
+  /// Atomically restores a verified `.meowo-vault` archive on the main handle
+  /// (keeping a non-destructive pre-restore archive copy).
+  WorkspaceBackupRestoreResult restoreWorkspaceBackup(String sourcePath) =>
+      WorkspaceBackupRestoreResult.fromJson(
+        _call('restore_workspace_backup', {'sourcePath': sourcePath}),
+      );
 }

@@ -775,6 +775,41 @@ class _FakeRepository implements MeowoRepository {
   @override
   Future<WorkspaceOptimizeResult> optimizeWorkspaceAsync() async =>
       optimizeWorkspace();
+
+  @override
+  Future<WorkspaceBackupExportResult> exportWorkspaceBackupAsync(
+    String targetPath, {
+    bool overwrite = false,
+  }) async => WorkspaceBackupExportResult(
+    path: targetPath,
+    size: 0,
+    documentCount: 0,
+    entryCount: 1,
+  );
+
+  @override
+  Future<WorkspaceBackupInfo> inspectWorkspaceBackupAsync(
+    String sourcePath,
+  ) async => const WorkspaceBackupInfo(
+    valid: true,
+    version: 1,
+    schemaVersion: 3,
+    createdAtMs: 0,
+    documentCount: 0,
+    totalBytes: 0,
+  );
+
+  @override
+  Future<void> resetRenderWorker() async {}
+
+  @override
+  WorkspaceBackupRestoreResult restoreWorkspaceBackup(String sourcePath) =>
+      const WorkspaceBackupRestoreResult(
+        restored: true,
+        documentCount: 0,
+        schemaVersion: 3,
+        archivePath: '',
+      );
 }
 
 ({

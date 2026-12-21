@@ -1790,3 +1790,98 @@ TEST(Workspace, WorkspaceHealthAndOptimizeReportsIntegrityAndReclaimsWal) {
       core.call({{"op", "get_setting"}, {"key", "cover." + doc_id}});
   EXPECT_TRUE(cover_after["value"].is_null());
 }
+
+TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
+  TempDir temp;
+  TempDir out_dir;
+  Core core(temp.path);
+
+  const json doc = core.call(
+      {{"op", "create_document"}, {"title", "Vault Physics"}, {"kind", "paged"}});
+  const std::string doc_id = doc["document"]["id"];
+  core.call({{"op", "set_setting"},
+             {"key", "cover." + doc_id},
+             {"value", "{\"style\":\"leather\",\"color\":4280832583}"}});
+  core.call({{"op", "create_flashcard"},
+             {"frontMarkdown", "What is $F$?"},
+             {"backMarkdown", "$F = ma$"},
+             {"deck", "Physics"}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Remember #physics exam"}});
+
+  const fs::path backup_path = out_dir.path / "meowo-vault-test.meowo-vault";
+  const json exported = core.call({{"op", "export_workspace_backup"},
+                                   {"targetPath", backup_path.string()},
+                                   {"overwrite", false}});
+  EXPECT_EQ(exported["path"], backup_path.string());
+  EXPECT_GT(exported["size"].get<int64_t>(), 1024);
+  EXPECT_GE(exported["documentCount"].get<int64_t>(), 2);  // note + memo doc
+  EXPECT_TRUE(fs::exists(backup_path));
+
+  // Self-targeting inside active workspace is rejected for both export and restore.
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "export_workspace_backup"},
+                 {"targetPath", (temp.path / "self.meowo-vault").string()},
+                 {"overwrite", true}}),
+      "bad_request");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "restore_workspace_backup"},
+                 {"sourcePath", (temp.path / "self.meowo-vault").string()}}),
+      "bad_request");
+
+  // overwrite=false rejects existing target without modifying it.
+  EXPECT_CORE_ERROR(core.call({{"op", "export_workspace_backup"},
+                               {"targetPath", backup_path.string()},
+                               {"overwrite", false}}),
+                    "target_exists");
+
+  // Inspect verifies magic + all CRC32s cleanly.
+  const json inspected = core.call(
+      {{"op", "inspect_workspace_backup"}, {"sourcePath", backup_path.string()}});
+  EXPECT_EQ(inspected["valid"], true);
+  EXPECT_EQ(inspected["version"], 1);
+  EXPECT_EQ(inspected["documentCount"], exported["documentCount"]);
+  EXPECT_TRUE(inspected["error"].is_null());
+
+  // Corrupting a single payload byte fails CRC32 inspection & restore.
+  const fs::path corrupt_path = out_dir.path / "corrupt.meowo-vault";
+  fs::copy_file(backup_path, corrupt_path);
+  {
+    std::fstream f(corrupt_path, std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(f.good());
+    f.seekg(256);
+    char b = 0;
+    f.read(&b, 1);
+    b ^= 0x5A;
+    f.seekp(256);
+    f.write(&b, 1);
+  }
+  const json bad_inspect = core.call(
+      {{"op", "inspect_workspace_backup"}, {"sourcePath", corrupt_path.string()}});
+  EXPECT_EQ(bad_inspect["valid"], false);
+  EXPECT_CORE_ERROR(core.call({{"op", "restore_workspace_backup"},
+                               {"sourcePath", corrupt_path.string()}}),
+                    "invalid_document_format");
+
+  // Mutate workspace (purge original note, create a different note), then restore!
+  core.call({{"op", "purge_document"}, {"id", doc_id}});
+  core.call({{"op", "create_document"}, {"title", "Post-Backup Temp"}, {"kind", "paged"}});
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 1u);
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"][0]["title"], "Post-Backup Temp");
+
+  const json restored = core.call(
+      {{"op", "restore_workspace_backup"}, {"sourcePath", backup_path.string()}});
+  EXPECT_EQ(restored["restored"], true);
+  EXPECT_EQ(restored["documentCount"], exported["documentCount"]);
+  EXPECT_TRUE(fs::is_directory(restored["archivePath"].get<std::string>()));
+
+  // Original document, cover setting, flashcard, and memo are all cleanly restored!
+  const json docs_after = core.call({{"op", "list_documents"}})["items"];
+  ASSERT_EQ(docs_after.size(), 1u);
+  EXPECT_EQ(docs_after[0]["id"], doc_id);
+  EXPECT_EQ(docs_after[0]["title"], "Vault Physics");
+  EXPECT_EQ(core.call({{"op", "get_setting"}, {"key", "cover." + doc_id}})["value"],
+            "{\"style\":\"leather\",\"color\":4280832583}");
+  EXPECT_EQ(core.call({{"op", "list_flashcards"}})["flashcards"].size(), 1u);
+  EXPECT_EQ(core.call({{"op", "list_memos"}})["memos"].size(), 1u);
+}

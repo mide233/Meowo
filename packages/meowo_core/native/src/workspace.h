@@ -172,6 +172,9 @@ class Workspace {
   json list_document_backlinks(const json& request);
   json get_workspace_health();
   json optimize_workspace();
+  json export_workspace_backup(const json& request);
+  json inspect_workspace_backup(const json& request);
+  json restore_workspace_backup(const json& request);
 
   friend struct BookOpsAccess;
 };

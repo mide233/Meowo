@@ -53,6 +53,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final Set<String> _selected = {};
   late DocumentCoverCache _coverCache;
   final Map<String, DocumentCoverTheme?> _customCovers = {};
+  int _lastWorkspaceEpoch = -1;
   String? _lastLoadedDestKey;
   int _lastLoadedDestOrdinal = 0;
   int _destDirection = 1;
@@ -107,6 +108,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _search.text = workspace.query;
+    _lastWorkspaceEpoch = workspace.workspaceEpoch;
     _coverCache = DocumentCoverCache(repository: workspace.repository);
     widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
   }
@@ -122,7 +124,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       oldWidget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
       widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
     }
-    if (oldWidget.workspace.repository != workspace.repository) {
+    if (oldWidget.workspace.repository != workspace.repository ||
+        _lastWorkspaceEpoch != workspace.workspaceEpoch) {
+      _lastWorkspaceEpoch = workspace.workspaceEpoch;
       _coverCache.dispose();
       _coverCache = DocumentCoverCache(repository: workspace.repository);
       _customCovers.clear();
@@ -1043,6 +1047,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   DocumentCoverTheme? _coverThemeFor(DocumentSummary doc) {
+    if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
+      _lastWorkspaceEpoch = workspace.workspaceEpoch;
+      _coverCache.dispose();
+      _coverCache = DocumentCoverCache(repository: workspace.repository);
+      _customCovers.clear();
+    }
     if (doc.kind == DocumentKind.book) return null;
     if (_customCovers.length > 256) {
       final liveIds = workspace.documents.map((d) => d.id).toSet();

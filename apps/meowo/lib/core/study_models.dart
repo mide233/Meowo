@@ -311,3 +311,87 @@ class WorkspaceOptimizeResult {
         reclaimedBytes: readInt(json['reclaimedBytes']),
       );
 }
+
+class WorkspaceBackupExportResult {
+  const WorkspaceBackupExportResult({
+    required this.path,
+    required this.size,
+    required this.documentCount,
+    required this.entryCount,
+  });
+
+  final String path;
+  final int size;
+  final int documentCount;
+  final int entryCount;
+
+  factory WorkspaceBackupExportResult.fromJson(Map<String, dynamic> json) {
+    final path = json['path'];
+    final size = json['size'];
+    if (path is! String || path.isEmpty) {
+      throw const FormatException('export_workspace_backup missing path');
+    }
+    if (size is! int || size < 0) {
+      throw const FormatException('export_workspace_backup invalid size');
+    }
+    return WorkspaceBackupExportResult(
+      path: path,
+      size: size,
+      documentCount: readInt(json['documentCount']),
+      entryCount: readInt(json['entryCount']),
+    );
+  }
+}
+
+class WorkspaceBackupInfo {
+  const WorkspaceBackupInfo({
+    required this.valid,
+    required this.version,
+    required this.schemaVersion,
+    required this.createdAtMs,
+    required this.documentCount,
+    required this.totalBytes,
+    this.error,
+  });
+
+  final bool valid;
+  final int version;
+  final int schemaVersion;
+  final int createdAtMs;
+  final int documentCount;
+  final int totalBytes;
+  final String? error;
+
+  factory WorkspaceBackupInfo.fromJson(Map<String, dynamic> json) =>
+      WorkspaceBackupInfo(
+        valid: readBool(json['valid'], false),
+        version: readInt(json['version']),
+        schemaVersion: readInt(json['schemaVersion']),
+        createdAtMs: readInt(json['createdAtMs']),
+        documentCount: readInt(json['documentCount']),
+        totalBytes: readInt(json['totalBytes']),
+        error: json['error'] is String ? json['error'] as String : null,
+      );
+}
+
+class WorkspaceBackupRestoreResult {
+  const WorkspaceBackupRestoreResult({
+    required this.restored,
+    required this.documentCount,
+    required this.schemaVersion,
+    required this.archivePath,
+  });
+
+  final bool restored;
+  final int documentCount;
+  final int schemaVersion;
+  final String archivePath;
+
+  factory WorkspaceBackupRestoreResult.fromJson(Map<String, dynamic> json) =>
+      WorkspaceBackupRestoreResult(
+        restored: readBool(json['restored'], false),
+        documentCount: readInt(json['documentCount']),
+        schemaVersion: readInt(json['schemaVersion']),
+        archivePath: readString(json['archivePath']),
+      );
+}

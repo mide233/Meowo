@@ -27,6 +27,7 @@ set(MEOWO_CORE_SOURCES
   src/book_ops.cpp
   src/book_session_cache.cpp
   src/markdown_export.cpp
+  src/vault_backup.cpp
   src/document_store.cpp
   src/asset_store.cpp
   src/common/platform_fs.cpp

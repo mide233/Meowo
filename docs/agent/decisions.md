@@ -228,3 +228,16 @@
   - `flutter gen-l10n` + `flutter analyze`（No issues found）；Flutter 既有用例 551/551 + 新增 `alpha24_md3_ui_test.dart` 4/4（共 **555/555** 全部通过）；
   - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.24-android-arm64.apk` **33.3 MB**（`--verify-only` 通过）、`dist/meowo-1.0.0-alpha.24-linux-x64.tar.gz` **42.2 MB**；
   - **Pixel 3 XL（Android 15）真机实测**：先后完成 Alpha.23（12 页 PDF 懒导入、原生 RGBA 与 2.5× 放大书写窗、缩略图、冷重启 `MPK1` 持久化、历史 Alpha.17 v2 `.meowo` 导入自动迁移、导出 64 KiB 零 `book_page` SQLite 核验）与 Alpha.24（双列真实封面书架、紧凑列表视图、单顶栏+首屏墨水色编辑器、EPUB `Aa` 排版弹窗）完整实拍与 Logcat 零异常核验。
+
+## D-058 · Flagship Evolution（Sprints 1–13：手写/阅读/知识库/SM-2 闪卡/本地整库备份）
+
+- 状态：`Delivered / Real-Device Verified（2026-12-22；分支 feat/flagship-evolution，文档与工作区 Schema v3；本地提交，未 push、未发布）`
+- 决策与实现：
+  1. **旗舰手写与绘图工作室**：变宽丝带墨水引擎（钢笔/毛笔/圆珠笔/马克笔/铅笔/学习胶带）、O(1) 增量 GPU 墨水缓冲、120Hz 激光笔、可自由旋转元素、120Hz 磁吸对齐参考线与 45° 角度 HUD、触感虚拟直尺（mm/cm 刻度、15°/45° 磁吸、边锁绘图、翻转正立 HUD）、内置 10 枚 + 自定义矢量印章库、WYSIWYG 贝塞尔/丝带/学习胶带 PDF 导出（测验/答案/纯净 3 模式）。
+  2. **学术阅读、排版与双向知识网络**：零 FBO 护眼阅读主题、自适应双页摊开阅读（`ReaderLayout.spread`）+ 实时阅读速度 ETA、画布原位 Markdown 编辑 + 2D 原生 LaTeX 盒式排版 + 5 分类 STEM 公式栏（覆盖笔记、闪卡与便签）+ 中英字数/阅读时长/标题跳转、离线 SM-2 记忆卡片 + 12 周热力图 + RFC-4180 LaTeX 安全 Anki TSV 导入导出、几何高亮/胶带文本摘录与一键填空卡生成、双向知识反链检视器（`list_document_backlinks`）、全局 `Ctrl+K` 命令面板、番茄专注计时器、纯矢量 0 KB 笔记本封面工作室（`cover.<docId>`）。
+  3. **本地整库健康诊断与流式加密校验备份（`.meowo-vault` v1）**：新增只读事务型 `get_workspace_health` 与异步 `optimize_workspace`，以及零外部依赖的 `.meowo-vault` v1 流式备份/校验/原子恢复协议（`export_workspace_backup` / `inspect_workspace_backup` / `restore_workspace_backup`）：基于 SQLite Online Backup API + IEEE CRC32 + 只读零写隔离 + 恢复前自动归档 `archive/pre-restore-*` 与全路径状态跟踪回滚 + `NativeRenderWorker` 重置与 `_workspaceEpoch` 缓存失效。
+- 验证结果：
+  - C++23 Linux & Android `arm64-v8a` **0 警告**，GTest **153/153 PASS**；`flutter analyze` **0 issues**；Flutter **641/641 PASS**；
+  - Android `arm64-v8a` Release APK **35.7 MB**（`< 50 MB`）；
+  - **Pixel 3 XL（Android 15）真机实测**：冷启动 440–574 ms，实拍验证存储健康/本地整库备份弹窗、皮面手账自定义封面与书架渲染、虚拟直尺、便签详情 STEM 公式栏与实时字数统计、5 标签知识反链检视器与印章库，Logcat 零异常。
+- 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-1-13.md`。

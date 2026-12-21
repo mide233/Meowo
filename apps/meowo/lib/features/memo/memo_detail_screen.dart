@@ -18,6 +18,8 @@ import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../editor/markdown_stats.dart';
+import '../editor/math_composer_bar.dart';
 import '../study/study_review_screen.dart';
 import 'memo_controller.dart';
 import 'memo_screen.dart';
@@ -44,21 +46,39 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
 
   MemoItemModel? _memo;
   bool _previewMode = false;
+  bool _showMathBar = false;
   bool _dirty = false;
   bool _saving = false;
   bool _saveFailed = false;
   Timer? _debounce;
+  late TextEditingController _lastFocusedEditor = _detail;
 
   MemoController get memoController => widget.workspace.memoController;
   bool get _readOnly => memoController.readOnly;
 
   TextEditingController get _activeEditor =>
-      _basicFocus.hasFocus ? _basic : _detail;
+      _basicFocus.hasFocus
+          ? _basic
+          : (_detailFocus.hasFocus ? _detail : _lastFocusedEditor);
+
+  void _onBasicFocusChanged() {
+    if (_basicFocus.hasFocus && _lastFocusedEditor != _basic && mounted) {
+      setState(() => _lastFocusedEditor = _basic);
+    }
+  }
+
+  void _onDetailFocusChanged() {
+    if (_detailFocus.hasFocus && _lastFocusedEditor != _detail && mounted) {
+      setState(() => _lastFocusedEditor = _detail);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _loadMemo();
+    _basicFocus.addListener(_onBasicFocusChanged);
+    _detailFocus.addListener(_onDetailFocusChanged);
     memoController.addListener(_onControllerUpdated);
   }
 
@@ -107,6 +127,8 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _basicFocus.removeListener(_onBasicFocusChanged);
+    _detailFocus.removeListener(_onDetailFocusChanged);
     memoController.removeListener(_onControllerUpdated);
     if (_dirty && !_readOnly) {
       _flushOnDispose();
@@ -469,7 +491,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       child: Container(
-        height: 44,
+        constraints: const BoxConstraints(minHeight: 44),
         decoration: BoxDecoration(
           color: MeowoSurface.floatingColor(scheme),
           borderRadius: BorderRadius.circular(MeowoRadius.pill),
@@ -477,42 +499,69 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
           boxShadow: MeowoSurface.elevatedShadows(context),
         ),
         clipBehavior: Clip.antiAlias,
-        child: ListView(
+        child: SingleChildScrollView(
+          key: const ValueKey('memo-format-toolbar-scroll'),
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          children: [
-            chip('H1', () => _prefixLine('# ')),
-            chip('H2', () => _prefixLine('## ')),
-            chip('B', () => _wrapSelection('**', '**', 'bold')),
-            chip('I', () => _wrapSelection('*', '*', 'italic')),
-            chip('~~', () => _wrapSelection('~~', '~~', 'text')),
-            chip('</>', () => _wrapSelection('`', '`', 'code')),
-            chip('>', () => _prefixLine('> ')),
-            chip('•', () => _prefixLine('- ')),
-            chip(
-              '',
-              () => _prefixLine('- [ ] '),
-              icon: Icons.check_box_outlined,
-            ),
-            chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
-            chip(
-              '',
-              () => _prefixLine(
-                '| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n',
+          child: Row(
+            children: [
+              chip('H1', () => _prefixLine('# ')),
+              chip('H2', () => _prefixLine('## ')),
+              chip('B', () => _wrapSelection('**', '**', 'bold')),
+              chip('I', () => _wrapSelection('*', '*', 'italic')),
+              chip('~~', () => _wrapSelection('~~', '~~', 'text')),
+              chip('</>', () => _wrapSelection('`', '`', 'code')),
+              chip('>', () => _prefixLine('> ')),
+              chip('•', () => _prefixLine('- ')),
+              chip(
+                '',
+                () => _prefixLine('- [ ] '),
+                icon: Icons.check_box_outlined,
               ),
-              icon: Icons.grid_on_outlined,
-            ),
-            chip(
-              l10n.memoAddImage,
-              () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: true),
-              icon: Icons.image_outlined,
-            ),
-            chip(
-              l10n.memoAddAttachment,
-              () => _addAsset(toDetail: !_basicFocus.hasFocus, imageOnly: false),
-              icon: Icons.attach_file,
-            ),
-          ],
+              chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: FilterChip(
+                  key: const ValueKey('memo-math-composer-toggle'),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  showCheckmark: false,
+                  selected: _showMathBar,
+                  label: Text(
+                    '∑ ${l10n.mathComposerToggle}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onSelected: (v) => setState(() => _showMathBar = v),
+                ),
+              ),
+              chip(
+                '',
+                () => _prefixLine(
+                  '| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n',
+                ),
+                icon: Icons.grid_on_outlined,
+              ),
+              chip(
+                l10n.memoAddImage,
+                () => _addAsset(
+                  toDetail: _activeEditor != _basic,
+                  imageOnly: true,
+                ),
+                icon: Icons.image_outlined,
+              ),
+              chip(
+                l10n.memoAddAttachment,
+                () => _addAsset(
+                  toDetail: _activeEditor != _basic,
+                  imageOnly: false,
+                ),
+                icon: Icons.attach_file,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1124,6 +1173,33 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    ListenableBuilder(
+                      listenable: Listenable.merge([_basic, _detail]),
+                      builder: (context, _) {
+                        final combined =
+                            '${_basic.text}\n${_detail.text}'.trim();
+                        final stats = computeMarkdownStats(combined);
+                        if (stats.words == 0) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            key: const ValueKey('memo-stats-footer'),
+                            l10n.markdownStatsSummary(
+                              stats.words,
+                              stats.readingMinutes,
+                            ),
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -1131,7 +1207,26 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 visible: !_previewMode && !_readOnly,
                 slideOffset: const Offset(0, 0.25),
                 alignment: Alignment.bottomCenter,
-                child: _buildBottomFormatToolbar(context),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_showMathBar)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                        child: MathComposerBar(
+                          controller: _activeEditor,
+                          onInserted: () {
+                            _scheduleSave();
+                            (_activeEditor == _basic
+                                    ? _basicFocus
+                                    : _detailFocus)
+                                .requestFocus();
+                          },
+                        ),
+                      ),
+                    _buildBottomFormatToolbar(context),
+                  ],
+                ),
               ),
             ],
           ),

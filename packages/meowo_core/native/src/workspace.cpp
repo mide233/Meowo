@@ -5,6 +5,7 @@
 #include "common/platform_fs.h"
 #include "document_store.h"
 #include "markdown_export.h"
+#include "vault_backup.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1217,6 +1218,7 @@ json Workspace::invoke(const json& request) {
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
       "get_memo", "list_flashcards", "get_study_heatmap",
       "list_document_backlinks", "get_workspace_health",
+      "export_workspace_backup", "inspect_workspace_backup",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1290,6 +1292,9 @@ json Workspace::invoke(const json& request) {
   if (op == "list_document_backlinks") return list_document_backlinks(request);
   if (op == "get_workspace_health") return get_workspace_health();
   if (op == "optimize_workspace") return optimize_workspace();
+  if (op == "export_workspace_backup") return export_workspace_backup(request);
+  if (op == "inspect_workspace_backup") return inspect_workspace_backup(request);
+  if (op == "restore_workspace_backup") return restore_workspace_backup(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
@@ -2435,6 +2440,230 @@ json Workspace::optimize_workspace() {
       {"beforeWalBytes", before_wal},
       {"afterWalBytes", after_wal},
       {"reclaimedBytes", reclaimed},
+  };
+}
+
+namespace {
+
+bool is_path_within_root(const fs::path& candidate, const fs::path& root) {
+  std::error_code ec1;
+  std::error_code ec2;
+  const fs::path canon_root = fs::weakly_canonical(root, ec1);
+  const fs::path canon_cand = fs::weakly_canonical(candidate, ec2);
+  if (ec1 || ec2) return false;
+  auto r_it = canon_root.begin();
+  auto c_it = canon_cand.begin();
+  for (; r_it != canon_root.end(); ++r_it, ++c_it) {
+    if (c_it == canon_cand.end() || *r_it != *c_it) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+json Workspace::export_workspace_backup(const json& request) {
+  for (const auto& [key, _] : request.items()) {
+    if (key != "op" && key != "targetPath" && key != "overwrite") {
+      throw CoreError("bad_request", "Unexpected request field: " + key);
+    }
+  }
+  const std::string target = require_path_field(request, "targetPath");
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
+  const fs::path target_path(target);
+  if (is_path_within_root(target_path, root_)) {
+    throw CoreError("bad_request",
+                    "Backup destination cannot be inside the active workspace");
+  }
+  validate_export_target(target_path, overwrite);
+
+  const fs::path temp =
+      fs::path(target_path.string() + ".tmp-" + new_id());
+  const int schema_ver =
+      has_todo_memo_tables_ ? kWorkspaceSchemaVersion : 2;
+  const auto stats = write_vault_backup_file(
+      db_->get(), documents_dir(), schema_ver, temp, has_todo_memo_tables_,
+      read_only_);
+  TempPath cleanup(temp);
+
+  std::string pub_msg;
+  const auto status = publish_temp_file(temp, target_path, overwrite, pub_msg);
+  if (status == PublishStatus::kExists) {
+    throw CoreError("target_exists", pub_msg);
+  }
+  if (status != PublishStatus::kOk) {
+    throw CoreError("storage_export_failed", pub_msg);
+  }
+  cleanup.release();
+
+  return json{
+      {"path", target},
+      {"size", stats.size},
+      {"documentCount", stats.document_count},
+      {"entryCount", stats.entry_count},
+  };
+}
+
+json Workspace::inspect_workspace_backup(const json& request) {
+  for (const auto& [key, _] : request.items()) {
+    if (key != "op" && key != "sourcePath") {
+      throw CoreError("bad_request", "Unexpected request field: " + key);
+    }
+  }
+  const std::string source = require_path_field(request, "sourcePath");
+  const auto info = inspect_vault_backup_file(fs::path(source));
+  json entries = json::array();
+  for (const auto& e : info.entries) {
+    entries.push_back(json{
+        {"kind", e.kind == 1 ? "catalog" : "document"},
+        {"name", e.name},
+        {"size", e.size},
+    });
+  }
+  return json{
+      {"valid", info.valid},
+      {"version", info.version},
+      {"schemaVersion", info.schema_version},
+      {"createdAtMs", info.created_at_ms},
+      {"documentCount", info.document_count},
+      {"totalBytes", info.total_bytes},
+      {"entries", entries},
+      {"error", info.valid ? json(nullptr) : json(info.error_message)},
+  };
+}
+
+json Workspace::restore_workspace_backup(const json& request) {
+  require_writable();
+  for (const auto& [key, _] : request.items()) {
+    if (key != "op" && key != "sourcePath") {
+      throw CoreError("bad_request", "Unexpected request field: " + key);
+    }
+  }
+  const std::string source = require_path_field(request, "sourcePath");
+  const fs::path source_path(source);
+  if (is_path_within_root(source_path, root_)) {
+    throw CoreError("bad_request",
+                    "Backup source file cannot live inside the active workspace");
+  }
+  const fs::path staging_dir = root_ / (".restore-staging-" + new_id());
+  TempPath staging_cleanup(staging_dir);
+
+  const auto info = extract_and_verify_vault_backup(source_path, staging_dir);
+  if (!info.valid) {
+    throw CoreError("invalid_document_format",
+                    info.error_message.empty()
+                        ? "Backup archive failed integrity verification"
+                        : info.error_message);
+  }
+  // Probe the staged catalog BEFORE closing db_ or touching any live files.
+  const ProbeResult pre_probe =
+      probe_workspace_db(staging_dir / "workspace.sqlite");
+  if (pre_probe.status != ProbeStatus::kValid) {
+    throw CoreError("invalid_document_format",
+                    "Restored workspace catalog is invalid: " +
+                        pre_probe.message);
+  }
+
+  // Checkpoint and cleanly release all active SQLite/MuPDF handles before swap.
+  if (book_sessions_) book_sessions_->clear();
+  if (db_) {
+    Statement cp(db_->get(), "PRAGMA wal_checkpoint(TRUNCATE);");
+    while (cp.step_row()) {
+    }
+    db_.reset();
+  }
+
+  // Preserve current workspace non-destructively in archive/pre-restore-<ts>/.
+  const fs::path archive_root = root_ / "archive";
+  ensure_directory(archive_root);
+  const fs::path archive_dir =
+      archive_root / ("pre-restore-" + std::to_string(now_ms()) + "-" + new_id());
+  ensure_directory(archive_dir);
+
+  const fs::path wal_path(workspace_path_.string() + "-wal");
+  const fs::path shm_path(workspace_path_.string() + "-shm");
+  bool moved_db = false;
+  bool moved_wal = false;
+  bool moved_shm = false;
+  bool moved_docs = false;
+  bool placed_new_db = false;
+  bool placed_new_docs = false;
+
+  auto move_tracked = [](const fs::path& src, const fs::path& dst, bool& flag) {
+    if (!path_entry_exists(src)) return;
+    std::error_code ec;
+    fs::rename(src, dst, ec);
+    if (ec) {
+      throw CoreError("storage_failed",
+                      "Failed moving workspace file during restore: " +
+                          ec.message());
+    }
+    flag = true;
+  };
+
+  auto rollback_from_archive = [&]() {
+    std::error_code ec;
+    db_.reset();
+    if (placed_new_db) {
+      remove_path_quietly(workspace_path_);
+      remove_path_quietly(wal_path);
+      remove_path_quietly(shm_path);
+    }
+    if (placed_new_docs) {
+      remove_tree_quietly(documents_dir());
+    }
+    if (moved_db && path_entry_exists(archive_dir / "workspace.sqlite")) {
+      fs::rename(archive_dir / "workspace.sqlite", workspace_path_, ec);
+    }
+    if (moved_wal && path_entry_exists(archive_dir / "workspace.sqlite-wal")) {
+      fs::rename(archive_dir / "workspace.sqlite-wal", wal_path, ec);
+    }
+    if (moved_shm && path_entry_exists(archive_dir / "workspace.sqlite-shm")) {
+      fs::rename(archive_dir / "workspace.sqlite-shm", shm_path, ec);
+    }
+    if (moved_docs && path_entry_exists(archive_dir / "documents")) {
+      fs::rename(archive_dir / "documents", documents_dir(), ec);
+    }
+    // Remove empty archive_dir after full rollback.
+    std::error_code rm_ec;
+    if (fs::is_empty(archive_dir, rm_ec) && !rm_ec) {
+      fs::remove(archive_dir, rm_ec);
+    }
+    try {
+      read_only_ = false;
+      open_or_create_workspace_db(/*fresh=*/false, /*take_lock=*/true);
+    } catch (...) {
+      // Best-effort restore of previous handle.
+    }
+  };
+
+  try {
+    move_tracked(workspace_path_, archive_dir / "workspace.sqlite", moved_db);
+    move_tracked(wal_path, archive_dir / "workspace.sqlite-wal", moved_wal);
+    move_tracked(shm_path, archive_dir / "workspace.sqlite-shm", moved_shm);
+    move_tracked(documents_dir(), archive_dir / "documents", moved_docs);
+
+    move_tracked(staging_dir / "workspace.sqlite", workspace_path_,
+                 placed_new_db);
+    move_tracked(staging_dir / "documents", documents_dir(), placed_new_docs);
+    ensure_directory(documents_dir());
+
+    read_only_ = false;
+    open_or_create_workspace_db(/*fresh=*/false, /*take_lock=*/true);
+    if (read_only_ || !db_) {
+      throw CoreError("storage_failed",
+                      "Unable to reopen restored workspace catalog writable");
+    }
+    reconcile_catalog();
+  } catch (...) {
+    rollback_from_archive();
+    throw;
+  }
+
+  return json{
+      {"restored", true},
+      {"documentCount", info.document_count},
+      {"schemaVersion", info.schema_version},
+      {"archivePath", archive_dir.string()},
   };
 }
 
