@@ -39,7 +39,7 @@ class TodoScreen extends StatefulWidget {
   State<TodoScreen> createState() => _TodoScreenState();
 }
 
-class _TodoScreenState extends State<TodoScreen> {
+class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   final TextEditingController _quickAdd = TextEditingController();
   final FocusNode _quickAddFocus = FocusNode();
   final TextEditingController _search = TextEditingController();
@@ -48,16 +48,30 @@ class _TodoScreenState extends State<TodoScreen> {
   bool _quickMyDay = false;
   String? _quickDueDate;
   String? _selectedTaskId;
+  late String _lastObservedDay;
 
   TodoController get todo => widget.workspace.todoController;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastObservedDay = todo.today;
     if (!todo.initialized) {
       todo.refresh();
     }
     _search.text = todo.query;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final nowDay = todo.today;
+      if (nowDay != _lastObservedDay) {
+        _lastObservedDay = nowDay;
+        todo.refresh();
+      }
+    }
   }
 
   @override
@@ -72,6 +86,7 @@ class _TodoScreenState extends State<TodoScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _quickAdd.dispose();
     _quickAddFocus.dispose();
     _search.dispose();
@@ -424,6 +439,10 @@ class _TodoScreenState extends State<TodoScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final accent = _currentAccent(scheme);
+    final accentFg =
+        ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+            ? Colors.white
+            : Colors.black87;
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: BoxDecoration(
@@ -447,7 +466,6 @@ class _TodoScreenState extends State<TodoScreen> {
                   enabled: !todo.readOnly,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _submitQuickAdd(),
-                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     hintText: l10n.todoAddTaskHint,
                     isDense: true,
@@ -460,18 +478,22 @@ class _TodoScreenState extends State<TodoScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              FilledButton(
-                key: const ValueKey('todo-quick-add-submit'),
-                onPressed:
-                    (!todo.readOnly && _quickAdd.text.trim().isNotEmpty)
-                        ? _submitQuickAdd
-                        : null,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(40, 38),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  backgroundColor: accent,
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _quickAdd,
+                builder: (context, value, _) => FilledButton(
+                  key: const ValueKey('todo-quick-add-submit'),
+                  onPressed:
+                      (!todo.readOnly && value.text.trim().isNotEmpty)
+                          ? _submitQuickAdd
+                          : null,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(40, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    backgroundColor: accent,
+                    foregroundColor: accentFg,
+                  ),
+                  child: const Icon(Icons.arrow_upward_rounded, size: 19),
                 ),
-                child: const Icon(Icons.arrow_upward_rounded, size: 19),
               ),
             ],
           ),
@@ -520,24 +542,27 @@ class _TodoScreenState extends State<TodoScreen> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final width = MediaQuery.sizeOf(context).width;
-    final wide = width >= 820;
 
-    return ListenableBuilder(
-      listenable: todo,
-      builder: (context, _) {
-        final active = todo.activeItems;
-        final completed = todo.completedItems;
-        final accent = _currentAccent(scheme);
-        final currentCustomList = todo.filter == TodoSmartFilter.list
-            ? todo.listById(todo.selectedListId)
-            : null;
-        final selectedTask = _selectedTaskId == null
-            ? null
-            : todo.items.where((i) => i.id == _selectedTaskId).firstOrNull;
-        if (_selectedTaskId != null && selectedTask == null) {
-          _selectedTaskId = null;
-        }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availW = constraints.maxWidth;
+        final wide = availW >= 720;
+        final inlineDetail = availW >= 980;
+        return ListenableBuilder(
+          listenable: todo,
+          builder: (context, _) {
+            final active = todo.activeItems;
+            final completed = todo.completedItems;
+            final accent = _currentAccent(scheme);
+            final currentCustomList = todo.filter == TodoSmartFilter.list
+                ? todo.listById(todo.selectedListId)
+                : null;
+            final selectedTask = _selectedTaskId == null
+                ? null
+                : todo.items.where((i) => i.id == _selectedTaskId).firstOrNull;
+            if (_selectedTaskId != null && selectedTask == null) {
+              _selectedTaskId = null;
+            }
 
         final mainColumn = Column(
           children: [
@@ -683,9 +708,10 @@ class _TodoScreenState extends State<TodoScreen> {
                             listName: todo.filter != TodoSmartFilter.list
                                 ? todo.listById(item.listId)?.name
                                 : null,
-                            selected: wide && _selectedTaskId == item.id,
+                            selected: inlineDetail && _selectedTaskId == item.id,
                             readOnly: todo.readOnly,
-                            onTap: () => _openTaskDetail(item, wide: wide),
+                            onTap: () =>
+                                _openTaskDetail(item, wide: inlineDetail),
                             onToggleComplete: () {
                               unawaited(HapticFeedback.selectionClick());
                               unawaited(_guard(() => todo.toggleCompleted(item)));
@@ -738,9 +764,11 @@ class _TodoScreenState extends State<TodoScreen> {
                                 listName: todo.filter != TodoSmartFilter.list
                                     ? todo.listById(item.listId)?.name
                                     : null,
-                                selected: wide && _selectedTaskId == item.id,
+                                selected:
+                                    inlineDetail && _selectedTaskId == item.id,
                                 readOnly: todo.readOnly,
-                                onTap: () => _openTaskDetail(item, wide: wide),
+                                onTap: () =>
+                                    _openTaskDetail(item, wide: inlineDetail),
                                 onToggleComplete: () {
                                   unawaited(HapticFeedback.selectionClick());
                                   unawaited(
@@ -768,7 +796,7 @@ class _TodoScreenState extends State<TodoScreen> {
             children: [
               if (wide) _buildSmartSidebar(context),
               Expanded(child: mainColumn),
-              if (wide && selectedTask != null)
+              if (inlineDetail && selectedTask != null)
                 Container(
                   width: 340,
                   decoration: BoxDecoration(
@@ -781,6 +809,7 @@ class _TodoScreenState extends State<TodoScreen> {
                     ),
                   ),
                   child: _TodoDetailPanel(
+                    key: ValueKey('todo-detail-${selectedTask.id}'),
                     controller: todo,
                     taskId: selectedTask.id,
                     onClose: () => setState(() => _selectedTaskId = null),
@@ -788,6 +817,8 @@ class _TodoScreenState extends State<TodoScreen> {
                 ),
             ],
           ),
+        );
+          },
         );
       },
     );
@@ -982,32 +1013,37 @@ class _TodoTaskTile extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: readOnly ? null : onToggleComplete,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: AnimatedContainer(
-                      duration: MeowoMotion.exitFast,
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: item.completed ? scheme.primary : Colors.transparent,
-                        border: Border.all(
-                          color: item.completed
-                              ? scheme.primary
-                              : scheme.outline,
-                          width: 1.8,
+                Semantics(
+                  button: true,
+                  checked: item.completed,
+                  label: item.title,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: readOnly ? null : onToggleComplete,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: AnimatedContainer(
+                        duration: MeowoMotion.exitFast,
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: item.completed ? scheme.primary : Colors.transparent,
+                          border: Border.all(
+                            color: item.completed
+                                ? scheme.primary
+                                : scheme.outline,
+                            width: 1.8,
+                          ),
                         ),
+                        child: item.completed
+                            ? Icon(
+                                Icons.check,
+                                size: 14,
+                                color: scheme.onPrimary,
+                              )
+                            : null,
                       ),
-                      child: item.completed
-                          ? Icon(
-                              Icons.check,
-                              size: 14,
-                              color: scheme.onPrimary,
-                            )
-                          : null,
                     ),
                   ),
                 ),
@@ -1136,6 +1172,7 @@ class _TodoTaskTile extends StatelessWidget {
 
 class _TodoDetailPanel extends StatefulWidget {
   const _TodoDetailPanel({
+    super.key,
     required this.controller,
     required this.taskId,
     required this.onClose,
@@ -1155,46 +1192,94 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
   final TextEditingController _title = TextEditingController();
   final TextEditingController _note = TextEditingController();
   final TextEditingController _newStep = TextEditingController();
-  Timer? _noteDebounce;
+  Timer? _saveDebounce;
   String? _loadedId;
+  TodoItemModel? _cachedItem;
+  bool _deleted = false;
 
-  TodoItemModel? get _item => widget.controller.items
+  TodoItemModel? get _liveItem => widget.controller.items
       .where((i) => i.id == widget.taskId)
       .firstOrNull;
+
+  TodoItemModel? get _item {
+    final live = _liveItem;
+    if (live != null) _cachedItem = live;
+    return _cachedItem;
+  }
 
   void _syncFromItem(TodoItemModel item) {
     if (_loadedId == item.id) return;
     _loadedId = item.id;
+    _cachedItem = item;
     _title.text = item.title;
     _note.text = item.note;
   }
 
+  void _scheduleSave() {
+    if (widget.controller.readOnly || _deleted) return;
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => _flushTitleAndNote(fromDispose: false),
+    );
+  }
+
+  void _runSafely(VoidCallback fn) {
+    try {
+      fn();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, error))),
+        );
+    }
+  }
+
   @override
   void dispose() {
-    _noteDebounce?.cancel();
-    _flushTitleAndNote();
+    _saveDebounce?.cancel();
+    if (!_deleted) {
+      _flushTitleAndNote(fromDispose: true);
+    }
     _title.dispose();
     _note.dispose();
     _newStep.dispose();
     super.dispose();
   }
 
-  void _flushTitleAndNote() {
+  void _flushTitleAndNote({required bool fromDispose}) {
     final item = _item;
-    if (item == null || widget.controller.readOnly) return;
+    if (item == null || widget.controller.readOnly || _deleted) return;
     final nextTitle = _title.text.trim();
     final nextNote = _note.text;
     final titleChanged = nextTitle.isNotEmpty && nextTitle != item.title;
     final noteChanged = nextNote != item.note;
     if (!titleChanged && !noteChanged) return;
     try {
-      widget.controller.updateTask(
-        id: item.id,
-        title: titleChanged ? nextTitle : null,
-        note: noteChanged ? nextNote : null,
-      );
-    } catch (_) {
-      // Best-effort flush during dispose.
+      if (fromDispose) {
+        widget.controller.repository.updateTodoItem(
+          id: item.id,
+          title: titleChanged ? nextTitle : null,
+          note: noteChanged ? nextNote : null,
+        );
+        scheduleMicrotask(widget.controller.refresh);
+      } else {
+        _cachedItem = widget.controller.updateTask(
+          id: item.id,
+          title: titleChanged ? nextTitle : null,
+          note: noteChanged ? nextNote : null,
+        );
+      }
+    } catch (error) {
+      if (!fromDispose && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(describeError(context.l10n, error))),
+          );
+      }
     }
   }
 
@@ -1208,7 +1293,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
       lastDate: DateTime(2100),
     );
     if (picked == null || !mounted) return;
-    widget.controller.setDueDate(item, formatIsoDate(picked));
+    _runSafely(() {
+      _cachedItem = widget.controller.setDueDate(item, formatIsoDate(picked));
+    });
   }
 
   @override
@@ -1225,13 +1312,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
           return const SizedBox.shrink();
         }
         _syncFromItem(item);
+        final now = DateTime.now();
         final today = widget.controller.today;
-        final tomorrow = formatIsoDate(
-          DateTime.now().add(const Duration(days: 1)),
-        );
-        final nextWeek = formatIsoDate(
-          DateTime.now().add(const Duration(days: 7)),
-        );
+        final tomorrow = formatIsoDate(DateTime(now.year, now.month, now.day + 1));
+        final nextWeek = formatIsoDate(DateTime(now.year, now.month, now.day + 7));
         final createdDate = formatIsoDate(
           DateTime.fromMillisecondsSinceEpoch(item.createdAt),
         );
@@ -1253,7 +1337,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                   IconButton(
                     icon: const Icon(Icons.close),
                     onPressed: () {
-                      _flushTitleAndNote();
+                      _flushTitleAndNote(fromDispose: false);
                       widget.onClose();
                     },
                   ),
@@ -1281,7 +1365,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                               visualDensity: VisualDensity.compact,
                               onPressed: readOnly
                                   ? null
-                                  : () => widget.controller.toggleCompleted(item),
+                                  : () => _runSafely(() {
+                                        _cachedItem = widget.controller
+                                            .toggleCompleted(item);
+                                      }),
                               icon: Icon(
                                 item.completed
                                     ? Icons.check_circle
@@ -1302,7 +1389,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                           ? TextDecoration.lineThrough
                                           : null,
                                     ),
-                                onSubmitted: (_) => _flushTitleAndNote(),
+                                onChanged: (_) => _scheduleSave(),
+                                onSubmitted: (_) =>
+                                    _flushTitleAndNote(fromDispose: false),
                                 decoration: const InputDecoration(
                                   border: InputBorder.none,
                                   enabledBorder: InputBorder.none,
@@ -1316,7 +1405,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                               visualDensity: VisualDensity.compact,
                               onPressed: readOnly
                                   ? null
-                                  : () => widget.controller.toggleImportant(item),
+                                  : () => _runSafely(() {
+                                        _cachedItem = widget.controller
+                                            .toggleImportant(item);
+                                      }),
                               icon: Icon(
                                 item.important ? Icons.star : Icons.star_border,
                                 color: item.important
@@ -1337,10 +1429,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   visualDensity: VisualDensity.compact,
                                   onChanged: readOnly
                                       ? null
-                                      : (_) => widget.controller.toggleStep(
-                                          item,
-                                          step.id,
-                                        ),
+                                      : (_) => _runSafely(() {
+                                            _cachedItem = widget.controller
+                                                .toggleStep(item, step.id);
+                                          }),
                                 ),
                                 Expanded(
                                   child: Text(
@@ -1360,8 +1452,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     icon: const Icon(Icons.close, size: 16),
-                                    onPressed: () => widget.controller
-                                        .deleteStep(item, step.id),
+                                    onPressed: () => _runSafely(() {
+                                      _cachedItem = widget.controller
+                                          .deleteStep(item, step.id);
+                                    }),
                                   ),
                               ],
                             ),
@@ -1378,8 +1472,13 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   textInputAction: TextInputAction.done,
                                   onSubmitted: (val) {
                                     if (val.trim().isEmpty) return;
-                                    widget.controller.addStep(item, val);
-                                    _newStep.clear();
+                                    _runSafely(() {
+                                      _cachedItem = widget.controller.addStep(
+                                        item,
+                                        val,
+                                      );
+                                      _newStep.clear();
+                                    });
                                   },
                                   decoration: InputDecoration(
                                     hintText: l10n.todoAddStepHint,
@@ -1402,8 +1501,13 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 onPressed: () {
                                   final val = _newStep.text.trim();
                                   if (val.isEmpty) return;
-                                  widget.controller.addStep(item, val);
-                                  _newStep.clear();
+                                  _runSafely(() {
+                                    _cachedItem = widget.controller.addStep(
+                                      item,
+                                      val,
+                                    );
+                                    _newStep.clear();
+                                  });
                                 },
                               ),
                             ],
@@ -1437,7 +1541,11 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                           : null,
                       onTap: readOnly
                           ? null
-                          : () => widget.controller.toggleMyDay(item),
+                          : () => _runSafely(() {
+                                _cachedItem = widget.controller.toggleMyDay(
+                                  item,
+                                );
+                              }),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1474,8 +1582,12 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   visualDensity: VisualDensity.compact,
                                   tooltip: l10n.todoClearDate,
                                   icon: const Icon(Icons.close, size: 18),
-                                  onPressed: () =>
-                                      widget.controller.setDueDate(item, null),
+                                  onPressed: () => _runSafely(() {
+                                    _cachedItem = widget.controller.setDueDate(
+                                      item,
+                                      null,
+                                    );
+                                  }),
                                 ),
                             ],
                           ),
@@ -1487,18 +1599,30 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                               children: [
                                 ActionChip(
                                   label: Text(l10n.todoDueToday),
-                                  onPressed: () =>
-                                      widget.controller.setDueDate(item, today),
+                                  onPressed: () => _runSafely(() {
+                                    _cachedItem = widget.controller.setDueDate(
+                                      item,
+                                      today,
+                                    );
+                                  }),
                                 ),
                                 ActionChip(
                                   label: Text(l10n.todoDueTomorrow),
-                                  onPressed: () => widget.controller
-                                      .setDueDate(item, tomorrow),
+                                  onPressed: () => _runSafely(() {
+                                    _cachedItem = widget.controller.setDueDate(
+                                      item,
+                                      tomorrow,
+                                    );
+                                  }),
                                 ),
                                 ActionChip(
                                   label: Text(l10n.todoDueNextWeek),
-                                  onPressed: () => widget.controller
-                                      .setDueDate(item, nextWeek),
+                                  onPressed: () => _runSafely(() {
+                                    _cachedItem = widget.controller.setDueDate(
+                                      item,
+                                      nextWeek,
+                                    );
+                                  }),
                                 ),
                                 ActionChip(
                                   label: Text(l10n.todoPickDate),
@@ -1534,21 +1658,23 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 ChoiceChip(
                                   label: Text(l10n.todoTasks),
                                   selected: item.listId == null,
-                                  onSelected: (_) => widget.controller
-                                      .updateTask(
-                                        id: item.id,
-                                        clearListId: true,
-                                      ),
+                                  onSelected: (_) => _runSafely(() {
+                                    _cachedItem = widget.controller.updateTask(
+                                      id: item.id,
+                                      clearListId: true,
+                                    );
+                                  }),
                                 ),
                                 for (final list in widget.controller.lists)
                                   ChoiceChip(
                                     label: Text(list.name),
                                     selected: item.listId == list.id,
-                                    onSelected: (_) => widget.controller
-                                        .updateTask(
-                                          id: item.id,
-                                          listId: list.id,
-                                        ),
+                                    onSelected: (_) => _runSafely(() {
+                                      _cachedItem = widget.controller.updateTask(
+                                        id: item.id,
+                                        listId: list.id,
+                                      );
+                                    }),
                                   ),
                               ],
                             ),
@@ -1565,13 +1691,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     enabled: !readOnly,
                     minLines: 4,
                     maxLines: 10,
-                    onChanged: (_) {
-                      _noteDebounce?.cancel();
-                      _noteDebounce = Timer(
-                        const Duration(milliseconds: 500),
-                        _flushTitleAndNote,
-                      );
-                    },
+                    onChanged: (_) => _scheduleSave(),
                     decoration: InputDecoration(
                       hintText: l10n.todoNoteHint,
                       alignLabelWithHint: true,
@@ -1604,8 +1724,12 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                       tooltip: l10n.todoDeleteTask,
                       icon: Icon(Icons.delete_outline, color: scheme.error),
                       onPressed: () {
-                        widget.controller.deleteTask(item.id);
-                        widget.onClose();
+                        _runSafely(() {
+                          _saveDebounce?.cancel();
+                          _deleted = true;
+                          widget.controller.deleteTask(item.id);
+                          widget.onClose();
+                        });
                       },
                     ),
                 ],

@@ -41,10 +41,34 @@ class MemoController extends ChangeNotifier {
 
   // Bounded LRU cache of decoded image thumbnails extracted to temp files
   // via streaming file-path decoding (ImmutableBuffer.fromFilePath).
+  // Evicted images are retired via an 800ms grace timer so in-flight frames
+  // or RawImage widgets in Navigator routes never paint a disposed ui.Image.
   static const int _maxThumbEntries = 36;
+  static const int _maxConcurrentThumbLoads = 3;
+  static const Duration _retireGrace = Duration(milliseconds: 800);
   final LinkedHashMap<String, ui.Image> _thumbs = LinkedHashMap();
   final Set<String> _loadingThumbs = {};
+  final Queue<({String documentId, MemoAssetRef asset, String key})>
+      _thumbQueue = Queue();
+  final Set<String> _queuedKeys = {};
   final Set<String> _failedThumbs = {};
+  final List<({ui.Image image, Timer timer})> _retiredImages = [];
+  int _activeThumbLoads = 0;
+
+  void _retireImage(ui.Image? image) {
+    if (image == null) return;
+    if (_disposed) {
+      image.dispose();
+      return;
+    }
+    late final ({ui.Image image, Timer timer}) entry;
+    final timer = Timer(_retireGrace, () {
+      _retiredImages.remove(entry);
+      image.dispose();
+    });
+    entry = (image: image, timer: timer);
+    _retiredImages.add(entry);
+  }
 
   bool get initialized => _initialized;
 
@@ -93,29 +117,38 @@ class MemoController extends ChangeNotifier {
     try {
       var created = repository.createMemo(basicMarkdown: basicMarkdown);
       if (attachments.isNotEmpty) {
-        final refs = <MemoAssetRef>[];
-        for (final item in attachments) {
-          final meta = await repository.addAssetFromFile(
-            created.documentId,
-            item.path,
-            kind: item.isImage ? 'image' : 'attachment',
-            name: item.name,
-            mime: item.mime,
+        try {
+          final refs = <MemoAssetRef>[];
+          for (final item in attachments) {
+            final meta = await repository.addAssetFromFile(
+              created.documentId,
+              item.path,
+              kind: item.isImage ? 'image' : 'attachment',
+              name: item.name,
+              mime: item.mime,
+            );
+            refs.add(
+              MemoAssetRef(
+                assetId: meta.id,
+                name: meta.name.isNotEmpty ? meta.name : item.name,
+                mime: meta.mime.isNotEmpty ? meta.mime : item.mime,
+                size: meta.size,
+                isImage: item.isImage || meta.mime.startsWith('image/'),
+              ),
+            );
+          }
+          created = repository.updateMemo(
+            id: created.id,
+            basicAssets: refs,
           );
-          refs.add(
-            MemoAssetRef(
-              assetId: meta.id,
-              name: meta.name.isNotEmpty ? meta.name : item.name,
-              mime: meta.mime.isNotEmpty ? meta.mime : item.mime,
-              size: meta.size,
-              isImage: item.isImage || meta.mime.startsWith('image/'),
-            ),
-          );
+        } catch (_) {
+          // Roll back partial memo and its backing .meowo/BLOBs on failure so
+          // retrying never leaves orphan memos behind.
+          try {
+            repository.deleteMemo(created.id);
+          } catch (_) {}
+          rethrow;
         }
-        created = repository.updateMemo(
-          id: created.id,
-          basicAssets: refs,
-        );
       }
       refresh();
       return created;
@@ -168,16 +201,25 @@ class MemoController extends ChangeNotifier {
       size: meta.size,
       isImage: isImage || meta.mime.startsWith('image/'),
     );
-    final updated = toDetail
-        ? updateMemo(
-            id: memo.id,
-            detailAssets: [...memo.detailAssets, ref],
-          )
-        : updateMemo(
-            id: memo.id,
-            basicAssets: [...memo.basicAssets, ref],
-          );
-    return updated;
+    try {
+      // Re-read the latest memo after the async upload so concurrent mutations
+      // never clobber previously added or removed asset references.
+      final latest = memoById(memo.id) ?? repository.getMemo(memo.id);
+      return toDetail
+          ? updateMemo(
+              id: latest.id,
+              detailAssets: [...latest.detailAssets, ref],
+            )
+          : updateMemo(
+              id: latest.id,
+              basicAssets: [...latest.basicAssets, ref],
+            );
+    } catch (_) {
+      try {
+        await repository.deleteAssetAsync(memo.documentId, meta.id);
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<MemoItemModel> removeAssetFromMemo(
@@ -201,7 +243,7 @@ class MemoController extends ChangeNotifier {
         nextDetail.any((a) => a.assetId == assetId);
     if (!stillReferenced) {
       final cacheKey = '${memo.documentId}:$assetId';
-      _thumbs.remove(cacheKey)?.dispose();
+      _retireImage(_thumbs.remove(cacheKey));
       _failedThumbs.remove(cacheKey);
       try {
         await repository.deleteAssetAsync(memo.documentId, assetId);
@@ -262,11 +304,28 @@ class MemoController extends ChangeNotifier {
     final key = '$documentId:${asset.assetId}';
     if (_thumbs.containsKey(key) ||
         _loadingThumbs.contains(key) ||
+        _queuedKeys.contains(key) ||
         _failedThumbs.contains(key)) {
       return;
     }
-    _loadingThumbs.add(key);
-    unawaited(_loadThumb(documentId, asset, key));
+    _queuedKeys.add(key);
+    _thumbQueue.add((documentId: documentId, asset: asset, key: key));
+    _pumpThumbQueue();
+  }
+
+  void _pumpThumbQueue() {
+    if (_disposed) return;
+    while (_activeThumbLoads < _maxConcurrentThumbLoads &&
+        _thumbQueue.isNotEmpty) {
+      final next = _thumbQueue.removeFirst();
+      _queuedKeys.remove(next.key);
+      if (_thumbs.containsKey(next.key) || _loadingThumbs.contains(next.key)) {
+        continue;
+      }
+      _loadingThumbs.add(next.key);
+      _activeThumbLoads++;
+      unawaited(_loadThumb(next.documentId, next.asset, next.key));
+    }
   }
 
   Future<void> _loadThumb(
@@ -308,22 +367,24 @@ class MemoController extends ChangeNotifier {
         frame.image.dispose();
         return;
       }
-      _thumbs.remove(key)?.dispose();
+      _retireImage(_thumbs.remove(key));
       _thumbs[key] = frame.image;
       while (_thumbs.length > _maxThumbEntries) {
         final oldest = _thumbs.keys.first;
-        _thumbs.remove(oldest)?.dispose();
+        _retireImage(_thumbs.remove(oldest));
       }
       _notify();
     } catch (_) {
       _failedThumbs.add(key);
     } finally {
       _loadingThumbs.remove(key);
+      _activeThumbLoads = (_activeThumbLoads - 1).clamp(0, _maxConcurrentThumbLoads);
       if (tempDir != null) {
         try {
           await tempDir.delete(recursive: true);
         } catch (_) {}
       }
+      _pumpThumbQueue();
     }
   }
 
@@ -335,7 +396,7 @@ class MemoController extends ChangeNotifier {
       final removeKeys =
           _thumbs.keys.where((k) => k.startsWith(prefix)).toList();
       for (final k in removeKeys) {
-        _thumbs.remove(k)?.dispose();
+        _retireImage(_thumbs.remove(k));
       }
     }
     refresh();
@@ -358,6 +419,13 @@ class MemoController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _thumbQueue.clear();
+    _queuedKeys.clear();
+    for (final entry in _retiredImages) {
+      entry.timer.cancel();
+      entry.image.dispose();
+    }
+    _retiredImages.clear();
     for (final img in _thumbs.values) {
       img.dispose();
     }

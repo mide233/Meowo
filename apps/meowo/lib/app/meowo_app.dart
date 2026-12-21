@@ -200,6 +200,7 @@ class _MeowoShellState extends State<MeowoShell>
   bool? _lastObservedReaderMode;
   double _lastTabsViewportWidth = -1;
   Rect? _lastLibraryTabsRect;
+  HomeSection _lastTabsHomeSection = HomeSection.library;
   Rect? _lastEditorTabsRect;
   Rect? _lastInfiniteEditorTabsRect;
   /// Always the Library-side tab-strip rect (position at controller value 0.0).
@@ -675,6 +676,10 @@ class _MeowoShellState extends State<MeowoShell>
               _pendingCloseToLibrary = false;
             }
             _lastShellKey = shellViewKey;
+            if (_lastTabsHomeSection != workspace.homeSection) {
+              _lastTabsHomeSection = workspace.homeSection;
+              _lastLibraryTabsRect = null;
+            }
 
             final connectTabs =
                 !reducedNow &&
@@ -687,8 +692,9 @@ class _MeowoShellState extends State<MeowoShell>
             if (connectTabs) {
               final refTab = currentTab ?? _renderedEditorTab;
               final refIsInfinite = refTab?.meta.isInfinite ?? false;
-              final libLeft = viewportWidth >= 900 ? (252.0 + 24.0) : 14.0;
-              final libPadRight = viewportWidth >= 900 ? 24.0 : 14.0;
+              const railWidth = 73.0;
+              const libLeft = railWidth + 14.0;
+              const libPadRight = 14.0;
               final libFallback = Rect.fromLTWH(
                 libLeft,
                 5.0,
@@ -922,12 +928,14 @@ class _MeowoShellState extends State<MeowoShell>
 
           final usePhoneParallaxSlide =
               viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
+          final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
           final libraryContent = KeyedSubtree(
             key: _libraryRootKey,
             child: _HomeWorkspaceHost(
               workspace: workspace,
               topTabsBar: libTabs,
               wide: viewportWidth >= 760,
+              keyboardOpen: keyboardOpen,
             ),
           );
           final Widget animatedLibrary = usePhoneParallaxSlide
@@ -1875,11 +1883,13 @@ class _HomeWorkspaceHost extends StatefulWidget {
   const _HomeWorkspaceHost({
     required this.workspace,
     required this.wide,
+    required this.keyboardOpen,
     this.topTabsBar,
   });
 
   final WorkspaceController workspace;
   final bool wide;
+  final bool keyboardOpen;
   final Widget? topTabsBar;
 
   @override
@@ -1901,22 +1911,13 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
     final body = IndexedStack(
       index: section.index,
       children: [
-        LibraryScreen(
-          workspace: widget.workspace,
-          topTabsBar: widget.topTabsBar,
-        ),
+        LibraryScreen(workspace: widget.workspace),
         if (_visitedTodo)
-          TodoScreen(
-            workspace: widget.workspace,
-            topTabsBar: widget.topTabsBar,
-          )
+          TodoScreen(workspace: widget.workspace)
         else
           const SizedBox.shrink(),
         if (_visitedMemo)
-          MemoScreen(
-            workspace: widget.workspace,
-            topTabsBar: widget.topTabsBar,
-          )
+          MemoScreen(workspace: widget.workspace)
         else
           const SizedBox.shrink(),
       ],
@@ -1958,7 +1959,24 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
             thickness: 0.8,
             color: MeowoSurface.dividerColor(scheme),
           ),
-          Expanded(child: body),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Mounted in a single persistent slot above IndexedStack so
+                // _libraryTabsSlotKey is never duplicated across tabs and stays
+                // rock-steady when switching Library / To Do / Memos.
+                MeowoReveal(
+                  visible: widget.topTabsBar != null,
+                  slideOffset: const Offset(0, -0.25),
+                  alignment: Alignment.topCenter,
+                  enterDuration: Duration.zero,
+                  child: widget.topTabsBar ?? const SizedBox.shrink(),
+                ),
+                Expanded(child: body),
+              ],
+            ),
+          ),
         ],
       );
     }
@@ -1966,45 +1984,46 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
     return Column(
       children: [
         Expanded(child: body),
-        Container(
-          decoration: BoxDecoration(
-            color: MeowoSurface.chromeColor(scheme),
-            border: Border(
-              top: BorderSide(
-                color: MeowoSurface.dividerColor(scheme),
-                width: 0.8,
+        if (!widget.keyboardOpen)
+          Container(
+            decoration: BoxDecoration(
+              color: MeowoSurface.chromeColor(scheme),
+              border: Border(
+                top: BorderSide(
+                  color: MeowoSurface.dividerColor(scheme),
+                  width: 0.8,
+                ),
               ),
             ),
+            child: NavigationBar(
+              key: const ValueKey('home-nav-bar'),
+              height: 62,
+              backgroundColor: Colors.transparent,
+              elevation: 0,
+              selectedIndex: section.index,
+              onDestinationSelected: (idx) {
+                unawaited(HapticFeedback.selectionClick());
+                widget.workspace.setHomeSection(HomeSection.values[idx]);
+              },
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.auto_stories_outlined),
+                  selectedIcon: const Icon(Icons.auto_stories),
+                  label: l10n.navLibrary,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.check_circle_outline),
+                  selectedIcon: const Icon(Icons.check_circle),
+                  label: l10n.navTodo,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.chat_bubble_outline_rounded),
+                  selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                  label: l10n.navMemo,
+                ),
+              ],
+            ),
           ),
-          child: NavigationBar(
-            key: const ValueKey('home-nav-bar'),
-            height: 62,
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            selectedIndex: section.index,
-            onDestinationSelected: (idx) {
-              unawaited(HapticFeedback.selectionClick());
-              widget.workspace.setHomeSection(HomeSection.values[idx]);
-            },
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(Icons.auto_stories_outlined),
-                selectedIcon: const Icon(Icons.auto_stories),
-                label: l10n.navLibrary,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.check_circle_outline),
-                selectedIcon: const Icon(Icons.check_circle),
-                label: l10n.navTodo,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.chat_bubble_outline_rounded),
-                selectedIcon: const Icon(Icons.chat_bubble_rounded),
-                label: l10n.navMemo,
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }

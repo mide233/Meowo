@@ -156,9 +156,16 @@ class TodoController extends ChangeNotifier {
   }
 
   TodoItemModel toggleCompleted(TodoItemModel item) {
+    final nextCompleted = !item.completed;
+    // If checking off a due-today/overdue task while viewing My Day, stamp
+    // myDayDate=today so it stays visible under My Day -> Completed instead of
+    // vanishing from the list.
+    final stampMyDay =
+        nextCompleted && filter == TodoSmartFilter.myDay && !item.isInMyDay(today);
     final updated = repository.updateTodoItem(
       id: item.id,
-      completed: !item.completed,
+      completed: nextCompleted,
+      myDayDate: stampMyDay ? today : null,
     );
     refresh();
     return updated;

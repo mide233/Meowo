@@ -59,18 +59,33 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   }
 
   void _loadMemo() {
-    final existing =
-        memoController.memoById(widget.memoId) ??
-        widget.workspace.repository.getMemo(widget.memoId);
-    _memo = existing;
-    _basic.text = existing.basicMarkdown;
-    _detail.text = existing.detailMarkdown;
+    try {
+      final existing =
+          memoController.memoById(widget.memoId) ??
+          widget.workspace.repository.getMemo(widget.memoId);
+      _memo = existing;
+      _basic.text = existing.basicMarkdown;
+      _detail.text = existing.detailMarkdown;
+    } catch (_) {
+      _memo = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).maybePop();
+      });
+    }
   }
 
   void _onControllerUpdated() {
     if (!mounted) return;
     final latest = memoController.memoById(widget.memoId);
     if (latest != null) {
+      final prev = _memo;
+      final metadataChanged =
+          prev == null ||
+          prev.pinned != latest.pinned ||
+          prev.updatedAt != latest.updatedAt ||
+          prev.basicAssets.length != latest.basicAssets.length ||
+          prev.detailAssets.length != latest.detailAssets.length;
+      if (!metadataChanged) return;
       setState(() {
         _memo = latest;
         if (!_dirty) {
@@ -90,7 +105,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     _debounce?.cancel();
     memoController.removeListener(_onControllerUpdated);
     if (_dirty && !_readOnly) {
-      _saveSync();
+      _flushOnDispose();
     }
     _basic.dispose();
     _detail.dispose();
@@ -99,15 +114,34 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     super.dispose();
   }
 
+  void _flushOnDispose() {
+    final current = _memo;
+    if (current == null || _readOnly || !_dirty) return;
+    _dirty = false;
+    try {
+      widget.workspace.repository.updateMemo(
+        id: current.id,
+        basicMarkdown: _basic.text,
+        detailMarkdown: _detail.text,
+      );
+      scheduleMicrotask(() {
+        memoController.refresh();
+      });
+    } catch (_) {
+      // Best-effort flush during widget teardown.
+    }
+  }
+
   void _scheduleSave() {
     if (_readOnly) return;
+    final wasClean = !_dirty && !_saveFailed;
     _dirty = true;
     _saveFailed = false;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 550), () {
       _saveSync();
     });
-    if (mounted) setState(() {});
+    if (wasClean && mounted) setState(() {});
   }
 
   bool _saveSync() {
@@ -332,9 +366,59 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    _dirty = false;
-    memoController.deleteMemo(current.id);
-    Navigator.of(context).pop();
+    try {
+      final openTab = widget.workspace.tabs
+          .where((t) => t.documentId == current.documentId)
+          .firstOrNull;
+      if (openTab != null) {
+        await widget.workspace.closeTab(openTab);
+      }
+      memoController.deleteMemo(current.id);
+      _dirty = false;
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, error))),
+        );
+    }
+  }
+
+  Future<void> _handleLeave() async {
+    if (_saveSync()) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    if (!mounted) return;
+    final l10n = context.l10n;
+    final discard = await showMeowoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.saveFailed),
+        content: Text(l10n.saveFailedBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.close),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      _dirty = false;
+      _saveFailed = false;
+      Navigator.of(context).pop();
+    }
   }
 
   Widget _buildFormatToolbar(BuildContext context) {
@@ -356,16 +440,17 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 children: [
                   if (icon != null) ...[
                     Icon(icon, size: 15, color: scheme.onSurface),
-                    const SizedBox(width: 4),
+                    if (label.isNotEmpty) const SizedBox(width: 4),
                   ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
+                  if (label.isNotEmpty)
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -394,11 +479,12 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
           chip('</>', () => _wrapSelection('`', '`', 'code')),
           chip('>', () => _prefixLine('> ')),
           chip('•', () => _prefixLine('- ')),
-          chip('☑', () => _prefixLine('- [ ] ')),
+          chip('', () => _prefixLine('- [ ] '), icon: Icons.check_box_outlined),
           chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
           chip(
-            '⊞',
+            '',
             () => _prefixLine('| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n'),
+            icon: Icons.grid_on_outlined,
           ),
           chip(
             l10n.memoAddImage,
@@ -460,8 +546,20 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  onPressed: () =>
-                      unawaited(memoController.openMemoAsset(documentId, file)),
+                  onPressed: () async {
+                    try {
+                      await memoController.openMemoAsset(documentId, file);
+                    } catch (error) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(describeError(context.l10n, error)),
+                          ),
+                        );
+                    }
+                  },
                   onDeleted: _readOnly
                       ? null
                       : () => _removeAsset(file, fromDetail: isDetail),
@@ -509,22 +607,27 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       return Scaffold(appBar: AppBar());
     }
 
+    final previewSheet = MarkdownStyleSheet.fromTheme(
+      Theme.of(context),
+    ).copyWith(
+      p: TextStyle(fontSize: 14.5, height: 1.5, color: scheme.onSurface),
+      codeblockDecoration: BoxDecoration(
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(10),
+      ),
+    );
     return PopScope(
       canPop: !_dirty && !_saveFailed,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_saveSync() && mounted) {
-          Navigator.of(context).pop();
-        }
+        unawaited(_handleLeave());
       },
       child: Scaffold(
         backgroundColor: MeowoSurface.pageColor(scheme),
         appBar: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
-            onPressed: () {
-              if (_saveSync() && mounted) Navigator.of(context).pop();
-            },
+            onPressed: () => unawaited(_handleLeave()),
           ),
           title: Row(
             children: [
@@ -545,23 +648,39 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
             ],
           ),
           actions: [
-            SizedBox(
-              width: 132,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: MeowoSegmentedControl<bool>(
-                  value: _previewMode,
-                  onChanged: (next) {
-                    if (next) _saveSync();
-                    setState(() => _previewMode = next);
-                  },
-                  segments: [
-                    MeowoSegment(value: false, label: l10n.memoEditMode),
-                    MeowoSegment(value: true, label: l10n.memoPreviewMode),
-                  ],
+            if (MediaQuery.sizeOf(context).width >= 400 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 18)
+              SizedBox(
+                width: 124,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: MeowoSegmentedControl<bool>(
+                    value: _previewMode,
+                    onChanged: (next) {
+                      if (next) _saveSync();
+                      setState(() => _previewMode = next);
+                    },
+                    segments: [
+                      MeowoSegment(value: false, label: l10n.memoEditMode),
+                      MeowoSegment(value: true, label: l10n.memoPreviewMode),
+                    ],
+                  ),
                 ),
+              )
+            else
+              IconButton(
+                tooltip:
+                    _previewMode ? l10n.memoEditMode : l10n.memoPreviewMode,
+                icon: Icon(
+                  _previewMode
+                      ? Icons.edit_outlined
+                      : Icons.visibility_outlined,
+                ),
+                onPressed: () {
+                  if (!_previewMode) _saveSync();
+                  setState(() => _previewMode = !_previewMode);
+                },
               ),
-            ),
             if (!_readOnly)
               IconButton(
                 tooltip: memo.pinned ? l10n.memoUnpin : l10n.memoPin,
@@ -672,6 +791,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                 : _basic.text,
                             selectable: true,
                             softLineBreak: true,
+                            styleSheet: previewSheet,
                           )
                         else
                           TextField(
@@ -738,6 +858,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                 : _detail.text,
                             selectable: true,
                             softLineBreak: true,
+                            styleSheet: previewSheet,
                           )
                         else
                           TextField(

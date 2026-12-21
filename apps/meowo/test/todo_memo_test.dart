@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
+import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
@@ -168,5 +169,103 @@ void main() {
 
     final saved = workspace.repository.getMemo(bubbleId);
     expect(saved.detailMarkdown, contains('Expanded Detail'));
+  });
+
+  test('Completing a due-today task in My Day retains it in My Day completed', () {
+    final todo = workspace.todoController;
+    todo.selectSmartFilter(TodoSmartFilter.tasks);
+    final dueTodayOnly = todo.addTask(
+      title: 'Pay utility bill',
+      dueDate: todo.today,
+    );
+    expect(dueTodayOnly.myDayDate, isNull);
+
+    todo.selectSmartFilter(TodoSmartFilter.myDay);
+    expect(todo.activeItems.map((i) => i.id), contains(dueTodayOnly.id));
+
+    todo.toggleCompleted(dueTodayOnly);
+    expect(todo.completedItems.map((i) => i.id), contains(dueTodayOnly.id));
+  });
+
+  test('Memo referenced assets are protected from canvas deleteAsset', () async {
+    final memoCtrl = workspace.memoController;
+    final sampleFile = File('${tempDir.path}/attached.txt');
+    await sampleFile.writeAsString('memo protected payload');
+
+    final sent = await memoCtrl.sendMemo(
+      basicMarkdown: 'Keep this file safe',
+      attachments: [
+        StagedMemoAttachment(
+          picked: PickedFile(
+            path: sampleFile.path,
+            name: 'attached.txt',
+            mime: 'text/plain',
+            size: 22,
+          ),
+          isImage: false,
+        ),
+      ],
+    );
+    final assetId = sent.basicAssets.first.assetId;
+    final listed = workspace.repository.listAssets(sent.documentId);
+    expect(listed.singleWhere((a) => a.id == assetId).referenced, isTrue);
+    expect(
+      () => workspace.repository.deleteAsset(sent.documentId, assetId),
+      throwsA(
+        isA<MeowoException>().having((e) => e.code, 'code', 'asset_in_use'),
+      ),
+    );
+  });
+
+  testWidgets('Tablet layout with open document tab switches Library/To Do/Memos without duplicate GlobalKey', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.runAsync(() async {
+      await workspace.createDocument(
+        title: 'Open Tab Note',
+        kind: DocumentKind.paged,
+      );
+      workspace.showLibrary();
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('home-nav-rail')), findsOneWidget);
+    // Switch to To Do and Memos while the open-document top tab bar is active.
+    await tester.tap(find.text('To Do'));
+    await tester.pumpAndSettle();
+    expect(workspace.homeSection, HomeSection.todo);
+
+    await tester.tap(find.text('Memos'));
+    await tester.pumpAndSettle();
+    expect(workspace.homeSection, HomeSection.memo);
+
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(workspace.homeSection, HomeSection.library);
+  });
+
+  testWidgets('Phone layout hides bottom NavigationBar when soft keyboard is visible', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('home-nav-bar')), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-nav-bar')), findsNothing);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-nav-bar')), findsOneWidget);
   });
 }

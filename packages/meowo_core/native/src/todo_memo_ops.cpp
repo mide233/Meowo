@@ -266,6 +266,38 @@ bool todo_list_exists(Database& db, const std::string& id) {
 }  // namespace
 
 // ---------------------------------------------------------------------------
+// Workspace helpers for Todo & Memo
+// ---------------------------------------------------------------------------
+
+void Workspace::require_todo_memo_tables() const {
+  if (!has_todo_memo_tables_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Workspace must be migrated to schema v3 for Todo and Memo writes");
+  }
+}
+
+std::unordered_set<std::string> Workspace::memo_referenced_asset_ids(
+    const std::string& document_id) const {
+  std::unordered_set<std::string> refs;
+  if (!has_todo_memo_tables_ || !safe_id(document_id)) return refs;
+  Statement stmt(
+      db_->get(),
+      "SELECT basic_assets_json, detail_assets_json FROM memos WHERE document_id=? LIMIT 1;");
+  stmt.bind_text(1, document_id);
+  if (!stmt.step_row()) return refs;
+  for (int col = 0; col < 2; ++col) {
+    const json arr = parse_stored_assets(stmt.column_text(col));
+    for (const auto& entry : arr) {
+      if (entry.is_object()) {
+        const std::string aid = json_string(entry, "assetId");
+        if (!aid.empty()) refs.insert(aid);
+      }
+    }
+  }
+  return refs;
+}
+
+// ---------------------------------------------------------------------------
 // Todo List ops
 // ---------------------------------------------------------------------------
 
@@ -285,6 +317,7 @@ json Workspace::list_todo_lists() {
 
 json Workspace::create_todo_list(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string name = trim(validate_utf8_text(
       require_string_field(request, "name", false), "List name",
       kMaxTodoListNameBytes, false));
@@ -326,6 +359,7 @@ json Workspace::create_todo_list(const json& request) {
 
 json Workspace::update_todo_list(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid todo list id");
 
@@ -400,6 +434,7 @@ json Workspace::update_todo_list(const json& request) {
 
 json Workspace::delete_todo_list(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid todo list id");
   if (!todo_list_exists(*db_, id)) {
@@ -473,7 +508,9 @@ json Workspace::list_todo_items(const json& request) {
     throw CoreError("bad_request", "Unknown todo filter: " + filter);
   }
   if (!query.empty()) {
-    sql += " AND (title LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR steps_json LIKE ? ESCAPE '\\')";
+    sql += " AND (title LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' "
+           "OR EXISTS (SELECT 1 FROM json_each(steps_json) "
+           "WHERE json_extract(value, '$.title') LIKE ? ESCAPE '\\'))";
   }
   if (filter == "planned") {
     sql += " ORDER BY completed ASC, due_date ASC, important DESC, created_at DESC;";
@@ -542,6 +579,7 @@ json Workspace::list_todo_items(const json& request) {
 
 json Workspace::create_todo_item(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string title = trim(validate_utf8_text(
       require_string_field(request, "title", false), "Todo title",
       kMaxTodoTitleBytes, false));
@@ -618,6 +656,7 @@ json Workspace::create_todo_item(const json& request) {
 
 json Workspace::update_todo_item(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid todo item id");
 
@@ -746,6 +785,7 @@ json Workspace::update_todo_item(const json& request) {
 
 json Workspace::delete_todo_item(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid todo item id");
   Statement check(db_->get(), "SELECT 1 FROM todo_items WHERE id=? LIMIT 1;");
@@ -777,7 +817,10 @@ json Workspace::list_memos(const json& request) {
   if (pinned_only) where += " AND pinned=1";
   if (!query.empty()) {
     where += " AND (basic_markdown LIKE ? ESCAPE '\\' OR detail_markdown LIKE ? ESCAPE '\\' "
-             "OR basic_assets_json LIKE ? ESCAPE '\\' OR detail_assets_json LIKE ? ESCAPE '\\')";
+             "OR EXISTS (SELECT 1 FROM json_each(basic_assets_json) "
+             "WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\\') "
+             "OR EXISTS (SELECT 1 FROM json_each(detail_assets_json) "
+             "WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\\'))";
   }
 
   int64_t total = 0;
@@ -794,11 +837,13 @@ json Workspace::list_memos(const json& request) {
     if (cstmt.step_row()) total = cstmt.column_int64(0);
   }
 
+  // Fetch the newest `limit` memos (DESC) and reverse to ascending IM order so
+  // memo #501+ never disappears behind the oldest 500 messages.
   const std::string sql =
       "SELECT id, document_id, basic_markdown, detail_markdown, "
       "basic_assets_json, detail_assets_json, pinned, created_at, updated_at "
       "FROM memos" +
-      where + " ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?;";
+      where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;";
   Statement stmt(db_->get(), sql.c_str());
   int idx = 1;
   if (!query.empty()) {
@@ -811,9 +856,14 @@ json Workspace::list_memos(const json& request) {
   stmt.bind_int64(idx++, limit);
   stmt.bind_int64(idx++, offset);
 
-  json memos = json::array();
+  std::vector<json> collected;
   while (stmt.step_row()) {
-    memos.push_back(memo_from_stmt(stmt));
+    collected.push_back(memo_from_stmt(stmt));
+  }
+  std::reverse(collected.begin(), collected.end());
+  json memos = json::array();
+  for (auto& item : collected) {
+    memos.push_back(std::move(item));
   }
   return json{{"memos", memos}, {"total", total}};
 }
@@ -838,6 +888,7 @@ json Workspace::get_memo(const json& request) {
 
 json Workspace::create_memo(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string basic_md = validate_utf8_text(
       optional_string_field(request, "basicMarkdown").value_or(""),
       "basicMarkdown", kMaxMemoMarkdownBytes, true);
@@ -862,7 +913,7 @@ json Workspace::create_memo(const json& request) {
   const int64_t ts = now_ms();
   const std::string title = validate_title(derive_memo_title(basic_md, detail_md));
   const std::string combined_md = combine_memo_markdown(basic_md, detail_md);
-  const json paper = paper_from_request(json{{"paperPreset", "A4"}});
+  const json paper = paper_from_request(json{{"paper", {{"preset", "A4"}}}});
 
   // Create a genuine single-page .meowo package backing this memo so streaming
   // assets (images & attachments), Markdown export, .meowo export, and full
@@ -890,7 +941,7 @@ json Workspace::create_memo(const json& request) {
                    {"body", json{{"markdown", combined_md},
                                  {"fontSize", 16.0},
                                  {"lineHeight", 1.55},
-                                 {"color", 0xFF1F2328},
+                                 {"color", "#1F2328"},
                                  {"align", "left"},
                                  {"opacity", 1.0}}}};
     insert_page_row(doc, page_json);
@@ -964,6 +1015,7 @@ json Workspace::create_memo(const json& request) {
 
 json Workspace::update_memo(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid memo id");
 
@@ -1036,7 +1088,7 @@ json Workspace::update_memo(const json& request) {
         body["markdown"] = combined_md;
         if (!body.contains("fontSize")) body["fontSize"] = 16.0;
         if (!body.contains("lineHeight")) body["lineHeight"] = 1.55;
-        if (!body.contains("color")) body["color"] = 0xFF1F2328;
+        if (!body.contains("color")) body["color"] = "#1F2328";
         if (!body.contains("align")) body["align"] = "left";
         if (!body.contains("opacity")) body["opacity"] = 1.0;
         Statement upd_page(doc.get(), "UPDATE pages SET body_json=? WHERE id=?;");
@@ -1088,6 +1140,7 @@ json Workspace::update_memo(const json& request) {
 
 json Workspace::delete_memo(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid memo id");
 
@@ -1123,6 +1176,7 @@ json Workspace::delete_memo(const json& request) {
 
 json Workspace::promote_memo_to_note(const json& request) {
   require_writable();
+  require_todo_memo_tables();
   const std::string id = require_string_field(request, "id");
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid memo id");
 

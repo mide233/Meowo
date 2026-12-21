@@ -1107,6 +1107,10 @@ void Workspace::reconcile_catalog() {
     del.bind_text(1, id);
     del.step_done();
   }
+  if (has_todo_memo_tables_) {
+    db_->exec(
+        "DELETE FROM memos WHERE document_id NOT IN (SELECT id FROM documents);");
+  }
   tx.commit();
 }
 
@@ -1580,6 +1584,11 @@ json Workspace::purge_document(const json& request) {
     }
   }
   Transaction tx(*db_);
+  if (has_todo_memo_tables_) {
+    Statement del_memo(db_->get(), "DELETE FROM memos WHERE document_id=?;");
+    del_memo.bind_text(1, id);
+    del_memo.step_done();
+  }
   Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
   stmt.bind_text(1, id);
   stmt.step_done();
@@ -1676,6 +1685,14 @@ json Workspace::bulk_purge_documents(const json& request) {
   }
   if (!removed_ids.empty()) {
     Transaction tx(*db_);
+    if (has_todo_memo_tables_) {
+      Statement del_memo(db_->get(), "DELETE FROM memos WHERE document_id=?;");
+      for (const auto& id : removed_ids) {
+        del_memo.reset();
+        del_memo.bind_text(1, id);
+        del_memo.step_done();
+      }
+    }
     Statement stmt(db_->get(), "DELETE FROM documents WHERE id=?;");
     for (const auto& id : removed_ids) {
       stmt.reset();
@@ -1713,6 +1730,14 @@ json Workspace::empty_trash() {
   }
   if (!removed_ids.empty()) {
     Transaction tx(*db_);
+    if (has_todo_memo_tables_) {
+      Statement del_memo(db_->get(), "DELETE FROM memos WHERE document_id=?;");
+      for (const auto& id : removed_ids) {
+        del_memo.reset();
+        del_memo.bind_text(1, id);
+        del_memo.step_done();
+      }
+    }
     Statement del(db_->get(), "DELETE FROM documents WHERE id=?;");
     for (const auto& id : removed_ids) {
       del.reset();
@@ -1934,13 +1959,34 @@ json Workspace::asset_info(const json& request) {
 json Workspace::list_assets(const json& request) {
   const std::string document_id = require_string_field(request, "documentId");
   Database doc = open_document_db(document_path(document_id), true);
-  return list_document_assets(doc);
+  json out = list_document_assets(doc);
+  const auto memo_refs = memo_referenced_asset_ids(document_id);
+  if (!memo_refs.empty() && out.contains("assets") && out["assets"].is_array()) {
+    for (auto& asset : out["assets"]) {
+      const std::string aid = json_string(asset, "id");
+      if (memo_refs.find(aid) != memo_refs.end()) {
+        asset["referenced"] = true;
+        if (!asset.contains("references") || !asset["references"].is_array()) {
+          asset["references"] = json::array();
+        }
+        asset["references"].push_back(json{{"type", "memo"}});
+        asset["referenceCount"] =
+            static_cast<int64_t>(asset["references"].size());
+      }
+    }
+  }
+  return out;
 }
 
 json Workspace::delete_asset(const json& request) {
   require_writable();
   const std::string document_id = require_string_field(request, "documentId");
   const std::string asset_id = require_string_field(request, "assetId");
+  const auto memo_refs = memo_referenced_asset_ids(document_id);
+  if (memo_refs.find(asset_id) != memo_refs.end()) {
+    throw CoreError("asset_in_use",
+                    "Asset is still referenced by a memo");
+  }
   const fs::path path = document_path(document_id);
   {
     Database doc = open_document_db(path, false);

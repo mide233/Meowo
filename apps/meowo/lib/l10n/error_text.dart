@@ -23,7 +23,8 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'text_layer_too_large' => l10n.errorTextLayerTooLarge,
     'page_reader_failed' => l10n.errorPageReaderFailed,
     'outline_load_failed' => l10n.errorOutlineLoadFailed,
-    'document_not_found' || 'page_not_found' || 'invalid_document_format' =>
+    'document_not_found' || 'page_not_found' || 'invalid_document_format' ||
+    'todo_not_found' || 'todo_list_not_found' || 'memo_not_found' =>
       l10n.errorDocumentNotFound,
     'legacy_document_format' || 'unsupported_document_version' => l10n.errorLegacyDocument,
     'out_of_memory' => l10n.errorOutOfMemory,

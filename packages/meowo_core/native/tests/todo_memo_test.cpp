@@ -210,10 +210,23 @@ TEST(TodoMemo, MemoLifecycleAssetsMarkdownExportAndPromoteToNote) {
   EXPECT_GT(exported["size"].get<int64_t>(), 0);
   EXPECT_TRUE(fs::exists(md_target));
 
-  // Search memos by text & attachment name.
+  // Search memos by text & attachment name without JSON key false positives.
   const json found = core.call({{"op", "list_memos"}, {"query", "sketch.txt"}});
   ASSERT_EQ(found["memos"].size(), 1u);
   EXPECT_EQ(found["memos"][0]["id"], memo_id);
+  const json no_false_pos = core.call({{"op", "list_memos"}, {"query", "assetId"}});
+  EXPECT_TRUE(no_false_pos["memos"].empty());
+
+  // Asset referenced by memo reports referenced=true and resists deletion.
+  const json listed_assets =
+      core.call({{"op", "list_assets"}, {"documentId", doc_id}});
+  ASSERT_EQ(listed_assets["assets"].size(), 1u);
+  EXPECT_EQ(listed_assets["assets"][0]["referenced"], true);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "delete_asset"},
+                 {"documentId", doc_id},
+                 {"assetId", asset_id}}),
+      "asset_in_use");
 
   // Promote memo to a full Library Note: zero-copy, immediately visible in Library.
   const json promoted = core.call(

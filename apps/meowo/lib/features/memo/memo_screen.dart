@@ -115,7 +115,11 @@ class _MemoScreenState extends State<MemoScreen> {
             ? const ['png', 'jpg', 'jpeg', 'webp', 'gif']
             : null,
       );
-      if (picked == null || !mounted) return;
+      if (picked == null) return;
+      if (!mounted) {
+        await discardPickedFile(picked);
+        return;
+      }
       final isImg = imageOnly || picked.mime.startsWith('image/');
       setState(() {
         _staged.add(StagedMemoAttachment(picked: picked, isImage: isImg));
@@ -135,25 +139,24 @@ class _MemoScreenState extends State<MemoScreen> {
     if (text.isEmpty && _staged.isEmpty) return;
     final toSend = List<StagedMemoAttachment>.of(_staged);
     await _guard(() async {
-      try {
-        await memoController.sendMemo(
-          basicMarkdown: text,
-          attachments: toSend,
-        );
-        if (!mounted) return;
-        _composer.clear();
-        setState(() {
-          _staged.clear();
-        });
-        unawaited(HapticFeedback.lightImpact());
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _scrollToBottom(jump: false),
-        );
-      } finally {
-        for (final item in toSend) {
-          await discardPickedFile(item.picked);
-        }
+      await memoController.sendMemo(
+        basicMarkdown: text,
+        attachments: toSend,
+      );
+      // Only discard picked temp files AFTER sendMemo succeeds so a failed
+      // send keeps staged files intact on disk for retry.
+      for (final item in toSend) {
+        await discardPickedFile(item.picked);
       }
+      if (!mounted) return;
+      _composer.clear();
+      setState(() {
+        _staged.clear();
+      });
+      unawaited(HapticFeedback.lightImpact());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToBottom(jump: false),
+      );
     });
   }
 
@@ -196,6 +199,7 @@ class _MemoScreenState extends State<MemoScreen> {
   }
 
   Future<void> _openDetail(MemoItemModel memo) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => MemoDetailScreen(
@@ -230,7 +234,15 @@ class _MemoScreenState extends State<MemoScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    await _guard(() => memoController.deleteMemo(memo.id));
+    await _guard(() async {
+      final openTab = widget.workspace.tabs
+          .where((t) => t.documentId == memo.documentId)
+          .firstOrNull;
+      if (openTab != null) {
+        await widget.workspace.closeTab(openTab);
+      }
+      memoController.deleteMemo(memo.id);
+    });
   }
 
   Future<void> _promoteMemo(MemoItemModel memo) async {
@@ -251,7 +263,7 @@ class _MemoScreenState extends State<MemoScreen> {
     final now = DateTime.now();
     final dayKey = formatIsoDate(dt);
     final todayKey = formatIsoDate(now);
-    final yesterdayKey = formatIsoDate(now.subtract(const Duration(days: 1)));
+    final yesterdayKey = formatIsoDate(DateTime(now.year, now.month, now.day - 1));
     if (dayKey == todayKey) return l10n.memoToday;
     if (dayKey == yesterdayKey) return l10n.memoYesterday;
     return dayKey;
@@ -267,10 +279,6 @@ class _MemoScreenState extends State<MemoScreen> {
   Widget _buildComposer(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final canSend =
-        !memoController.readOnly &&
-        !memoController.sending &&
-        (_composer.text.trim().isNotEmpty || _staged.isNotEmpty);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
@@ -377,7 +385,10 @@ class _MemoScreenState extends State<MemoScreen> {
                   _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
                   _MiniMdChip('>', () => _prefixComposerLine('> ')),
                   _MiniMdChip('•', () => _prefixComposerLine('- ')),
-                  _MiniMdChip('☑', () => _prefixComposerLine('- [ ] ')),
+                  _MiniMdChip.icon(
+                    icon: Icons.check_box_outlined,
+                    onTap: () => _prefixComposerLine('- [ ] '),
+                  ),
                 ],
               ),
             ),
@@ -427,7 +438,6 @@ class _MemoScreenState extends State<MemoScreen> {
                     minLines: 1,
                     maxLines: 5,
                     keyboardType: TextInputType.multiline,
-                    onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       hintText: l10n.memoComposerHint,
                       border: InputBorder.none,
@@ -441,21 +451,30 @@ class _MemoScreenState extends State<MemoScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              FilledButton(
-                key: const ValueKey('memo-composer-send'),
-                onPressed: canSend ? _send : null,
-                style: FilledButton.styleFrom(
-                  shape: const CircleBorder(),
-                  minimumSize: const Size(42, 42),
-                  padding: EdgeInsets.zero,
-                ),
-                child: memoController.sending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.arrow_upward_rounded, size: 21),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _composer,
+                builder: (context, value, _) {
+                  final canSend =
+                      !memoController.readOnly &&
+                      !memoController.sending &&
+                      (value.text.trim().isNotEmpty || _staged.isNotEmpty);
+                  return FilledButton(
+                    key: const ValueKey('memo-composer-send'),
+                    onPressed: canSend ? _send : null,
+                    style: FilledButton.styleFrom(
+                      shape: const CircleBorder(),
+                      minimumSize: const Size(42, 42),
+                      padding: EdgeInsets.zero,
+                    ),
+                    child: memoController.sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.arrow_upward_rounded, size: 21),
+                  );
+                },
               ),
             ],
           ),
@@ -693,16 +712,19 @@ class _MemoScreenState extends State<MemoScreen> {
 }
 
 class _MiniMdChip extends StatelessWidget {
-  const _MiniMdChip(this.label, this.onTap);
+  const _MiniMdChip(this.label, this.onTap) : icon = null;
+  const _MiniMdChip.icon({required IconData this.icon, required this.onTap})
+    : label = null;
 
-  final String label;
+  final String? label;
+  final IconData? icon;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsetsDirectional.only(end: 6),
       child: Material(
         color: MeowoSurface.blockColor(scheme),
         borderRadius: BorderRadius.circular(8),
@@ -712,14 +734,16 @@ class _MiniMdChip extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
-              ),
+              child: icon != null
+                  ? Icon(icon, size: 15, color: scheme.onSurface)
+                  : Text(
+                      label!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
             ),
           ),
         ),
@@ -856,9 +880,25 @@ class _MemoBubbleCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 12),
                               ),
-                              onPressed: () => unawaited(
-                                controller.openMemoAsset(memo.documentId, file),
-                              ),
+                              onPressed: () async {
+                                try {
+                                  await controller.openMemoAsset(
+                                    memo.documentId,
+                                    file,
+                                  );
+                                } catch (error) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          describeError(context.l10n, error),
+                                        ),
+                                      ),
+                                    );
+                                }
+                              },
                             ),
                         ],
                       ),
@@ -1038,27 +1078,44 @@ class MemoImageThumbTile extends StatelessWidget {
   final VoidCallback? onRemove;
 
   Future<void> _openFullScreen(BuildContext context) async {
-    final path = await controller.extractMemoAssetToTemp(documentId, asset);
-    if (!context.mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
+    try {
+      final path = await controller.extractMemoAssetToTemp(documentId, asset);
+      if (!context.mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
             backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: Text(asset.name),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 0.5,
-              maxScale: 5.0,
-              child: Image.file(File(path)),
+            appBar: AppBar(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              title: Text(asset.name),
+            ),
+            body: Center(
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 5.0,
+                child: Image.file(
+                  File(path),
+                  cacheWidth: 2048,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white70,
+                    size: 48,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(describeError(context.l10n, error))),
+        );
+    }
   }
 
   @override

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace meowo {
@@ -65,6 +66,9 @@ class Workspace {
   void reconcile_catalog();
   void cleanup_import_artifacts();
   void require_writable() const;
+  void require_todo_memo_tables() const;
+  std::unordered_set<std::string> memo_referenced_asset_ids(
+      const std::string& document_id) const;
   std::filesystem::path documents_dir() const { return root_ / "documents"; }
   std::filesystem::path document_path(const std::string& id) const;
   std::filesystem::path import_dir() const { return root_ / ".import"; }
