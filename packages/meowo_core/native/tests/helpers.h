@@ -100,6 +100,8 @@ std::string pdf_page_text(const fs::path& path, int page_index);
 std::string pdf_page_content(const fs::path& path, int page_index);
 void write_encrypted_pdf(const fs::path& source, const fs::path& target,
                          const std::string& password);
+void write_owner_locked_pdf(const fs::path& source, const fs::path& target,
+                            const std::string& owner_password);
 #endif
 
 }  // namespace meowo_test

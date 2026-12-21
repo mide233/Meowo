@@ -318,7 +318,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final compact = MediaQuery.sizeOf(context).height < 720;
-    final panelHeight = compact ? 184.0 : 226.0;
+    final panelHeight = compact ? 184.0 : 256.0;
 
     return ListenableBuilder(
       listenable: Listenable.merge([controller, controller.brushState]),
@@ -434,16 +434,48 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                         constraints.maxWidth,
                         constraints.maxHeight,
                       );
-                      final scale = viewSize.width / math.max(1.0, box.width);
+                      final requestedScale =
+                          controller.brushState.zoomWindowScale;
+                      final maxW = math.max(80.0, page.width - 16.0);
+                      final maxH = math.max(48.0, page.height - 16.0);
+                      // Derive box width & height from the real viewport and
+                      // magnification factor so the overview box on CanvasView
+                      // always matches the Zoom Window 1:1 on phones, split
+                      // panes, and wide landscape tablets alike.
+                      var scale = requestedScale;
+                      var boxW = viewSize.width / math.max(0.5, scale);
+                      var boxH = viewSize.height / math.max(0.5, scale);
+                      if (boxW > maxW) {
+                        boxW = maxW;
+                        scale = viewSize.width / math.max(1.0, boxW);
+                        boxH = viewSize.height / math.max(0.5, scale);
+                      }
+                      if (boxH > maxH) {
+                        boxH = maxH;
+                        scale = viewSize.height / math.max(1.0, boxH);
+                        boxW = (viewSize.width / math.max(0.5, scale))
+                            .clamp(80.0, maxW)
+                            .toDouble();
+                      }
                       final syncedBox = Rect.fromLTWH(
-                        box.left,
-                        box.top,
-                        box.width,
-                        (viewSize.height / math.max(0.01, scale)).clamp(
-                          40.0,
-                          math.max(40.0, page.height),
-                        ),
+                        box.left.clamp(0.0, math.max(0.0, page.width - boxW)),
+                        box.top.clamp(0.0, math.max(0.0, page.height - boxH)),
+                        boxW,
+                        boxH,
                       );
+                      if ((box.width - syncedBox.width).abs() >= 1.0 ||
+                          (box.height - syncedBox.height).abs() >= 1.0 ||
+                          (box.left - syncedBox.left).abs() >= 1.0 ||
+                          (box.top - syncedBox.top).abs() >= 1.0) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted || controller.isDisposed) return;
+                          controller.brushState.syncZoomWindowGeometry(
+                            syncedBox.width,
+                            syncedBox.height,
+                            pageSize: pageSize,
+                          );
+                        });
+                      }
                       return ClipRect(
                         child: Listener(
                           behavior: HitTestBehavior.opaque,

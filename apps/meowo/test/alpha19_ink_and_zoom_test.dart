@@ -128,6 +128,18 @@ void main() {
       expect(state.zoomWindowBox.top, greaterThan(100));
       expect(state.zoomWindowBox.left, closeTo(40, 0.01));
     });
+
+    test('BrushState syncZoomWindowGeometry matches wide tablet viewport aspect ratio', () {
+      final state = BrushState();
+      const page = Size(595.276, 841.89);
+      state.setZoomWindowOpen(true, pageSize: page);
+      // Simulate wide landscape tablet (1238x220 dp at 2.5x -> 495.2 x 88.0 pt).
+      state.syncZoomWindowGeometry(495.2, 88.0, pageSize: page);
+      expect(state.zoomWindowBox.width, closeTo(495.2, 0.5));
+      expect(state.zoomWindowBox.height, closeTo(88.0, 0.5));
+      expect(state.zoomWindowBox.right, lessThanOrEqualTo(page.width));
+      expect(state.zoomWindowBox.bottom, lessThanOrEqualTo(page.height));
+    });
   });
 
   group('Alpha.19 EditorController post-edit & multi-brush', () {

@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
+import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
+import 'package:meowo/data/repository.dart';
 import 'package:meowo/features/editor/epub_reflow_view.dart';
+import 'package:meowo/features/library/document_cover_cache.dart';
 import 'package:meowo/l10n/l10n.dart';
 import 'package:meowo/ui/theme.dart';
 
@@ -160,4 +163,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('DocumentCoverCache falls back to Page 0 PNG snapshot when RGBA unavailable', (tester) async {
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final epubPath = File(
+      '${Directory.current.path}/../../packages/meowo_core/native/tests/fixtures/sample.epub',
+    );
+    if (!epubPath.existsSync()) return;
+    final imported = (await tester.runAsync(
+      () => harness.repository.importBook(epubPath.path, preRenderSnapshots: true),
+    ))!;
+    final docs = harness.repository.listDocuments();
+    final summary = docs.firstWhere((d) => d.id == imported.id);
+    // Simulate a book whose native RGBA render throws (e.g. password-encrypted book).
+    final coverCache = DocumentCoverCache(
+      repository: _SnapshotOnlyCoverRepo(harness.repository),
+    );
+    addTearDown(coverCache.dispose);
+    await tester.runAsync(() async {
+      coverCache.ensureLoaded(summary);
+      for (var i = 0; i < 40 && coverCache.peek(summary) == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    expect(coverCache.peek(summary), isNotNull);
+  });
+}
+
+class _SnapshotOnlyCoverRepo extends MeowoRepository {
+  _SnapshotOnlyCoverRepo(this._inner)
+      : super(core: _inner.core, libraryRoot: _inner.libraryRoot);
+  final MeowoRepository _inner;
+
+  @override
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
+    String documentId,
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async {
+    throw StateError('Encrypted book uses stored raster snapshots');
+  }
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) =>
+      _inner.getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+
+  @override
+  Future<({String path, int size, String mime})> extractAssetAsync(
+    String documentId,
+    String assetId,
+    String targetPath,
+  ) =>
+      _inner.extractAssetAsync(documentId, assetId, targetPath);
 }

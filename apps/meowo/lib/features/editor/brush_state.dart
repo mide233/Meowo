@@ -84,6 +84,35 @@ class BrushState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Synchronizes the target box dimensions to match the Zoom Window panel's
+  /// actual viewport aspect ratio and [zoomWindowScale] without shifting its
+  /// top-left anchor unless clamping against [pageSize] requires it.
+  void syncZoomWindowGeometry(
+    double width,
+    double height, {
+    required Size pageSize,
+  }) {
+    if (!width.isFinite ||
+        !height.isFinite ||
+        width < 40 ||
+        height < 24 ||
+        pageSize.isEmpty) {
+      return;
+    }
+    final next = _clampBoxToPage(
+      Rect.fromLTWH(_zoomWindowBox.left, _zoomWindowBox.top, width, height),
+      pageSize,
+    );
+    if ((next.left - _zoomWindowBox.left).abs() < 0.5 &&
+        (next.top - _zoomWindowBox.top).abs() < 0.5 &&
+        (next.width - _zoomWindowBox.width).abs() < 0.5 &&
+        (next.height - _zoomWindowBox.height).abs() < 0.5) {
+      return;
+    }
+    _zoomWindowBox = next;
+    notifyListeners();
+  }
+
   /// Translates the zoom box by [delta] in page coordinates.
   void moveZoomWindowBy(Offset delta, {Size? pageSize}) {
     setZoomWindowBox(

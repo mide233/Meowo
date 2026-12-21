@@ -415,6 +415,34 @@ void write_encrypted_pdf(const fs::path& source, const fs::path& target,
   fz_drop_context(ctx);
 }
 
+void write_owner_locked_pdf(const fs::path& source, const fs::path& target,
+                            const std::string& owner_password) {
+  fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+  if (!ctx) throw std::runtime_error("fz_new_context failed");
+  fz_register_document_handlers(ctx);
+  pdf_document* doc = nullptr;
+  fz_var(doc);
+  fz_try(ctx) {
+    doc = pdf_open_document(ctx, source.string().c_str());
+    if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "open failed");
+    pdf_write_options options = pdf_default_write_options;
+    options.do_encrypt = PDF_ENCRYPT_AES_256;
+    options.upwd_utf8[0] = '\0';  // Empty user open password
+    std::snprintf(options.opwd_utf8, sizeof(options.opwd_utf8), "%s",
+                  owner_password.c_str());
+    pdf_save_document(ctx, doc, target.string().c_str(), &options);
+  }
+  fz_always(ctx) {
+    if (doc) pdf_drop_document(ctx, doc);
+  }
+  fz_catch(ctx) {
+    const std::string message = fz_caught_message(ctx);
+    fz_drop_context(ctx);
+    throw std::runtime_error(message);
+  }
+  fz_drop_context(ctx);
+}
+
 std::string pdf_page_content(const fs::path& path, int page_index) {
   fz_context* ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
   if (!ctx) throw std::runtime_error("fz_new_context failed");

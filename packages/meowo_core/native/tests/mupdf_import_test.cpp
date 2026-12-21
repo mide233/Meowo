@@ -133,46 +133,50 @@ TEST(MupdfImport, ReadsLongUtf8MetadataWithoutSplittingCodepoints) {
   ASSERT_EQ(listed["items"].size(), 1u);
 }
 
-TEST(MupdfImport, OwnerOnlyEncryptedPdfIsMarkedEncryptedAndUsesRasterFallback) {
+TEST(MupdfImport, OwnerOnlyEncryptedPdfOpensFreelyWithLazyAndVectorSupport) {
   TempDir temp;
   Core core(temp.path);
   const fs::path plain = temp / "plain.pdf";
-  const fs::path encrypted = temp / "owner_only.pdf";
+  const fs::path owner_locked = temp / "owner_only.pdf";
   write_vector_pdf(plain);
-  write_owner_only_encrypted_pdf(plain, encrypted, "owner-secret");
+  write_owner_only_encrypted_pdf(plain, owner_locked, "owner-secret");
 
+  // Owner-only permission-locked PDFs (empty user open password) authenticate
+  // automatically in MuPDF and unlock full lazy rendering, outline/text reader
+  // tools, SVG vector pages, and vector PDF export.
   const json probe =
-      core.call({{"op", "probe_book"}, {"sourcePath", encrypted.string()}});
-  EXPECT_EQ(probe["encrypted"], true);
+      core.call({{"op", "probe_book"}, {"sourcePath", owner_locked.string()}});
+  EXPECT_EQ(probe["encrypted"], false);
   EXPECT_EQ(probe["needsPassword"], false);
   EXPECT_EQ(probe["pageCount"], 2);
 
   const json imported =
-      core.call({{"op", "import_book"}, {"sourcePath", encrypted.string()}});
+      core.call({{"op", "import_book"}, {"sourcePath", owner_locked.string()}});
   const std::string id = imported["id"];
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   const json& book = opened["document"]["book"];
-  EXPECT_EQ(book["encrypted"], true);
-  EXPECT_EQ(book["vector"], "raster");
-  EXPECT_EQ(book["vectorFallbackReason"], "encrypted_pdf");
+  EXPECT_EQ(book["encrypted"], false);
+  EXPECT_EQ(book["vector"], "svg");
+  EXPECT_EQ(book["renderMode"], "native_lazy");
 
-  EXPECT_CORE_ERROR(core.call({{"op", "render_book_pages_svg"},
-                               {"documentId", id},
-                               {"pageIndexes", json::array({0})}}),
-                    "vector_unavailable");
+  const json rendered = core.call({{"op", "render_book_pages_svg"},
+                                   {"documentId", id},
+                                   {"pageIndexes", json::array({0})}});
+  ASSERT_EQ(rendered["pages"].size(), 1u);
+  EXPECT_TRUE(rendered["failures"].empty());
+
   const auto svg_pages =
-      meowo::render_pdf_pages_svg_from_path(encrypted.string(), {0});
+      meowo::render_pdf_pages_svg_from_path(owner_locked.string(), {0});
   ASSERT_EQ(svg_pages.size(), 1u);
-  EXPECT_FALSE(svg_pages[0].ok);
-  EXPECT_NE(svg_pages[0].error.find("加密"), std::string::npos);
+  EXPECT_TRUE(svg_pages[0].ok);
+
   const fs::path target = temp / "owner-only-out.pdf";
   const json exported = core.call({{"op", "export_pdf"},
                                    {"documentId", id},
                                    {"targetPath", target.string()},
                                    {"pageIndexes", json::array({0})}});
-  EXPECT_TRUE(exported["vectorPages"].empty());
-  ASSERT_EQ(exported["fallbackPages"].size(), 1u);
-  EXPECT_EQ(exported["fallbackPages"][0]["reason"], "encrypted_pdf");
+  ASSERT_EQ(exported["vectorPages"].size(), 1u);
+  EXPECT_TRUE(exported["fallbackPages"].empty());
   EXPECT_TRUE(fs::exists(target));
 }
 

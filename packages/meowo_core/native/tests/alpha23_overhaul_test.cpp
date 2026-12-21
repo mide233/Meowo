@@ -543,6 +543,55 @@ TEST(Alpha23, FixedLayoutSvgEpubClippedTileMatchesFullPageExactly) {
   meowo_buffer_free(full);
 }
 
+TEST(Alpha23, OwnerPasswordOnlyPdfSupportsLazyImportReaderAndVectorExport) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path plain = temp.path / "plain.pdf";
+  const fs::path owner_locked = temp.path / "owner_locked.pdf";
+  write_vector_pdf(plain);
+  write_owner_locked_pdf(plain, owner_locked, "owner-only-secret");
+
+  // Opens freely with empty user password — must NOT be treated as password-locked!
+  const json probe =
+      core.call({{"op", "probe_book"}, {"sourcePath", owner_locked.string()}});
+  EXPECT_EQ(probe["pageCount"], 2);
+  EXPECT_EQ(probe["encrypted"], false);
+  EXPECT_EQ(probe["needsPassword"], false);
+
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", owner_locked.string()}});
+  const std::string id = imported["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  EXPECT_EQ(opened["document"]["book"]["encrypted"], false);
+  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  EXPECT_EQ(opened["document"]["book"]["vector"], "svg");
+  EXPECT_TRUE(opened["pages"][0]["sourceAssetId"].is_null());
+
+  // Reader tools (outline/text/search) remain fully available!
+  const json reader_info =
+      core.call({{"op", "get_book_reader_info"}, {"documentId", id}});
+  EXPECT_EQ(reader_info["available"], true);
+
+  // Native RGBA rendering works directly from SQLite BLOB!
+  int32_t w = 0, h = 0, stride = 0;
+  char* error = nullptr;
+  uint8_t* pix = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 1.0, 0, 0, 0, 0, &w, &h, &stride, &error);
+  ASSERT_NE(pix, nullptr) << (error ? error : "");
+  EXPECT_EQ(w, 300);
+  EXPECT_EQ(h, 400);
+  meowo_buffer_free(pix);
+
+  // Vector PDF export succeeds without raster fallback!
+  const fs::path exported_pdf = temp.path / "owner-exported.pdf";
+  const json exported = core.call({{"op", "export_pdf"},
+                                   {"documentId", id},
+                                   {"targetPath", exported_pdf.string()}});
+  EXPECT_TRUE(fs::exists(exported_pdf));
+  EXPECT_EQ(exported["vectorPages"].size(), 2u);
+  EXPECT_TRUE(exported["fallbackPages"].empty());
+}
+
 #endif  // MEOWO_HAS_MUPDF
 
 TEST(Alpha23, Mpk1BinaryStrokeTransportRoundTripAndCorruptGuards) {

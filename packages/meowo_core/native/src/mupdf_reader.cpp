@@ -56,15 +56,6 @@ void copy_caught_message(fz_context* ctx, std::string& out) noexcept {
   }
 }
 
-bool document_is_encrypted(fz_context* ctx, fz_document* doc) {
-  char encryption[128] = {};
-  const int n = fz_lookup_metadata(ctx, doc, FZ_META_ENCRYPTION, encryption,
-                                   sizeof(encryption));
-  if (n <= 0) return false;
-  encryption[sizeof(encryption) - 1] = '\0';
-  return encryption[0] != '\0' && std::strcmp(encryption, "None") != 0;
-}
-
 bool cancel_file_exists(const std::string& path) {
   if (path.empty()) return false;
   return path_exists_fast(path.c_str());
@@ -651,7 +642,7 @@ void open_pdf_source_impl(PdfSource& source, const std::string* pdfPath,
       }
     }
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "unable to open source PDF");
-    if (document_is_encrypted(ctx, doc) || fz_needs_password(ctx, doc)) {
+    if (fz_needs_password(ctx, doc)) {
       encrypted = true;
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "source PDF is encrypted");
     }

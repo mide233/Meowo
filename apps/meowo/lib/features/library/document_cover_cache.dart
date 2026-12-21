@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -76,21 +77,29 @@ class DocumentCoverCache extends ChangeNotifier {
   Future<void> _loadOne(DocumentSummary doc, String key) async {
     ui.Image? image;
     try {
-      if (doc.kind == DocumentKind.book &&
-          repository.supportsNativeRgbaRender) {
-        final rendered = await repository.renderBookPageRgba(
-          doc.id,
-          0,
-          scale: 0.45,
-        );
-        if (rendered != null && !_disposed) {
-          image = await decodeRgbaImage(
-            rendered.pixels,
-            rendered.width,
-            rendered.height,
-          );
+      if (doc.kind == DocumentKind.book) {
+        if (repository.supportsNativeRgbaRender) {
+          try {
+            final rendered = await repository.renderBookPageRgba(
+              doc.id,
+              0,
+              scale: 0.45,
+            );
+            if (rendered != null && !_disposed) {
+              image = await decodeRgbaImage(
+                rendered.pixels,
+                rendered.width,
+                rendered.height,
+              );
+            }
+          } catch (_) {
+            // Fall through to stored Page 0 snapshot for password-encrypted books.
+          }
         }
-      } else if (doc.kind != DocumentKind.book) {
+        if (image == null && !_disposed) {
+          image = await _loadBookSnapshotCover(doc);
+        }
+      } else {
         final page = repository.getPage(doc.id, pageIndex: 0);
         if (!_disposed) {
           image = await _renderNoteCover(doc, page);
@@ -122,6 +131,52 @@ class DocumentCoverCache extends ChangeNotifier {
         _failed.add(key);
       }
       _pump();
+    }
+  }
+
+  Future<ui.Image?> _loadBookSnapshotCover(DocumentSummary doc) async {
+    final page = repository.getPage(doc.id, pageIndex: 0);
+    final assetId = page.sourceAssetId;
+    if (assetId == null || assetId.isEmpty) return null;
+    Directory? tempDir;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('meowo-cover-');
+      final targetPath = '${tempDir.path}${Platform.pathSeparator}cover.png';
+      final extracted = await repository.extractAssetAsync(
+        doc.id,
+        assetId,
+        targetPath,
+      );
+      if (_disposed) return null;
+      final buffer = await ui.ImmutableBuffer.fromFilePath(extracted.path);
+      ui.ImageDescriptor? descriptor;
+      ui.Codec? codec;
+      try {
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
+        final iw = descriptor.width;
+        final ih = descriptor.height;
+        if (iw <= 0 || ih <= 0) return null;
+        final targetW = math.min(320, iw);
+        final targetH = math.max(1, (ih * targetW / iw).round());
+        codec = await descriptor.instantiateCodec(
+          targetWidth: targetW,
+          targetHeight: targetH,
+        );
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      } finally {
+        codec?.dispose();
+        descriptor?.dispose();
+        buffer.dispose();
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      if (tempDir != null) {
+        try {
+          await tempDir.delete(recursive: true);
+        } catch (_) {}
+      }
     }
   }
 

@@ -915,15 +915,6 @@ void copy_page_attributes(fz_context* ctx, pdf_document* output,
   }
 }
 
-bool source_document_encrypted(fz_context* ctx, fz_document* doc) {
-  char encryption[128] = {};
-  const int n = fz_lookup_metadata(ctx, doc, FZ_META_ENCRYPTION, encryption,
-                                   sizeof(encryption));
-  if (n <= 0) return false;
-  encryption[sizeof(encryption) - 1] = '\0';
-  return encryption[0] != '\0' && std::strcmp(encryption, "None") != 0;
-}
-
 }  // namespace
 
 BookExportResult build_book_pdf(const BookExportRequest& request) {
@@ -1016,8 +1007,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
       if (!source_doc) {
         source_usable = false;
         source_error_code = kFallbackSourceOpenFailed;
-      } else if (source_document_encrypted(ctx, source_doc) ||
-                 fz_needs_password(ctx, source_doc)) {
+      } else if (fz_needs_password(ctx, source_doc)) {
         source_usable = false;
         source_error_code = kFallbackEncryptedNoPassword;
         fz_drop_document(ctx, source_doc);

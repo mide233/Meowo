@@ -143,15 +143,6 @@ void lookup_metadata_heap(fz_context* ctx, fz_document* doc, const char* key,
   buffer[size - 1] = '\0';
 }
 
-bool document_is_encrypted(fz_context* ctx, fz_document* doc) {
-  char encryption[128] = {};
-  const int n = fz_lookup_metadata(ctx, doc, FZ_META_ENCRYPTION, encryption,
-                                   sizeof(encryption));
-  if (n <= 0) return false;
-  encryption[sizeof(encryption) - 1] = '\0';
-  return encryption[0] != '\0' && std::strcmp(encryption, "None") != 0;
-}
-
 // Owns the MuPDF context/document and any dynamically read metadata buffers.
 struct PdfImportResources {
   fz_context* ctx = nullptr;
@@ -441,7 +432,10 @@ MuPdfResult render_with_mupdf(const std::string& sourcePath,
     doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
 
-    if (document_is_encrypted(ctx, doc)) encrypted = true;
+    // Only treat a document as password-encrypted when MuPDF actually requires
+    // a non-empty user password. Owner-only permission-locked PDFs (empty user
+    // password) open freely without credentials and support lazy rendering,
+    // outline, text extraction, and vector export.
     if (fz_needs_password(ctx, doc)) {
       encrypted = true;
       // fz_needs_password remains true after successful authentication; the
@@ -647,7 +641,10 @@ MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
     doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
 
-    if (document_is_encrypted(ctx, doc)) encrypted = true;
+    // Only treat a document as password-encrypted when MuPDF actually requires
+    // a non-empty user password. Owner-only permission-locked PDFs (empty user
+    // password) open freely without credentials and support lazy rendering,
+    // outline, text extraction, and vector export.
     if (fz_needs_password(ctx, doc)) {
       encrypted = true;
       if (password.empty() ||
@@ -812,7 +809,6 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
     fz_register_document_handlers(ctx);
     doc = open_mupdf_document_with_hint(ctx, sourcePath, mimeHint);
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开文档");
-    if (document_is_encrypted(ctx, doc)) encrypted = true;
     if (fz_needs_password(ctx, doc)) {
       encrypted = true;
       if (password.empty()) {
@@ -926,7 +922,7 @@ std::vector<MuPdfVectorPage> render_pdf_pages_svg_impl(
       }
     }
     if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "MuPDF 无法打开 PDF");
-    if (document_is_encrypted(ctx, doc) || fz_needs_password(ctx, doc)) {
+    if (fz_needs_password(ctx, doc)) {
       fz_throw(ctx, FZ_ERROR_ARGUMENT, "文档已加密，保留位图页面");
     }
     page_count = fz_count_pages(ctx, doc);
