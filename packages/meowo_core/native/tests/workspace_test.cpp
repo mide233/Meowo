@@ -1937,3 +1937,171 @@ TEST(Workspace, KnowledgeGraphBuildsDocumentMemoTagDeckAndWikiLinkEdges) {
   EXPECT_GE(backlinks["counts"]["memos"].get<int64_t>(), 1);
   ASSERT_GE(backlinks["memos"].size(), 1u);
 }
+
+TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
+  TempDir temp;
+  Core core(temp.path);
+
+  const json doc_a = core.call(
+      {{"op", "create_document"}, {"title", "Old Algebra"}, {"kind", "paged"}});
+  const std::string id_a = doc_a["document"]["id"];
+  const json doc_b = core.call(
+      {{"op", "create_document"}, {"title", "Study Guide"}, {"kind", "paged"}});
+  const std::string id_b = doc_b["document"]["id"];
+  const json opened_b = core.call({{"op", "open_document"}, {"id", id_b}});
+  const std::string page_b = opened_b["pages"][0]["id"];
+  const json full_page_b =
+      core.call({{"op", "get_page"}, {"documentId", id_b}, {"pageIndex", 0}});
+  const std::string layer_b = full_page_b["layers"][0]["id"];
+
+  // Put [[Old Algebra]] in Doc B's body + text element AND inside inline/fenced code.
+  const json body_obj = {
+      {"x", 40.0},
+      {"y", 40.0},
+      {"w", 400.0},
+      {"h", 300.0},
+      {"fontSize", 14.0},
+      {"lineHeight", 1.4},
+      {"color", "#111111"},
+      {"align", "left"},
+      {"opacity", 1.0},
+      {"markdown",
+       "See [[Old Algebra]] and `[[Old Algebra]]`.\n```\n[[Old Algebra]]\n```"},
+  };
+  const json text_el = {
+      {"id", "txt-1"},
+      {"type", "text"},
+      {"x", 50.0},
+      {"y", 100.0},
+      {"w", 240.0},
+      {"h", 60.0},
+      {"fontSize", 14.0},
+      {"lineHeight", 1.4},
+      {"color", "#111111"},
+      {"align", "left"},
+      {"opacity", 1.0},
+      {"markdown", "Card ref [[Old Algebra|LA]]"},
+  };
+  core.call({{"op", "save_document"},
+             {"documentId", id_b},
+             {"upsertPages", json::array({json{{"id", page_b},
+                                               {"index", 0},
+                                               {"width", 612.0},
+                                               {"height", 792.0},
+                                               {"background", "blank"},
+                                               {"isNotePage", false},
+                                               {"body", body_obj}}})},
+             {"upsertElements", json::array({json{{"id", "txt-1"},
+                                                  {"layerId", layer_b},
+                                                  {"index", 0},
+                                                  {"data", text_el}}})}});
+
+  // Create a memo & flashcard linking [[Old Algebra]] + SourceRef.documentTitle.
+  const json memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Review [[Old Algebra|Intro]] #math"},
+       {"sourceRef",
+        json{{"documentId", id_a}, {"documentTitle", "Old Algebra"}}}});
+  const json fc = core.call(
+      {{"op", "create_flashcard"},
+       {"frontMarkdown", "From [[Old Algebra]]"},
+       {"backMarkdown", "Answer"},
+       {"deck", "Math"},
+       {"sourceRef",
+        json{{"documentId", id_a}, {"documentTitle", "Old Algebra"}}}});
+
+  // Rename Doc A -> "Modern Algebra" and verify zero link rot!
+  const json renamed = core.call({{"op", "rename_document"},
+                                  {"id", id_a},
+                                  {"title", "Modern Algebra"}});
+  EXPECT_EQ(renamed["title"], "Modern Algebra");
+  EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 4);  // memo + fc + body + text
+
+  // Verify Doc B body & text updated while code spans stayed untouched.
+  const json page_b_after =
+      core.call({{"op", "get_page"}, {"documentId", id_b}, {"pageIndex", 0}});
+  EXPECT_EQ(
+      page_b_after["body"]["markdown"],
+      "See [[Modern Algebra]] and `[[Old Algebra]]`.\n```\n[[Old Algebra]]\n```");
+  EXPECT_EQ(page_b_after["layers"][0]["elements"][0]["markdown"],
+            "Card ref [[Modern Algebra|LA]]");
+
+  // Verify Memo & Flashcard updated both wiki-links and SourceRef.documentTitle.
+  const json memo_after =
+      core.call({{"op", "get_memo"}, {"id", memo["memo"]["id"]}})["memo"];
+  EXPECT_EQ(memo_after["basicMarkdown"], "Review [[Modern Algebra|Intro]] #math");
+  EXPECT_EQ(memo_after["sourceRef"]["documentTitle"], "Modern Algebra");
+
+  const json fcs = core.call({{"op", "list_flashcards"}})["flashcards"];
+  ASSERT_EQ(fcs.size(), 1u);
+  EXPECT_EQ(fcs[0]["frontMarkdown"], "From [[Modern Algebra]]");
+  EXPECT_EQ(fcs[0]["sourceRef"]["documentTitle"], "Modern Algebra");
+
+  // Backlinks & Knowledge Graph remain 100% connected after rename!
+  const json backlinks =
+      core.call({{"op", "list_document_backlinks"}, {"documentId", id_a}});
+  EXPECT_EQ(backlinks["counts"]["mentions"].get<int64_t>(), 1);
+  ASSERT_EQ(backlinks["mentioningDocuments"].size(), 1u);
+  EXPECT_EQ(backlinks["mentioningDocuments"][0]["id"], id_b);
+
+  // Verify updatedDocumentIds includes doc B and memo backing doc, and memo
+  // backing .meowo page body was kept in sync with catalog memos.
+  ASSERT_TRUE(renamed.contains("updatedDocumentIds"));
+  const auto updated_ids =
+      renamed["updatedDocumentIds"].get<std::vector<std::string>>();
+  EXPECT_NE(std::find(updated_ids.begin(), updated_ids.end(), id_b),
+            updated_ids.end());
+  const std::string memo_doc_id = memo["memo"]["documentId"];
+  const json memo_page_after = core.call(
+      {{"op", "get_page"}, {"documentId", memo_doc_id}, {"pageIndex", 0}});
+  EXPECT_EQ(memo_page_after["body"]["markdown"],
+            "Review [[Modern Algebra|Intro]] #math");
+
+  // Math spans ($...$, $$...$$) and exact-run multi-backtick spans stay intact,
+  // and >256-byte titles truncate SourceRef.documentTitle cleanly so future
+  // update_memo calls never fail validation.
+  const json math_memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown",
+        "Keep $f([[Modern Algebra]])$ and `` `x` [[Modern Algebra]] `` and "
+        "rewrite [[Modern Algebra]]."},
+       {"sourceRef",
+        json{{"documentId", id_a}, {"documentTitle", "Modern Algebra"}}}});
+  const std::string long_title(320, 'A');
+  const json long_renamed = core.call(
+      {{"op", "rename_document"}, {"id", id_a}, {"title", long_title}});
+  EXPECT_EQ(long_renamed["title"], long_title);
+  const json math_memo_after =
+      core.call({{"op", "get_memo"}, {"id", math_memo["memo"]["id"]}})["memo"];
+  EXPECT_EQ(
+      math_memo_after["basicMarkdown"],
+      "Keep $f([[Modern Algebra]])$ and `` `x` [[Modern Algebra]] `` and "
+      "rewrite [[" + long_title + "]].");
+  EXPECT_LE(math_memo_after["sourceRef"]["documentTitle"].get<std::string>().size(),
+            256u);
+  // Updating the memo afterwards must succeed (SourceRef title <= 256B).
+  EXPECT_NO_THROW(core.call({{"op", "update_memo"},
+                             {"id", math_memo["memo"]["id"]},
+                             {"pinned", true}}));
+
+  // Ambiguous duplicate title guard: when two docs share "Dup Title", renaming
+  // one updates exact-ID SourceRefs without corrupting [[Dup Title]] links.
+  const json dup1 = core.call(
+      {{"op", "create_document"}, {"title", "Dup Title"}, {"kind", "paged"}});
+  const json dup2 = core.call(
+      {{"op", "create_document"}, {"title", "Dup Title"}, {"kind", "paged"}});
+  const std::string dup1_id = dup1["document"]["id"];
+  const json dup_memo = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown", "Ambiguous [[Dup Title]]"},
+       {"sourceRef",
+        json{{"documentId", dup1_id}, {"documentTitle", "Dup Title"}}}});
+  const json dup_renamed = core.call(
+      {{"op", "rename_document"}, {"id", dup1_id}, {"title", "Unique One"}});
+  EXPECT_EQ(dup_renamed["updatedWikiLinks"].get<int64_t>(), 0);
+  const json dup_memo_after =
+      core.call({{"op", "get_memo"}, {"id", dup_memo["memo"]["id"]}})["memo"];
+  EXPECT_EQ(dup_memo_after["basicMarkdown"], "Ambiguous [[Dup Title]]");
+  EXPECT_EQ(dup_memo_after["sourceRef"]["documentTitle"], "Unique One");
+  (void)dup2;
+}

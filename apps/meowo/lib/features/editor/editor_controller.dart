@@ -1540,6 +1540,64 @@ class EditorController extends ChangeNotifier {
     return false;
   }
 
+  /// Returns the target document title if [pagePoint] lands on a rendered
+  /// `[[Wiki-Link]]` inside any visible [TextElement] (including rotated text
+  /// boxes) or the paged [PageBody]. Safe in both writable and read-only modes.
+  String? hitTestWikiLinkAt(ui.Offset pagePoint, {PageModel? targetPage}) {
+    if (_disposed) return null;
+    final page = targetPage ?? _page;
+    if (page == null) return null;
+    for (var li = page.layers.length - 1; li >= 0; li--) {
+      final layer = page.layers[li];
+      if (!layer.visible || layer.opacity <= 0.01) continue;
+      for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
+        final el = layer.elements[ei];
+        if (el is! TextElement ||
+            el.opacity <= 0.01 ||
+            !el.markdown.contains('[[')) {
+          continue;
+        }
+        final rect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        var localPoint = pagePoint;
+        if (el.rotation.abs() > 1e-6) {
+          final c = rect.center;
+          final dx = pagePoint.dx - c.dx;
+          final dy = pagePoint.dy - c.dy;
+          final rad = -el.rotation * math.pi / 180.0;
+          final cos = math.cos(rad);
+          final sin = math.sin(rad);
+          localPoint = ui.Offset(
+            c.dx + dx * cos - dy * sin,
+            c.dy + dx * sin + dy * cos,
+          );
+        }
+        final target = hitTestMarkdownWikiLink(
+          rect: rect,
+          markdown: el.markdown,
+          fontSize: el.fontSize,
+          lineHeight: el.lineHeight,
+          align: el.align,
+          point: localPoint,
+        );
+        if (target != null) return target;
+      }
+    }
+    final body = _meta.isInfinite ? null : page.body;
+    if (body != null && body.markdown.contains('[[')) {
+      final rect = ui.Rect.fromLTWH(body.x, body.y, body.w, body.h);
+      final target = hitTestMarkdownWikiLink(
+        rect: rect,
+        markdown: body.markdown,
+        fontSize: body.fontSize,
+        lineHeight: body.lineHeight,
+        align: body.align,
+        point: pagePoint,
+      );
+      if (target != null) return target;
+    }
+    return null;
+  }
+
   /// Bulk duplicates all selected non-source pages in ascending order.
   Future<int> bulkDuplicatePages(Set<String> pageIds) async {
     if (_disposed || readOnly || _meta.isInfinite || pageIds.isEmpty) return 0;
@@ -5702,6 +5760,30 @@ class EditorController extends ChangeNotifier {
     if (_disposed) return;
     _meta = _meta.copyWith(title: title, updatedAt: updatedAt ?? _meta.updatedAt);
     _notify();
+  }
+
+  /// Reloads the active page and invalidates cached pages & history after an
+  /// out-of-band disk update (such as atomic `[[Wiki-Link]]` refactoring on
+  /// rename of a document). Skips if this tab still has unflushed local edits.
+  void reloadCurrentPageFromDisk() {
+    if (_disposed || _pending.isNotEmpty || _page == null) return;
+    try {
+      final fresh = repository.getPage(documentId, pageIndex: _pageIndex);
+      _pageCache.clear();
+      _pageCache[fresh.id] = fresh;
+      _page = fresh;
+      _updateSummaryForPage(fresh);
+      _assetIdsPage = null;
+      _inlineEditingElementId = null;
+      _selectedIds.clear();
+      _thumbnails.clear();
+      _undoStack.clear();
+      _redoStack.clear();
+      _undoBytes = 0;
+      _notify();
+    } catch (_) {
+      // Best-effort refresh; keep existing page if disk reload fails.
+    }
   }
 
   // ---------------------------------------------------------------------------

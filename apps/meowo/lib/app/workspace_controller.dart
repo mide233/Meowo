@@ -1097,9 +1097,52 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> renameDocument(String id, String title) async {
+    // Flush ALL open tabs with pending edits or active inline editing before
+    // native [[Wiki-Link]] refactoring mutates disk, aborting on save failure
+    // so local edits can never race or be clobbered.
+    for (final openTab in List<EditorController>.of(_tabs)) {
+      if (!openTab.isDisposed &&
+          (openTab.hasUnsavedChanges || openTab.isInlineEditing)) {
+        final saved = await openTab.flush();
+        if (!saved) {
+          throw MeowoException(
+            'save_failed',
+            'Unable to save pending edits before renaming.',
+          );
+        }
+      }
+    }
+    if (_disposed) return;
     final result = repository.renameDocument(id, title);
     final tab = _tabs.where((t) => t.documentId == id).firstOrNull;
     tab?.applyExternalMeta(title: result.title, updatedAt: result.updatedAt);
+    final cached = _knownActiveDocs[id];
+    if (cached != null) {
+      _knownActiveDocs[id] = DocumentSummary(
+        id: cached.id,
+        title: result.title,
+        kind: cached.kind,
+        folderId: cached.folderId,
+        favorite: cached.favorite,
+        pageCount: cached.pageCount,
+        author: cached.author,
+        bookFormat: cached.bookFormat,
+        createdAt: cached.createdAt,
+        updatedAt: result.updatedAt,
+        lastOpened: cached.lastOpened,
+        deletedAt: cached.deletedAt,
+      );
+    }
+    final modifiedDocIds = result.updatedDocumentIds.toSet();
+    if (modifiedDocIds.isNotEmpty) {
+      for (final openTab in _tabs) {
+        if (!openTab.isDisposed && modifiedDocIds.contains(openTab.documentId)) {
+          openTab.reloadCurrentPageFromDisk();
+        }
+      }
+    }
+    if (_memoController != null) _memoController!.refresh();
+    if (_todoController != null) _todoController!.refresh();
     await refresh(reloadReadingProgress: false);
   }
 

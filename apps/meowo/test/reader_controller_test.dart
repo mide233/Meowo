@@ -261,7 +261,12 @@ class _FakeRepository implements MeowoRepository {
   }
 
   @override
-  ({String title, int updatedAt}) renameDocument(String id, String title) =>
+  ({
+    String title,
+    int updatedAt,
+    int updatedWikiLinks,
+    List<String> updatedDocumentIds,
+  }) renameDocument(String id, String title) =>
       throw UnimplementedError();
 
   @override

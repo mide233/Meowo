@@ -1556,15 +1556,627 @@ json Workspace::save_document(const json& request) {
   return saved.payload;
 }
 
+namespace {
+
+std::string ascii_lower_trim_ws(std::string s) {
+  s = trim(std::move(s));
+  for (char& ch : s) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return s;
+}
+
+size_t find_exact_backtick_run(std::string_view line, size_t from, size_t run) {
+  size_t pos = from;
+  while (pos < line.size()) {
+    if (line[pos] == '`') {
+      size_t r = 0;
+      while (pos + r < line.size() && line[pos + r] == '`') r++;
+      if (r == run) return pos;
+      pos += r;
+    } else {
+      pos++;
+    }
+  }
+  return std::string_view::npos;
+}
+
+std::string derive_memo_title_for_sync(const std::string& basic_md,
+                                       const std::string& detail_md) {
+  auto first_line = [](const std::string& text) -> std::string {
+    size_t start = 0;
+    while (start < text.size()) {
+      size_t end = text.find('\n', start);
+      if (end == std::string::npos) end = text.size();
+      std::string line = trim(text.substr(start, end - start));
+      size_t p = 0;
+      while (p < line.size() &&
+             (line[p] == '#' || line[p] == '>' || line[p] == '-' ||
+              line[p] == '*' || line[p] == ' ')) {
+        ++p;
+      }
+      line = trim(line.substr(p));
+      if (!line.empty()) return truncate_utf8(line, 120);
+      if (end == text.size()) break;
+      start = end + 1;
+    }
+    return "";
+  };
+  std::string title = first_line(basic_md);
+  if (title.empty()) title = first_line(detail_md);
+  if (title.empty()) title = "Memo";
+  return title;
+}
+
+std::string combine_memo_markdown_for_sync(const std::string& basic_md,
+                                           const std::string& detail_md) {
+  const bool has_basic = !trim(basic_md).empty();
+  const bool has_detail = !trim(detail_md).empty();
+  if (has_basic && has_detail) {
+    return basic_md + "\n\n---\n\n" + detail_md;
+  }
+  if (has_basic) return basic_md;
+  return detail_md;
+}
+
+std::optional<std::string> rewrite_wikilinks_in_markdown(
+    const std::string& input,
+    const std::string& old_norm,
+    const std::string& new_title,
+    int64_t& replacements_out) {
+  if (old_norm.empty() || new_title.empty() ||
+      input.find("[[") == std::string::npos) {
+    return std::nullopt;
+  }
+  // Never emit illegal bracket/newline/pipe chars inside [[...]].
+  if (new_title.find('[') != std::string::npos ||
+      new_title.find(']') != std::string::npos ||
+      new_title.find('\n') != std::string::npos ||
+      new_title.find('\r') != std::string::npos ||
+      new_title.find('|') != std::string::npos) {
+    return std::nullopt;
+  }
+
+  std::string out;
+  out.reserve(input.size() + 32);
+  bool changed = false;
+  bool in_fence = false;
+  bool in_math_block = false;
+  char fence_char = '\0';
+  size_t fence_len = 0;
+
+  size_t line_start = 0;
+  while (line_start <= input.size()) {
+    const size_t nl = input.find('\n', line_start);
+    const bool has_nl = nl != std::string::npos;
+    const size_t line_end = has_nl ? nl : input.size();
+    std::string_view line(input.data() + line_start, line_end - line_start);
+
+    // Strip trailing \r for fence/math block check only.
+    std::string_view clean = line;
+    if (!clean.empty() && clean.back() == '\r') {
+      clean.remove_suffix(1);
+    }
+    size_t indent = 0;
+    while (indent < clean.size() &&
+           (clean[indent] == ' ' || clean[indent] == '\t')) {
+      indent++;
+    }
+    std::string_view trimmed = clean.substr(indent);
+    bool is_fence_line = false;
+    if (!in_math_block && trimmed.size() >= 3 &&
+        ((trimmed[0] == '`' && trimmed[1] == '`' && trimmed[2] == '`') ||
+         (trimmed[0] == '~' && trimmed[1] == '~' && trimmed[2] == '~'))) {
+      const char ch = trimmed[0];
+      size_t run = 0;
+      while (run < trimmed.size() && trimmed[run] == ch) run++;
+      std::string_view rest = trimmed.substr(run);
+      bool rest_ws = true;
+      for (char c : rest) {
+        if (c != ' ' && c != '\t') {
+          rest_ws = false;
+          break;
+        }
+      }
+      if (!in_fence) {
+        if (ch != '`' || rest.find('`') == std::string_view::npos) {
+          in_fence = true;
+          fence_char = ch;
+          fence_len = run;
+          is_fence_line = true;
+        }
+      } else if (ch == fence_char && run >= fence_len && rest_ws) {
+        in_fence = false;
+        fence_char = '\0';
+        fence_len = 0;
+        is_fence_line = true;
+      }
+    }
+
+    bool is_math_fence_line = false;
+    if (!in_fence && trimmed.size() >= 2 && trimmed[0] == '$' &&
+        trimmed[1] == '$') {
+      std::string_view rest = trimmed.substr(2);
+      bool rest_ws = true;
+      for (char c : rest) {
+        if (c != ' ' && c != '\t') {
+          rest_ws = false;
+          break;
+        }
+      }
+      if (rest_ws) {
+        in_math_block = !in_math_block;
+        is_math_fence_line = true;
+      }
+    }
+
+    if (in_fence || is_fence_line || in_math_block || is_math_fence_line ||
+        line.find("[[") == std::string_view::npos) {
+      out.append(line.data(), line.size());
+    } else {
+      size_t i = 0;
+      size_t code_ticks = 0;
+      while (i < line.size()) {
+        const char ch = line[i];
+        if (code_ticks == 0 && ch == '\\' && i + 1 < line.size()) {
+          out.push_back(ch);
+          out.push_back(line[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (ch == '`') {
+          size_t run = 0;
+          while (i + run < line.size() && line[i + run] == '`') run++;
+          if (code_ticks == 0) {
+            if (find_exact_backtick_run(line, i + run, run) !=
+                std::string_view::npos) {
+              code_ticks = run;
+            }
+          } else if (code_ticks == run) {
+            code_ticks = 0;
+          }
+          out.append(line.data() + i, run);
+          i += run;
+          continue;
+        }
+        // Skip inline $...$ and $$...$$ math spans intact.
+        if (code_ticks == 0 && ch == '$') {
+          const bool is_double = (i + 1 < line.size() && line[i + 1] == '$');
+          const size_t delim_len = is_double ? 2 : 1;
+          const size_t content_start = i + delim_len;
+          size_t close = std::string_view::npos;
+          for (size_t k = content_start; k < line.size(); k++) {
+            if (line[k] == '\\' && k + 1 < line.size()) {
+              k++;
+              continue;
+            }
+            if (is_double) {
+              if (k + 1 < line.size() && line[k] == '$' && line[k + 1] == '$') {
+                close = k;
+                break;
+              }
+            } else {
+              if (line[k] == '$') {
+                close = k;
+                break;
+              }
+            }
+          }
+          if (close != std::string_view::npos && close > content_start) {
+            std::string_view expr = line.substr(content_start, close - content_start);
+            const bool valid_single =
+                is_double || (expr.front() != ' ' && expr.back() != ' ');
+            if (valid_single) {
+              const size_t span_end = close + delim_len;
+              out.append(line.data() + i, span_end - i);
+              i = span_end;
+              continue;
+            }
+          }
+        }
+        if (code_ticks == 0 && ch == '[' && i + 1 < line.size() &&
+            line[i + 1] == '[') {
+          const size_t close = line.find("]]", i + 2);
+          if (close != std::string_view::npos && close > i + 2) {
+            const size_t next_open = line.find("[[", i + 2);
+            if (next_open == std::string_view::npos || next_open > close) {
+              std::string_view inner = line.substr(i + 2, close - (i + 2));
+              if (inner.find('[') == std::string_view::npos &&
+                  inner.find(']') == std::string_view::npos &&
+                  inner.find('`') == std::string_view::npos) {
+                const size_t bar = inner.find('|');
+                std::string_view target_sv =
+                    (bar == std::string_view::npos) ? inner
+                                                    : inner.substr(0, bar);
+                if (ascii_lower_trim_ws(std::string(target_sv)) == old_norm) {
+                  out.append("[[");
+                  out.append(new_title);
+                  if (bar != std::string_view::npos) {
+                    out.append(inner.data() + bar, inner.size() - bar);
+                  }
+                  out.append("]]");
+                  changed = true;
+                  replacements_out++;
+                  i = close + 2;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+        out.push_back(ch);
+        i++;
+      }
+    }
+
+    if (has_nl) {
+      out.push_back('\n');
+      line_start = nl + 1;
+    } else {
+      break;
+    }
+  }
+
+  if (!changed) return std::nullopt;
+  return out;
+}
+
+}  // namespace
+
 json Workspace::rename_document(const json& request) {
   require_writable();
   const std::string id = require_string_field(request, "id");
   const std::string title = require_string_field(request, "title", true);
+  const bool update_wiki_links =
+      optional_bool_field(request, "updateWikiLinks", true);
   const fs::path path = document_path(id);
   if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
+
+  std::string old_title;
+  {
+    Statement prev(db_->get(), "SELECT title FROM documents WHERE id=?;");
+    prev.bind_text(1, id);
+    if (prev.step_row()) old_title = prev.column_text(0);
+  }
+
   const json result = update_document_title(path, title);
+  const std::string new_title = result["title"].get<std::string>();
   sync_document_catalog(id);
-  return json{{"id", id}, {"title", result["title"]}, {"updatedAt", result["updatedAt"]}};
+
+  int64_t updated_links = 0;
+  std::vector<std::string> updated_document_ids;
+  const std::string old_norm = ascii_lower_trim_ws(old_title);
+  const std::string new_norm = ascii_lower_trim_ws(new_title);
+  const bool title_changed = !old_title.empty() && old_title != new_title;
+
+  // Check whether another non-trashed document shares old_norm; if ambiguous,
+  // avoid rewriting [[Title]] links by name while still updating exact-ID SourceRefs.
+  bool ambiguous_old_title = false;
+  if (update_wiki_links && !old_norm.empty() && old_norm != new_norm) {
+    Statement dup(
+        db_->get(),
+        "SELECT title FROM documents WHERE id != ? AND deleted_at IS NULL "
+        "AND lower(trim(title)) = ? LIMIT 1;");
+    dup.bind_text(1, id);
+    dup.bind_text(2, old_norm);
+    if (dup.step_row() &&
+        ascii_lower_trim_ws(dup.column_text(0)) == old_norm) {
+      ambiguous_old_title = true;
+    }
+  }
+
+  const bool should_rewrite_wikilinks =
+      update_wiki_links && !old_norm.empty() && old_norm != new_norm &&
+      !ambiguous_old_title;
+
+  if (update_wiki_links && (should_rewrite_wikilinks || title_changed)) {
+    const int64_t ts = now_ms();
+    // SourceRef documentTitle enforces kMaxSourceRefTitleBytes = 256.
+    const std::string ref_title = truncate_utf8(new_title, 256);
+
+    // 1. Refactor catalog memos, flashcards & SourceRef documentTitle atomically.
+    std::vector<std::tuple<std::string, std::string, std::string, std::string>>
+        memo_doc_syncs;
+    {
+      Transaction tx(*db_);
+      if (has_todo_memo_tables_) {
+        if (should_rewrite_wikilinks) {
+          {
+            Statement s(db_->get(),
+                        "SELECT id, document_id, basic_markdown, detail_markdown "
+                        "FROM memos "
+                        "WHERE instr(basic_markdown, '[[') > 0 "
+                        "OR instr(detail_markdown, '[[') > 0;");
+            while (s.step_row()) {
+              const std::string mid = s.column_text(0);
+              const std::string mdoc = s.column_text(1);
+              const std::string b = s.column_text(2);
+              const std::string d = s.column_text(3);
+              auto nb = rewrite_wikilinks_in_markdown(b, old_norm, new_title,
+                                                      updated_links);
+              auto nd = rewrite_wikilinks_in_markdown(d, old_norm, new_title,
+                                                      updated_links);
+              if (nb || nd) {
+                memo_doc_syncs.emplace_back(mid, mdoc, nb.value_or(b),
+                                            nd.value_or(d));
+              }
+            }
+          }
+          Statement up(db_->get(),
+                       "UPDATE memos SET basic_markdown=?, detail_markdown=?, "
+                       "updated_at=? WHERE id=?;");
+          for (const auto& [mid, mdoc, nb, nd] : memo_doc_syncs) {
+            up.reset();
+            up.bind_text(1, nb);
+            up.bind_text(2, nd);
+            up.bind_int64(3, ts);
+            up.bind_text(4, mid);
+            up.step_done();
+            sync_memo_tags_in_tx(mid, nb, nd);
+          }
+        }
+        if (title_changed && has_memo_source_ref_column_) {
+          Statement ref_up(
+              db_->get(),
+              "UPDATE memos SET source_ref_json="
+              "json_set(source_ref_json, '$.documentTitle', ?) "
+              "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+              "AND json_type(source_ref_json)='object' "
+              "AND json_extract(source_ref_json, '$.documentId')=? "
+              "AND json_type(source_ref_json, '$.documentTitle')='text';");
+          ref_up.bind_text(1, ref_title);
+          ref_up.bind_text(2, id);
+          ref_up.step_done();
+        }
+        if (title_changed && has_todo_source_ref_column_) {
+          Statement ref_up(
+              db_->get(),
+              "UPDATE todo_items SET source_ref_json="
+              "json_set(source_ref_json, '$.documentTitle', ?) "
+              "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+              "AND json_type(source_ref_json)='object' "
+              "AND json_extract(source_ref_json, '$.documentId')=? "
+              "AND json_type(source_ref_json, '$.documentTitle')='text';");
+          ref_up.bind_text(1, ref_title);
+          ref_up.bind_text(2, id);
+          ref_up.step_done();
+        }
+      }
+      if (has_flashcards_table_) {
+        if (should_rewrite_wikilinks) {
+          std::vector<std::tuple<std::string, std::string, std::string>> fc_updates;
+          {
+            Statement s(db_->get(),
+                        "SELECT id, front_markdown, back_markdown FROM flashcards "
+                        "WHERE instr(front_markdown, '[[') > 0 "
+                        "OR instr(back_markdown, '[[') > 0;");
+            while (s.step_row()) {
+              const std::string fid = s.column_text(0);
+              const std::string f = s.column_text(1);
+              const std::string b = s.column_text(2);
+              auto nf = rewrite_wikilinks_in_markdown(f, old_norm, new_title,
+                                                      updated_links);
+              auto nb = rewrite_wikilinks_in_markdown(b, old_norm, new_title,
+                                                      updated_links);
+              if (nf || nb) {
+                fc_updates.emplace_back(fid, nf.value_or(f), nb.value_or(b));
+              }
+            }
+          }
+          Statement up(db_->get(),
+                       "UPDATE flashcards SET front_markdown=?, back_markdown=?, "
+                       "updated_at=? WHERE id=?;");
+          for (const auto& [fid, nf, nb] : fc_updates) {
+            up.reset();
+            up.bind_text(1, nf);
+            up.bind_text(2, nb);
+            up.bind_int64(3, ts);
+            up.bind_text(4, fid);
+            up.step_done();
+          }
+        }
+        if (title_changed) {
+          Statement ref_up(
+              db_->get(),
+              "UPDATE flashcards SET source_ref_json="
+              "json_set(source_ref_json, '$.documentTitle', ?) "
+              "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+              "AND json_type(source_ref_json)='object' "
+              "AND json_extract(source_ref_json, '$.documentId')=? "
+              "AND json_type(source_ref_json, '$.documentTitle')='text';");
+          ref_up.bind_text(1, ref_title);
+          ref_up.bind_text(2, id);
+          ref_up.step_done();
+        }
+      }
+      tx.commit();
+    }
+
+    // Sync backing .meowo files for any updated memos so Markdown export &
+    // canvas editing stay strictly consistent with catalog memos.
+    for (const auto& [mid, mdoc_id, nb, nd] : memo_doc_syncs) {
+      if (mdoc_id.empty()) continue;
+      try {
+        const fs::path mdoc_file = document_path(mdoc_id);
+        if (!path_entry_exists(mdoc_file)) continue;
+        Database mdoc = open_document_db(mdoc_file, /*read_only=*/false);
+        const std::string mtitle =
+            validate_title(derive_memo_title_for_sync(nb, nd));
+        const std::string combined = combine_memo_markdown_for_sync(nb, nd);
+        {
+          Transaction dtx(mdoc);
+          Statement upd_doc(mdoc.get(),
+                            "UPDATE document SET title=?, updated_at=?;");
+          upd_doc.bind_text(1, mtitle);
+          upd_doc.bind_int64(2, ts);
+          upd_doc.step_done();
+
+          Statement read_body(
+              mdoc.get(),
+              "SELECT id, body_json FROM pages WHERE page_index=0 LIMIT 1;");
+          if (read_body.step_row()) {
+            const std::string page_id = read_body.column_text(0);
+            json body = json::object();
+            if (!read_body.is_null(1)) {
+              const json parsed =
+                  json::parse(read_body.column_text(1), nullptr, false);
+              if (!parsed.is_discarded() && parsed.is_object()) body = parsed;
+            }
+            body["markdown"] = combined;
+            if (!body.contains("fontSize")) body["fontSize"] = 16.0;
+            if (!body.contains("lineHeight")) body["lineHeight"] = 1.55;
+            if (!body.contains("color")) body["color"] = "#1F2328";
+            if (!body.contains("align")) body["align"] = "left";
+            if (!body.contains("opacity")) body["opacity"] = 1.0;
+            Statement upd_page(mdoc.get(),
+                               "UPDATE pages SET body_json=? WHERE id=?;");
+            upd_page.bind_text(1, json_dump(body));
+            upd_page.bind_text(2, page_id);
+            upd_page.step_done();
+          }
+          dtx.commit();
+        }
+        sync_document_catalog(mdoc_id);
+        updated_document_ids.push_back(mdoc_id);
+      } catch (...) {
+        // Best-effort backing memo doc sync; catalog memo is already updated.
+      }
+    }
+
+    // 2. Refactor mentioning non-trashed .meowo documents (including self-links).
+    if (should_rewrite_wikilinks) {
+      std::vector<std::string> candidate_doc_ids;
+      {
+        const char* sql =
+            has_todo_memo_tables_
+                ? "SELECT id FROM documents WHERE deleted_at IS NULL "
+                  "AND instr(search_text, '[[') > 0 "
+                  "AND instr(lower(search_text), ?) > 0 "
+                  "AND id NOT IN (SELECT document_id FROM memos);"
+                : "SELECT id FROM documents WHERE deleted_at IS NULL "
+                  "AND instr(search_text, '[[') > 0 "
+                  "AND instr(lower(search_text), ?) > 0;";
+        Statement s(db_->get(), sql);
+        s.bind_text(1, old_norm);
+        while (s.step_row()) {
+          candidate_doc_ids.push_back(s.column_text(0));
+        }
+      }
+      for (const auto& other_id : candidate_doc_ids) {
+        try {
+          const fs::path other_path = document_path(other_id);
+          if (!path_entry_exists(other_path)) continue;
+          Database doc_db = open_document_db(other_path, /*read_only=*/false);
+          bool doc_changed = false;
+          int64_t doc_links = 0;
+          {
+            Transaction doc_tx(doc_db);
+            bool is_book = false;
+            {
+              Statement ks(doc_db.get(), "SELECT kind FROM document LIMIT 1;");
+              if (ks.step_row()) is_book = (ks.column_text(0) == "book");
+            }
+            // Rewrite page body_json $.markdown (never mutate immutable book source pages).
+            std::vector<std::pair<std::string, std::string>> body_updates;
+            {
+              const char* body_sql =
+                  is_book
+                      ? "SELECT id, body_json FROM pages "
+                        "WHERE is_note_page != 0 AND body_json IS NOT NULL "
+                        "AND instr(body_json, '[[') > 0;"
+                      : "SELECT id, body_json FROM pages "
+                        "WHERE body_json IS NOT NULL "
+                        "AND instr(body_json, '[[') > 0;";
+              Statement ps(doc_db.get(), body_sql);
+              while (ps.step_row()) {
+                const std::string pid = ps.column_text(0);
+                const std::string raw = ps.column_text(1);
+                json obj = json::parse(raw, nullptr, false);
+                if (!obj.is_object() || !obj.contains("markdown") ||
+                    !obj["markdown"].is_string()) {
+                  continue;
+                }
+                auto next_md = rewrite_wikilinks_in_markdown(
+                    obj["markdown"].get<std::string>(), old_norm, new_title,
+                    doc_links);
+                if (next_md) {
+                  obj["markdown"] = *next_md;
+                  body_updates.emplace_back(pid, json_dump(obj));
+                }
+              }
+            }
+            if (!body_updates.empty()) {
+              Statement up(doc_db.get(), "UPDATE pages SET body_json=? WHERE id=?;");
+              for (const auto& [pid, raw] : body_updates) {
+                up.reset();
+                up.bind_text(1, raw);
+                up.bind_text(2, pid);
+                up.step_done();
+              }
+              doc_changed = true;
+            }
+
+            // Rewrite text elements data_json $.markdown.
+            std::vector<std::pair<std::string, std::string>> el_updates;
+            {
+              Statement es(doc_db.get(),
+                           "SELECT id, data_json FROM elements "
+                           "WHERE kind='text' AND instr(data_json, '[[') > 0;");
+              while (es.step_row()) {
+                const std::string eid = es.column_text(0);
+                const std::string raw = es.column_text(1);
+                json obj = json::parse(raw, nullptr, false);
+                if (!obj.is_object() || !obj.contains("markdown") ||
+                    !obj["markdown"].is_string()) {
+                  continue;
+                }
+                auto next_md = rewrite_wikilinks_in_markdown(
+                    obj["markdown"].get<std::string>(), old_norm, new_title,
+                    doc_links);
+                if (next_md) {
+                  obj["markdown"] = *next_md;
+                  el_updates.emplace_back(eid, json_dump(obj));
+                }
+              }
+            }
+            if (!el_updates.empty()) {
+              Statement up(doc_db.get(),
+                           "UPDATE elements SET data_json=? WHERE id=?;");
+              for (const auto& [eid, raw] : el_updates) {
+                up.reset();
+                up.bind_text(1, raw);
+                up.bind_text(2, eid);
+                up.step_done();
+              }
+              doc_changed = true;
+            }
+
+            if (doc_changed) {
+              Statement ts_up(doc_db.get(), "UPDATE document SET updated_at=?;");
+              ts_up.bind_int64(1, ts);
+              ts_up.step_done();
+              doc_tx.commit();
+              updated_links += doc_links;
+              updated_document_ids.push_back(other_id);
+            }
+          }
+          if (doc_changed) {
+            sync_document_catalog(other_id);
+          }
+        } catch (...) {
+          // Best-effort secondary document refactor; primary rename already succeeded.
+        }
+      }
+    }
+  }
+
+  return json{
+      {"id", id},
+      {"title", result["title"]},
+      {"updatedAt", result["updatedAt"]},
+      {"updatedWikiLinks", updated_links},
+      {"updatedDocumentIds", updated_document_ids},
+  };
 }
 
 json Workspace::toggle_favorite(const json& request) {

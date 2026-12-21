@@ -32,6 +32,7 @@ class ReaderScrollView extends StatefulWidget {
     required this.controller,
     this.onReaderChromeToggle,
     this.onExternalLinkTap,
+    this.onOpenWikiLink,
     this.onSaveFailure,
     this.keyboardFocusNode,
     this.bottomOverlayInset = 104,
@@ -40,6 +41,7 @@ class ReaderScrollView extends StatefulWidget {
   final EditorController controller;
   final VoidCallback? onReaderChromeToggle;
   final ValueChanged<BookLink>? onExternalLinkTap;
+  final ValueChanged<String>? onOpenWikiLink;
   final VoidCallback? onSaveFailure;
   final FocusNode? keyboardFocusNode;
   final double bottomOverlayInset;
@@ -2093,6 +2095,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               pageLeft: metrics.pageLeft,
               onTapBlank: _handleTapBlank,
               onExternalLinkTap: widget.onExternalLinkTap,
+              onOpenWikiLink: widget.onOpenWikiLink,
               onSaveFailure: widget.onSaveFailure,
               onFocusRequested: _requestKeyboardFocus,
               onTileMounted: _onTileMounted,

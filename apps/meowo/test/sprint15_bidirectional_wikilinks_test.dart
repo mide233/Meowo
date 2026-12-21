@@ -27,11 +27,11 @@ final x = "[[AlsoNotALink]]";
 ```
 ''';
       final out = replaceWikiLinksForDisplay(md);
-      expect(out, contains('[↗ Linear Algebra](meowo-wiki://Linear%20Algebra)'));
-      expect(out, contains('[↗ Calculus (2026)](meowo-wiki://Calculus%20%282026%29)'));
-      expect(out, contains(r'[↗ my\_note\_v2](meowo-wiki://my_note_v2)'));
-      expect(out, contains('[↗ eigen](meowo-wiki://Eigenvalues)'));
-      expect(out, contains('[↗ AfterEscaped](meowo-wiki://AfterEscaped)'));
+      expect(out, contains('[→ Linear Algebra](meowo-wiki://Linear%20Algebra)'));
+      expect(out, contains('[→ Calculus (2026)](meowo-wiki://Calculus%20%282026%29)'));
+      expect(out, contains(r'[→ my\_note\_v2](meowo-wiki://my_note_v2)'));
+      expect(out, contains('[→ eigen](meowo-wiki://Eigenvalues)'));
+      expect(out, contains('[→ AfterEscaped](meowo-wiki://AfterEscaped)'));
       expect(out, contains('`[[NotALink]]`'));
       expect(out, contains(r'$f([[x]])$'));
       expect(out, contains('"[[AlsoNotALink]]"'));
@@ -48,8 +48,8 @@ final x = "[[AlsoNotALink]]";
           ),
         ),
       );
-      expect(find.textContaining('↗ Calculus (2026)'), findsOneWidget);
-      await tester.tap(find.textContaining('↗ Calculus (2026)'));
+      expect(find.textContaining('→ Calculus (2026)'), findsOneWidget);
+      await tester.tap(find.textContaining('→ Calculus (2026)'));
       await tester.pump();
       expect(tapped, 'Calculus (2026)');
     });
@@ -64,8 +64,8 @@ final x = "[[AlsoNotALink]]";
           ),
         ),
       );
-      expect(find.textContaining('↗ QM'), findsOneWidget);
-      await tester.tap(find.textContaining('↗ QM'));
+      expect(find.textContaining('→ QM'), findsOneWidget);
+      await tester.tap(find.textContaining('→ QM'));
       await tester.pump();
       expect(tapped, 'Quantum Mechanics');
     });

@@ -14,6 +14,7 @@ class ReaderPageTile extends StatefulWidget {
     required this.onTileMounted,
     required this.onTileDisposed,
     this.onExternalLinkTap,
+    this.onOpenWikiLink,
     this.onSaveFailure,
     this.onFocusRequested,
     this.onTileIndexChanged,
@@ -39,6 +40,7 @@ class ReaderPageTile extends StatefulWidget {
   final double pageLeft;
   final VoidCallback onTapBlank;
   final ValueChanged<BookLink>? onExternalLinkTap;
+  final ValueChanged<String>? onOpenWikiLink;
   final VoidCallback? onSaveFailure;
   final VoidCallback? onFocusRequested;
   final void Function(Object token, int index) onTileMounted;
@@ -366,6 +368,19 @@ class ReaderPageTileState extends State<ReaderPageTile> {
             return;
           }
         }
+      }
+    }
+    if (widget.onOpenWikiLink != null) {
+      final wikiTarget = controller.hitTestWikiLinkAt(
+        pagePoint,
+        targetPage: page,
+      );
+      if (wikiTarget != null) {
+        _lastBlankTapAt = null;
+        _lastBlankTapGlobal = null;
+        unawaited(HapticFeedback.selectionClick());
+        widget.onOpenWikiLink!(wikiTarget);
+        return;
       }
     }
     // Instant double-tap focal zoom in Hand mode without adding a 300ms

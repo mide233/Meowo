@@ -43,6 +43,7 @@ import '../../ui/theme.dart';
 import '../../ui/tokens.dart';
 import 'brush_presets.dart';
 import 'text_style_dialog.dart';
+import 'wiki_link_helper.dart';
 import 'zoom_window.dart';
 
 /// Visual transition style used when swapping or closing tabs inside the
@@ -749,6 +750,12 @@ class EditorScreenState extends State<EditorScreen>
     }
   });
 
+  Future<void> _openCanvasWikiLink(String target) => _runGuarded(() async {
+    if (!await _ensureSaved()) return;
+    if (!mounted) return;
+    await openOrCreateWikiLink(context, widget.workspace, target);
+  });
+
   Widget _buildDockedNavPanel(BuildContext context, {required bool allowShow}) {
     if (!_canDockNavPanel(context)) return const SizedBox.shrink();
     final open = _navPanelOpen && allowShow;
@@ -886,6 +893,7 @@ class EditorScreenState extends State<EditorScreen>
                 bottomOverlayInset: scrollOverlayBottom,
                 onReaderChromeToggle: _toggleReaderChrome,
                 onExternalLinkTap: _openExternalLink,
+                onOpenWikiLink: (target) => unawaited(_openCanvasWikiLink(target)),
                 onSaveFailure: _notifySaveFailure,
               ),
             )
@@ -913,6 +921,7 @@ class EditorScreenState extends State<EditorScreen>
                 zoomNotifier: _zoomNotifier,
                 onReaderChromeToggle: isReader ? _toggleReaderChrome : null,
                 onExternalLinkTap: _openExternalLink,
+                onOpenWikiLink: (target) => unawaited(_openCanvasWikiLink(target)),
                 onSaveFailure: _notifySaveFailure,
               ),
             );
@@ -2192,7 +2201,10 @@ class EditorScreenState extends State<EditorScreen>
     );
     if (result == null || !mounted) return;
     await _runGuarded(() async {
-      await controller.rename(result);
+      await widget.workspace.renameDocument(
+        controller.documentId,
+        result.trim(),
+      );
     });
   }
 

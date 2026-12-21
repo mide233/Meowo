@@ -343,7 +343,7 @@ String _replaceWikiLinksInLine(String line) {
               final encoded = Uri.encodeComponent(target)
                   .replaceAll('(', '%28')
                   .replaceAll(')', '%29');
-              sb.write('[↗ $label]($_kWikiLinkScheme$encoded)');
+              sb.write('[→ $label]($_kWikiLinkScheme$encoded)');
               i = close + 2;
               continue;
             }

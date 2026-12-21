@@ -521,9 +521,23 @@ class MeowoRepository {
     return readInt(result['updatedAt']);
   }
 
-  ({String title, int updatedAt}) renameDocument(String id, String title) {
+  ({
+    String title,
+    int updatedAt,
+    int updatedWikiLinks,
+    List<String> updatedDocumentIds,
+  }) renameDocument(String id, String title) {
     final result = _call('rename_document', {'id': id, 'title': title});
-    return (title: readString(result['title'], title), updatedAt: readInt(result['updatedAt']));
+    final updatedDocIds = <String>[
+      for (final raw in asList(result['updatedDocumentIds']))
+        if (raw is String && raw.isNotEmpty) raw,
+    ];
+    return (
+      title: readString(result['title'], title),
+      updatedAt: readInt(result['updatedAt']),
+      updatedWikiLinks: readInt(result['updatedWikiLinks']),
+      updatedDocumentIds: List.unmodifiable(updatedDocIds),
+    );
   }
 
   bool toggleFavorite(String id) =>

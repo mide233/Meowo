@@ -124,6 +124,7 @@ class MarkdownInline {
     this.code = false,
     this.underline = false,
     this.math = false,
+    this.wikiLinkTarget,
   });
 
   final String text;
@@ -133,9 +134,18 @@ class MarkdownInline {
   final bool code;
   final bool underline;
   final bool math;
+  final String? wikiLinkTarget;
+
+  bool get isWikiLink => wikiLinkTarget != null && wikiLinkTarget!.isNotEmpty;
 
   bool get isPlain =>
-      !bold && !italic && !strikethrough && !code && !underline && !math;
+      !bold &&
+      !italic &&
+      !strikethrough &&
+      !code &&
+      !underline &&
+      !math &&
+      !isWikiLink;
 
   bool hasSameStyleAs(MarkdownInline other) =>
       bold == other.bold &&
@@ -143,7 +153,8 @@ class MarkdownInline {
       strikethrough == other.strikethrough &&
       code == other.code &&
       underline == other.underline &&
-      math == other.math;
+      math == other.math &&
+      wikiLinkTarget == other.wikiLinkTarget;
 
   @override
   bool operator ==(Object other) =>
@@ -152,8 +163,16 @@ class MarkdownInline {
       hasSameStyleAs(other);
 
   @override
-  int get hashCode =>
-      Object.hash(text, bold, italic, strikethrough, code, underline, math);
+  int get hashCode => Object.hash(
+    text,
+    bold,
+    italic,
+    strikethrough,
+    code,
+    underline,
+    math,
+    wikiLinkTarget,
+  );
 
   @override
   String toString() {
@@ -164,6 +183,7 @@ class MarkdownInline {
       if (code) 'code',
       if (underline) 'underline',
       if (math) 'math',
+      if (isWikiLink) 'wikiLink($wikiLinkTarget)',
     ];
     return 'MarkdownInline(${flags.isEmpty ? 'plain' : flags.join('+')}: $text)';
   }
@@ -1013,7 +1033,7 @@ class _MarkdownModelBuilder {
   }) {
     _checkDepth(depth);
     final raw = <MarkdownInline>[];
-    void add(String text, {bool isMath = false}) {
+    void add(String text, {bool isMath = false, String? wikiLinkTarget}) {
       if (text.isEmpty) return;
       if (raw.length >= kMaxRichMarkdownInlineSpans * 4) {
         throw const _MarkdownFallbackSignal(MarkdownFallbackReason.complexity);
@@ -1027,19 +1047,27 @@ class _MarkdownModelBuilder {
           code: code,
           underline: underline,
           math: isMath,
+          wikiLinkTarget: wikiLinkTarget,
         ),
       );
     }
 
-    void addWithMath(String text) {
-      if (code || !text.contains(r'$')) {
+    void addWithWikiLinksAndMath(String text) {
+      if (code || (!text.contains('[[') && !text.contains(r'$'))) {
         add(text);
         return;
       }
       var i = 0;
       var plainStart = 0;
       while (i < text.length) {
-        if (text[i] == r'$' && (i == 0 || text[i - 1] != r'\')) {
+        final ch = text[i];
+        if (ch == r'\' && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        // Parse inline math ($...$ / $$...$$) before [[...]] so LaTeX brackets
+        // like $f([[x]])$ stay intact math.
+        if (ch == r'$') {
           final isDouble = i + 1 < text.length && text[i + 1] == r'$';
           final delim = isDouble ? r'$$' : r'$';
           final contentStart = i + delim.length;
@@ -1048,13 +1076,44 @@ class _MarkdownModelBuilder {
             final expr = text.substring(contentStart, close);
             final validSingle =
                 isDouble ||
-                (!expr.startsWith(' ') && !expr.endsWith(' ') && !expr.contains('\n'));
+                (!expr.startsWith(' ') &&
+                    !expr.endsWith(' ') &&
+                    !expr.contains('\n'));
             if (validSingle && expr.trim().isNotEmpty) {
               if (i > plainStart) add(text.substring(plainStart, i));
               add(renderLatexToUnicode(expr), isMath: true);
               i = close + delim.length;
               plainStart = i;
               continue;
+            }
+          }
+        }
+        if (ch == '[' && i + 1 < text.length && text[i + 1] == '[') {
+          final close = text.indexOf(']]', i + 2);
+          if (close > i + 2) {
+            final nextOpen = text.indexOf('[[', i + 2);
+            if (nextOpen == -1 || nextOpen > close) {
+              final inner = text.substring(i + 2, close);
+              if (!inner.contains('[') &&
+                  !inner.contains(']') &&
+                  !inner.contains('\n') &&
+                  !inner.contains('\r')) {
+                final bar = inner.indexOf('|');
+                final target =
+                    (bar >= 0 ? inner.substring(0, bar) : inner).trim();
+                final alias =
+                    (bar >= 0 ? inner.substring(bar + 1) : target).trim();
+                if (target.isNotEmpty) {
+                  if (i > plainStart) {
+                    add(text.substring(plainStart, i));
+                  }
+                  final label = alias.isEmpty ? target : alias;
+                  add('→ $label', wikiLinkTarget: target);
+                  i = close + 2;
+                  plainStart = i;
+                  continue;
+                }
+              }
             }
           }
         }
@@ -1065,10 +1124,18 @@ class _MarkdownModelBuilder {
       }
     }
 
+    final pendingText = StringBuffer();
+    void flushPendingText() {
+      if (pendingText.isEmpty) return;
+      addWithWikiLinksAndMath(pendingText.toString());
+      pendingText.clear();
+    }
+
     for (final node in nodes) {
       if (node is md.Text) {
-        addWithMath(node.text);
+        pendingText.write(node.text);
       } else if (node is md.Element) {
+        flushPendingText();
         final children = node.children ?? const <md.Node>[];
         switch (node.tag) {
           case 'strong':
@@ -1147,6 +1214,7 @@ class _MarkdownModelBuilder {
         }
       }
     }
+    flushPendingText();
     final merged = _mergeInlines(raw);
     if (trackBudget) {
       _inlineSpanCount += merged.length;
@@ -1174,6 +1242,7 @@ List<MarkdownInline> _mergeInlines(List<MarkdownInline> raw) {
         code: style.code,
         underline: style.underline,
         math: style.math,
+        wikiLinkTarget: style.wikiLinkTarget,
       ),
     );
     buffer = null;
@@ -1294,6 +1363,7 @@ class _PlacedMarkdownBlock {
     required this.dispose,
     this.taskCheckboxRect,
     this.taskIndex,
+    this.wikiLinks = const [],
   });
 
   final double top;
@@ -1302,6 +1372,7 @@ class _PlacedMarkdownBlock {
   final void Function() dispose;
   final Rect? taskCheckboxRect;
   final int? taskIndex;
+  final List<({Rect rect, String target})> wikiLinks;
 }
 
 TextPainter _layoutLegacyText({
@@ -1538,6 +1609,13 @@ double _spacingBefore(
   return lineUnit * 0.35;
 }
 
+Color _wikiLinkAccentFor(Color textColor) {
+  final base = textColor.computeLuminance() > 0.5
+      ? const Color(0xFFE9B380)
+      : const Color(0xFF9A5218);
+  return base.withValues(alpha: textColor.a);
+}
+
 TextStyle _inlineTextStyle(
   MarkdownInline inline, {
   required double fontSize,
@@ -1545,18 +1623,23 @@ TextStyle _inlineTextStyle(
   required Color color,
   required bool forceBold,
 }) {
+  final linkAccent = _wikiLinkAccentFor(color);
   return TextStyle(
-    color: color,
+    color: inline.isWikiLink ? linkAccent : color,
     fontSize: inline.math ? fontSize * 1.04 : fontSize,
     height: lineHeight,
-    fontWeight: (inline.bold || forceBold) ? FontWeight.w700 : null,
+    fontWeight: (inline.bold || forceBold)
+        ? FontWeight.w700
+        : (inline.isWikiLink ? FontWeight.w600 : null),
     fontStyle: (inline.italic || inline.math) ? FontStyle.italic : null,
     fontFamily: inline.code ? 'monospace' : (inline.math ? 'serif' : null),
-    backgroundColor: inline.code
-        ? color.withValues(alpha: (color.a * 0.12).clamp(0.0, 1.0))
-        : (inline.math
-              ? color.withValues(alpha: (color.a * 0.06).clamp(0.0, 1.0))
-              : null),
+    backgroundColor: inline.isWikiLink
+        ? null
+        : (inline.code
+              ? color.withValues(alpha: (color.a * 0.12).clamp(0.0, 1.0))
+              : (inline.math
+                    ? color.withValues(alpha: (color.a * 0.06).clamp(0.0, 1.0))
+                    : null)),
   );
 }
 
@@ -1577,14 +1660,51 @@ class _InlineDecoration {
 }
 
 class _InlineTextLayout {
-  _InlineTextLayout({required this.painter, required this.decorations});
+  _InlineTextLayout({
+    required this.painter,
+    required this.decorations,
+    this.wikiLinks = const [],
+    this.wikiLinkPillColor,
+  });
 
   final TextPainter painter;
   final List<_InlineDecoration> decorations;
+  final List<({Rect rect, String target})> wikiLinks;
+  final Color? wikiLinkPillColor;
+
+  List<({Rect rect, String target})> shiftedWikiLinks(double dx, double dy) {
+    if (wikiLinks.isEmpty) return const [];
+    return [
+      for (final w in wikiLinks)
+        (rect: w.rect.shift(Offset(dx, dy)), target: w.target),
+    ];
+  }
 
   double get height => painter.height;
 
   void paint(Canvas canvas, Offset offset) {
+    if (wikiLinks.isNotEmpty && wikiLinkPillColor != null) {
+      final pillPaint = Paint()..color = wikiLinkPillColor!;
+      final borderPaint = Paint()
+        ..color = wikiLinkPillColor!.withValues(
+          alpha: (wikiLinkPillColor!.a * 2.2).clamp(0.0, 1.0),
+        )
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75;
+      for (final w in wikiLinks) {
+        final pill = RRect.fromRectAndRadius(
+          Rect.fromLTRB(
+            w.rect.left + offset.dx - 2.5,
+            w.rect.top + offset.dy - 0.5,
+            w.rect.right + offset.dx + 2.5,
+            w.rect.bottom + offset.dy + 0.5,
+          ),
+          const Radius.circular(4.5),
+        );
+        canvas.drawRRect(pill, pillPaint);
+        canvas.drawRRect(pill, borderPaint);
+      }
+    }
     painter.paint(canvas, offset);
     if (decorations.isEmpty) return;
     final paint = Paint()
@@ -1645,17 +1765,40 @@ _InlineTextLayout _layoutInlinePainter({
   );
   painter.layout(minWidth: maxWidth, maxWidth: maxWidth);
   final decorations = <_InlineDecoration>[];
+  final wikiLinks = <({Rect rect, String target})>[];
   if (inlines.isNotEmpty) {
     final thickness = math.max(1.0, fontSize * 0.07);
+    final linkColor = _wikiLinkAccentFor(color);
     var start = 0;
     for (final inline in inlines) {
       final end = start + inline.text.length;
-      if (end > start && (inline.underline || inline.strikethrough)) {
+      if (end > start &&
+          (inline.underline || inline.strikethrough || inline.isWikiLink)) {
         final boxes = painter.getBoxesForSelection(
           TextSelection(baseOffset: start, extentOffset: end),
         );
+        final inlineLinkBoxes = <Rect>[];
         for (final box in boxes) {
           if (box.right <= box.left || box.bottom <= box.top) continue;
+          if (inline.isWikiLink) {
+            final rect = Rect.fromLTRB(box.left, box.top, box.right, box.bottom);
+            // Merge adjacent font-fallback TextBoxes on the same visual line
+            // (e.g. '→' + CJK/Latin label) into one seamless rounded pill.
+            if (inlineLinkBoxes.isNotEmpty) {
+              final prev = inlineLinkBoxes.last;
+              final overlap =
+                  math.min(prev.bottom, rect.bottom) - math.max(prev.top, rect.top);
+              final minH = math.min(prev.height, rect.height);
+              if (minH > 0 && overlap >= minH * 0.45) {
+                inlineLinkBoxes[inlineLinkBoxes.length - 1] =
+                    prev.expandToInclude(rect);
+              } else {
+                inlineLinkBoxes.add(rect);
+              }
+            } else {
+              inlineLinkBoxes.add(rect);
+            }
+          }
           if (inline.underline) {
             decorations.add(
               _InlineDecoration(
@@ -1663,7 +1806,7 @@ _InlineTextLayout _layoutInlinePainter({
                 right: box.right,
                 y: box.bottom + thickness * 0.75,
                 thickness: thickness,
-                color: color,
+                color: inline.isWikiLink ? linkColor : color,
               ),
             );
           }
@@ -1679,11 +1822,23 @@ _InlineTextLayout _layoutInlinePainter({
             );
           }
         }
+        for (final mergedRect in inlineLinkBoxes) {
+          wikiLinks.add((rect: mergedRect, target: inline.wikiLinkTarget!));
+        }
       }
       start = end;
     }
   }
-  return _InlineTextLayout(painter: painter, decorations: decorations);
+  return _InlineTextLayout(
+    painter: painter,
+    decorations: decorations,
+    wikiLinks: wikiLinks,
+    wikiLinkPillColor: wikiLinks.isEmpty
+        ? null
+        : _wikiLinkAccentFor(color).withValues(
+            alpha: (color.a * 0.13).clamp(0.0, 1.0),
+          ),
+  );
 }
 
 _PlacedMarkdownBlock? _layoutRichBlock({
@@ -1744,6 +1899,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
                   code: span.code,
                   underline: span.underline,
                   math: span.math,
+                  wikiLinkTarget: span.wikiLinkTarget,
                 ),
             ]
           : block.inlines;
@@ -1764,6 +1920,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
         height: height,
         taskCheckboxRect: boxRect,
         taskIndex: taskIndex,
+        wikiLinks: contentPainter.shiftedWikiLinks(contentLeft, 0),
         paint: (canvas) {
           paintQuoteBars(canvas, height);
           final rrect = RRect.fromRectAndRadius(
@@ -1828,6 +1985,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     return _PlacedMarkdownBlock(
       top: top,
       height: height,
+      wikiLinks: contentPainter.shiftedWikiLinks(contentLeft, 0),
       paint: (canvas) {
         paintQuoteBars(canvas, height);
         markerPainter.paint(canvas, Offset(markerLeft, 0));
@@ -1983,9 +2141,14 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     final headerFill = effectiveColor.withValues(
       alpha: (effectiveColor.a * 0.075).clamp(0.0, 1.0),
     );
+    final rowWikiLinks = <({Rect rect, String target})>[
+      for (var i = 0; i < cellLayouts.length; i++)
+        ...cellLayouts[i].shiftedWikiLinks(contentLeft + i * cellWidth + padX, padY),
+    ];
     return _PlacedMarkdownBlock(
       top: top,
       height: rowHeight,
+      wikiLinks: rowWikiLinks,
       paint: (canvas) {
         paintQuoteBars(canvas, rowHeight);
         final rowRect = Rect.fromLTWH(contentLeft, 0, contentWidth, rowHeight);
@@ -2036,6 +2199,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     return _PlacedMarkdownBlock(
       top: top,
       height: height,
+      wikiLinks: painter.shiftedWikiLinks(contentLeft, 0),
       paint: (canvas) {
         paintQuoteBars(canvas, height);
         painter.paint(canvas, Offset(contentLeft, 0));
@@ -2061,6 +2225,7 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     return _PlacedMarkdownBlock(
       top: top,
       height: height,
+      wikiLinks: painter.shiftedWikiLinks(contentLeft, 0),
       paint: (canvas) {
         paintQuoteBars(canvas, height);
         painter.paint(canvas, Offset(contentLeft, 0));
@@ -2164,6 +2329,47 @@ void paintMarkdownText(
         ..color = markerColor.withValues(alpha: opacity.clamp(0.0, 1.0));
       canvas.drawCircle(Offset(rect.right - 5, rect.bottom - 5), 3.5, marker);
     }
+  } finally {
+    layout.dispose();
+  }
+}
+
+/// Returns the target document title if [point] hits a rendered `[[Wiki-Link]]`
+/// pill inside [rect], or `null` otherwise.
+String? hitTestMarkdownWikiLink({
+  required Rect rect,
+  required String markdown,
+  required double fontSize,
+  required double lineHeight,
+  required TextAlignment align,
+  required Offset point,
+  double hitPadding = 4.0,
+}) {
+  if (!markdown.contains('[[') ||
+      !rect.contains(point) ||
+      rect.width <= 0 ||
+      rect.height <= 0) {
+    return null;
+  }
+  final layout = _layoutMarkdown(
+    markdown: markdown,
+    maxWidth: rect.width,
+    fontSize: fontSize,
+    lineHeight: lineHeight,
+    color: const Color(0xFF000000),
+    align: align,
+    opacity: 1.0,
+    maxHeight: rect.height,
+  );
+  try {
+    final local = point - rect.topLeft;
+    for (final block in layout.blocks) {
+      for (final link in block.wikiLinks) {
+        final shifted = link.rect.shift(Offset(0, block.top)).inflate(hitPadding);
+        if (shifted.contains(local)) return link.target;
+      }
+    }
+    return null;
   } finally {
     layout.dispose();
   }

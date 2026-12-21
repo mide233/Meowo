@@ -77,6 +77,7 @@ class CanvasView extends StatefulWidget {
     this.zoomNotifier,
     this.onReaderChromeToggle,
     this.onExternalLinkTap,
+    this.onOpenWikiLink,
     this.onSaveFailure,
   });
 
@@ -84,6 +85,7 @@ class CanvasView extends StatefulWidget {
   final ValueNotifier<double>? zoomNotifier;
   final VoidCallback? onReaderChromeToggle;
   final ValueChanged<BookLink>? onExternalLinkTap;
+  final ValueChanged<String>? onOpenWikiLink;
   final VoidCallback? onSaveFailure;
 
   @override
@@ -2969,6 +2971,14 @@ class CanvasViewState extends State<CanvasView>
             return;
           }
         }
+      }
+    }
+    if (widget.onOpenWikiLink != null) {
+      final wikiTarget = controller.hitTestWikiLinkAt(pagePoint);
+      if (wikiTarget != null) {
+        unawaited(HapticFeedback.selectionClick());
+        widget.onOpenWikiLink!(wikiTarget);
+        return;
       }
     }
     if (!controller.readerMode) {
