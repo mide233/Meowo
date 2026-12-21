@@ -317,6 +317,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
     expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsNothing);
+
+    // Staggered 2-finger pinch-out below 100% (Finger 1 moves briefly before
+    // Finger 2 lands, and lifts after Finger 2): zooms smoothly down to < 65%
+    // without page runaway or fling.
+    final startAnchor = scrollState.debugAnchorIndex;
+    final p1 = await tester.startGesture(center + const Offset(-200, 0));
+    await tester.pump();
+    await p1.moveBy(const Offset(0, -14)); // Finger-1 starts dragging first
+    await tester.pump();
+    final p2 = await tester.startGesture(center + const Offset(200, 0));
+    await tester.pump();
+    for (var i = 1; i <= 6; i++) {
+      final dx = 200.0 - i * 18.0; // 400 -> 184 (~0.46x)
+      await p1.moveTo(center + Offset(-dx, 0));
+      await p2.moveTo(center + Offset(dx, 0));
+      await tester.pump();
+    }
+    await p2.up(); // Lift Finger 2 first
+    await tester.pump();
+    await p1.moveBy(const Offset(0, 60)); // Stray Finger-1 tail movement ignored
+    await tester.pump();
+    await p1.up();
+    await tester.pumpAndSettle();
+
+    expect(scrollState.scrollZoom, lessThan(0.65));
+    expect(scrollState.scrollZoom, greaterThanOrEqualTo(kReaderScrollMinZoom));
+    expect(scrollState.debugAnchorIndex, startAnchor);
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('scroll-zoom-reset')));
+    await tester.pumpAndSettle();
+    expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
   });
 }
 

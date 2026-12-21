@@ -71,18 +71,23 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   bool _readerInfoLoadScheduled = false;
   int _debugTileBuildCount = 0;
   final Set<int> _debugBuiltPageIndexes = {};
-  double _scrollZoom = kReaderScrollMinZoom;
+  double _scrollZoom = 1.0;
   final Map<int, Offset> _pinchTouches = {};
   bool _scrollPinching = false;
+  bool _pinchLockActive = false;
+  double _pinchScale = 1.0;
+  Offset _pinchTranslation = Offset.zero;
   Offset _pinchLastCenter = Offset.zero;
   double _pinchLastDistance = 1.0;
-  double _trackpadBaseZoom = kReaderScrollMinZoom;
+  double _trackpadBaseZoom = 1.0;
   DateTime? _lastPinchEndTime;
   double? _pendingZoomScrollV;
   double? _pendingZoomScrollH;
   bool _zoomSyncScheduled = false;
 
-  double get scrollZoom => _scrollZoom;
+  double get scrollZoom => (_scrollZoom * _pinchScale)
+      .clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom)
+      .toDouble();
 
   bool get _recentlyPinched {
     final ended = _lastPinchEndTime;
@@ -95,6 +100,51 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     widget.onReaderChromeToggle?.call();
   }
 
+  void _haltActiveScrollActivities() {
+    final vCtrl = _scrollController;
+    if (vCtrl != null && vCtrl.hasClients) {
+      _programmaticScroll = true;
+      try {
+        vCtrl.jumpTo(vCtrl.position.pixels);
+      } finally {
+        _programmaticScroll = false;
+      }
+    }
+    if (_horizontalController.hasClients) {
+      _horizontalController.jumpTo(_horizontalController.position.pixels);
+    }
+  }
+
+  void _applyZoomScrollTarget(double targetV, double targetH) {
+    final vCtrl = _scrollController;
+    if (vCtrl != null && vCtrl.hasClients) {
+      final pos = vCtrl.position;
+      final immediateV =
+          targetV.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
+      if ((immediateV - pos.pixels).abs() > 0.25) {
+        _programmaticScroll = true;
+        try {
+          vCtrl.jumpTo(immediateV);
+        } finally {
+          _programmaticScroll = false;
+        }
+      }
+    }
+    if (_horizontalController.hasClients) {
+      final pos = _horizontalController.position;
+      final immediateH =
+          targetH.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
+      if ((immediateH - pos.pixels).abs() > 0.25) {
+        _horizontalController.jumpTo(immediateH);
+      }
+    }
+    _pendingZoomScrollV = targetV;
+    _pendingZoomScrollH = targetH;
+    _pendingRestoreOffset = null;
+    _pinnedAnchorIndex = null;
+    _scheduleZoomOffsetSync();
+  }
+
   void setScrollZoom(
     double nextZoom, {
     Offset? focalViewportPoint,
@@ -103,13 +153,13 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     if (_disposed || !mounted) return;
     final clamped = nextZoom.isFinite
         ? nextZoom.clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom).toDouble()
-        : kReaderScrollMinZoom;
-    final snapped = clamped <= kReaderScrollMinZoom + 0.01
-        ? kReaderScrollMinZoom
-        : clamped;
+        : 1.0;
+    final snapped = (clamped - 1.0).abs() < 0.015 ? 1.0 : clamped;
     final zoomChanged = (snapped - _scrollZoom).abs() >= 0.002;
     final hasPan = panDelta.distanceSquared > 0.25;
     if (!zoomChanged && !hasPan) return;
+
+    _haltActiveScrollActivities();
 
     final oldMetrics = _metrics;
     final vCtrl = _scrollController;
@@ -157,7 +207,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           .clamp(0.0, newMetrics.maxScrollExtent)
           .toDouble();
       final maxH = math.max(0.0, newMetrics.contentWidth - viewport.width);
-      final targetH = snapped <= kReaderScrollMinZoom + 0.01
+      final targetH = maxH <= 0.5
           ? 0.0
           : (newMetrics.pageLeft +
                   pageFracX * newMetrics.pageWidth -
@@ -165,11 +215,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                   panDelta.dx)
               .clamp(0.0, maxH)
               .toDouble();
-      _pendingZoomScrollV = targetV;
-      _pendingZoomScrollH = targetH;
-      _pendingRestoreOffset = null;
-      _pinnedAnchorIndex = null;
-      _scheduleZoomOffsetSync();
+      _applyZoomScrollTarget(targetV, targetH);
     }
 
     if (zoomChanged) {
@@ -183,7 +229,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   }
 
   void resetZoom() {
-    setScrollZoom(kReaderScrollMinZoom);
+    setScrollZoom(1.0);
   }
 
   void _scheduleZoomOffsetSync() {
@@ -234,6 +280,117 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     });
   }
 
+  Offset _clampPinchTranslation(Offset candidate, double scale) {
+    final metrics = _metrics;
+    final vCtrl = _scrollController;
+    if (metrics == null ||
+        vCtrl == null ||
+        !vCtrl.hasClients ||
+        metrics.viewport.width <= 0 ||
+        metrics.viewport.height <= 0) {
+      return candidate;
+    }
+    final viewport = metrics.viewport;
+    final h0 = _horizontalController.hasClients
+        ? _horizontalController.position.pixels
+        : 0.0;
+    final v0 = vCtrl.position.pixels;
+
+    // Keep transformed page horizontally centered when narrower than viewport,
+    // and strictly within [viewport.width - scaledPageWidth, 0] when wider so
+    // releasing fingers never snaps horizontally.
+    final pLeft = metrics.pageLeft - h0;
+    final pRight = pLeft + metrics.pageWidth;
+    final scaledPageWidth = metrics.pageWidth * scale;
+    final double tx;
+    if (scaledPageWidth <= viewport.width) {
+      tx = viewport.width / 2 - scale * ((pLeft + pRight) / 2);
+    } else {
+      final minTx = viewport.width - scale * pRight;
+      final maxTx = -scale * pLeft;
+      tx = candidate.dx.clamp(minTx, maxTx).toDouble();
+    }
+
+    // Keep transformed scroll extent within vertical document bounds.
+    final scaledTotalH = metrics.totalExtent * scale;
+    final double ty;
+    if (scaledTotalH <= viewport.height) {
+      ty = scale * v0;
+    } else {
+      final minTy = viewport.height - scale * (metrics.totalExtent - v0);
+      final maxTy = scale * v0;
+      ty = candidate.dy.clamp(minTy, maxTy).toDouble();
+    }
+    return Offset(tx, ty);
+  }
+
+  void _commitScrollPinch() {
+    final finalScale = _pinchScale;
+    final finalTranslation = _pinchTranslation;
+    final rawZoom = (_scrollZoom * finalScale)
+        .clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom)
+        .toDouble();
+    final targetZoom = (rawZoom - 1.0).abs() < 0.015 ? 1.0 : rawZoom;
+
+    final oldMetrics = _metrics;
+    final vCtrl = _scrollController;
+    final pages = controller.pages;
+    if (oldMetrics != null &&
+        vCtrl != null &&
+        vCtrl.hasClients &&
+        pages.isNotEmpty &&
+        oldMetrics.viewport.width > 0 &&
+        oldMetrics.viewport.height > 0 &&
+        finalScale > 0) {
+      final viewport = oldMetrics.viewport;
+      final focus = viewport.center(Offset.zero);
+      // Invert the live GPU transform at viewport center to find the exact
+      // pre-pinch viewport point currently sitting at the center of the screen.
+      final basePt = (focus - finalTranslation) / finalScale;
+      final oldV = vCtrl.position.pixels;
+      final oldH = _horizontalController.hasClients
+          ? _horizontalController.position.pixels
+          : 0.0;
+
+      final contentY = oldV + basePt.dy;
+      final pageIndex = oldMetrics.pageAtScrollOffset(contentY);
+      final oldPageTop = oldMetrics.offsetForPage(pageIndex);
+      final oldPageHeight = math.max(1.0, oldMetrics.extentFor(pageIndex));
+      final pageFracY = (contentY - oldPageTop) / oldPageHeight;
+
+      final contentX = oldH + basePt.dx;
+      final oldPageWidth = math.max(1.0, oldMetrics.pageWidth);
+      final pageFracX = (contentX - oldMetrics.pageLeft) / oldPageWidth;
+
+      final newMetrics = ReaderScrollMetrics(
+        pages: pages,
+        viewport: viewport,
+        zoom: targetZoom,
+      );
+      final targetV = (newMetrics.offsetForPage(pageIndex) +
+              pageFracY * newMetrics.extentFor(pageIndex) -
+              focus.dy)
+          .clamp(0.0, newMetrics.maxScrollExtent)
+          .toDouble();
+      final maxH = math.max(0.0, newMetrics.contentWidth - viewport.width);
+      final targetH = maxH <= 0.5
+          ? 0.0
+          : (newMetrics.pageLeft +
+                  pageFracX * newMetrics.pageWidth -
+                  focus.dx)
+              .clamp(0.0, maxH)
+              .toDouble();
+      _applyZoomScrollTarget(targetV, targetH);
+    }
+
+    setState(() {
+      _scrollZoom = targetZoom;
+      _pinchScale = 1.0;
+      _pinchTranslation = Offset.zero;
+      _scrollPinching = false;
+    });
+  }
+
   void _onScrollPointerDown(PointerDownEvent event) {
     _requestKeyboardFocus();
     if (event.kind == PointerDeviceKind.touch) {
@@ -244,7 +401,15 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         _pinchLastDistance = math.max(1.0, (pts[0] - pts[1]).distance);
         if (!_scrollPinching) {
           _cancelActiveTextGesture();
-          setState(() => _scrollPinching = true);
+          // Immediately terminate any Finger-1 DragScrollActivity or fling so
+          // scrolling never fights the 2-finger pinch.
+          _haltActiveScrollActivities();
+          setState(() {
+            _scrollPinching = true;
+            _pinchLockActive = true;
+            _pinchScale = 1.0;
+            _pinchTranslation = Offset.zero;
+          });
         }
       }
     }
@@ -257,22 +422,36 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     final pts = _pinchTouches.values.take(2).toList(growable: false);
     final center = (pts[0] + pts[1]) / 2;
     final distance = math.max(1.0, (pts[0] - pts[1]).distance);
+    final prevScale = _pinchScale;
     final ratio = distance / math.max(1.0, _pinchLastDistance);
-    final panDelta = center - _pinchLastCenter;
+    final nextEffectiveZoom = (_scrollZoom * prevScale * ratio)
+        .clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom)
+        .toDouble();
+    final nextScale = nextEffectiveZoom / _scrollZoom;
+    final appliedRatio = nextScale / math.max(0.0001, prevScale);
+    final nextTranslation = _clampPinchTranslation(
+      (_pinchTranslation - _pinchLastCenter) * appliedRatio + center,
+      nextScale,
+    );
     _pinchLastCenter = center;
     _pinchLastDistance = distance;
-    setScrollZoom(
-      _scrollZoom * ratio,
-      focalViewportPoint: center,
-      panDelta: panDelta,
-    );
+    setState(() {
+      _pinchScale = nextScale;
+      _pinchTranslation = nextTranslation;
+    });
   }
 
   void _onScrollPointerEnd(int pointer) {
     if (_pinchTouches.remove(pointer) == null) return;
     if (_scrollPinching && _pinchTouches.length < 2) {
       _lastPinchEndTime = DateTime.now();
-      setState(() => _scrollPinching = false);
+      _commitScrollPinch();
+      if (_pinchTouches.isEmpty && _pinchLockActive) {
+        setState(() => _pinchLockActive = false);
+      }
+    } else if (_pinchTouches.isEmpty && _pinchLockActive) {
+      _lastPinchEndTime = DateTime.now();
+      setState(() => _pinchLockActive = false);
     } else if (_pinchTouches.length >= 2) {
       final pts = _pinchTouches.values.take(2).toList(growable: false);
       _pinchLastCenter = (pts[0] + pts[1]) / 2;
@@ -298,6 +477,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
   void _onScrollPanZoomStart(PointerPanZoomStartEvent event) {
     _requestKeyboardFocus();
+    _haltActiveScrollActivities();
     _trackpadBaseZoom = _scrollZoom;
   }
 
@@ -569,7 +749,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _resetTextSelectionGesture();
     _pinchTouches.clear();
     _scrollPinching = false;
-    _scrollZoom = kReaderScrollMinZoom;
+    _pinchLockActive = false;
+    _pinchScale = 1.0;
+    _pinchTranslation = Offset.zero;
+    _scrollZoom = 1.0;
     _pendingZoomScrollV = null;
     _pendingZoomScrollH = null;
     if (_horizontalController.hasClients) {
@@ -1769,14 +1952,15 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           },
           childCount: pages.length,
         );
-        final verticalPhysics = _scrollPinching
+        final verticalPhysics = (_scrollPinching || _pinchLockActive)
             ? const NeverScrollableScrollPhysics()
             : const ClampingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               );
         final canHorizontalScroll =
             !_scrollPinching &&
-            _scrollZoom > kReaderScrollMinZoom + 0.01 &&
+            !_pinchLockActive &&
+            _scrollZoom > 1.01 &&
             metrics.contentWidth > viewport.width + 0.5;
         final horizontalPhysics = canHorizontalScroll
             ? const ClampingScrollPhysics()
@@ -1808,6 +1992,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
             ),
           ),
         );
+        final pinchMatrix = Matrix4.identity()
+          ..translateByDouble(_pinchTranslation.dx, _pinchTranslation.dy, 0.0, 1.0)
+          ..scaleByDouble(_pinchScale, _pinchScale, 1.0, 1.0);
         scrollBody = Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: _onScrollPointerDown,
@@ -1817,29 +2004,41 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           onPointerSignal: _onScrollPointerSignal,
           onPointerPanZoomStart: _onScrollPanZoomStart,
           onPointerPanZoomUpdate: _onScrollPanZoomUpdate,
-          child: SingleChildScrollView(
-            key: const ValueKey('reader-scroll-horizontal'),
-            controller: _horizontalController,
-            scrollDirection: Axis.horizontal,
-            physics: horizontalPhysics,
-            child: SizedBox(
-              width: metrics.contentWidth,
-              height: viewport.height,
-              child: scrollBody,
+          child: ClipRect(
+            child: Transform(
+              transform: pinchMatrix,
+              alignment: Alignment.topLeft,
+              child: IgnorePointer(
+                ignoring: _scrollPinching || _pinchLockActive,
+                child: SingleChildScrollView(
+                  key: const ValueKey('reader-scroll-horizontal'),
+                  controller: _horizontalController,
+                  scrollDirection: Axis.horizontal,
+                  physics: horizontalPhysics,
+                  child: SizedBox(
+                    width: metrics.contentWidth,
+                    height: viewport.height,
+                    child: scrollBody,
+                  ),
+                ),
+              ),
             ),
           ),
         );
+        final effectiveZoom = scrollZoom;
         final showInkBar =
             !controller.readOnly &&
             (controller.tool == EditorTool.pen ||
                 controller.tool == EditorTool.highlighter ||
                 controller.tool == EditorTool.eraser);
         final showZoomPill =
-            !showInkBar && _scrollZoom > kReaderScrollMinZoom + 0.01;
+            !showInkBar && (effectiveZoom - 1.0).abs() > 0.015;
         if (!showInkBar && !showZoomPill) return scrollBody;
         final scheme = Theme.of(context).colorScheme;
         final l10n = context.l10n;
-        final zoomPercentLabel = '${(_scrollZoom * 100).round()}%';
+        final zoomPercentLabel = '${(effectiveZoom * 100).round()}%';
+        final zoomStepOut = _scrollZoom <= 1.0 ? 0.15 : 0.25;
+        final zoomStepIn = _scrollZoom < 1.0 ? 0.15 : 0.25;
         return Stack(
           children: [
             Positioned.fill(child: scrollBody),
@@ -1905,8 +2104,8 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                         tooltip: '${l10n.zoom} -',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.remove, size: 18),
-                        onPressed: _scrollZoom > kReaderScrollMinZoom + 0.01
-                            ? () => setScrollZoom(_scrollZoom - 0.25)
+                        onPressed: effectiveZoom > kReaderScrollMinZoom + 0.01
+                            ? () => setScrollZoom(_scrollZoom - zoomStepOut)
                             : null,
                       ),
                       TextButton(
@@ -1917,7 +2116,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                           visualDensity: VisualDensity.compact,
                           foregroundColor: scheme.onSurface,
                         ),
-                        onPressed: _scrollZoom > kReaderScrollMinZoom + 0.01
+                        onPressed: (effectiveZoom - 1.0).abs() > 0.015
                             ? resetZoom
                             : null,
                         child: Text(
@@ -1934,8 +2133,8 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                         tooltip: '${l10n.zoom} +',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.add, size: 18),
-                        onPressed: _scrollZoom < kReaderScrollMaxZoom - 0.01
-                            ? () => setScrollZoom(_scrollZoom + 0.25)
+                        onPressed: effectiveZoom < kReaderScrollMaxZoom - 0.01
+                            ? () => setScrollZoom(_scrollZoom + zoomStepIn)
                             : null,
                       ),
                     ],
