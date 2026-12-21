@@ -1679,4 +1679,223 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get documentAnnotations => '批注数';
+
+  @override
+  String get navLibrary => '资料库';
+
+  @override
+  String get navTodo => '待办';
+
+  @override
+  String get navMemo => '便签';
+
+  @override
+  String get todoMyDay => '我的一天';
+
+  @override
+  String get todoImportant => '重要';
+
+  @override
+  String get todoPlanned => '计划内';
+
+  @override
+  String get todoAll => '全部';
+
+  @override
+  String get todoTasks => '任务';
+
+  @override
+  String get todoLists => '清单';
+
+  @override
+  String get todoNewList => '新建清单';
+
+  @override
+  String get todoRenameList => '重命名清单';
+
+  @override
+  String get todoDeleteList => '删除清单';
+
+  @override
+  String get todoDeleteListConfirm => '删除此清单？其中的任务可保留并移回「任务」。';
+
+  @override
+  String get todoDeleteListAndTasks => '同时删除任务';
+
+  @override
+  String get todoKeepTasks => '移回「任务」';
+
+  @override
+  String get todoListNameHint => '清单名称';
+
+  @override
+  String get todoAddTaskHint => '添加任务';
+
+  @override
+  String get todoSearchHint => '搜索任务';
+
+  @override
+  String todoCompletedSection(int count) {
+    return '已完成 ($count)';
+  }
+
+  @override
+  String get todoEmptyTitle => '一切井然有序';
+
+  @override
+  String get todoEmptyBody => '在下方输入框添加待办任务，开始规划你的一天。';
+
+  @override
+  String get todoAddToMyDay => '添加到「我的一天」';
+
+  @override
+  String get todoAddedToMyDay => '已添加到「我的一天」';
+
+  @override
+  String get todoAddDueDate => '添加截止日期';
+
+  @override
+  String get todoDueToday => '今天';
+
+  @override
+  String get todoDueTomorrow => '明天';
+
+  @override
+  String get todoDueNextWeek => '下周';
+
+  @override
+  String get todoPickDate => '选择日期';
+
+  @override
+  String get todoClearDate => '清除截止日期';
+
+  @override
+  String get todoOverdue => '已逾期';
+
+  @override
+  String get todoSteps => '步骤';
+
+  @override
+  String get todoAddStepHint => '添加步骤';
+
+  @override
+  String get todoNoteHint => '添加备注';
+
+  @override
+  String get todoMoveToList => '移动到清单';
+
+  @override
+  String get todoTaskDetail => '任务详情';
+
+  @override
+  String get todoDeleteTask => '删除任务';
+
+  @override
+  String todoCreatedOn(String date) {
+    return '创建于 $date';
+  }
+
+  @override
+  String get memoTitle => '便签';
+
+  @override
+  String get memoSearchHint => '搜索便签';
+
+  @override
+  String get memoPinnedOnly => '置顶';
+
+  @override
+  String get memoComposerHint => '像发消息给自己一样记录便签（支持 Markdown）…';
+
+  @override
+  String get memoSend => '发送';
+
+  @override
+  String get memoAddImage => '添加图片';
+
+  @override
+  String get memoAddAttachment => '添加附件';
+
+  @override
+  String get memoMarkdownBar => 'Markdown 格式';
+
+  @override
+  String get memoEmptyTitle => '发条消息给自己';
+
+  @override
+  String get memoEmptyBody =>
+      '在下方输入文字、Markdown、图片或附件即可发送便签；点击任意消息气泡即可进入详情页继续完整编辑。';
+
+  @override
+  String get memoHasDetail => '含详情';
+
+  @override
+  String get memoTapToEditDetail => '点击编辑详情';
+
+  @override
+  String get memoDetailTitle => '便签详情';
+
+  @override
+  String get memoBasicSection => '消息气泡（基本文本）';
+
+  @override
+  String get memoDetailSection => '详情正文（单页笔记）';
+
+  @override
+  String get memoBasicHint => '气泡基本内容（支持 Markdown）…';
+
+  @override
+  String get memoDetailHint => '在这里编写完整的 Markdown 详情内容…';
+
+  @override
+  String get memoEditMode => '编辑';
+
+  @override
+  String get memoPreviewMode => '预览';
+
+  @override
+  String get memoPin => '置顶';
+
+  @override
+  String get memoUnpin => '取消置顶';
+
+  @override
+  String get memoCopyMarkdown => '复制 Markdown';
+
+  @override
+  String get memoOpenCanvas => '打开手写画布';
+
+  @override
+  String get memoPromoteToNote => '转为资料库笔记';
+
+  @override
+  String get memoPromotedSuccess => '已移入资料库笔记';
+
+  @override
+  String get memoDelete => '删除便签';
+
+  @override
+  String get memoDeleteConfirm => '永久删除这条便签及其全部图片和附件？';
+
+  @override
+  String get memoToday => '今天';
+
+  @override
+  String get memoYesterday => '昨天';
+
+  @override
+  String memoImagesCount(int count) {
+    return '$count 张图片';
+  }
+
+  @override
+  String memoFilesCount(int count) {
+    return '$count 个附件';
+  }
+
+  @override
+  String get memoSaved => '已保存';
+
+  @override
+  String get memoSaving => '正在保存…';
 }

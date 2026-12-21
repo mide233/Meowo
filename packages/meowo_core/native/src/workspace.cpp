@@ -49,6 +49,85 @@ CREATE TABLE settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE todo_lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color INTEGER,
+  icon TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE todo_items (
+  id TEXT PRIMARY KEY,
+  list_id TEXT REFERENCES todo_lists(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  completed_at INTEGER,
+  important INTEGER NOT NULL DEFAULT 0,
+  my_day_date TEXT,
+  due_date TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX todo_items_list_idx ON todo_items(list_id, completed, sort_order, created_at DESC);
+CREATE INDEX todo_items_due_idx ON todo_items(due_date);
+CREATE TABLE memos (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL UNIQUE,
+  basic_markdown TEXT NOT NULL DEFAULT '',
+  detail_markdown TEXT NOT NULL DEFAULT '',
+  basic_assets_json TEXT NOT NULL DEFAULT '[]',
+  detail_assets_json TEXT NOT NULL DEFAULT '[]',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX memos_created_idx ON memos(created_at ASC);
+)SQL";
+
+constexpr const char* kWorkspaceV2ToV3Sql = R"SQL(
+CREATE TABLE IF NOT EXISTS todo_lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color INTEGER,
+  icon TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS todo_items (
+  id TEXT PRIMARY KEY,
+  list_id TEXT REFERENCES todo_lists(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  completed INTEGER NOT NULL DEFAULT 0,
+  completed_at INTEGER,
+  important INTEGER NOT NULL DEFAULT 0,
+  my_day_date TEXT,
+  due_date TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS todo_items_list_idx ON todo_items(list_id, completed, sort_order, created_at DESC);
+CREATE INDEX IF NOT EXISTS todo_items_due_idx ON todo_items(due_date);
+CREATE TABLE IF NOT EXISTS memos (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL UNIQUE,
+  basic_markdown TEXT NOT NULL DEFAULT '',
+  detail_markdown TEXT NOT NULL DEFAULT '',
+  basic_assets_json TEXT NOT NULL DEFAULT '[]',
+  detail_assets_json TEXT NOT NULL DEFAULT '[]',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memos_created_idx ON memos(created_at ASC);
 )SQL";
 
 bool valid_setting_key(const std::string& key) {
@@ -64,7 +143,7 @@ std::string now_stamp() {
   return std::to_string(ms);
 }
 
-bool workspace_schema_valid(Database& db) {
+bool workspace_schema_v2_valid(Database& db) {
   return table_has_columns(db, "folders", {"id", "name", "parent_id", "created_at"},
                            {"id"}) &&
          table_has_columns(db, "documents",
@@ -73,6 +152,30 @@ bool workspace_schema_valid(Database& db) {
                             "page_count", "book_format", "author", "search_text"},
                            {"id"}) &&
          table_has_columns(db, "settings", {"key", "value"}, {"key"});
+}
+
+bool workspace_schema_v3_valid(Database& db) {
+  return workspace_schema_v2_valid(db) &&
+         table_has_columns(db, "todo_lists",
+                           {"id", "name", "color", "icon", "sort_order",
+                            "created_at", "updated_at"},
+                           {"id"}) &&
+         table_has_columns(db, "todo_items",
+                           {"id", "list_id", "title", "completed", "completed_at",
+                            "important", "my_day_date", "due_date", "note",
+                            "steps_json", "sort_order", "created_at", "updated_at"},
+                           {"id"}) &&
+         table_has_columns(db, "memos",
+                           {"id", "document_id", "basic_markdown", "detail_markdown",
+                            "basic_assets_json", "detail_assets_json", "pinned",
+                            "created_at", "updated_at"},
+                           {"id"});
+}
+
+bool workspace_schema_valid_for_version(Database& db, int version) {
+  if (version == 2) return workspace_schema_v2_valid(db);
+  if (version == kWorkspaceSchemaVersion) return workspace_schema_v3_valid(db);
+  return false;
 }
 
 bool sqlite_error_is_readonly_condition(int code) {
@@ -492,12 +595,13 @@ Workspace::ProbeResult Workspace::probe_workspace_db(const fs::path& path) const
       checked.message = "Workspace application id mismatch";
       return checked;
     }
-    if (pragma_int(probe, "user_version") != kWorkspaceSchemaVersion) {
+    const int version = pragma_int(probe, "user_version");
+    if (version != 2 && version != kWorkspaceSchemaVersion) {
       checked.status = ProbeStatus::kInvalidFormat;
       checked.message = "Workspace schema version mismatch";
       return checked;
     }
-    if (!workspace_schema_valid(probe)) {
+    if (!workspace_schema_valid_for_version(probe, version)) {
       checked.status = ProbeStatus::kInvalidFormat;
       checked.message = "Workspace schema is incomplete";
       return checked;
@@ -622,12 +726,13 @@ void Workspace::open_readonly_workspace_db() {
     db_ = open_attempt(false);
     db_->exec("PRAGMA query_only=ON;");
     db_->exec("PRAGMA foreign_keys=ON;");
+    const int version = pragma_int(*db_, "user_version");
     if (pragma_int(*db_, "application_id") != kApplicationId ||
-        pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
-        !workspace_schema_valid(*db_)) {
+        !workspace_schema_valid_for_version(*db_, version)) {
       db_.reset();
       throw CoreError("workspace_format_unsupported", "Unsupported library format");
     }
+    has_todo_memo_tables_ = (version >= 3);
     return;
   } catch (const CoreError& e) {
     if (e.code() == "workspace_format_unsupported") throw;
@@ -638,12 +743,13 @@ void Workspace::open_readonly_workspace_db() {
         db_ = open_attempt(true);
         db_->exec("PRAGMA query_only=ON;");
         db_->exec("PRAGMA foreign_keys=ON;");
+        const int version = pragma_int(*db_, "user_version");
         if (pragma_int(*db_, "application_id") != kApplicationId ||
-            pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
-            !workspace_schema_valid(*db_)) {
+            !workspace_schema_valid_for_version(*db_, version)) {
           db_.reset();
           throw CoreError("workspace_format_unsupported", "Unsupported library format");
         }
+        has_todo_memo_tables_ = (version >= 3);
         return;
       } catch (const CoreError& immutable_error) {
         if (immutable_error.code() == "workspace_format_unsupported") throw;
@@ -680,6 +786,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec("PRAGMA application_id=" + std::to_string(kApplicationId) + ";");
       db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
       db_->exec(kWorkspaceSchema);
+      has_todo_memo_tables_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
       // as a read-only connection. Honor that condition so the workspace uses
@@ -687,14 +794,24 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_.reset();
       fallback_readonly = true;
     } else {
+      const int version = pragma_int(*db_, "user_version");
       if (pragma_int(*db_, "application_id") != kApplicationId ||
-          pragma_int(*db_, "user_version") != kWorkspaceSchemaVersion ||
-          !workspace_schema_valid(*db_)) {
+          !workspace_schema_valid_for_version(*db_, version)) {
         throw CoreError("workspace_format_unsupported", "Unsupported library format");
       }
       if (take_lock) {
         db_->exec("PRAGMA journal_mode=WAL;");
         db_->exec("PRAGMA synchronous=FULL;");
+      }
+      if (version == 2) {
+        if (take_lock) {
+          migrate_workspace_v2_to_v3();
+          has_todo_memo_tables_ = true;
+        } else {
+          has_todo_memo_tables_ = false;
+        }
+      } else {
+        has_todo_memo_tables_ = true;
       }
     }
   } catch (const CoreError& e) {
@@ -719,6 +836,13 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     read_only_ = true;
     open_readonly_workspace_db();
   }
+}
+
+void Workspace::migrate_workspace_v2_to_v3() {
+  Transaction tx(*db_);
+  db_->exec(kWorkspaceV2ToV3Sql);
+  db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
+  tx.commit();
 }
 
 void Workspace::cleanup_import_artifacts() {
@@ -974,6 +1098,11 @@ void Workspace::reconcile_catalog() {
     }
   }
   for (const auto& id : stale) {
+    if (has_todo_memo_tables_) {
+      Statement del_memo(db_->get(), "DELETE FROM memos WHERE document_id=?;");
+      del_memo.bind_text(1, id);
+      del_memo.step_done();
+    }
     Statement del(db_->get(), "DELETE FROM documents WHERE id=?;");
     del.bind_text(1, id);
     del.step_done();
@@ -982,11 +1111,15 @@ void Workspace::reconcile_catalog() {
 }
 
 json Workspace::info() {
-  Statement count(db_->get(), "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;");
+  const char* count_sql = has_todo_memo_tables_
+                              ? "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL "
+                                "AND id NOT IN (SELECT document_id FROM memos);"
+                              : "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;";
+  Statement count(db_->get(), count_sql);
   count.step_row();
   json out{{"root", root_.string()},
            {"version", kCoreVersion},
-           {"schema", kWorkspaceSchemaVersion},
+           {"schema", has_todo_memo_tables_ ? kWorkspaceSchemaVersion : 2},
            {"documentSchema", kDocumentSchemaVersion},
            {"readOnly", read_only_},
            {"documentCount", count.column_int64(0)}};
@@ -1006,6 +1139,7 @@ json Workspace::invoke(const json& request) {
       "statistics",    "probe_book",     "render_book_pages_svg", "export_pdf",
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
       "get_epub_reflow_page", "evict_book_session",
+      "list_todo_lists", "list_todo_items", "list_memos", "get_memo",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1054,6 +1188,20 @@ json Workspace::invoke(const json& request) {
   if (op == "search_book_text") return search_book_text(request);
   if (op == "get_epub_reflow_page") return get_epub_reflow_page(request);
   if (op == "evict_book_session") return evict_book_session(request);
+  if (op == "list_todo_lists") return list_todo_lists();
+  if (op == "create_todo_list") return create_todo_list(request);
+  if (op == "update_todo_list") return update_todo_list(request);
+  if (op == "delete_todo_list") return delete_todo_list(request);
+  if (op == "list_todo_items") return list_todo_items(request);
+  if (op == "create_todo_item") return create_todo_item(request);
+  if (op == "update_todo_item") return update_todo_item(request);
+  if (op == "delete_todo_item") return delete_todo_item(request);
+  if (op == "list_memos") return list_memos(request);
+  if (op == "get_memo") return get_memo(request);
+  if (op == "create_memo") return create_memo(request);
+  if (op == "update_memo") return update_memo(request);
+  if (op == "delete_memo") return delete_memo(request);
+  if (op == "promote_memo_to_note") return promote_memo_to_note(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
@@ -1079,6 +1227,9 @@ json Workspace::list_documents(const json& request) {
   }
   sql += " FROM documents WHERE ";
   sql += trash ? "deleted_at IS NOT NULL" : "deleted_at IS NULL";
+  if (has_todo_memo_tables_) {
+    sql += " AND id NOT IN (SELECT document_id FROM memos)";
+  }
   if (favorites) sql += " AND favorite=1";
   if (!folder.empty()) {
     if (!safe_id(folder)) throw CoreError("bad_request", "Invalid folder id");
@@ -1727,9 +1878,17 @@ json Workspace::set_setting(const json& request) {
 }
 
 json Workspace::statistics() {
-  Statement docs(db_->get(), "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;");
+  const char* active_sql = has_todo_memo_tables_
+                               ? "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL "
+                                 "AND id NOT IN (SELECT document_id FROM memos);"
+                               : "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;";
+  const char* trash_sql = has_todo_memo_tables_
+                              ? "SELECT COUNT(*) FROM documents WHERE deleted_at IS NOT NULL "
+                                "AND id NOT IN (SELECT document_id FROM memos);"
+                              : "SELECT COUNT(*) FROM documents WHERE deleted_at IS NOT NULL;";
+  Statement docs(db_->get(), active_sql);
   docs.step_row();
-  Statement trash(db_->get(), "SELECT COUNT(*) FROM documents WHERE deleted_at IS NOT NULL;");
+  Statement trash(db_->get(), trash_sql);
   trash.step_row();
   return json{{"documents", docs.column_int64(0)}, {"trash", trash.column_int64(0)}};
 }

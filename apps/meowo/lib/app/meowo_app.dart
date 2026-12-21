@@ -10,6 +10,8 @@ import '../features/editor/asset_cache.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
+import '../features/memo/memo_screen.dart';
+import '../features/todo/todo_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
@@ -922,9 +924,10 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
           final libraryContent = KeyedSubtree(
             key: _libraryRootKey,
-            child: LibraryScreen(
+            child: _HomeWorkspaceHost(
               workspace: workspace,
               topTabsBar: libTabs,
+              wide: viewportWidth >= 760,
             ),
           );
           final Widget animatedLibrary = usePhoneParallaxSlide
@@ -959,7 +962,10 @@ class _MeowoShellState extends State<MeowoShell>
                 );
 
           return PopScope(
-            canPop: currentTab == null && !importing,
+            canPop:
+                currentTab == null &&
+                !importing &&
+                workspace.homeSection == HomeSection.library,
             onPopInvokedWithResult: (didPop, _) {
               if (didPop || importing) return;
               if (currentTab != null) {
@@ -967,6 +973,10 @@ class _MeowoShellState extends State<MeowoShell>
                   return;
                 }
                 unawaited(_guard(workspace.showLibrary));
+                return;
+              }
+              if (workspace.homeSection != HomeSection.library) {
+                workspace.setHomeSection(HomeSection.library);
               }
             },
             child: Scaffold(
@@ -1856,4 +1866,146 @@ class _LeadingStripClipper extends CustomClipper<Rect> {
   @override
   bool shouldReclip(covariant _LeadingStripClipper oldClipper) =>
       (oldClipper.fraction - fraction).abs() > 0.001;
+}
+
+/// Hosts the three primary top-level home destinations (Library, To Do, Memos)
+/// with lazy mounting + persistent state so switching tabs never drops scroll
+/// positions or decoded cover/memo thumbnails.
+class _HomeWorkspaceHost extends StatefulWidget {
+  const _HomeWorkspaceHost({
+    required this.workspace,
+    required this.wide,
+    this.topTabsBar,
+  });
+
+  final WorkspaceController workspace;
+  final bool wide;
+  final Widget? topTabsBar;
+
+  @override
+  State<_HomeWorkspaceHost> createState() => _HomeWorkspaceHostState();
+}
+
+class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost> {
+  bool _visitedTodo = false;
+  bool _visitedMemo = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final section = widget.workspace.homeSection;
+    if (section == HomeSection.todo) _visitedTodo = true;
+    if (section == HomeSection.memo) _visitedMemo = true;
+
+    final body = IndexedStack(
+      index: section.index,
+      children: [
+        LibraryScreen(
+          workspace: widget.workspace,
+          topTabsBar: widget.topTabsBar,
+        ),
+        if (_visitedTodo)
+          TodoScreen(
+            workspace: widget.workspace,
+            topTabsBar: widget.topTabsBar,
+          )
+        else
+          const SizedBox.shrink(),
+        if (_visitedMemo)
+          MemoScreen(
+            workspace: widget.workspace,
+            topTabsBar: widget.topTabsBar,
+          )
+        else
+          const SizedBox.shrink(),
+      ],
+    );
+
+    if (widget.wide) {
+      return Row(
+        children: [
+          NavigationRail(
+            key: const ValueKey('home-nav-rail'),
+            backgroundColor: MeowoSurface.chromeColor(scheme),
+            selectedIndex: section.index,
+            labelType: NavigationRailLabelType.all,
+            minWidth: 72,
+            onDestinationSelected: (idx) {
+              unawaited(HapticFeedback.selectionClick());
+              widget.workspace.setHomeSection(HomeSection.values[idx]);
+            },
+            destinations: [
+              NavigationRailDestination(
+                icon: const Icon(Icons.auto_stories_outlined),
+                selectedIcon: const Icon(Icons.auto_stories),
+                label: Text(l10n.navLibrary),
+              ),
+              NavigationRailDestination(
+                icon: const Icon(Icons.check_circle_outline),
+                selectedIcon: const Icon(Icons.check_circle),
+                label: Text(l10n.navTodo),
+              ),
+              NavigationRailDestination(
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                label: Text(l10n.navMemo),
+              ),
+            ],
+          ),
+          VerticalDivider(
+            width: 1,
+            thickness: 0.8,
+            color: MeowoSurface.dividerColor(scheme),
+          ),
+          Expanded(child: body),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Expanded(child: body),
+        Container(
+          decoration: BoxDecoration(
+            color: MeowoSurface.chromeColor(scheme),
+            border: Border(
+              top: BorderSide(
+                color: MeowoSurface.dividerColor(scheme),
+                width: 0.8,
+              ),
+            ),
+          ),
+          child: NavigationBar(
+            key: const ValueKey('home-nav-bar'),
+            height: 62,
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            selectedIndex: section.index,
+            onDestinationSelected: (idx) {
+              unawaited(HapticFeedback.selectionClick());
+              widget.workspace.setHomeSection(HomeSection.values[idx]);
+            },
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.auto_stories_outlined),
+                selectedIcon: const Icon(Icons.auto_stories),
+                label: l10n.navLibrary,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.check_circle_outline),
+                selectedIcon: const Icon(Icons.check_circle),
+                label: l10n.navTodo,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                selectedIcon: const Icon(Icons.chat_bubble_rounded),
+                label: l10n.navMemo,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

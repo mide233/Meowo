@@ -518,6 +518,112 @@ class _FakeRepository implements MeowoRepository {
     Map<String, dynamic>? region,
   }) async =>
       throw UnimplementedError();
+
+  @override
+  List<TodoListModel> listTodoLists() => const [];
+
+  @override
+  TodoListModel createTodoList({
+    required String name,
+    int? color,
+    String? icon,
+    int sortOrder = 0,
+  }) => throw UnimplementedError();
+
+  @override
+  TodoListModel updateTodoList({
+    required String id,
+    String? name,
+    int? color,
+    bool clearColor = false,
+    String? icon,
+    bool clearIcon = false,
+    int? sortOrder,
+  }) => throw UnimplementedError();
+
+  @override
+  void deleteTodoList(String id, {bool deleteItems = false}) =>
+      throw UnimplementedError();
+
+  @override
+  TodoListResult listTodoItems({
+    TodoSmartFilter filter = TodoSmartFilter.all,
+    String? listId,
+    String? today,
+    String? query,
+    bool includeCompleted = true,
+  }) => const TodoListResult(items: [], counts: TodoCounts());
+
+  @override
+  TodoItemModel createTodoItem({
+    required String title,
+    String? listId,
+    bool important = false,
+    String? myDayDate,
+    String? dueDate,
+    String note = '',
+    List<TodoStep> steps = const [],
+  }) => throw UnimplementedError();
+
+  @override
+  TodoItemModel updateTodoItem({
+    required String id,
+    String? title,
+    String? listId,
+    bool clearListId = false,
+    bool? completed,
+    bool? important,
+    String? myDayDate,
+    bool clearMyDayDate = false,
+    String? dueDate,
+    bool clearDueDate = false,
+    String? note,
+    List<TodoStep>? steps,
+    int? sortOrder,
+  }) => throw UnimplementedError();
+
+  @override
+  void deleteTodoItem(String id) => throw UnimplementedError();
+
+  @override
+  ({List<MemoItemModel> memos, int total}) listMemos({
+    String? query,
+    bool pinnedOnly = false,
+    int limit = 500,
+    int offset = 0,
+  }) => (memos: const [], total: 0);
+
+  @override
+  MemoItemModel getMemo(String id) => throw UnimplementedError();
+
+  @override
+  MemoItemModel createMemo({
+    String basicMarkdown = '',
+    String detailMarkdown = '',
+    List<MemoAssetRef> basicAssets = const [],
+    List<MemoAssetRef> detailAssets = const [],
+    bool pinned = false,
+  }) => throw UnimplementedError();
+
+  @override
+  MemoItemModel updateMemo({
+    required String id,
+    String? basicMarkdown,
+    String? detailMarkdown,
+    List<MemoAssetRef>? basicAssets,
+    List<MemoAssetRef>? detailAssets,
+    bool? pinned,
+  }) => throw UnimplementedError();
+
+  @override
+  void deleteMemo(String id) => throw UnimplementedError();
+
+  @override
+  ({String id, String title}) promoteMemoToNote(
+    String id, {
+    String? title,
+    String? folderId,
+  }) => throw UnimplementedError();
 }
 
 ({

@@ -1,0 +1,262 @@
+import 'package:flutter/foundation.dart';
+
+import '../../core/ids.dart';
+import '../../core/models.dart';
+import '../../data/repository.dart';
+
+class TodoController extends ChangeNotifier {
+  TodoController({required this.repository, this.readOnly = false});
+
+  final MeowoRepository repository;
+  final bool readOnly;
+
+  bool _disposed = false;
+  bool _initialized = false;
+  bool showCompleted = true;
+
+  TodoSmartFilter filter = TodoSmartFilter.myDay;
+  String? selectedListId;
+  String query = '';
+
+  List<TodoListModel> lists = const [];
+  List<TodoItemModel> items = const [];
+  TodoCounts counts = const TodoCounts();
+
+  bool get initialized => _initialized;
+  String get today => formatIsoDate(DateTime.now());
+
+  List<TodoItemModel> get activeItems =>
+      items.where((e) => !e.completed).toList(growable: false);
+
+  List<TodoItemModel> get completedItems =>
+      items.where((e) => e.completed).toList(growable: false);
+
+  TodoListModel? listById(String? id) {
+    if (id == null) return null;
+    for (final list in lists) {
+      if (list.id == id) return list;
+    }
+    return null;
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void refresh() {
+    if (_disposed) return;
+    lists = repository.listTodoLists();
+    if (filter == TodoSmartFilter.list && listById(selectedListId) == null) {
+      filter = TodoSmartFilter.tasks;
+      selectedListId = null;
+    }
+    final result = repository.listTodoItems(
+      filter: filter,
+      listId: selectedListId,
+      today: today,
+      query: query,
+      includeCompleted: true,
+    );
+    items = result.items;
+    counts = result.counts;
+    _initialized = true;
+    _notify();
+  }
+
+  void selectSmartFilter(TodoSmartFilter next) {
+    filter = next;
+    if (next != TodoSmartFilter.list) selectedListId = null;
+    refresh();
+  }
+
+  void selectList(String listId) {
+    filter = TodoSmartFilter.list;
+    selectedListId = listId;
+    refresh();
+  }
+
+  void setQuery(String value) {
+    if (query == value) return;
+    query = value;
+    refresh();
+  }
+
+  void toggleShowCompleted() {
+    showCompleted = !showCompleted;
+    _notify();
+  }
+
+  TodoListModel createList({required String name, int? color, String? icon}) {
+    final created = repository.createTodoList(
+      name: name,
+      color: color,
+      icon: icon,
+    );
+    filter = TodoSmartFilter.list;
+    selectedListId = created.id;
+    refresh();
+    return created;
+  }
+
+  TodoListModel updateList({
+    required String id,
+    String? name,
+    int? color,
+    bool clearColor = false,
+    String? icon,
+    bool clearIcon = false,
+  }) {
+    final updated = repository.updateTodoList(
+      id: id,
+      name: name,
+      color: color,
+      clearColor: clearColor,
+      icon: icon,
+      clearIcon: clearIcon,
+    );
+    refresh();
+    return updated;
+  }
+
+  void deleteList(String id, {bool deleteItems = false}) {
+    repository.deleteTodoList(id, deleteItems: deleteItems);
+    if (selectedListId == id) {
+      filter = TodoSmartFilter.tasks;
+      selectedListId = null;
+    }
+    refresh();
+  }
+
+  TodoItemModel addTask({
+    required String title,
+    String? listId,
+    bool? important,
+    String? myDayDate,
+    String? dueDate,
+    String note = '',
+  }) {
+    final effectiveListId =
+        listId ?? (filter == TodoSmartFilter.list ? selectedListId : null);
+    final effectiveImportant =
+        important ?? (filter == TodoSmartFilter.important);
+    final effectiveMyDay =
+        myDayDate ?? (filter == TodoSmartFilter.myDay ? today : null);
+    final effectiveDue =
+        dueDate ?? (filter == TodoSmartFilter.planned ? today : null);
+    final created = repository.createTodoItem(
+      title: title,
+      listId: effectiveListId,
+      important: effectiveImportant,
+      myDayDate: effectiveMyDay,
+      dueDate: effectiveDue,
+      note: note,
+    );
+    refresh();
+    return created;
+  }
+
+  TodoItemModel toggleCompleted(TodoItemModel item) {
+    final updated = repository.updateTodoItem(
+      id: item.id,
+      completed: !item.completed,
+    );
+    refresh();
+    return updated;
+  }
+
+  TodoItemModel toggleImportant(TodoItemModel item) {
+    final updated = repository.updateTodoItem(
+      id: item.id,
+      important: !item.important,
+    );
+    refresh();
+    return updated;
+  }
+
+  TodoItemModel toggleMyDay(TodoItemModel item) {
+    final inMyDay = item.isInMyDay(today);
+    final updated = repository.updateTodoItem(
+      id: item.id,
+      myDayDate: inMyDay ? null : today,
+      clearMyDayDate: inMyDay,
+    );
+    refresh();
+    return updated;
+  }
+
+  TodoItemModel setDueDate(TodoItemModel item, String? dueDate) {
+    final updated = repository.updateTodoItem(
+      id: item.id,
+      dueDate: dueDate,
+      clearDueDate: dueDate == null,
+    );
+    refresh();
+    return updated;
+  }
+
+  TodoItemModel updateTask({
+    required String id,
+    String? title,
+    String? listId,
+    bool clearListId = false,
+    bool? completed,
+    bool? important,
+    String? myDayDate,
+    bool clearMyDayDate = false,
+    String? dueDate,
+    bool clearDueDate = false,
+    String? note,
+    List<TodoStep>? steps,
+  }) {
+    final updated = repository.updateTodoItem(
+      id: id,
+      title: title,
+      listId: listId,
+      clearListId: clearListId,
+      completed: completed,
+      important: important,
+      myDayDate: myDayDate,
+      clearMyDayDate: clearMyDayDate,
+      dueDate: dueDate,
+      clearDueDate: clearDueDate,
+      note: note,
+      steps: steps,
+    );
+    refresh();
+    return updated;
+  }
+
+  TodoItemModel addStep(TodoItemModel item, String stepTitle) {
+    final trimmed = stepTitle.trim();
+    if (trimmed.isEmpty) return item;
+    final nextSteps = [
+      ...item.steps,
+      TodoStep(id: IdGenerator.next(), title: trimmed, completed: false),
+    ];
+    return updateTask(id: item.id, steps: nextSteps);
+  }
+
+  TodoItemModel toggleStep(TodoItemModel item, String stepId) {
+    final nextSteps = [
+      for (final s in item.steps)
+        if (s.id == stepId) s.copyWith(completed: !s.completed) else s,
+    ];
+    return updateTask(id: item.id, steps: nextSteps);
+  }
+
+  TodoItemModel deleteStep(TodoItemModel item, String stepId) {
+    final nextSteps = item.steps.where((s) => s.id != stepId).toList();
+    return updateTask(id: item.id, steps: nextSteps);
+  }
+
+  void deleteTask(String id) {
+    repository.deleteTodoItem(id);
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

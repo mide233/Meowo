@@ -3235,6 +3235,426 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Annotations'**
   String get documentAnnotations;
+
+  /// No description provided for @navLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Library'**
+  String get navLibrary;
+
+  /// No description provided for @navTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'To Do'**
+  String get navTodo;
+
+  /// No description provided for @navMemo.
+  ///
+  /// In en, this message translates to:
+  /// **'Memos'**
+  String get navMemo;
+
+  /// No description provided for @todoMyDay.
+  ///
+  /// In en, this message translates to:
+  /// **'My Day'**
+  String get todoMyDay;
+
+  /// No description provided for @todoImportant.
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get todoImportant;
+
+  /// No description provided for @todoPlanned.
+  ///
+  /// In en, this message translates to:
+  /// **'Planned'**
+  String get todoPlanned;
+
+  /// No description provided for @todoAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get todoAll;
+
+  /// No description provided for @todoTasks.
+  ///
+  /// In en, this message translates to:
+  /// **'Tasks'**
+  String get todoTasks;
+
+  /// No description provided for @todoLists.
+  ///
+  /// In en, this message translates to:
+  /// **'Lists'**
+  String get todoLists;
+
+  /// No description provided for @todoNewList.
+  ///
+  /// In en, this message translates to:
+  /// **'New list'**
+  String get todoNewList;
+
+  /// No description provided for @todoRenameList.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename list'**
+  String get todoRenameList;
+
+  /// No description provided for @todoDeleteList.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete list'**
+  String get todoDeleteList;
+
+  /// No description provided for @todoDeleteListConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this list? Tasks inside can be moved back to Tasks.'**
+  String get todoDeleteListConfirm;
+
+  /// No description provided for @todoDeleteListAndTasks.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete list and tasks'**
+  String get todoDeleteListAndTasks;
+
+  /// No description provided for @todoKeepTasks.
+  ///
+  /// In en, this message translates to:
+  /// **'Move tasks to Tasks'**
+  String get todoKeepTasks;
+
+  /// No description provided for @todoListNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'List name'**
+  String get todoListNameHint;
+
+  /// No description provided for @todoAddTaskHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a task'**
+  String get todoAddTaskHint;
+
+  /// No description provided for @todoSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search tasks'**
+  String get todoSearchHint;
+
+  /// No description provided for @todoCompletedSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed ({count})'**
+  String todoCompletedSection(int count);
+
+  /// No description provided for @todoEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'All clear'**
+  String get todoEmptyTitle;
+
+  /// No description provided for @todoEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a task below to start organizing your day.'**
+  String get todoEmptyBody;
+
+  /// No description provided for @todoAddToMyDay.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to My Day'**
+  String get todoAddToMyDay;
+
+  /// No description provided for @todoAddedToMyDay.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to My Day'**
+  String get todoAddedToMyDay;
+
+  /// No description provided for @todoAddDueDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Add due date'**
+  String get todoAddDueDate;
+
+  /// No description provided for @todoDueToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today'**
+  String get todoDueToday;
+
+  /// No description provided for @todoDueTomorrow.
+  ///
+  /// In en, this message translates to:
+  /// **'Tomorrow'**
+  String get todoDueTomorrow;
+
+  /// No description provided for @todoDueNextWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'Next week'**
+  String get todoDueNextWeek;
+
+  /// No description provided for @todoPickDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a date'**
+  String get todoPickDate;
+
+  /// No description provided for @todoClearDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove due date'**
+  String get todoClearDate;
+
+  /// No description provided for @todoOverdue.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get todoOverdue;
+
+  /// No description provided for @todoSteps.
+  ///
+  /// In en, this message translates to:
+  /// **'Steps'**
+  String get todoSteps;
+
+  /// No description provided for @todoAddStepHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add step'**
+  String get todoAddStepHint;
+
+  /// No description provided for @todoNoteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add note'**
+  String get todoNoteHint;
+
+  /// No description provided for @todoMoveToList.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to list'**
+  String get todoMoveToList;
+
+  /// No description provided for @todoTaskDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Task details'**
+  String get todoTaskDetail;
+
+  /// No description provided for @todoDeleteTask.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete task'**
+  String get todoDeleteTask;
+
+  /// No description provided for @todoCreatedOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Created {date}'**
+  String todoCreatedOn(String date);
+
+  /// No description provided for @memoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Memos'**
+  String get memoTitle;
+
+  /// No description provided for @memoSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search memos'**
+  String get memoSearchHint;
+
+  /// No description provided for @memoPinnedOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get memoPinnedOnly;
+
+  /// No description provided for @memoComposerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Send a memo to yourself (Markdown supported)…'**
+  String get memoComposerHint;
+
+  /// No description provided for @memoSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get memoSend;
+
+  /// No description provided for @memoAddImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Add image'**
+  String get memoAddImage;
+
+  /// No description provided for @memoAddAttachment.
+  ///
+  /// In en, this message translates to:
+  /// **'Add attachment'**
+  String get memoAddAttachment;
+
+  /// No description provided for @memoMarkdownBar.
+  ///
+  /// In en, this message translates to:
+  /// **'Markdown formatting'**
+  String get memoMarkdownBar;
+
+  /// No description provided for @memoEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Talk to yourself'**
+  String get memoEmptyTitle;
+
+  /// No description provided for @memoEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Send quick thoughts, Markdown snippets, images, or files like an IM chat. Tap any bubble to edit full details.'**
+  String get memoEmptyBody;
+
+  /// No description provided for @memoHasDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Details'**
+  String get memoHasDetail;
+
+  /// No description provided for @memoTapToEditDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to edit details'**
+  String get memoTapToEditDetail;
+
+  /// No description provided for @memoDetailTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Memo details'**
+  String get memoDetailTitle;
+
+  /// No description provided for @memoBasicSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Message bubble (Basic)'**
+  String get memoBasicSection;
+
+  /// No description provided for @memoDetailSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Detail note'**
+  String get memoDetailSection;
+
+  /// No description provided for @memoBasicHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Bubble text (supports Markdown)…'**
+  String get memoBasicHint;
+
+  /// No description provided for @memoDetailHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write full detail notes in Markdown…'**
+  String get memoDetailHint;
+
+  /// No description provided for @memoEditMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get memoEditMode;
+
+  /// No description provided for @memoPreviewMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview'**
+  String get memoPreviewMode;
+
+  /// No description provided for @memoPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get memoPin;
+
+  /// No description provided for @memoUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get memoUnpin;
+
+  /// No description provided for @memoCopyMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Markdown'**
+  String get memoCopyMarkdown;
+
+  /// No description provided for @memoOpenCanvas.
+  ///
+  /// In en, this message translates to:
+  /// **'Open as canvas note'**
+  String get memoOpenCanvas;
+
+  /// No description provided for @memoPromoteToNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to Library notes'**
+  String get memoPromoteToNote;
+
+  /// No description provided for @memoPromotedSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved to Library notes'**
+  String get memoPromotedSuccess;
+
+  /// No description provided for @memoDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete memo'**
+  String get memoDelete;
+
+  /// No description provided for @memoDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this memo and all its attachments permanently?'**
+  String get memoDeleteConfirm;
+
+  /// No description provided for @memoToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today'**
+  String get memoToday;
+
+  /// No description provided for @memoYesterday.
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday'**
+  String get memoYesterday;
+
+  /// No description provided for @memoImagesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} image(s)'**
+  String memoImagesCount(int count);
+
+  /// No description provided for @memoFilesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} file(s)'**
+  String memoFilesCount(int count);
+
+  /// No description provided for @memoSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get memoSaved;
+
+  /// No description provided for @memoSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get memoSaving;
 }
 
 class _AppLocalizationsDelegate

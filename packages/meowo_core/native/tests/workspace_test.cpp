@@ -149,7 +149,7 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   TempDir temp;
   Core core(temp.path);
   const json info = core.call({{"op", "workspace_info"}});
-  EXPECT_EQ(info["schema"], 2);
+  EXPECT_EQ(info["schema"], 3);
   EXPECT_EQ(info["documentSchema"], 3);
   EXPECT_EQ(info["readOnly"], false);
 
@@ -382,7 +382,7 @@ TEST(Workspace, ArchivesLegacyWorkspaceAndStartsFresh) {
   const fs::path backup(info["legacyBackup"].get<std::string>());
   EXPECT_TRUE(fs::exists(backup / "workspace.sqlite"));
   EXPECT_TRUE(core.call({{"op", "list_documents"}})["items"].empty());
-  EXPECT_EQ(info["schema"], 2);
+  EXPECT_EQ(info["schema"], 3);
 }
 
 TEST(Workspace, ExportsConsistentStandaloneSnapshot) {

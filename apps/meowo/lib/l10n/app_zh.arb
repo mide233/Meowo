@@ -539,6 +539,96 @@
   "documentType": "类型",
   "documentAuthor": "作者",
   "documentAnnotations": "批注数",
+  "navLibrary": "资料库",
+  "navTodo": "待办",
+  "navMemo": "便签",
+  "todoMyDay": "我的一天",
+  "todoImportant": "重要",
+  "todoPlanned": "计划内",
+  "todoAll": "全部",
+  "todoTasks": "任务",
+  "todoLists": "清单",
+  "todoNewList": "新建清单",
+  "todoRenameList": "重命名清单",
+  "todoDeleteList": "删除清单",
+  "todoDeleteListConfirm": "删除此清单？其中的任务可保留并移回「任务」。",
+  "todoDeleteListAndTasks": "同时删除任务",
+  "todoKeepTasks": "移回「任务」",
+  "todoListNameHint": "清单名称",
+  "todoAddTaskHint": "添加任务",
+  "todoSearchHint": "搜索任务",
+  "todoCompletedSection": "已完成 ({count})",
+  "@todoCompletedSection": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "todoEmptyTitle": "一切井然有序",
+  "todoEmptyBody": "在下方输入框添加待办任务，开始规划你的一天。",
+  "todoAddToMyDay": "添加到「我的一天」",
+  "todoAddedToMyDay": "已添加到「我的一天」",
+  "todoAddDueDate": "添加截止日期",
+  "todoDueToday": "今天",
+  "todoDueTomorrow": "明天",
+  "todoDueNextWeek": "下周",
+  "todoPickDate": "选择日期",
+  "todoClearDate": "清除截止日期",
+  "todoOverdue": "已逾期",
+  "todoSteps": "步骤",
+  "todoAddStepHint": "添加步骤",
+  "todoNoteHint": "添加备注",
+  "todoMoveToList": "移动到清单",
+  "todoTaskDetail": "任务详情",
+  "todoDeleteTask": "删除任务",
+  "todoCreatedOn": "创建于 {date}",
+  "@todoCreatedOn": {
+    "placeholders": {
+      "date": { "type": "String" }
+    }
+  },
+  "memoTitle": "便签",
+  "memoSearchHint": "搜索便签",
+  "memoPinnedOnly": "置顶",
+  "memoComposerHint": "像发消息给自己一样记录便签（支持 Markdown）…",
+  "memoSend": "发送",
+  "memoAddImage": "添加图片",
+  "memoAddAttachment": "添加附件",
+  "memoMarkdownBar": "Markdown 格式",
+  "memoEmptyTitle": "发条消息给自己",
+  "memoEmptyBody": "在下方输入文字、Markdown、图片或附件即可发送便签；点击任意消息气泡即可进入详情页继续完整编辑。",
+  "memoHasDetail": "含详情",
+  "memoTapToEditDetail": "点击编辑详情",
+  "memoDetailTitle": "便签详情",
+  "memoBasicSection": "消息气泡（基本文本）",
+  "memoDetailSection": "详情正文（单页笔记）",
+  "memoBasicHint": "气泡基本内容（支持 Markdown）…",
+  "memoDetailHint": "在这里编写完整的 Markdown 详情内容…",
+  "memoEditMode": "编辑",
+  "memoPreviewMode": "预览",
+  "memoPin": "置顶",
+  "memoUnpin": "取消置顶",
+  "memoCopyMarkdown": "复制 Markdown",
+  "memoOpenCanvas": "打开手写画布",
+  "memoPromoteToNote": "转为资料库笔记",
+  "memoPromotedSuccess": "已移入资料库笔记",
+  "memoDelete": "删除便签",
+  "memoDeleteConfirm": "永久删除这条便签及其全部图片和附件？",
+  "memoToday": "今天",
+  "memoYesterday": "昨天",
+  "memoImagesCount": "{count} 张图片",
+  "@memoImagesCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "memoFilesCount": "{count} 个附件",
+  "@memoFilesCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "memoSaved": "已保存",
+  "memoSaving": "正在保存…",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -1716,4 +1716,226 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get documentAnnotations => 'Annotations';
+
+  @override
+  String get navLibrary => 'Library';
+
+  @override
+  String get navTodo => 'To Do';
+
+  @override
+  String get navMemo => 'Memos';
+
+  @override
+  String get todoMyDay => 'My Day';
+
+  @override
+  String get todoImportant => 'Important';
+
+  @override
+  String get todoPlanned => 'Planned';
+
+  @override
+  String get todoAll => 'All';
+
+  @override
+  String get todoTasks => 'Tasks';
+
+  @override
+  String get todoLists => 'Lists';
+
+  @override
+  String get todoNewList => 'New list';
+
+  @override
+  String get todoRenameList => 'Rename list';
+
+  @override
+  String get todoDeleteList => 'Delete list';
+
+  @override
+  String get todoDeleteListConfirm =>
+      'Delete this list? Tasks inside can be moved back to Tasks.';
+
+  @override
+  String get todoDeleteListAndTasks => 'Delete list and tasks';
+
+  @override
+  String get todoKeepTasks => 'Move tasks to Tasks';
+
+  @override
+  String get todoListNameHint => 'List name';
+
+  @override
+  String get todoAddTaskHint => 'Add a task';
+
+  @override
+  String get todoSearchHint => 'Search tasks';
+
+  @override
+  String todoCompletedSection(int count) {
+    return 'Completed ($count)';
+  }
+
+  @override
+  String get todoEmptyTitle => 'All clear';
+
+  @override
+  String get todoEmptyBody => 'Add a task below to start organizing your day.';
+
+  @override
+  String get todoAddToMyDay => 'Add to My Day';
+
+  @override
+  String get todoAddedToMyDay => 'Added to My Day';
+
+  @override
+  String get todoAddDueDate => 'Add due date';
+
+  @override
+  String get todoDueToday => 'Today';
+
+  @override
+  String get todoDueTomorrow => 'Tomorrow';
+
+  @override
+  String get todoDueNextWeek => 'Next week';
+
+  @override
+  String get todoPickDate => 'Pick a date';
+
+  @override
+  String get todoClearDate => 'Remove due date';
+
+  @override
+  String get todoOverdue => 'Overdue';
+
+  @override
+  String get todoSteps => 'Steps';
+
+  @override
+  String get todoAddStepHint => 'Add step';
+
+  @override
+  String get todoNoteHint => 'Add note';
+
+  @override
+  String get todoMoveToList => 'Move to list';
+
+  @override
+  String get todoTaskDetail => 'Task details';
+
+  @override
+  String get todoDeleteTask => 'Delete task';
+
+  @override
+  String todoCreatedOn(String date) {
+    return 'Created $date';
+  }
+
+  @override
+  String get memoTitle => 'Memos';
+
+  @override
+  String get memoSearchHint => 'Search memos';
+
+  @override
+  String get memoPinnedOnly => 'Pinned';
+
+  @override
+  String get memoComposerHint =>
+      'Send a memo to yourself (Markdown supported)…';
+
+  @override
+  String get memoSend => 'Send';
+
+  @override
+  String get memoAddImage => 'Add image';
+
+  @override
+  String get memoAddAttachment => 'Add attachment';
+
+  @override
+  String get memoMarkdownBar => 'Markdown formatting';
+
+  @override
+  String get memoEmptyTitle => 'Talk to yourself';
+
+  @override
+  String get memoEmptyBody =>
+      'Send quick thoughts, Markdown snippets, images, or files like an IM chat. Tap any bubble to edit full details.';
+
+  @override
+  String get memoHasDetail => 'Details';
+
+  @override
+  String get memoTapToEditDetail => 'Tap to edit details';
+
+  @override
+  String get memoDetailTitle => 'Memo details';
+
+  @override
+  String get memoBasicSection => 'Message bubble (Basic)';
+
+  @override
+  String get memoDetailSection => 'Detail note';
+
+  @override
+  String get memoBasicHint => 'Bubble text (supports Markdown)…';
+
+  @override
+  String get memoDetailHint => 'Write full detail notes in Markdown…';
+
+  @override
+  String get memoEditMode => 'Edit';
+
+  @override
+  String get memoPreviewMode => 'Preview';
+
+  @override
+  String get memoPin => 'Pin';
+
+  @override
+  String get memoUnpin => 'Unpin';
+
+  @override
+  String get memoCopyMarkdown => 'Copy Markdown';
+
+  @override
+  String get memoOpenCanvas => 'Open as canvas note';
+
+  @override
+  String get memoPromoteToNote => 'Move to Library notes';
+
+  @override
+  String get memoPromotedSuccess => 'Moved to Library notes';
+
+  @override
+  String get memoDelete => 'Delete memo';
+
+  @override
+  String get memoDeleteConfirm =>
+      'Delete this memo and all its attachments permanently?';
+
+  @override
+  String get memoToday => 'Today';
+
+  @override
+  String get memoYesterday => 'Yesterday';
+
+  @override
+  String memoImagesCount(int count) {
+    return '$count image(s)';
+  }
+
+  @override
+  String memoFilesCount(int count) {
+    return '$count file(s)';
+  }
+
+  @override
+  String get memoSaved => 'Saved';
+
+  @override
+  String get memoSaving => 'Saving…';
 }

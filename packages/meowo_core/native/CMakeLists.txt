@@ -22,6 +22,7 @@ option(MEOWO_WITH_MUPDF "Render PDF/EPUB with MuPDF" ON)
 set(MEOWO_CORE_SOURCES
   src/core.cpp
   src/workspace.cpp
+  src/todo_memo_ops.cpp
   src/book_ops.cpp
   src/book_session_cache.cpp
   src/markdown_export.cpp
@@ -122,6 +123,7 @@ if(NOT ANDROID)
     tests/book_reader_test.cpp
     tests/markdown_export_test.cpp
     tests/alpha23_overhaul_test.cpp
+    tests/todo_memo_test.cpp
   )
   target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE

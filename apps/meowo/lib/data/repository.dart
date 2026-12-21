@@ -909,4 +909,222 @@ class MeowoRepository {
     });
     return PdfExportResult.fromJson(result);
   }
+
+  // ---------------------------------------------------------------------------
+  // Todo lists & items
+  // ---------------------------------------------------------------------------
+
+  List<TodoListModel> listTodoLists() {
+    final result = core.call('list_todo_lists');
+    return asList(result['lists'])
+        .map((raw) => TodoListModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+  }
+
+  TodoListModel createTodoList({
+    required String name,
+    int? color,
+    String? icon,
+    int sortOrder = 0,
+  }) {
+    final result = core.call('create_todo_list', {
+      'name': name,
+      'color': ?color,
+      'icon': ?icon,
+      'sortOrder': sortOrder,
+    });
+    return TodoListModel.fromJson(asMap(result['list']));
+  }
+
+  TodoListModel updateTodoList({
+    required String id,
+    String? name,
+    int? color,
+    bool clearColor = false,
+    String? icon,
+    bool clearIcon = false,
+    int? sortOrder,
+  }) {
+    final result = core.call('update_todo_list', {
+      'id': id,
+      'name': ?name,
+      'color': ?color,
+      if (clearColor) 'clearColor': true,
+      'icon': ?icon,
+      if (clearIcon) 'clearIcon': true,
+      'sortOrder': ?sortOrder,
+    });
+    return TodoListModel.fromJson(asMap(result['list']));
+  }
+
+  void deleteTodoList(String id, {bool deleteItems = false}) {
+    core.call('delete_todo_list', {
+      'id': id,
+      'deleteItems': deleteItems,
+    });
+  }
+
+  TodoListResult listTodoItems({
+    TodoSmartFilter filter = TodoSmartFilter.all,
+    String? listId,
+    String? today,
+    String? query,
+    bool includeCompleted = true,
+  }) {
+    final result = core.call('list_todo_items', {
+      'filter': filter.wire,
+      if (listId != null && listId.isNotEmpty) 'listId': listId,
+      if (today != null && today.isNotEmpty) 'today': today,
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'includeCompleted': includeCompleted,
+    });
+    final items = asList(result['items'])
+        .map((raw) => TodoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    final counts = TodoCounts.fromJson(asMap(result['counts']));
+    return TodoListResult(items: items, counts: counts);
+  }
+
+  TodoItemModel createTodoItem({
+    required String title,
+    String? listId,
+    bool important = false,
+    String? myDayDate,
+    String? dueDate,
+    String note = '',
+    List<TodoStep> steps = const [],
+  }) {
+    final result = core.call('create_todo_item', {
+      'title': title,
+      if (listId != null && listId.isNotEmpty) 'listId': listId,
+      'important': important,
+      if (myDayDate != null && myDayDate.isNotEmpty) 'myDayDate': myDayDate,
+      if (dueDate != null && dueDate.isNotEmpty) 'dueDate': dueDate,
+      'note': note,
+      if (steps.isNotEmpty) 'steps': [for (final s in steps) s.toJson()],
+    });
+    return TodoItemModel.fromJson(asMap(result['item']));
+  }
+
+  TodoItemModel updateTodoItem({
+    required String id,
+    String? title,
+    String? listId,
+    bool clearListId = false,
+    bool? completed,
+    bool? important,
+    String? myDayDate,
+    bool clearMyDayDate = false,
+    String? dueDate,
+    bool clearDueDate = false,
+    String? note,
+    List<TodoStep>? steps,
+    int? sortOrder,
+  }) {
+    final result = core.call('update_todo_item', {
+      'id': id,
+      'title': ?title,
+      'listId': ?listId,
+      if (clearListId) 'clearListId': true,
+      'completed': ?completed,
+      'important': ?important,
+      'myDayDate': ?myDayDate,
+      if (clearMyDayDate) 'clearMyDayDate': true,
+      'dueDate': ?dueDate,
+      if (clearDueDate) 'clearDueDate': true,
+      'note': ?note,
+      if (steps != null) 'steps': [for (final s in steps) s.toJson()],
+      'sortOrder': ?sortOrder,
+    });
+    return TodoItemModel.fromJson(asMap(result['item']));
+  }
+
+  void deleteTodoItem(String id) {
+    core.call('delete_todo_item', {'id': id});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Memos (IM-style single-page notes)
+  // ---------------------------------------------------------------------------
+
+  ({List<MemoItemModel> memos, int total}) listMemos({
+    String? query,
+    bool pinnedOnly = false,
+    int limit = 500,
+    int offset = 0,
+  }) {
+    final result = core.call('list_memos', {
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'pinnedOnly': pinnedOnly,
+      'limit': limit,
+      'offset': offset,
+    });
+    final memos = asList(result['memos'])
+        .map((raw) => MemoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    return (memos: memos, total: readInt(result['total'], memos.length));
+  }
+
+  MemoItemModel getMemo(String id) {
+    final result = core.call('get_memo', {'id': id});
+    return MemoItemModel.fromJson(asMap(result['memo']));
+  }
+
+  MemoItemModel createMemo({
+    String basicMarkdown = '',
+    String detailMarkdown = '',
+    List<MemoAssetRef> basicAssets = const [],
+    List<MemoAssetRef> detailAssets = const [],
+    bool pinned = false,
+  }) {
+    final result = core.call('create_memo', {
+      'basicMarkdown': basicMarkdown,
+      'detailMarkdown': detailMarkdown,
+      if (basicAssets.isNotEmpty)
+        'basicAssets': [for (final a in basicAssets) a.toJson()],
+      if (detailAssets.isNotEmpty)
+        'detailAssets': [for (final a in detailAssets) a.toJson()],
+      'pinned': pinned,
+    });
+    return MemoItemModel.fromJson(asMap(result['memo']));
+  }
+
+  MemoItemModel updateMemo({
+    required String id,
+    String? basicMarkdown,
+    String? detailMarkdown,
+    List<MemoAssetRef>? basicAssets,
+    List<MemoAssetRef>? detailAssets,
+    bool? pinned,
+  }) {
+    final result = core.call('update_memo', {
+      'id': id,
+      'basicMarkdown': ?basicMarkdown,
+      'detailMarkdown': ?detailMarkdown,
+      if (basicAssets != null)
+        'basicAssets': [for (final a in basicAssets) a.toJson()],
+      if (detailAssets != null)
+        'detailAssets': [for (final a in detailAssets) a.toJson()],
+      'pinned': ?pinned,
+    });
+    return MemoItemModel.fromJson(asMap(result['memo']));
+  }
+
+  void deleteMemo(String id) {
+    core.call('delete_memo', {'id': id});
+  }
+
+  ({String id, String title}) promoteMemoToNote(
+    String id, {
+    String? title,
+    String? folderId,
+  }) {
+    final result = core.call('promote_memo_to_note', {
+      'id': id,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+    });
+    final doc = asMap(result['document']);
+    return (id: readString(doc['id']), title: readString(doc['title']));
+  }
 }

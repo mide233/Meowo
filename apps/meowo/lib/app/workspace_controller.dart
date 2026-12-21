@@ -9,6 +9,10 @@ import '../core/errors.dart';
 import '../core/models.dart';
 import '../data/repository.dart';
 import '../features/editor/editor_controller.dart';
+import '../features/memo/memo_controller.dart';
+import '../features/todo/todo_controller.dart';
+
+enum HomeSection { library, todo, memo }
 
 enum LibraryFilter { all, favorites, trash }
 
@@ -71,6 +75,37 @@ class WorkspaceController extends ChangeNotifier {
       current = folderById(current.parentId);
     }
     return chain.reversed.toList();
+  }
+
+  HomeSection homeSection = HomeSection.library;
+  TodoController? _todoController;
+  MemoController? _memoController;
+
+  TodoController get todoController {
+    final existing = _todoController;
+    if (existing != null) return existing;
+    final created = TodoController(repository: repository, readOnly: readOnly);
+    _todoController = created;
+    return created;
+  }
+
+  MemoController get memoController {
+    final existing = _memoController;
+    if (existing != null) return existing;
+    final created = MemoController(repository: repository, readOnly: readOnly);
+    _memoController = created;
+    return created;
+  }
+
+  void setHomeSection(HomeSection next) {
+    if (homeSection == next) return;
+    homeSection = next;
+    if (next == HomeSection.todo && !todoController.initialized) {
+      todoController.refresh();
+    } else if (next == HomeSection.memo && !memoController.initialized) {
+      memoController.refresh();
+    }
+    _notify();
   }
 
   LibraryFilter filter = LibraryFilter.all;
@@ -1222,6 +1257,10 @@ class WorkspaceController extends ChangeNotifier {
       tab.dispose();
     }
     _tabs.clear();
+    _todoController?.dispose();
+    _todoController = null;
+    _memoController?.dispose();
+    _memoController = null;
     repository.dispose();
     _themeLocaleNotifier.dispose();
     super.dispose();

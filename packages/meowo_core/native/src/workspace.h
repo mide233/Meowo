@@ -48,6 +48,7 @@ class Workspace {
   std::filesystem::path root_;
   std::filesystem::path workspace_path_;
   bool read_only_ = false;
+  bool has_todo_memo_tables_ = false;
   AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
   std::unique_ptr<BookSessionCache> book_sessions_;
@@ -60,6 +61,7 @@ class Workspace {
   void archive_legacy_workspace();
   void open_readonly_workspace_db();
   void open_or_create_workspace_db(bool fresh, bool take_lock);
+  void migrate_workspace_v2_to_v3();
   void reconcile_catalog();
   void cleanup_import_artifacts();
   void require_writable() const;
@@ -126,6 +128,22 @@ class Workspace {
   json search_book_text(const json& request);
   json get_epub_reflow_page(const json& request);
   json evict_book_session(const json& request);
+
+  // Todo & Memo ops (implemented in todo_memo_ops.cpp).
+  json list_todo_lists();
+  json create_todo_list(const json& request);
+  json update_todo_list(const json& request);
+  json delete_todo_list(const json& request);
+  json list_todo_items(const json& request);
+  json create_todo_item(const json& request);
+  json update_todo_item(const json& request);
+  json delete_todo_item(const json& request);
+  json list_memos(const json& request);
+  json get_memo(const json& request);
+  json create_memo(const json& request);
+  json update_memo(const json& request);
+  json delete_memo(const json& request);
+  json promote_memo_to_note(const json& request);
 
   friend struct BookOpsAccess;
 };
