@@ -655,6 +655,15 @@
   "searchSectionTodos": "To Do",
   "searchSectionMemos": "Memos",
   "sourceLinkOpenFailed": "Linked source is no longer available",
+  "todoRepeat": "Repeat",
+  "todoRepeatNone": "Never",
+  "todoRepeatDaily": "Daily",
+  "todoRepeatWeekdays": "Weekdays",
+  "todoRepeatWeekly": "Weekly",
+  "todoRepeatMonthly": "Monthly",
+  "todoSuggestions": "Suggestions",
+  "todoSuggestionsEmpty": "You're all caught up!",
+  "todoAddedToMyDay": "Added to My Day",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

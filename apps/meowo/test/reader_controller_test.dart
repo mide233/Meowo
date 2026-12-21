@@ -567,6 +567,7 @@ class _FakeRepository implements MeowoRepository {
     String note = '',
     List<TodoStep> steps = const [],
     SourceRef? sourceRef,
+    TodoRecurrence? recurrence,
   }) => throw UnimplementedError();
 
   @override
@@ -585,8 +586,14 @@ class _FakeRepository implements MeowoRepository {
     List<TodoStep>? steps,
     SourceRef? sourceRef,
     bool clearSourceRef = false,
+    TodoRecurrence? recurrence,
+    bool clearRecurrence = false,
+    String? today,
     int? sortOrder,
   }) => throw UnimplementedError();
+
+  @override
+  void reorderTodoItems(List<String> orderedIds) {}
 
   @override
   void deleteTodoItem(String id) => throw UnimplementedError();

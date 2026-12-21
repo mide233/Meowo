@@ -1782,7 +1782,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoAddToMyDay => '添加到「我的一天」';
 
   @override
-  String get todoAddedToMyDay => '已添加到「我的一天」';
+  String get todoAddedToMyDay => '已加入我的一天';
 
   @override
   String get todoAddDueDate => '添加截止日期';
@@ -1976,4 +1976,28 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourceLinkOpenFailed => '关联来源已不可用';
+
+  @override
+  String get todoRepeat => '重复';
+
+  @override
+  String get todoRepeatNone => '不重复';
+
+  @override
+  String get todoRepeatDaily => '每天';
+
+  @override
+  String get todoRepeatWeekdays => '工作日';
+
+  @override
+  String get todoRepeatWeekly => '每周';
+
+  @override
+  String get todoRepeatMonthly => '每月';
+
+  @override
+  String get todoSuggestions => '今日建议';
+
+  @override
+  String get todoSuggestionsEmpty => '暂无可推荐任务';
 }

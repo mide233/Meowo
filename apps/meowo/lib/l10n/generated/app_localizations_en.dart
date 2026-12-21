@@ -2017,4 +2017,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceLinkOpenFailed => 'Linked source is no longer available';
+
+  @override
+  String get todoRepeat => 'Repeat';
+
+  @override
+  String get todoRepeatNone => 'Never';
+
+  @override
+  String get todoRepeatDaily => 'Daily';
+
+  @override
+  String get todoRepeatWeekdays => 'Weekdays';
+
+  @override
+  String get todoRepeatWeekly => 'Weekly';
+
+  @override
+  String get todoRepeatMonthly => 'Monthly';
+
+  @override
+  String get todoSuggestions => 'Suggestions';
+
+  @override
+  String get todoSuggestionsEmpty => 'You\'re all caught up!';
 }

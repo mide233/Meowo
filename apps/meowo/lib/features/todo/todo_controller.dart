@@ -256,9 +256,55 @@ class TodoController extends ChangeNotifier {
       id: item.id,
       completed: nextCompleted,
       myDayDate: stampMyDay ? today : null,
+      today: today,
     );
     refresh();
     return updated;
+  }
+
+  TodoItemModel setRecurrence(TodoItemModel item, TodoRecurrence? recurrence) {
+    final updated = repository.updateTodoItem(
+      id: item.id,
+      recurrence: recurrence,
+      clearRecurrence: recurrence == null,
+    );
+    refresh();
+    return updated;
+  }
+
+  void reorderActiveItems(int oldIndex, int newIndex) {
+    final active = List<TodoItemModel>.of(activeItems);
+    if (oldIndex < 0 || oldIndex >= active.length) return;
+    var target = newIndex;
+    if (target > oldIndex) target -= 1;
+    target = target.clamp(0, active.length - 1);
+    if (target == oldIndex) return;
+    final moved = active.removeAt(oldIndex);
+    active.insert(target, moved);
+    repository.reorderTodoItems([for (final item in active) item.id]);
+    refresh();
+  }
+
+  /// Returns incomplete tasks not currently scheduled in My Day, prioritizing
+  /// overdue and starred tasks for the My Day Suggestions adaptive sheet.
+  List<TodoItemModel> myDaySuggestions() {
+    final currentDay = today;
+    final allIncomplete = repository.listTodoItems(
+      filter: TodoSmartFilter.all,
+      today: currentDay,
+      includeCompleted: false,
+    );
+    final candidates = [
+      for (final item in allIncomplete.items)
+        if (!item.isInMyDay(currentDay) &&
+            !(item.dueDate != null && item.dueDate!.compareTo(currentDay) <= 0))
+          item,
+    ];
+    candidates.sort((a, b) {
+      if (a.important != b.important) return a.important ? -1 : 1;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return candidates.take(25).toList(growable: false);
   }
 
   TodoItemModel toggleImportant(TodoItemModel item) {

@@ -693,9 +693,38 @@ class CanvasViewState extends State<CanvasView>
       }
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
-      canvas.scale(bakeScale, bakeScale);
-      canvas.drawPicture(_staticPicture!);
+      final prevImage = _staticBackingImage;
+      final prevKey = _staticBackingKey;
+      final appended = _singleAppendedTopStroke(
+        prevKey: prevKey,
+        nextKey: key,
+        prevScale: _staticBackingScale,
+        nextScale: bakeScale,
+      );
+      if (prevImage != null && appended != null) {
+        // O(1) incremental ink backing update: blit previous backing texture
+        // and paint only the single newly committed stroke on top.
+        canvas.drawImage(prevImage, Offset.zero, Paint());
+        canvas.save();
+        canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
+        canvas.scale(bakeScale, bakeScale);
+        paintStrokeElement(
+          canvas,
+          points: [for (final p in appended.points) p.offset],
+          pressures: [for (final p in appended.points) p.pressure],
+          color: appended.color,
+          width: appended.width,
+          highlighter: appended.highlighter,
+          opacity: appended.opacity,
+          curve: controller.meta.brushes.curveFor(appended.highlighter),
+          brush: appended.brush,
+        );
+        canvas.restore();
+      } else {
+        canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
+        canvas.scale(bakeScale, bakeScale);
+        canvas.drawPicture(_staticPicture!);
+      }
       final scaledPicture = recorder.endRecording();
 
       unawaited(() async {
@@ -722,6 +751,67 @@ class CanvasViewState extends State<CanvasView>
         setState(() {});
       }());
     });
+  }
+
+  /// Detects the 99% handwriting hot path: [nextKey] differs from [prevKey]
+  /// ONLY by one newly appended [StrokeElement] on the topmost visible layer,
+  /// enabling an O(1) incremental blit onto the existing GPU backing texture.
+  StrokeElement? _singleAppendedTopStroke({
+    required _StaticSceneKey? prevKey,
+    required _StaticSceneKey nextKey,
+    required double prevScale,
+    required double nextScale,
+  }) {
+    if (prevKey == null) return null;
+    if ((prevScale - nextScale).abs() > 1e-4) return null;
+    if (prevKey.kind != nextKey.kind ||
+        prevKey.readingTheme != nextKey.readingTheme ||
+        !identical(prevKey.paper, nextKey.paper) ||
+        !identical(prevKey.brushes, nextKey.brushes) ||
+        !identical(prevKey.raster, nextKey.raster) ||
+        !identical(prevKey.rasterTile, nextKey.rasterTile) ||
+        !identical(prevKey.vector, nextKey.vector)) {
+      return null;
+    }
+    final oldPage = prevKey.page;
+    final newPage = nextKey.page;
+    if (oldPage.id != newPage.id ||
+        oldPage.width != newPage.width ||
+        oldPage.height != newPage.height ||
+        oldPage.margins != newPage.margins ||
+        oldPage.background != newPage.background ||
+        !identical(oldPage.body, newPage.body) ||
+        oldPage.layers.length != newPage.layers.length) {
+      return null;
+    }
+    int? changedLayer;
+    for (var i = 0; i < oldPage.layers.length; i++) {
+      final a = oldPage.layers[i];
+      final b = newPage.layers[i];
+      if (identical(a, b)) continue;
+      if (changedLayer != null) return null;
+      if (a.id != b.id ||
+          a.visible != b.visible ||
+          !b.visible ||
+          (a.opacity - b.opacity).abs() > 1e-4 ||
+          b.opacity < 0.999) {
+        return null;
+      }
+      changedLayer = i;
+    }
+    if (changedLayer == null) return null;
+    for (var i = changedLayer + 1; i < newPage.layers.length; i++) {
+      final above = newPage.layers[i];
+      if (above.visible && above.elements.isNotEmpty) return null;
+    }
+    final oldElems = oldPage.layers[changedLayer].elements;
+    final newElems = newPage.layers[changedLayer].elements;
+    if (newElems.length != oldElems.length + 1) return null;
+    for (var i = 0; i < oldElems.length; i++) {
+      if (!identical(oldElems[i], newElems[i])) return null;
+    }
+    final added = newElems.last;
+    return added is StrokeElement ? added : null;
   }
 
   void _resetWheelState() {
@@ -1289,6 +1379,18 @@ class CanvasViewState extends State<CanvasView>
                   ),
                 ),
                 ),
+                if (!controller.readOnly &&
+                    !controller.readerMode &&
+                    controller.hasSelection &&
+                    controller.selectionBounds != null &&
+                    !_drawing &&
+                    _lasso.isEmpty &&
+                    _toolPointer == null)
+                  _buildSelectionFloatingPill(
+                    context,
+                    bounds: controller.selectionBounds!,
+                    viewport: viewport,
+                  ),
                 Positioned(
                   top: 12,
                   left: 0,
@@ -1430,10 +1532,126 @@ class CanvasViewState extends State<CanvasView>
       );
     }
     _staticPicture = recorder.endRecording();
+    final canIncrement = _singleAppendedTopStroke(
+          prevKey: _staticBackingKey,
+          nextKey: key,
+          prevScale: _staticBackingScale,
+          nextScale: _staticBackingScale,
+        ) !=
+        null;
     _staticKey = key;
     _staticRecordCount++;
-    _clearStaticBacking();
+    if (!canIncrement) {
+      _clearStaticBacking();
+    }
     return _staticPicture!;
+  }
+
+  Widget _buildSelectionFloatingPill(
+    BuildContext context, {
+    required Rect bounds,
+    required Size viewport,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final leftPx = _offset.dx + bounds.left * _lastScale;
+    final rightPx = _offset.dx + bounds.right * _lastScale;
+    final topPx = _offset.dy + bounds.top * _lastScale;
+    final bottomPx = _offset.dy + bounds.bottom * _lastScale;
+    final centerX = (leftPx + rightPx) * 0.5;
+    const pillEstWidth = 126.0;
+    const pillHeight = 40.0;
+    final clampedLeft = (centerX - pillEstWidth * 0.5)
+        .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
+        .toDouble();
+    final preferAbove = topPx - pillHeight - 28.0;
+    final top = preferAbove >= 10.0
+        ? preferAbove
+        : (bottomPx + 14.0)
+              .clamp(10.0, math.max(10.0, viewport.height - pillHeight - 10.0))
+              .toDouble();
+
+    Widget pillAction({
+      required Key key,
+      required String semanticLabel,
+      required IconData icon,
+      required VoidCallback onTap,
+      Color? color,
+    }) {
+      return Semantics(
+        button: true,
+        label: semanticLabel,
+        child: InkWell(
+          key: key,
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              icon,
+              size: 18,
+              color: color ?? scheme.onSurface,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Positioned(
+      left: clampedLeft,
+      top: top,
+      child: Material(
+        key: const ValueKey('selection-floating-pill'),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+        elevation: 6,
+        shadowColor: scheme.shadow.withValues(alpha: 0.24),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.55),
+            width: 0.8,
+          ),
+        ),
+        child: SizedBox(
+          height: pillHeight,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(width: 4),
+              pillAction(
+                key: const ValueKey('selection-pill-duplicate'),
+                semanticLabel: '${l10n.copy} + ${l10n.paste}',
+                icon: Icons.content_copy_rounded,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  controller.duplicateSelection();
+                },
+              ),
+              pillAction(
+                key: const ValueKey('selection-pill-front'),
+                semanticLabel: l10n.bringToFront,
+                icon: Icons.layers_outlined,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  controller.bringSelectionToFront();
+                },
+              ),
+              pillAction(
+                key: const ValueKey('selection-pill-delete'),
+                semanticLabel: l10n.delete,
+                icon: Icons.delete_forever_outlined,
+                color: scheme.error,
+                onTap: () {
+                  unawaited(HapticFeedback.mediumImpact());
+                  controller.deleteSelection();
+                },
+              ),
+              const SizedBox(width: 4),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------

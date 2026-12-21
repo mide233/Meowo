@@ -263,7 +263,7 @@ List<Offset>? recognizeQuickShape(
   final bounds = boundsOfPoints(rawPoints);
   final maxDim = math.max(bounds.width, bounds.height);
 
-  // 1. Straight line recognition (with gentle 5-degree horizontal/vertical snap).
+  // 1. Straight line & single-stroke arrow recognition.
   if (chord >= 24.0) {
     var maxDev = 0.0;
     for (final p in rawPoints) {
@@ -290,7 +290,52 @@ List<Offset>? recognizeQuickShape(
   }
   if (lineOnly) return null;
 
-  // 2. Closed shape recognition (rectangle or circle/ellipse).
+  // 1b. Single-stroke arrow recognition: straight shaft up to the furthest
+  // apex from `first`, followed by a short hooked barb back at 18°-75°.
+  if (rawPoints.length >= 6 && maxDim >= 36.0) {
+    var apexIndex = 0;
+    var apexDist = 0.0;
+    for (var i = 1; i < rawPoints.length; i++) {
+      final d = (rawPoints[i] - first).distance;
+      if (d > apexDist) {
+        apexDist = d;
+        apexIndex = i;
+      }
+    }
+    final tailLen = (last - rawPoints[apexIndex]).distance;
+    if (apexIndex >= 2 &&
+        apexIndex <= rawPoints.length - 2 &&
+        apexDist >= 32.0 &&
+        tailLen >= 10.0 &&
+        tailLen <= apexDist * 0.45) {
+      final apex = rawPoints[apexIndex];
+      var shaftMaxDev = 0.0;
+      var shaftPathLen = 0.0;
+      for (var i = 1; i <= apexIndex; i++) {
+        shaftPathLen += (rawPoints[i] - rawPoints[i - 1]).distance;
+        final dev = distanceToSegment(rawPoints[i], first, apex);
+        if (dev > shaftMaxDev) shaftMaxDev = dev;
+      }
+      if (shaftMaxDev <= math.max(9.0, apexDist * 0.10) &&
+          shaftPathLen <= apexDist * 1.22) {
+        final shaftDir = (apex - first) / apexDist;
+        final barbVec = last - apex;
+        final barbLen = barbVec.distance;
+        if (barbLen > 0) {
+          final barbDir = barbVec / barbLen;
+          // Angle between reverse-shaft (-shaftDir) and barbDir.
+          final cosA = (-(shaftDir.dx * barbDir.dx + shaftDir.dy * barbDir.dy))
+              .clamp(-1.0, 1.0);
+          final barbAngleDeg = math.acos(cosA) * 180.0 / math.pi;
+          if (barbAngleDeg >= 12.0 && barbAngleDeg <= 72.0) {
+            return shapePolyline(ShapeKind.arrow, first, apex);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Closed shape recognition (triangle, rectangle, or circle/ellipse).
   if (bounds.width < 20.0 || bounds.height < 20.0) return null;
   final closeTolerance = math.max(28.0, maxDim * 0.35);
   if (chord > closeTolerance) return null;
@@ -300,6 +345,49 @@ List<Offset>? recognizeQuickShape(
   final rx = bounds.width * 0.5;
   final ry = bounds.height * 0.5;
   if (rx <= 1e-3 || ry <= 1e-3) return null;
+
+  // Candidate 3-vertex triangle via furthest-point triangulation.
+  var v0 = rawPoints.first;
+  var bestD0 = -1.0;
+  for (final p in rawPoints) {
+    final d = (p - bounds.center).distanceSquared;
+    if (d > bestD0) {
+      bestD0 = d;
+      v0 = p;
+    }
+  }
+  var v1 = v0;
+  var bestD1 = -1.0;
+  for (final p in rawPoints) {
+    final d = (p - v0).distanceSquared;
+    if (d > bestD1) {
+      bestD1 = d;
+      v1 = p;
+    }
+  }
+  var v2 = v1;
+  var bestArea = -1.0;
+  for (final p in rawPoints) {
+    final area =
+        ((v1.dx - v0.dx) * (p.dy - v0.dy) - (v1.dy - v0.dy) * (p.dx - v0.dx))
+            .abs();
+    if (area > bestArea) {
+      bestArea = area;
+      v2 = p;
+    }
+  }
+  double normTriErr = double.infinity;
+  if (bestArea > bounds.width * bounds.height * 0.35) {
+    var triErrSum = 0.0;
+    for (final p in rawPoints) {
+      final d0 = distanceToSegment(p, v0, v1);
+      final d1 = distanceToSegment(p, v1, v2);
+      final d2 = distanceToSegment(p, v2, v0);
+      triErrSum += math.min(d0, math.min(d1, d2));
+    }
+    final minDimTri = math.min(bounds.width, bounds.height);
+    normTriErr = (triErrSum / rawPoints.length) / (minDimTri * 0.5);
+  }
 
   // Compute average normalized error to bounding rectangle vs bounding ellipse.
   var rectErrSum = 0.0;
@@ -322,6 +410,11 @@ List<Offset>? recognizeQuickShape(
   final minDim = math.min(bounds.width, bounds.height);
   final normRectErr = avgRectErr / (minDim * 0.5);
 
+  if (normTriErr < normRectErr * 0.85 &&
+      normTriErr < avgEllipseErr * 0.85 &&
+      normTriErr <= 0.22) {
+    return [v0, v1, v2, v0];
+  }
   if (normRectErr <= avgEllipseErr && normRectErr <= 0.24) {
     return shapePolyline(ShapeKind.rectangle, bounds.topLeft, bounds.bottomRight);
   }

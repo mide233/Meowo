@@ -4285,6 +4285,12 @@ class EditorController extends ChangeNotifier {
     _applyPageChange(after, label: 'paste');
   }
 
+  void duplicateSelection() {
+    if (!_requireWritable() || _selectedIds.isEmpty) return;
+    copySelection();
+    pasteClipboard();
+  }
+
   void deleteSelection() {
     if (!_requireWritable()) return;
     _commitLiveGestures();

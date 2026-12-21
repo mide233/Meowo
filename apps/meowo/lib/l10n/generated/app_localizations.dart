@@ -3811,6 +3811,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Linked source is no longer available'**
   String get sourceLinkOpenFailed;
+
+  /// No description provided for @todoRepeat.
+  ///
+  /// In en, this message translates to:
+  /// **'Repeat'**
+  String get todoRepeat;
+
+  /// No description provided for @todoRepeatNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Never'**
+  String get todoRepeatNone;
+
+  /// No description provided for @todoRepeatDaily.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily'**
+  String get todoRepeatDaily;
+
+  /// No description provided for @todoRepeatWeekdays.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekdays'**
+  String get todoRepeatWeekdays;
+
+  /// No description provided for @todoRepeatWeekly.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekly'**
+  String get todoRepeatWeekly;
+
+  /// No description provided for @todoRepeatMonthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly'**
+  String get todoRepeatMonthly;
+
+  /// No description provided for @todoSuggestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggestions'**
+  String get todoSuggestions;
+
+  /// No description provided for @todoSuggestionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re all caught up!'**
+  String get todoSuggestionsEmpty;
 }
 
 class _AppLocalizationsDelegate

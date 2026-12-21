@@ -1036,6 +1036,7 @@ class MeowoRepository {
     String note = '',
     List<TodoStep> steps = const [],
     SourceRef? sourceRef,
+    TodoRecurrence? recurrence,
   }) {
     final result = core.call('create_todo_item', {
       'title': title,
@@ -1046,6 +1047,7 @@ class MeowoRepository {
       'note': note,
       if (steps.isNotEmpty) 'steps': [for (final s in steps) s.toJson()],
       if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+      if (recurrence != null) 'recurrence': recurrence.toJson(),
     });
     return TodoItemModel.fromJson(asMap(result['item']));
   }
@@ -1065,6 +1067,9 @@ class MeowoRepository {
     List<TodoStep>? steps,
     SourceRef? sourceRef,
     bool clearSourceRef = false,
+    TodoRecurrence? recurrence,
+    bool clearRecurrence = false,
+    String? today,
     int? sortOrder,
   }) {
     final result = core.call('update_todo_item', {
@@ -1082,9 +1087,17 @@ class MeowoRepository {
       if (steps != null) 'steps': [for (final s in steps) s.toJson()],
       if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
       if (clearSourceRef) 'clearSourceRef': true,
+      if (recurrence != null) 'recurrence': recurrence.toJson(),
+      if (clearRecurrence) 'clearRecurrence': true,
+      if (today != null && today.isNotEmpty) 'today': today,
       'sortOrder': ?sortOrder,
     });
     return TodoItemModel.fromJson(asMap(result['item']));
+  }
+
+  void reorderTodoItems(List<String> orderedIds) {
+    if (orderedIds.isEmpty) return;
+    core.call('reorder_todo_items', {'orderedIds': orderedIds});
   }
 
   void deleteTodoItem(String id) {

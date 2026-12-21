@@ -359,3 +359,44 @@ TEST(TodoMemoTest, FlomoTagsExtractionFilteringAndPagination) {
   ASSERT_EQ(after_del["tags"].size(), 1u);
   EXPECT_EQ(after_del["tags"][0]["tag"], "swift");
 }
+
+TEST(TodoMemoTest, TodoReorderAndRecurringRollover) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json a = core.call({{"op", "create_todo_item"}, {"title", "Alpha"}});
+  const json b = core.call({{"op", "create_todo_item"}, {"title", "Beta"}});
+  const json c = core.call({{"op", "create_todo_item"}, {"title", "Gamma"}});
+  const std::string a_id = a["item"]["id"];
+  const std::string b_id = b["item"]["id"];
+  const std::string c_id = c["item"]["id"];
+
+  // Reorder Gamma -> Alpha -> Beta and verify sortOrder persists in listing.
+  core.call({{"op", "reorder_todo_items"},
+             {"orderedIds", json::array({c_id, a_id, b_id})}});
+  const json listed = core.call({{"op", "list_todo_items"}, {"filter", "all"}});
+  ASSERT_EQ(listed["items"].size(), 3u);
+  EXPECT_EQ(listed["items"][0]["id"], c_id);
+  EXPECT_EQ(listed["items"][1]["id"], a_id);
+  EXPECT_EQ(listed["items"][2]["id"], b_id);
+
+  // Create a recurring weekday task due Friday 2026-01-02 -> completing spawns Monday 2026-01-05!
+  const json rec = core.call(
+      {{"op", "create_todo_item"},
+       {"title", "Standup"},
+       {"dueDate", "2026-01-02"},
+       {"recurrence", json{{"freq", "weekdays"}, {"interval", 1}}},
+       {"steps", json::array({{{"title", "Check blockers"}, {"completed", true}}})}});
+  const std::string rec_id = rec["item"]["id"];
+  ASSERT_EQ(rec["item"]["recurrence"]["freq"], "weekdays");
+
+  const json done = core.call(
+      {{"op", "update_todo_item"}, {"id", rec_id}, {"completed", true}});
+  ASSERT_TRUE(done["item"]["completed"].get<bool>());
+  ASSERT_TRUE(done.contains("nextItem"));
+  EXPECT_EQ(done["nextItem"]["title"], "Standup");
+  EXPECT_EQ(done["nextItem"]["completed"], false);
+  EXPECT_EQ(done["nextItem"]["dueDate"], "2026-01-05");
+  ASSERT_EQ(done["nextItem"]["steps"].size(), 1u);
+  EXPECT_EQ(done["nextItem"]["steps"][0]["completed"], false);
+}

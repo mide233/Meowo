@@ -217,6 +217,41 @@ List<({String title, bool completed})> extractMarkdownChecklistItems(
   return results;
 }
 
+enum TodoRecurrenceFreq {
+  daily('daily'),
+  weekdays('weekdays'),
+  weekly('weekly'),
+  monthly('monthly');
+
+  const TodoRecurrenceFreq(this.wire);
+  final String wire;
+
+  static TodoRecurrenceFreq? fromWire(String? raw) {
+    for (final v in values) {
+      if (v.wire == raw) return v;
+    }
+    return null;
+  }
+}
+
+class TodoRecurrence {
+  const TodoRecurrence({required this.freq, this.interval = 1});
+
+  final TodoRecurrenceFreq freq;
+  final int interval;
+
+  Map<String, dynamic> toJson() => {'freq': freq.wire, 'interval': interval};
+
+  static TodoRecurrence? fromNullableJson(Object? raw) {
+    if (raw is! Map) return null;
+    final map = asMap(raw);
+    final freq = TodoRecurrenceFreq.fromWire(readNullableString(map['freq']));
+    if (freq == null) return null;
+    final interval = readInt(map['interval'], 1).clamp(1, 365);
+    return TodoRecurrence(freq: freq, interval: interval);
+  }
+}
+
 class TodoItemModel {
   const TodoItemModel({
     required this.id,
@@ -230,6 +265,7 @@ class TodoItemModel {
     this.note = '',
     this.steps = const [],
     this.sourceRef,
+    this.recurrence,
     this.sortOrder = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -246,6 +282,7 @@ class TodoItemModel {
   final String note;
   final List<TodoStep> steps;
   final SourceRef? sourceRef;
+  final TodoRecurrence? recurrence;
   final int sortOrder;
   final int createdAt;
   final int updatedAt;
@@ -273,6 +310,7 @@ class TodoItemModel {
       asList(json['steps']).map((e) => TodoStep.fromJson(asMap(e))),
     ),
     sourceRef: SourceRef.fromNullableJson(json['sourceRef']),
+    recurrence: TodoRecurrence.fromNullableJson(json['recurrence']),
     sortOrder: readInt(json['sortOrder']),
     createdAt: readInt(json['createdAt']),
     updatedAt: readInt(json['updatedAt']),

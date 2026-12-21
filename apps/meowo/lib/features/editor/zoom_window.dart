@@ -49,6 +49,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   Offset? _holdOrigin;
   Offset? _lastLocal;
   Timer? _autoAdvanceTimer;
+  ui.Picture? _staticPicture;
+  Object? _staticKey;
 
   EditorController get controller => widget.controller;
 
@@ -56,8 +58,52 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   void dispose() {
     _quickShapeTimer?.cancel();
     _autoAdvanceTimer?.cancel();
+    _staticPicture?.dispose();
+    _staticPicture = null;
     _liveInk.dispose();
     super.dispose();
+  }
+
+  ui.Picture _staticPictureFor(
+    DocumentMeta document,
+    PageModel page,
+    Map<String, ui.Image> images,
+    dynamic raster,
+    dynamic rasterTile,
+    dynamic vector,
+  ) {
+    final imageSig = Object.hashAll([
+      for (final e in images.entries) Object.hash(e.key, identityHashCode(e.value)),
+    ]);
+    final key = Object.hash(
+      identityHashCode(document.paper),
+      identityHashCode(document.brushes),
+      identityHashCode(page),
+      identityHashCode(raster),
+      identityHashCode(rasterTile),
+      identityHashCode(vector),
+      imageSig,
+      controller.readingTheme,
+    );
+    if (_staticPicture != null && _staticKey == key) return _staticPicture!;
+    _staticPicture?.dispose();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    paintPagedContent(
+      canvas,
+      document: document,
+      page: page,
+      images: images,
+      raster: raster,
+      rasterTile: rasterTile,
+      vector: vector,
+      paintBackground: true,
+      paintStrokes: true,
+      readingTheme: controller.readingTheme,
+    );
+    _staticPicture = recorder.endRecording();
+    _staticKey = key;
+    return _staticPicture!;
   }
 
   void _cancelTimers() {
@@ -486,6 +532,14 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                           );
                         });
                       }
+                      final staticPic = _staticPictureFor(
+                        controller.meta,
+                        page,
+                        images,
+                        controller.currentRaster,
+                        controller.currentZoomTile,
+                        controller.currentVector,
+                      );
                       return ClipRect(
                         child: Listener(
                           behavior: HitTestBehavior.opaque,
@@ -501,11 +555,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                             painter: _ZoomWindowPainter(
                               liveInk: _liveInk,
                               document: controller.meta,
-                              page: page,
-                              images: images,
-                              raster: controller.currentRaster,
-                              rasterTile: controller.currentZoomTile,
-                              vector: controller.currentVector,
+                              staticPicture: staticPic,
                               box: syncedBox,
                               scale: scale,
                               accentColor: scheme.primary,
@@ -542,11 +592,7 @@ class _ZoomWindowPainter extends CustomPainter {
   _ZoomWindowPainter({
     required this.liveInk,
     required this.document,
-    required this.page,
-    required this.images,
-    required this.raster,
-    required this.rasterTile,
-    required this.vector,
+    required this.staticPicture,
     required this.box,
     required this.scale,
     required this.accentColor,
@@ -554,11 +600,7 @@ class _ZoomWindowPainter extends CustomPainter {
 
   final _ZoomLiveInk liveInk;
   final DocumentMeta document;
-  final PageModel page;
-  final Map<String, ui.Image> images;
-  final dynamic raster;
-  final dynamic rasterTile;
-  final dynamic vector;
+  final ui.Picture staticPicture;
   final Rect box;
   final double scale;
   final Color accentColor;
@@ -569,18 +611,7 @@ class _ZoomWindowPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
     canvas.scale(scale);
     canvas.translate(-box.left, -box.top);
-
-    paintPagedContent(
-      canvas,
-      document: document,
-      page: page,
-      images: images,
-      raster: raster,
-      rasterTile: rasterTile,
-      vector: vector,
-      paintBackground: true,
-      paintStrokes: true,
-    );
+    canvas.drawPicture(staticPicture);
 
     if (liveInk.points.isNotEmpty) {
       paintStrokeElement(
@@ -630,11 +661,9 @@ class _ZoomWindowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ZoomWindowPainter oldDelegate) =>
-      !identical(page, oldDelegate.page) ||
+      !identical(staticPicture, oldDelegate.staticPicture) ||
       !identical(document, oldDelegate.document) ||
-      !identical(vector, oldDelegate.vector) ||
       box != oldDelegate.box ||
       scale != oldDelegate.scale ||
-      accentColor != oldDelegate.accentColor ||
-      images.length != oldDelegate.images.length;
+      accentColor != oldDelegate.accentColor;
 }

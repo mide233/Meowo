@@ -51,6 +51,7 @@ class Workspace {
   bool read_only_ = false;
   bool has_todo_memo_tables_ = false;
   bool has_source_ref_column_ = false;
+  bool has_recurrence_column_ = false;
   bool has_memo_tags_table_ = false;
   AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
@@ -148,6 +149,7 @@ class Workspace {
   json create_todo_item(const json& request);
   json update_todo_item(const json& request);
   json delete_todo_item(const json& request);
+  json reorder_todo_items(const json& request);
   json list_memos(const json& request);
   json list_memo_tags();
   json get_memo(const json& request);

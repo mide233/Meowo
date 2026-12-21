@@ -655,6 +655,15 @@
   "searchSectionTodos": "待办",
   "searchSectionMemos": "便签",
   "sourceLinkOpenFailed": "关联来源已不可用",
+  "todoRepeat": "重复",
+  "todoRepeatNone": "不重复",
+  "todoRepeatDaily": "每天",
+  "todoRepeatWeekdays": "工作日",
+  "todoRepeatWeekly": "每周",
+  "todoRepeatMonthly": "每月",
+  "todoSuggestions": "今日建议",
+  "todoSuggestionsEmpty": "暂无可推荐任务",
+  "todoAddedToMyDay": "已加入我的一天",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

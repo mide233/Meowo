@@ -316,6 +316,139 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openMyDaySuggestions() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showMeowoAdaptiveSheet<void>(
+      context: context,
+      initialChildSize: 0.62,
+      minChildSize: 0.38,
+      maxChildSize: 0.88,
+      maxDialogHeight: 540,
+      builder: (sheetContext, scrollController) => ListenableBuilder(
+        listenable: todo,
+        builder: (context, _) {
+          final l10n = context.l10n;
+          final scheme = Theme.of(context).colorScheme;
+          final suggestions = todo.myDaySuggestions();
+          return Column(
+            key: const ValueKey('todo-suggestions-sheet'),
+            children: [
+              SizedBox(
+                height: MeowoControl.inspectorHeaderHeight,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.lightbulb_outline_rounded,
+                        size: MeowoIconSize.md,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.todoSuggestions,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      IconButton(
+                        constraints: MeowoControl.toolbarIconConstraints,
+                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
+              Expanded(
+                child: suggestions.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.wb_sunny_outlined,
+                                size: 42,
+                                color: scheme.outline,
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                l10n.todoSuggestionsEmpty,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+                        itemCount: suggestions.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final item = suggestions[index];
+                          return Material(
+                            key: ValueKey('todo-suggestion-${item.id}'),
+                            color: MeowoSurface.cardColor(scheme),
+                            borderRadius: BorderRadius.circular(MeowoRadius.md),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  MeowoRadius.md,
+                                ),
+                                border: MeowoSurface.hairlineBorder(context),
+                              ),
+                              child: ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  item.important
+                                      ? Icons.star_rounded
+                                      : Icons.radio_button_unchecked,
+                                  size: 18,
+                                  color: item.important
+                                      ? scheme.primary
+                                      : scheme.outline,
+                                ),
+                                title: Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: item.dueDate != null
+                                    ? Text(item.dueDate!)
+                                    : null,
+                                trailing: IconButton.filledTonal(
+                                  key: ValueKey(
+                                    'todo-suggestion-add-${item.id}',
+                                  ),
+                                  tooltip: l10n.todoAddToMyDay,
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    unawaited(
+                                      _guard(() => todo.toggleMyDay(item)),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.add, size: 18),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openSourceRef(SourceRef ref) async {
     final ok = await widget.workspace.openSourceRef(ref);
     if (!ok && mounted) {
@@ -1271,6 +1404,21 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (!todo.readOnly && todo.filter == TodoSmartFilter.myDay) ...[
+                  IconButton(
+                    key: const ValueKey('todo-myday-suggestions-btn'),
+                    tooltip: l10n.todoSuggestions,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _openMyDaySuggestions,
+                    icon: Icon(
+                      Icons.lightbulb_outline_rounded,
+                      size: MeowoIconSize.md,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 _buildCompletionRing(
                   context,
                   completedCount: completed.length,
@@ -1350,13 +1498,48 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     16,
                   ),
                   children: [
-                    for (final item in active)
-                      _buildTaskItem(
-                        context,
-                        item,
-                        today: today,
-                        inlineDetail: inlineDetail,
-                      ),
+                    if (!todo.readOnly &&
+                        todo.query.isEmpty &&
+                        todo.filter != TodoSmartFilter.planned &&
+                        active.length > 1)
+                      ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        itemCount: active.length,
+                        onReorderItem: (oldIndex, newIndex) {
+                          unawaited(HapticFeedback.mediumImpact());
+                          unawaited(
+                            _guard(
+                              () => todo.reorderActiveItems(
+                                oldIndex,
+                                newIndex > oldIndex ? newIndex + 1 : newIndex,
+                              ),
+                            ),
+                          );
+                        },
+                        itemBuilder: (context, index) {
+                          final item = active[index];
+                          return ReorderableDelayedDragStartListener(
+                            key: ValueKey('todo-reorder-${item.id}'),
+                            index: index,
+                            child: _buildTaskItem(
+                              context,
+                              item,
+                              today: today,
+                              inlineDetail: inlineDetail,
+                            ),
+                          );
+                        },
+                      )
+                    else
+                      for (final item in active)
+                        _buildTaskItem(
+                          context,
+                          item,
+                          today: today,
+                          inlineDetail: inlineDetail,
+                        ),
                     if (completed.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Align(
@@ -1667,6 +1850,7 @@ class _TodoTaskTile extends StatelessWidget {
         list != null ||
         item.isInMyDay(today) ||
         item.dueDate != null ||
+        item.recurrence != null ||
         item.steps.isNotEmpty ||
         item.note.trim().isNotEmpty ||
         item.sourceRef != null;
@@ -1838,6 +2022,12 @@ class _TodoTaskTile extends StatelessWidget {
                                   scheme.onSurfaceVariant,
                                   tabularFigures: true,
                                 ),
+                              ),
+                            if (item.recurrence != null)
+                              Icon(
+                                Icons.repeat_rounded,
+                                size: 13,
+                                color: scheme.primary,
                               ),
                             if (item.note.trim().isNotEmpty)
                               Icon(
@@ -2413,6 +2603,80 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  if (!readOnly || item.recurrence != null) ...[
+                    _sectionBox(
+                      context,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.repeat_rounded,
+                                  size: MeowoIconSize.sm,
+                                  color: item.recurrence != null
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  l10n.todoRepeat,
+                                  style: MeowoType.captionStyle(
+                                    scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ChoiceChip(
+                                  key: const ValueKey('todo-repeat-none'),
+                                  label: Text(l10n.todoRepeatNone),
+                                  selected: item.recurrence == null,
+                                  onSelected: readOnly
+                                      ? null
+                                      : (_) => _runSafely(() {
+                                          _cachedItem = widget.controller
+                                              .setRecurrence(item, null);
+                                        }),
+                                ),
+                                for (final freq in TodoRecurrenceFreq.values)
+                                  ChoiceChip(
+                                    key: ValueKey('todo-repeat-${freq.wire}'),
+                                    label: Text(switch (freq) {
+                                      TodoRecurrenceFreq.daily =>
+                                        l10n.todoRepeatDaily,
+                                      TodoRecurrenceFreq.weekdays =>
+                                        l10n.todoRepeatWeekdays,
+                                      TodoRecurrenceFreq.weekly =>
+                                        l10n.todoRepeatWeekly,
+                                      TodoRecurrenceFreq.monthly =>
+                                        l10n.todoRepeatMonthly,
+                                    }),
+                                    selected: item.recurrence?.freq == freq,
+                                    onSelected: readOnly
+                                        ? null
+                                        : (_) => _runSafely(() {
+                                            _cachedItem = widget.controller
+                                                .setRecurrence(
+                                                  item,
+                                                  TodoRecurrence(freq: freq),
+                                                );
+                                          }),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (item.sourceRef != null &&
                       widget.onOpenSourceRef != null) ...[
                     Align(

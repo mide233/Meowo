@@ -70,6 +70,7 @@ CREATE TABLE todo_items (
   note TEXT NOT NULL DEFAULT '',
   steps_json TEXT NOT NULL DEFAULT '[]',
   source_ref_json TEXT,
+  recurrence_json TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS todo_items (
   note TEXT NOT NULL DEFAULT '',
   steps_json TEXT NOT NULL DEFAULT '[]',
   source_ref_json TEXT,
+  recurrence_json TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -805,6 +807,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec(kWorkspaceSchema);
       has_todo_memo_tables_ = true;
       has_source_ref_column_ = true;
+      has_recurrence_column_ = true;
       has_memo_tags_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
@@ -1221,6 +1224,7 @@ json Workspace::invoke(const json& request) {
   if (op == "create_todo_item") return create_todo_item(request);
   if (op == "update_todo_item") return update_todo_item(request);
   if (op == "delete_todo_item") return delete_todo_item(request);
+  if (op == "reorder_todo_items") return reorder_todo_items(request);
   if (op == "list_memos") return list_memos(request);
   if (op == "list_memo_tags") return list_memo_tags();
   if (op == "get_memo") return get_memo(request);
