@@ -647,7 +647,7 @@ class _MarkdownModelBuilder {
             rawText.startsWith(r'$$') &&
             rawText.endsWith(r'$$')) {
           final expr = rawText.substring(2, rawText.length - 2).trim();
-          if (expr.isNotEmpty) {
+          if (expr.isNotEmpty && !expr.contains(r'$$')) {
             _addBlock(
               MarkdownMathBlock(
                 expr,
@@ -2211,16 +2211,26 @@ int? hitTestMarkdownTaskCheckbox({
 String toggleMarkdownTaskAt(String markdown, int taskIndex) {
   if (taskIndex < 0) return markdown;
   final lines = markdown.split('\n');
-  final regex = RegExp(r'^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])');
+  final regex = RegExp(
+    r'^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?=[ \t]))',
+  );
   var seen = 0;
-  var inFence = false;
+  String? activeFence;
   for (var i = 0; i < lines.length; i++) {
     final trimmed = lines[i].trimLeft();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
+    if (activeFence == null) {
+      if (trimmed.startsWith('```')) {
+        activeFence = '```';
+        continue;
+      }
+      if (trimmed.startsWith('~~~')) {
+        activeFence = '~~~';
+        continue;
+      }
+    } else {
+      if (trimmed.startsWith(activeFence)) activeFence = null;
       continue;
     }
-    if (inFence) continue;
     final match = regex.firstMatch(lines[i]);
     if (match == null) continue;
     if (seen == taskIndex) {

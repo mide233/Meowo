@@ -68,17 +68,20 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
     if (mounted) setState(() => _loading = true);
     try {
       final repo = widget.workspace.repository;
-      final docsFuture = repo.searchDocumentsAsync(q, includeSnippets: true);
-      final todosFuture = repo.listTodoItemsAsync(
-        filter: TodoSmartFilter.all,
-        query: q,
-        includeCompleted: true,
-      );
-      final memosFuture = repo.listMemosAsync(query: q, limit: 40);
-      final docs = await docsFuture;
-      final todos = await todosFuture;
-      final memos = await memosFuture;
+      final results = await Future.wait<Object>([
+        repo.searchDocumentsAsync(q, includeSnippets: true),
+        repo.listTodoItemsAsync(
+          filter: TodoSmartFilter.all,
+          query: q,
+          includeCompleted: true,
+        ),
+        repo.listMemosAsync(query: q, limit: 40),
+      ]);
       if (!mounted || gen != _gen) return;
+      final docs = results[0] as List<DocumentSummary>;
+      final todos = results[1] as TodoListResult;
+      final memos =
+          results[2] as ({List<MemoItemModel> memos, int total, bool hasMore});
       setState(() {
         _loading = false;
         _docs = docs.take(20).toList(growable: false);
@@ -87,7 +90,12 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
       });
     } catch (_) {
       if (!mounted || gen != _gen) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _docs = const [];
+        _todos = const [];
+        _memos = const [];
+      });
     }
   }
 

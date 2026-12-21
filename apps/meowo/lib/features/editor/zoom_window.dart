@@ -84,6 +84,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       identityHashCode(vector),
       imageSig,
       controller.readingTheme,
+      controller.paperTone,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -100,6 +101,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       paintBackground: true,
       paintStrokes: true,
       readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
     );
     _staticPicture = recorder.endRecording();
     _staticKey = key;
@@ -559,6 +561,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               box: syncedBox,
                               scale: scale,
                               accentColor: scheme.primary,
+                              darkSurface: controller.paperTone.isDark,
                             ),
                           ),
                         ),
@@ -596,6 +599,7 @@ class _ZoomWindowPainter extends CustomPainter {
     required this.box,
     required this.scale,
     required this.accentColor,
+    this.darkSurface = false,
   }) : super(repaint: liveInk);
 
   final _ZoomLiveInk liveInk;
@@ -604,6 +608,7 @@ class _ZoomWindowPainter extends CustomPainter {
   final Rect box;
   final double scale;
   final Color accentColor;
+  final bool darkSurface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -624,6 +629,7 @@ class _ZoomWindowPainter extends CustomPainter {
         opacity: 1,
         curve: document.brushes.curveFor(liveInk.highlighter),
         brush: liveInk.brush,
+        darkSurface: darkSurface,
       );
     }
 
@@ -665,5 +671,6 @@ class _ZoomWindowPainter extends CustomPainter {
       !identical(document, oldDelegate.document) ||
       box != oldDelegate.box ||
       scale != oldDelegate.scale ||
-      accentColor != oldDelegate.accentColor;
+      accentColor != oldDelegate.accentColor ||
+      darkSurface != oldDelegate.darkSurface;
 }

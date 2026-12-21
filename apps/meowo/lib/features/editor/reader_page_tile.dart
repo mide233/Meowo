@@ -259,6 +259,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       vector: vector,
       imageTokens: imageTokens,
       readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -285,6 +286,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       paintBackground: true,
       paintStrokes: true,
       readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
     );
     _staticPicture = recorder.endRecording();
     _staticKey = key;
@@ -822,6 +824,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               textSelectionQuads: selectionQuads,
               textSelectionStart: selectionStart,
               textSelectionEnd: selectionEnd,
+              darkSurface: controller.paperTone.isDark,
             ),
           ),
         ],
@@ -888,6 +891,7 @@ class _ReaderTileSceneKey {
     required this.vector,
     required this.imageTokens,
     this.readingTheme = ReadingTheme.paper,
+    this.paperTone = PaperTone.paper,
   });
 
   final DocumentKind kind;
@@ -899,6 +903,7 @@ class _ReaderTileSceneKey {
   final BookVectorPage? vector;
   final List<String> imageTokens;
   final ReadingTheme readingTheme;
+  final PaperTone paperTone;
 
   @override
   bool operator ==(Object other) {
@@ -906,6 +911,7 @@ class _ReaderTileSceneKey {
     if (other is! _ReaderTileSceneKey) return false;
     if (kind != other.kind ||
         readingTheme != other.readingTheme ||
+        paperTone != other.paperTone ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -932,6 +938,7 @@ class _ReaderTileSceneKey {
     identityHashCode(vector),
     Object.hashAll(imageTokens),
     readingTheme,
+    paperTone,
   );
 }
 
@@ -990,6 +997,7 @@ class _ReaderOverlayPainter extends CustomPainter {
     this.textSelectionQuads = const <TextQuad>[],
     this.textSelectionStart,
     this.textSelectionEnd,
+    this.darkSurface = false,
   }) : super(repaint: liveInk);
 
   final _TileLiveInk liveInk;
@@ -1002,6 +1010,7 @@ class _ReaderOverlayPainter extends CustomPainter {
   final List<TextQuad> textSelectionQuads;
   final Offset? textSelectionStart;
   final Offset? textSelectionEnd;
+  final bool darkSurface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1036,6 +1045,7 @@ class _ReaderOverlayPainter extends CustomPainter {
         opacity: 1,
         curve: brushes.curveFor(liveInk.highlighter),
         brush: liveInk.brush,
+        darkSurface: darkSurface,
       );
     }
     if (liveInk.eraserCursor != null) {
@@ -1068,6 +1078,7 @@ class _ReaderOverlayPainter extends CustomPainter {
         !listEquals(bookLinks, oldDelegate.bookLinks) ||
         !listEquals(textSelectionQuads, oldDelegate.textSelectionQuads) ||
         textSelectionStart != oldDelegate.textSelectionStart ||
-        textSelectionEnd != oldDelegate.textSelectionEnd;
+        textSelectionEnd != oldDelegate.textSelectionEnd ||
+        darkSurface != oldDelegate.darkSurface;
   }
 }

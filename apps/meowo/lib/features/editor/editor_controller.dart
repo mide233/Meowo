@@ -1264,7 +1264,7 @@ class EditorController extends ChangeNotifier {
         }
       }
     }
-    final body = page.body;
+    final body = _meta.isInfinite ? null : page.body;
     if (body != null && body.markdown.isNotEmpty) {
       final rect = ui.Rect.fromLTWH(body.x, body.y, body.w, body.h);
       final hitIdx = hitTestMarkdownTaskCheckbox(
@@ -1298,9 +1298,9 @@ class EditorController extends ChangeNotifier {
       if (_disposed) break;
       final idx = _pages.indexWhere((p) => p.id == id);
       if (idx < 0) continue;
-      if (await goToPage(idx) && duplicateCurrentPage()) {
-        count++;
-      }
+      if (!await goToPage(idx)) break;
+      if (!duplicateCurrentPage()) break;
+      count++;
     }
     return count;
   }
@@ -1323,9 +1323,9 @@ class EditorController extends ChangeNotifier {
       if (_disposed || _pages.length <= 1) break;
       final idx = _pages.indexWhere((p) => p.id == id);
       if (idx < 0) continue;
-      if (await goToPage(idx) && deleteCurrentPage()) {
-        count++;
-      }
+      if (!await goToPage(idx)) break;
+      if (!deleteCurrentPage()) break;
+      count++;
     }
     return count;
   }

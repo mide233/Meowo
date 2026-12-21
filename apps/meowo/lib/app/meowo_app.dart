@@ -1978,8 +1978,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         _globalSearchScope = false;
         _globalQuery = '';
       });
-    } else if (_globalSearchScope) {
-      setState(() => _globalQuery = trimmed);
     } else {
       setState(() {});
     }

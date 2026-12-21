@@ -88,35 +88,38 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
                   for (final tone in PaperTone.values) ...[
                     Tooltip(
                       message: _toneLabel(l10n, tone),
-                      child: InkWell(
-                        key: ValueKey('paper-tone-${tone.name}'),
-                        customBorder: const CircleBorder(),
-                        onTap: () {
-                          setState(() => _tone = tone);
-                          widget.onToneChanged!(tone);
-                        },
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: tone.fillColor,
-                            border: Border.all(
-                              color: _tone == tone
-                                  ? scheme.primary
-                                  : scheme.outlineVariant,
-                              width: _tone == tone ? 2.4 : 1.0,
+                      excludeFromSemantics: true,
+                      child: Semantics(
+                        button: true,
+                        selected: _tone == tone,
+                        label: _toneLabel(l10n, tone),
+                        child: InkWell(
+                          key: ValueKey('paper-tone-${tone.name}'),
+                          customBorder: const CircleBorder(),
+                          onTap: () => setState(() => _tone = tone),
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tone.fillColor,
+                              border: Border.all(
+                                color: _tone == tone
+                                    ? scheme.primary
+                                    : scheme.outlineVariant,
+                                width: _tone == tone ? 2.4 : 1.0,
+                              ),
                             ),
+                            child: _tone == tone
+                                ? Icon(
+                                    Icons.check,
+                                    size: 16,
+                                    color: tone.isDark
+                                        ? Colors.white
+                                        : scheme.primary,
+                                  )
+                                : null,
                           ),
-                          child: _tone == tone
-                              ? Icon(
-                                  Icons.check,
-                                  size: 16,
-                                  color: tone.isDark
-                                      ? Colors.white
-                                      : scheme.primary,
-                                )
-                              : null,
                         ),
                       ),
                     ),
@@ -149,7 +152,10 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
         ),
         FilledButton(
           key: const ValueKey('page-background-apply'),
-          onPressed: () => Navigator.of(context).pop(_background),
+          onPressed: () {
+            widget.onToneChanged?.call(_tone);
+            Navigator.of(context).pop(_background);
+          },
           child: Text(l10n.apply),
         ),
       ],

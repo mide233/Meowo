@@ -171,6 +171,16 @@ class MemoController extends ChangeNotifier {
     await refreshAsync();
   }
 
+  void _pruneThumbNotifier(String key) {
+    final notifier = _thumbNotifiers[key];
+    if (notifier == null) return;
+    notifier.value = null;
+    if (!notifier.hasListeners) {
+      _thumbNotifiers.remove(key);
+      notifier.dispose();
+    }
+  }
+
   /// Returns a per-asset [ValueNotifier] so thumbnail arrival repaints only
   /// the single [MemoImageThumbTile] without rebuilding the whole chat list.
   ValueNotifier<ui.Image?> thumbNotifierFor(String documentId, String assetId) {
@@ -337,6 +347,7 @@ class MemoController extends ChangeNotifier {
     if (!stillReferenced) {
       final cacheKey = '${memo.documentId}:$assetId';
       _retireImage(_thumbs.remove(cacheKey));
+      _pruneThumbNotifier(cacheKey);
       _failedThumbs.remove(cacheKey);
       try {
         await repository.deleteAssetAsync(memo.documentId, assetId);
@@ -466,7 +477,7 @@ class MemoController extends ChangeNotifier {
       while (_thumbs.length > _maxThumbEntries) {
         final oldest = _thumbs.keys.first;
         final evicted = _thumbs.remove(oldest);
-        _thumbNotifiers[oldest]?.value = null;
+        _pruneThumbNotifier(oldest);
         _retireImage(evicted);
       }
     } catch (_) {
@@ -491,7 +502,7 @@ class MemoController extends ChangeNotifier {
       final removeKeys =
           _thumbs.keys.where((k) => k.startsWith(prefix)).toList();
       for (final k in removeKeys) {
-        _thumbNotifiers[k]?.value = null;
+        _pruneThumbNotifier(k);
         _retireImage(_thumbs.remove(k));
       }
     }

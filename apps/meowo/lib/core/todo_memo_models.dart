@@ -1,4 +1,25 @@
+import 'dart:convert';
+
 import 'models.dart';
+
+/// Truncates [input] cleanly on Unicode scalar (rune) boundaries so its UTF-8
+/// byte length never exceeds [maxBytes]. Safe for CJK and emoji surrogate pairs.
+String truncateUtf8Bytes(String input, int maxBytes, {String suffix = '…'}) {
+  if (maxBytes <= 0 || input.isEmpty) return '';
+  if (utf8.encode(input).length <= maxBytes) return input;
+  final suffixBytes = utf8.encode(suffix).length;
+  final budget = suffixBytes < maxBytes ? maxBytes - suffixBytes : maxBytes;
+  final out = StringBuffer();
+  var used = 0;
+  for (final rune in input.runes) {
+    final s = String.fromCharCode(rune);
+    final b = utf8.encode(s).length;
+    if (used + b > budget) break;
+    out.write(s);
+    used += b;
+  }
+  return suffixBytes < maxBytes ? '${out.toString()}$suffix' : out.toString();
+}
 
 String formatIsoDate(DateTime date) {
   final y = date.year.toString().padLeft(4, '0');

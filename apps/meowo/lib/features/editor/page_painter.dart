@@ -102,7 +102,7 @@ void paintPaperBackground(
   }
   if (background == PageBackground.music) {
     final staffPaint = Paint()
-      ..color = AppColors.ruledLine.withValues(alpha: 0.65)
+      ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.50 : 0.65)
       ..strokeWidth = 0.8;
     const lineGap = 6.5;
     const staffBlock = lineGap * 4 + 34.0;
@@ -127,7 +127,7 @@ void paintPaperBackground(
     final dx = step;
     final dy = step * tan30;
     final isoPaint = Paint()
-      ..color = AppColors.ruledLine.withValues(alpha: 0.36)
+      ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.30 : 0.36)
       ..strokeWidth = 0.65;
     canvas.save();
     canvas.clipRect(rect);
@@ -155,7 +155,8 @@ void paintPaperBackground(
   const spacing = 24.0;
   final firstY = spacing - _positiveModulo(worldOffset.dy, spacing);
   final firstX = spacing - _positiveModulo(worldOffset.dx, spacing);
-  final dot = Paint()..color = AppColors.ruledLine.withValues(alpha: 0.55);
+  final dot = Paint()
+    ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.45 : 0.55);
   for (double y = firstY; y < rect.height; y += spacing) {
     for (double x = firstX; x < rect.width; x += spacing) {
       canvas.drawCircle(Offset(rect.left + x, rect.top + y), 0.9, dot);
@@ -440,6 +441,7 @@ void paintStrokeElement(
   required double opacity,
   required List<Offset> curve,
   BrushKind brush = BrushKind.ballpoint,
+  bool darkSurface = false,
 }) {
   _paintStrokeData(
     canvas,
@@ -453,6 +455,7 @@ void paintStrokeElement(
     opacity: opacity,
     curve: curve,
     brush: brush,
+    darkSurface: darkSurface,
   );
 }
 

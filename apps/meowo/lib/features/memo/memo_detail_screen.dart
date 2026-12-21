@@ -812,18 +812,32 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             if (_saveSync()) {
                               final current = _memo;
                               if (current != null) {
-                                widget.workspace.todoController
-                                    .createTaskFromMemo(
-                                      current,
-                                      fallbackTitle: l10n.navMemo,
+                                try {
+                                  widget.workspace.todoController
+                                      .createTaskFromMemo(
+                                        current,
+                                        fallbackTitle: l10n.navMemo,
+                                      );
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          l10n.memoCreatedTodoNotice,
+                                        ),
+                                      ),
                                     );
-                                ScaffoldMessenger.of(context)
-                                  ..hideCurrentSnackBar()
-                                  ..showSnackBar(
-                                    SnackBar(
-                                      content: Text(l10n.memoCreatedTodoNotice),
-                                    ),
-                                  );
+                                } catch (error) {
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          describeError(l10n, error),
+                                        ),
+                                      ),
+                                    );
+                                }
                               }
                             }
                           case 'promote':

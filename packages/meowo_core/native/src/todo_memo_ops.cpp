@@ -137,14 +137,38 @@ std::string civil_from_days(int64_t z) {
   const unsigned d = doy - (153 * mp + 2) / 5 + 1;
   const unsigned m = mp + (mp < 10 ? 3 : -9);
   y += (m <= 2);
-  char buf[16];
+  char buf[48];
   std::snprintf(buf, sizeof(buf), "%04lld-%02u-%02u",
                 static_cast<long long>(y), m, d);
   return std::string(buf);
 }
 
-std::string compute_next_recurrence_date(const std::string& base_iso,
-                                         const json& recurrence) {
+bool is_leap_year(int year) {
+  return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
+
+bool is_valid_iso_date_str(const std::string& value) {
+  if (value.size() != 10 || value[4] != '-' || value[7] != '-') return false;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (i == 4 || i == 7) continue;
+    if (!std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+  }
+  const int year = std::stoi(value.substr(0, 4));
+  const int month = std::stoi(value.substr(5, 2));
+  const int day = std::stoi(value.substr(8, 2));
+  if (year < 1970 || year > 2999 || month < 1 || month > 12) return false;
+  static constexpr int kDaysInMonth[12] = {
+      31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  int max_day = kDaysInMonth[month - 1];
+  if (month == 2 && is_leap_year(year)) {
+    max_day = 29;
+  }
+  return day >= 1 && day <= max_day;
+}
+
+std::optional<std::string> compute_next_recurrence_date(
+    const std::string& base_iso, const json& recurrence) {
+  if (!is_valid_iso_date_str(base_iso)) return std::nullopt;
   const int y = std::stoi(base_iso.substr(0, 4));
   const unsigned m = static_cast<unsigned>(std::stoi(base_iso.substr(5, 2)));
   const unsigned d = static_cast<unsigned>(std::stoi(base_iso.substr(8, 2)));
@@ -154,17 +178,19 @@ std::string compute_next_recurrence_date(const std::string& base_iso,
   if (freq == "monthly") {
     const int64_t total_months =
         static_cast<int64_t>(y) * 12 + static_cast<int64_t>(m - 1) + interval;
-    const int ny = static_cast<int>(total_months / 12);
+    const int64_t ny = total_months / 12;
+    if (ny > 2999 || ny < 1970) return std::nullopt;
     const int nm = static_cast<int>(total_months % 12) + 1;
     static constexpr int kDays[12] = {
         31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     int max_d = kDays[nm - 1];
-    if (nm == 2 && ((ny % 4 == 0 && ny % 100 != 0) || (ny % 400 == 0))) {
+    if (nm == 2 && is_leap_year(static_cast<int>(ny))) {
       max_d = 29;
     }
     const int nd = std::min(static_cast<int>(d), max_d);
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", ny, nm, nd);
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%04lld-%02d-%02d",
+                  static_cast<long long>(ny), nm, nd);
     return std::string(buf);
   }
   int64_t days = days_from_civil(y, m, d);
@@ -174,7 +200,6 @@ std::string compute_next_recurrence_date(const std::string& base_iso,
     int64_t rem = interval;
     while (rem > 0) {
       ++days;
-      // 1970-01-01 was Thursday (4); weekday 0=Sun..6=Sat
       int dow = static_cast<int>((days + 4) % 7);
       if (dow < 0) dow += 7;
       if (dow != 0 && dow != 6) --rem;
@@ -182,7 +207,9 @@ std::string compute_next_recurrence_date(const std::string& base_iso,
   } else {
     days += interval;
   }
-  return civil_from_days(days);
+  const std::string next = civil_from_days(days);
+  if (!is_valid_iso_date_str(next)) return std::nullopt;
+  return next;
 }
 
 bool is_ascii_space(unsigned char c) {
@@ -342,10 +369,6 @@ std::string validate_utf8_text(const std::string& value, const char* label,
   return value;
 }
 
-bool is_leap_year(int year) {
-  return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-}
-
 std::string validate_iso_date(const std::string& raw, const char* field) {
   const std::string value = trim(raw);
   if (value.size() != 10 || value[4] != '-' || value[7] != '-') {
@@ -368,7 +391,9 @@ std::string validate_iso_date(const std::string& raw, const char* field) {
   static constexpr int kDaysInMonth[12] = {
       31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   int max_day = kDaysInMonth[month - 1];
-  if (month == 2 && is_leap_year(year)) max_day = 29;
+  if (month == 2 && is_leap_year(year)) {
+    max_day = 29;
+  }
   if (day < 1 || day > max_day) {
     throw CoreError("bad_request", std::string(field) + " is not a valid date");
   }
@@ -604,7 +629,8 @@ void Workspace::require_todo_memo_tables() const {
 
 void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
   if (!has_todo_memo_tables_ || !db_) {
-    has_source_ref_column_ = false;
+    has_todo_source_ref_column_ = false;
+    has_memo_source_ref_column_ = false;
     has_recurrence_column_ = false;
     has_memo_tags_table_ = false;
     return;
@@ -646,21 +672,23 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
                      "SELECT id, basic_markdown, detail_markdown FROM memos;");
       while (scan.step_row()) {
         sync_memo_tags_in_tx(scan.column_text(0), scan.column_text(1),
-                             scan.column_text(2));
+                             scan.column_text(2), true);
       }
       tags_table = true;
     }
     tx.commit();
   }
-  has_source_ref_column_ = (todo_has_ref && memo_has_ref);
+  has_todo_source_ref_column_ = todo_has_ref;
+  has_memo_source_ref_column_ = memo_has_ref;
   has_recurrence_column_ = todo_has_rec;
   has_memo_tags_table_ = tags_table;
 }
 
 void Workspace::sync_memo_tags_in_tx(const std::string& memo_id,
                                      const std::string& basic_md,
-                                     const std::string& detail_md) {
-  if (!has_memo_tags_table_) return;
+                                     const std::string& detail_md,
+                                     bool force) {
+  if (!force && !has_memo_tags_table_) return;
   Statement del(db_->get(), "DELETE FROM memo_tags WHERE memo_id=?;");
   del.bind_text(1, memo_id);
   del.step_done();
@@ -886,7 +914,7 @@ json Workspace::list_todo_items(const json& request) {
   std::string sql =
       "SELECT id, list_id, title, completed, completed_at, important, "
       "my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at";
-  if (has_source_ref_column_) sql += ", source_ref_json";
+  if (has_todo_source_ref_column_) sql += ", source_ref_json";
   if (has_recurrence_column_) sql += ", recurrence_json";
   sql += " FROM todo_items WHERE 1=1";
   if (!include_completed) {
@@ -938,7 +966,7 @@ json Workspace::list_todo_items(const json& request) {
 
   json items = json::array();
   while (stmt.step_row()) {
-    items.push_back(todo_item_from_stmt(stmt, has_source_ref_column_,
+    items.push_back(todo_item_from_stmt(stmt, has_todo_source_ref_column_,
                                         has_recurrence_column_));
   }
 
@@ -1028,7 +1056,9 @@ json Workspace::create_todo_item(const json& request) {
   const std::string id = new_id();
   const int64_t ts = now_ms();
 
-  if (has_source_ref_column_ && has_recurrence_column_) {
+  const bool write_both_todo_ext =
+      has_todo_source_ref_column_ && has_recurrence_column_;
+  if (write_both_todo_ext) {
     Statement stmt(
         db_->get(),
         "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
@@ -1089,8 +1119,8 @@ json Workspace::create_todo_item(const json& request) {
                     {"dueDate", due_date ? json(*due_date) : json(nullptr)},
                     {"note", note},
                     {"steps", steps},
-                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
-                    {"recurrence", has_recurrence_column_ ? recurrence : json(nullptr)},
+                    {"sourceRef", write_both_todo_ext ? source_ref : json(nullptr)},
+                    {"recurrence", write_both_todo_ext ? recurrence : json(nullptr)},
                     {"sortOrder", sort_order},
                     {"createdAt", ts},
                     {"updatedAt", ts}}}};
@@ -1105,7 +1135,7 @@ json Workspace::update_todo_item(const json& request) {
   std::string sel_sql =
       "SELECT id, list_id, title, completed, completed_at, important, "
       "my_day_date, due_date, note, steps_json, sort_order, created_at, updated_at";
-  if (has_source_ref_column_) sel_sql += ", source_ref_json";
+  if (has_todo_source_ref_column_) sel_sql += ", source_ref_json";
   if (has_recurrence_column_) sel_sql += ", recurrence_json";
   sel_sql += " FROM todo_items WHERE id=?;";
   Statement existing(db_->get(), sel_sql.c_str());
@@ -1135,7 +1165,7 @@ json Workspace::update_todo_item(const json& request) {
   const int64_t created_at = existing.column_int64(11);
   int extra_col = 13;
   json source_ref = nullptr;
-  if (has_source_ref_column_) {
+  if (has_todo_source_ref_column_) {
     if (!existing.is_null(extra_col)) {
       source_ref = parse_stored_source_ref(existing.column_text(extra_col));
     }
@@ -1217,7 +1247,9 @@ json Workspace::update_todo_item(const json& request) {
   // next occurrence atomically inside the same transaction.
   json next_item_json = nullptr;
   Transaction tx(*db_);
-  if (has_source_ref_column_ && has_recurrence_column_) {
+  const bool write_both_todo_ext =
+      has_todo_source_ref_column_ && has_recurrence_column_;
+  if (write_both_todo_ext) {
     Statement upd(
         db_->get(),
         "UPDATE todo_items SET list_id=?, title=?, completed=?, completed_at=?, "
@@ -1247,64 +1279,67 @@ json Workspace::update_todo_item(const json& request) {
 
     if (!was_completed && completed && !recurrence.is_null()) {
       std::string base_date;
-      if (due_date && !due_date->empty()) {
+      if (due_date && is_valid_iso_date_str(*due_date)) {
         base_date = *due_date;
       } else if (auto t = optional_string_field(request, "today");
                  t && !trim(*t).empty()) {
         base_date = validate_iso_date(*t, "today");
-      } else if (my_day_date && !my_day_date->empty()) {
+      } else if (my_day_date && is_valid_iso_date_str(*my_day_date)) {
         base_date = *my_day_date;
       } else {
         base_date = civil_from_days(ts / 86400000);
       }
-      const std::string next_due =
+      const auto next_due_opt =
           compute_next_recurrence_date(base_date, recurrence);
-      const std::string next_id = new_id();
-      json reset_steps = json::array();
-      for (const auto& s : steps) {
-        if (!s.is_object()) continue;
-        reset_steps.push_back(json{{"id", new_id()},
-                                   {"title", s.value("title", "")},
-                                   {"completed", false}});
+      if (next_due_opt) {
+        const std::string& next_due = *next_due_opt;
+        const std::string next_id = new_id();
+        json reset_steps = json::array();
+        for (const auto& s : steps) {
+          if (!s.is_object()) continue;
+          reset_steps.push_back(json{{"id", new_id()},
+                                     {"title", s.value("title", "")},
+                                     {"completed", false}});
+        }
+        Statement ins(
+            db_->get(),
+            "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
+            "important, my_day_date, due_date, note, steps_json, source_ref_json, "
+            "recurrence_json, sort_order, created_at, updated_at) "
+            "VALUES(?, ?, ?, 0, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
+        ins.bind_text(1, next_id);
+        if (list_id) ins.bind_text(2, *list_id);
+        else ins.bind_null(2);
+        ins.bind_text(3, title);
+        ins.bind_int64(4, important ? 1 : 0);
+        ins.bind_text(5, next_due);
+        ins.bind_text(6, note);
+        ins.bind_text(7, reset_steps.dump());
+        if (!source_ref.is_null()) ins.bind_text(8, source_ref.dump());
+        else ins.bind_null(8);
+        ins.bind_text(9, recurrence.dump());
+        ins.bind_int64(10, sort_order);
+        ins.bind_int64(11, ts + 1);
+        ins.bind_int64(12, ts + 1);
+        ins.step_done();
+        next_item_json = json{
+            {"id", next_id},
+            {"listId", list_id ? json(*list_id) : json(nullptr)},
+            {"title", title},
+            {"completed", false},
+            {"completedAt", nullptr},
+            {"important", important},
+            {"myDayDate", nullptr},
+            {"dueDate", next_due},
+            {"note", note},
+            {"steps", reset_steps},
+            {"sourceRef", source_ref},
+            {"recurrence", recurrence},
+            {"sortOrder", sort_order},
+            {"createdAt", ts + 1},
+            {"updatedAt", ts + 1},
+        };
       }
-      Statement ins(
-          db_->get(),
-          "INSERT INTO todo_items(id, list_id, title, completed, completed_at, "
-          "important, my_day_date, due_date, note, steps_json, source_ref_json, "
-          "recurrence_json, sort_order, created_at, updated_at) "
-          "VALUES(?, ?, ?, 0, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?);");
-      ins.bind_text(1, next_id);
-      if (list_id) ins.bind_text(2, *list_id);
-      else ins.bind_null(2);
-      ins.bind_text(3, title);
-      ins.bind_int64(4, important ? 1 : 0);
-      ins.bind_text(5, next_due);
-      ins.bind_text(6, note);
-      ins.bind_text(7, reset_steps.dump());
-      if (!source_ref.is_null()) ins.bind_text(8, source_ref.dump());
-      else ins.bind_null(8);
-      ins.bind_text(9, recurrence.dump());
-      ins.bind_int64(10, sort_order);
-      ins.bind_int64(11, ts + 1);
-      ins.bind_int64(12, ts + 1);
-      ins.step_done();
-      next_item_json = json{
-          {"id", next_id},
-          {"listId", list_id ? json(*list_id) : json(nullptr)},
-          {"title", title},
-          {"completed", false},
-          {"completedAt", nullptr},
-          {"important", important},
-          {"myDayDate", nullptr},
-          {"dueDate", next_due},
-          {"note", note},
-          {"steps", reset_steps},
-          {"sourceRef", source_ref},
-          {"recurrence", recurrence},
-          {"sortOrder", sort_order},
-          {"createdAt", ts + 1},
-          {"updatedAt", ts + 1},
-      };
     }
   } else {
     Statement upd(
@@ -1345,8 +1380,8 @@ json Workspace::update_todo_item(const json& request) {
             {"dueDate", due_date ? json(*due_date) : json(nullptr)},
             {"note", note},
             {"steps", steps},
-            {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
-            {"recurrence", has_recurrence_column_ ? recurrence : json(nullptr)},
+            {"sourceRef", write_both_todo_ext ? source_ref : json(nullptr)},
+            {"recurrence", write_both_todo_ext ? recurrence : json(nullptr)},
             {"sortOrder", sort_order},
             {"createdAt", created_at},
             {"updatedAt", ts}}}};
@@ -1420,12 +1455,16 @@ json Workspace::list_memos(const json& request) {
   }
   const std::string query =
       trim(optional_string_field(request, "query").value_or(""));
-  std::string tag_filter =
+  const std::string raw_tag_filter =
       trim(optional_string_field(request, "tag").value_or(""));
+  std::string tag_filter = raw_tag_filter;
   while (!tag_filter.empty() && tag_filter.front() == '#') {
     tag_filter.erase(tag_filter.begin());
   }
   tag_filter = normalize_single_tag(tag_filter);
+  if (!raw_tag_filter.empty() && tag_filter.empty()) {
+    return json{{"memos", json::array()}, {"total", 0}, {"hasMore", false}};
+  }
   const bool pinned_only = optional_bool_field(request, "pinnedOnly", false);
   const int64_t limit = int64_field(request, "limit", 500, 1, 2000);
   const int64_t offset = int64_field(request, "offset", 0, 0, 1000000);
@@ -1486,7 +1525,7 @@ json Workspace::list_memos(const json& request) {
 
   // Fetch the newest `limit` memos (DESC) and reverse to ascending IM order so
   // memo #501+ never disappears behind the oldest 500 messages.
-  const std::string cols = has_source_ref_column_
+  const std::string cols = has_memo_source_ref_column_
                                ? "id, document_id, basic_markdown, detail_markdown, "
                                  "basic_assets_json, detail_assets_json, pinned, "
                                  "created_at, updated_at, source_ref_json"
@@ -1503,7 +1542,7 @@ json Workspace::list_memos(const json& request) {
 
   std::vector<json> collected;
   while (stmt.step_row()) {
-    collected.push_back(memo_from_stmt(stmt, has_source_ref_column_));
+    collected.push_back(memo_from_stmt(stmt, has_memo_source_ref_column_));
   }
   std::reverse(collected.begin(), collected.end());
   const bool has_more =
@@ -1538,7 +1577,7 @@ json Workspace::get_memo(const json& request) {
     throw CoreError("memo_not_found", "Memo not found");
   }
   const char* sql =
-      has_source_ref_column_
+      has_memo_source_ref_column_
           ? "SELECT id, document_id, basic_markdown, detail_markdown, "
             "basic_assets_json, detail_assets_json, pinned, created_at, "
             "updated_at, source_ref_json FROM memos WHERE id=?;"
@@ -1550,7 +1589,7 @@ json Workspace::get_memo(const json& request) {
   if (!stmt.step_row()) {
     throw CoreError("memo_not_found", "Memo not found");
   }
-  return json{{"memo", memo_from_stmt(stmt, has_source_ref_column_)}};
+  return json{{"memo", memo_from_stmt(stmt, has_memo_source_ref_column_)}};
 }
 
 json Workspace::create_memo(const json& request) {
@@ -1650,7 +1689,7 @@ json Workspace::create_memo(const json& request) {
     ins_doc.bind_text(6, combined_md);
     ins_doc.step_done();
 
-    if (has_source_ref_column_) {
+    if (has_memo_source_ref_column_) {
       Statement ins_memo(
           db_->get(),
           "INSERT INTO memos(id, document_id, basic_markdown, detail_markdown, "
@@ -1704,7 +1743,7 @@ json Workspace::create_memo(const json& request) {
                     {"detailMarkdown", detail_md},
                     {"basicAssets", basic_assets},
                     {"detailAssets", detail_assets},
-                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
+                    {"sourceRef", has_memo_source_ref_column_ ? source_ref : json(nullptr)},
                     {"tags", tags},
                     {"pinned", pinned},
                     {"createdAt", ts},
@@ -1718,7 +1757,7 @@ json Workspace::update_memo(const json& request) {
   if (!safe_id(id)) throw CoreError("bad_request", "Invalid memo id");
 
   const char* sel_sql =
-      has_source_ref_column_
+      has_memo_source_ref_column_
           ? "SELECT id, document_id, basic_markdown, detail_markdown, "
             "basic_assets_json, detail_assets_json, pinned, created_at, "
             "updated_at, source_ref_json FROM memos WHERE id=?;"
@@ -1738,7 +1777,7 @@ json Workspace::update_memo(const json& request) {
   bool pinned = existing.column_int64(6) != 0;
   const int64_t created_at = existing.column_int64(7);
   json source_ref =
-      (has_source_ref_column_ && !existing.is_null(9))
+      (has_memo_source_ref_column_ && !existing.is_null(9))
           ? parse_stored_source_ref(existing.column_text(9))
           : json(nullptr);
 
@@ -1812,7 +1851,7 @@ json Workspace::update_memo(const json& request) {
   }
 
   Transaction tx(*db_);
-  if (has_source_ref_column_) {
+  if (has_memo_source_ref_column_) {
     Statement upd_memo(
         db_->get(),
         "UPDATE memos SET basic_markdown=?, detail_markdown=?, basic_assets_json=?, "
@@ -1866,7 +1905,7 @@ json Workspace::update_memo(const json& request) {
                     {"detailMarkdown", detail_md},
                     {"basicAssets", basic_assets},
                     {"detailAssets", detail_assets},
-                    {"sourceRef", has_source_ref_column_ ? source_ref : json(nullptr)},
+                    {"sourceRef", has_memo_source_ref_column_ ? source_ref : json(nullptr)},
                     {"tags", tags},
                     {"pinned", pinned},
                     {"createdAt", created_at},

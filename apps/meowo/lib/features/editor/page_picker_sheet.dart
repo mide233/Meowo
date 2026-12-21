@@ -851,43 +851,51 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                               ),
                             ),
                           ),
-                          child: Row(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
                             children: [
                               Text(
                                 '${_selectedPageIds.length}',
                                 style: Theme.of(context).textTheme.labelLarge
                                     ?.copyWith(fontWeight: FontWeight.w600),
                               ),
-                              const Spacer(),
-                              TextButton.icon(
-                                key: const ValueKey('page-bulk-duplicate'),
-                                onPressed:
-                                    _bulkBusy || _selectedPageIds.isEmpty
-                                    ? null
-                                    : () => unawaited(_runBulkDuplicate()),
-                                icon: const Icon(
-                                  Icons.copy_outlined,
-                                  size: 16,
-                                ),
-                                label: Text(l10n.pageBulkDuplicate),
-                              ),
-                              const SizedBox(width: 4),
-                              FilledButton.tonalIcon(
-                                key: const ValueKey('page-bulk-delete'),
-                                style: FilledButton.styleFrom(
-                                  foregroundColor: scheme.error,
-                                ),
-                                onPressed:
-                                    _bulkBusy ||
-                                        _selectedPageIds.isEmpty ||
-                                        pages.length <= 1
-                                    ? null
-                                    : () => unawaited(_runBulkDelete()),
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                ),
-                                label: Text(l10n.pageBulkDelete),
+                              Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                children: [
+                                  TextButton.icon(
+                                    key: const ValueKey('page-bulk-duplicate'),
+                                    onPressed:
+                                        _bulkBusy || _selectedPageIds.isEmpty
+                                        ? null
+                                        : () => unawaited(_runBulkDuplicate()),
+                                    icon: const Icon(
+                                      Icons.copy_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(l10n.pageBulkDuplicate),
+                                  ),
+                                  FilledButton.tonalIcon(
+                                    key: const ValueKey('page-bulk-delete'),
+                                    style: FilledButton.styleFrom(
+                                      foregroundColor: scheme.error,
+                                    ),
+                                    onPressed:
+                                        _bulkBusy ||
+                                            _selectedPageIds.isEmpty ||
+                                            pages.length <= 1
+                                        ? null
+                                        : () => unawaited(_runBulkDelete()),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 16,
+                                    ),
+                                    label: Text(l10n.pageBulkDelete),
+                                  ),
+                                ],
                               ),
                             ],
                           ),

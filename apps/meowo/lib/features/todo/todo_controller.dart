@@ -210,10 +210,10 @@ class TodoController extends ChangeNotifier {
     ].join('\n\n');
     final extracted = extractMarkdownChecklistItems(combined);
     final steps = [
-      for (final item in extracted)
+      for (final item in extracted.take(100))
         TodoStep(
           id: IdGenerator.next(),
-          title: item.title,
+          title: truncateUtf8Bytes(item.title, 280),
           completed: item.completed,
         ),
     ];
@@ -224,22 +224,25 @@ class TodoController extends ChangeNotifier {
           .replaceFirst(RegExp(r'^\[[ xX]\]\s*'), '')
           .trim();
       if (cleaned.isNotEmpty) {
-        title = cleaned.length > 140 ? '${cleaned.substring(0, 140)}…' : cleaned;
+        title = truncateUtf8Bytes(cleaned, 420);
         break;
       }
     }
-    if (title.isEmpty) title = fallbackTitle;
+    if (title.isEmpty) title = truncateUtf8Bytes(fallbackTitle, 420);
     final ref = SourceRef(
       memoId: memo.id,
       documentId: memo.sourceRef?.documentId,
-      documentTitle: memo.sourceRef?.documentTitle ?? title,
+      documentTitle: truncateUtf8Bytes(
+        memo.sourceRef?.documentTitle ?? title,
+        240,
+      ),
       pageIndex: memo.sourceRef?.pageIndex,
       pageLabel: memo.sourceRef?.pageLabel,
     );
     return addTask(
       title: title,
       myDayDate: today,
-      note: combined,
+      note: truncateUtf8Bytes(combined, 60000),
       steps: steps,
       sourceRef: ref,
     );
@@ -273,6 +276,7 @@ class TodoController extends ChangeNotifier {
   }
 
   void reorderActiveItems(int oldIndex, int newIndex) {
+    if (readOnly || _disposed) return;
     final active = List<TodoItemModel>.of(activeItems);
     if (oldIndex < 0 || oldIndex >= active.length) return;
     var target = newIndex;

@@ -234,10 +234,10 @@ void _appendCap(
 /// with zero bundled asset weight and zero per-frame allocations.
 abstract final class PencilGrainCache {
   static ui.Image? _grainImage;
+  static ui.ImageShader? _shader;
   static bool _building = false;
-  static final Map<int, ui.ImageShader> _shaders = {};
 
-  /// Returns a tinted graphite [ui.ImageShader] when ready, or kicks off an
+  /// Returns a cached graphite [ui.ImageShader] when ready, or kicks off an
   /// async 1-time 64x64 texture bake and returns null on the very first frame.
   static ui.ImageShader? shaderFor(ui.Color color) {
     final img = _grainImage;
@@ -245,19 +245,16 @@ abstract final class PencilGrainCache {
       _ensureBaked();
       return null;
     }
-    return _shaders.putIfAbsent(
-      color.toARGB32(),
-      () => ui.ImageShader(
-        img,
-        ui.TileMode.repeated,
-        ui.TileMode.repeated,
-        Float64List.fromList(const [
-          0.55, 0, 0, 0,
-          0, 0.55, 0, 0,
-          0, 0, 1, 0,
-          0, 0, 0, 1,
-        ]),
-      ),
+    return _shader ??= ui.ImageShader(
+      img,
+      ui.TileMode.repeated,
+      ui.TileMode.repeated,
+      Float64List.fromList(const [
+        0.55, 0, 0, 0,
+        0, 0.55, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+      ]),
     );
   }
 

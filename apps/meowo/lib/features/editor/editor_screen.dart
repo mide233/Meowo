@@ -1450,16 +1450,18 @@ class EditorScreenState extends State<EditorScreen>
 
   SourceRef _currentSelectionSourceRef(String excerpt) {
     final cleanExcerpt = excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final rawTitle = controller.meta.title.trim().isNotEmpty
+        ? controller.meta.title.trim()
+        : context.l10n.untitled;
     return SourceRef(
       documentId: controller.documentId,
-      documentTitle: controller.meta.title.trim().isNotEmpty
-          ? controller.meta.title.trim()
-          : context.l10n.untitled,
+      documentTitle: truncateUtf8Bytes(rawTitle, 240),
       pageIndex: controller.pageIndex,
-      pageLabel: controller.pageLabelOrNumber(controller.pageIndex),
-      excerpt: cleanExcerpt.length > 240
-          ? '${cleanExcerpt.substring(0, 240)}…'
-          : cleanExcerpt,
+      pageLabel: truncateUtf8Bytes(
+        controller.pageLabelOrNumber(controller.pageIndex),
+        60,
+      ),
+      excerpt: truncateUtf8Bytes(cleanExcerpt, 480),
     );
   }
 
@@ -1468,13 +1470,15 @@ class EditorScreenState extends State<EditorScreen>
     final raw = controller.selectedText.trim();
     if (raw.isEmpty) return;
     final ref = _currentSelectionSourceRef(raw);
-    final sanitizedTag = controller.meta.title
-        .trim()
-        .replaceAll(RegExp(r'[\s#,.:;!?()\[\]{}<>"`*~|\\]+'), '_')
-        .replaceAll(RegExp(r'^_+|_+$'), '');
-    final tagLine = sanitizedTag.isNotEmpty
-        ? '\n\n#${sanitizedTag.length > 28 ? sanitizedTag.substring(0, 28) : sanitizedTag}'
-        : '';
+    final sanitizedTag = truncateUtf8Bytes(
+      controller.meta.title
+          .trim()
+          .replaceAll(RegExp(r'[\s#,.:;!?()\[\]{}<>"`*~|\\]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), ''),
+      56,
+      suffix: '',
+    );
+    final tagLine = sanitizedTag.isNotEmpty ? '\n\n#$sanitizedTag' : '';
     final quoted = raw.split('\n').map((l) => '> $l').join('\n');
     try {
       await widget.workspace.memoController.sendMemo(
@@ -1498,13 +1502,14 @@ class EditorScreenState extends State<EditorScreen>
     final raw = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (raw.isEmpty) return;
     final ref = _currentSelectionSourceRef(raw);
-    final title = raw.length > 120 ? '${raw.substring(0, 120)}…' : raw;
+    final title = truncateUtf8Bytes(raw, 420);
+    final note = truncateUtf8Bytes('${ref.displayLabel()}\n\n> $raw', 60000);
     try {
       final todoCtrl = widget.workspace.todoController;
       todoCtrl.addTask(
         title: title,
         myDayDate: todoCtrl.today,
-        note: '${ref.displayLabel()}\n\n> $raw',
+        note: note,
         sourceRef: ref,
       );
       controller.clearTextSelection();

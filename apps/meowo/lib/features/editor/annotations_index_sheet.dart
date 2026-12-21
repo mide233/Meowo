@@ -96,12 +96,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       }
     }
     if (activePage != null) {
-      hash = Object.hash(
-        hash,
-        activePage.id,
-        activePage.body?.markdown.length ?? 0,
-        activePage.layers.fold<int>(0, (s, l) => s + l.elements.length),
-      );
+      hash = Object.hash(hash, identityHashCode(activePage));
     }
     return hash;
   }
@@ -312,9 +307,10 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       _copying = false;
       _copied = ok;
     });
-    if (ok) {
-      showReaderSnack(context, context.l10n.copied);
-    }
+    showReaderSnack(
+      context,
+      ok ? context.l10n.copied : context.l10n.copyFailed,
+    );
   }
 
   void _jumpToPage(int pageIndex) {
@@ -371,31 +367,35 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                       ),
                       title: Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isCurrent
-                                  ? scheme.primaryContainer
-                                  : scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              'p.$pageToken',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: isCurrent
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurfaceVariant,
-                                  ),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isCurrent
+                                    ? scheme.primaryContainer
+                                    : scheme.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                'p.$pageToken',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: isCurrent
+                                          ? scheme.onPrimaryContainer
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           for (final c in entry.highlightColors) ...[
                             Container(
                               width: 10,
@@ -411,7 +411,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                             ),
                             const SizedBox(width: 4),
                           ],
-                          const Spacer(),
+                          const SizedBox(width: 4),
                           if (entry.highlightCount > 0)
                             Padding(
                               padding: const EdgeInsets.only(left: 6),

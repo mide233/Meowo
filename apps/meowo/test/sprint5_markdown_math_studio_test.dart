@@ -85,6 +85,22 @@ void main() {
 
       final afterSecond = toggleMarkdownTaskAt(afterFirst, 1);
       expect(afterSecond, contains('- [ ] Second real task'));
+
+      // Must NOT corrupt Markdown links like `- [x](https://example.com)`!
+      const withLink = '- [x](https://example.com)\n- [ ] Real task';
+      final toggled = toggleMarkdownTaskAt(withLink, 0);
+      expect(toggled, contains('- [x](https://example.com)'));
+      expect(toggled, contains('- [x] Real task'));
+
+      // Two display math spans on one line must NOT merge into a single math block.
+      final multiMath = parseMarkdownDocument(r'$$a$$ and $$b$$');
+      expect(multiMath.blocks.whereType<MarkdownMathBlock>(), isEmpty);
+
+      // UTF-8 rune-safe truncation never exceeds byte budget even on CJK/emoji.
+      final cjk = '量子力学与广义相对论' * 40;
+      final truncated = truncateUtf8Bytes(cjk, 120);
+      expect(truncated.length, lessThan(cjk.length));
+      expect(truncated.endsWith('…'), isTrue);
     });
 
     test('EditorController toggles canvas task checkbox with Undo/Redo', () async {

@@ -862,7 +862,12 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (ref.hasMemo) {
       if (activeTab != null) {
-        await showLibrary();
+        try {
+          await showLibrary();
+        } catch (_) {
+          return false;
+        }
+        if (activeTab != null) return false;
       }
       setHomeSection(HomeSection.memo);
       return true;

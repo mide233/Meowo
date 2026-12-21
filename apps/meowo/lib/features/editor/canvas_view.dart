@@ -207,7 +207,8 @@ class CanvasViewState extends State<CanvasView>
   ui.Picture? _staticPicture;
   _StaticSceneKey? _staticKey;
   ui.Image? _staticBackingImage;
-  _StaticSceneKey? _staticBackingKey;
+  _StaticSceneKey? _staticBackingImageKey;
+  _StaticSceneKey? _staticPendingBakeKey;
   double _staticBackingScale = 0;
   int _staticBakeGeneration = 0;
   bool _staticBakePending = false;
@@ -638,7 +639,8 @@ class CanvasViewState extends State<CanvasView>
     _staticBakeTimer = null;
     _staticBackingImage?.dispose();
     _staticBackingImage = null;
-    _staticBackingKey = null;
+    _staticBackingImageKey = null;
+    _staticPendingBakeKey = null;
     _staticBackingScale = 0;
   }
 
@@ -667,18 +669,18 @@ class CanvasViewState extends State<CanvasView>
     }
     if (!bakeScale.isFinite || bakeScale <= 0) return;
 
-    if (_staticBackingKey == key &&
+    if (_staticBackingImageKey == key &&
         _staticBackingImage != null &&
         (_staticBackingScale - bakeScale).abs() <= bakeScale * 0.15) {
       return;
     }
-    if (_staticBakePending && _staticBackingKey == key) return;
+    if (_staticBakePending && _staticPendingBakeKey == key) return;
 
     final pixelW = (totalW * bakeScale).round().clamp(1, 2048);
     final pixelH = (totalH * bakeScale).round().clamp(1, 2048);
     final generation = ++_staticBakeGeneration;
     _staticBakePending = true;
-    _staticBackingKey = key;
+    _staticPendingBakeKey = key;
     _staticBakeTimer?.cancel();
     // Defer GPU texture baking by 250ms so entry slide transitions and rapid
     // consecutive ink strokes never contend with picture.toImage() on the
@@ -694,7 +696,7 @@ class CanvasViewState extends State<CanvasView>
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
       final prevImage = _staticBackingImage;
-      final prevKey = _staticBackingKey;
+      final prevKey = _staticBackingImageKey;
       final appended = _singleAppendedTopStroke(
         prevKey: prevKey,
         nextKey: key,
@@ -704,6 +706,10 @@ class CanvasViewState extends State<CanvasView>
       if (prevImage != null && appended != null) {
         // O(1) incremental ink backing update: blit previous backing texture
         // and paint only the single newly committed stroke on top.
+        final isBookSource = controller.meta.isBook && !page.isNotePage;
+        final isDarkSurface = isBookSource
+            ? controller.readingTheme.isDark
+            : controller.paperTone.isDark;
         canvas.drawImage(prevImage, Offset.zero, Paint());
         canvas.save();
         canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
@@ -718,6 +724,7 @@ class CanvasViewState extends State<CanvasView>
           opacity: appended.opacity,
           curve: controller.meta.brushes.curveFor(appended.highlighter),
           brush: appended.brush,
+          darkSurface: isDarkSurface,
         );
         canvas.restore();
       } else {
@@ -743,10 +750,11 @@ class CanvasViewState extends State<CanvasView>
           return;
         }
         _staticBakePending = false;
+        _staticPendingBakeKey = null;
         if (baked == null) return;
         _staticBackingImage?.dispose();
         _staticBackingImage = baked;
-        _staticBackingKey = key;
+        _staticBackingImageKey = key;
         _staticBackingScale = bakeScale;
         setState(() {});
       }());
@@ -766,11 +774,13 @@ class CanvasViewState extends State<CanvasView>
     if ((prevScale - nextScale).abs() > 1e-4) return null;
     if (prevKey.kind != nextKey.kind ||
         prevKey.readingTheme != nextKey.readingTheme ||
+        prevKey.paperTone != nextKey.paperTone ||
         !identical(prevKey.paper, nextKey.paper) ||
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
         !identical(prevKey.rasterTile, nextKey.rasterTile) ||
-        !identical(prevKey.vector, nextKey.vector)) {
+        !identical(prevKey.vector, nextKey.vector) ||
+        !listEquals(prevKey.imageTokens, nextKey.imageTokens)) {
       return null;
     }
     final oldPage = prevKey.page;
@@ -1339,7 +1349,7 @@ class CanvasViewState extends State<CanvasView>
                                   staticBackingImage:
                                       (!_isInfinite &&
                                           _zoom <= 1.35 &&
-                                          _staticBackingKey == _staticKey)
+                                          _staticBackingImageKey == _staticKey)
                                       ? _staticBackingImage
                                       : null,
                                 ),
@@ -1371,6 +1381,7 @@ class CanvasViewState extends State<CanvasView>
                                 showLinkOverlays:
                                     controller.meta.isBook &&
                                     controller.readerMode,
+                                darkSurface: controller.paperTone.isDark,
                               ),
                             ),
                           ],
@@ -1536,7 +1547,7 @@ class CanvasViewState extends State<CanvasView>
     }
     _staticPicture = recorder.endRecording();
     final canIncrement = _singleAppendedTopStroke(
-          prevKey: _staticBackingKey,
+          prevKey: _staticBackingImageKey,
           nextKey: key,
           prevScale: _staticBackingScale,
           nextScale: _staticBackingScale,
@@ -1562,8 +1573,8 @@ class CanvasViewState extends State<CanvasView>
     final topPx = _offset.dy + bounds.top * _lastScale;
     final bottomPx = _offset.dy + bounds.bottom * _lastScale;
     final centerX = (leftPx + rightPx) * 0.5;
-    const pillEstWidth = 126.0;
-    const pillHeight = 40.0;
+    const pillEstWidth = 144.0;
+    const pillHeight = 44.0;
     final clampedLeft = (centerX - pillEstWidth * 0.5)
         .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
         .toDouble();
@@ -1589,11 +1600,11 @@ class CanvasViewState extends State<CanvasView>
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             child: Icon(
               icon,
-              size: 18,
+              size: 19,
               color: color ?? scheme.onSurface,
             ),
           ),
@@ -3111,6 +3122,7 @@ class _CanvasPainter extends CustomPainter {
     required this.searchHighlights,
     required this.bookLinks,
     required this.showLinkOverlays,
+    this.darkSurface = false,
   }) : super(repaint: liveInk);
 
   final _CanvasLiveInk liveInk;
@@ -3130,6 +3142,7 @@ class _CanvasPainter extends CustomPainter {
   final List<ReaderSearchHighlight> searchHighlights;
   final List<BookLink> bookLinks;
   final bool showLinkOverlays;
+  final bool darkSurface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3170,6 +3183,7 @@ class _CanvasPainter extends CustomPainter {
         opacity: 1,
         curve: brushes.curveFor(liveInk.highlighter),
         brush: liveInk.brush,
+        darkSurface: darkSurface,
       );
     }
     if (liveInk.zoomWindowBox != null) {
@@ -3311,7 +3325,8 @@ class _CanvasPainter extends CustomPainter {
         textSelectionEnd != oldDelegate.textSelectionEnd ||
         !listEquals(searchHighlights, oldDelegate.searchHighlights) ||
         !listEquals(bookLinks, oldDelegate.bookLinks) ||
-        showLinkOverlays != oldDelegate.showLinkOverlays) {
+        showLinkOverlays != oldDelegate.showLinkOverlays ||
+        darkSurface != oldDelegate.darkSurface) {
       return true;
     }
     return false;

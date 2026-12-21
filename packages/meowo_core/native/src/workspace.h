@@ -50,7 +50,8 @@ class Workspace {
   std::filesystem::path workspace_path_;
   bool read_only_ = false;
   bool has_todo_memo_tables_ = false;
-  bool has_source_ref_column_ = false;
+  bool has_todo_source_ref_column_ = false;
+  bool has_memo_source_ref_column_ = false;
   bool has_recurrence_column_ = false;
   bool has_memo_tags_table_ = false;
   AdvisoryFileLock lock_;
@@ -69,7 +70,8 @@ class Workspace {
   void detect_or_upgrade_todo_memo_extensions(bool allow_write);
   void sync_memo_tags_in_tx(const std::string& memo_id,
                             const std::string& basic_md,
-                            const std::string& detail_md);
+                            const std::string& detail_md,
+                            bool force = false);
   void reconcile_catalog();
   void cleanup_import_artifacts();
   void require_writable() const;

@@ -769,6 +769,7 @@ void Workspace::open_readonly_workspace_db() {
           throw CoreError("workspace_format_unsupported", "Unsupported library format");
         }
         has_todo_memo_tables_ = (version >= 3);
+        detect_or_upgrade_todo_memo_extensions(false);
         return;
       } catch (const CoreError& immutable_error) {
         if (immutable_error.code() == "workspace_format_unsupported") throw;
@@ -806,7 +807,8 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       db_->exec("PRAGMA user_version=" + std::to_string(kWorkspaceSchemaVersion) + ";");
       db_->exec(kWorkspaceSchema);
       has_todo_memo_tables_ = true;
-      has_source_ref_column_ = true;
+      has_todo_source_ref_column_ = true;
+      has_memo_source_ref_column_ = true;
       has_recurrence_column_ = true;
       has_memo_tags_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
