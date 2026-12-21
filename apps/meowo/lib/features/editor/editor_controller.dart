@@ -100,6 +100,9 @@ class EditorController extends ChangeNotifier {
   BookRasterTile? _zoomTile;
   int _zoomTileGeneration = 0;
   Timer? _zoomTileTimer;
+  final Map<String, BookRasterTile> _scrollZoomTiles = {};
+  int _scrollZoomTileGeneration = 0;
+  Timer? _scrollZoomTileTimer;
 
   DocumentMeta _meta;
   PageModel? _page;
@@ -696,6 +699,226 @@ class EditorController extends ChangeNotifier {
     _zoomTile = null;
   }
 
+  void _clearScrollZoomTiles({bool notify = false}) {
+    _scrollZoomTileGeneration++;
+    _scrollZoomTileTimer?.cancel();
+    _scrollZoomTileTimer = null;
+    if (_scrollZoomTiles.isEmpty) return;
+    for (final tile in _scrollZoomTiles.values) {
+      tile.dispose();
+    }
+    _scrollZoomTiles.clear();
+    if (notify && !_disposed) _notify();
+  }
+
+  BookRasterTile? readerZoomTileForPage(String pageId) {
+    if (_disposed) return null;
+    final tile = _scrollZoomTiles[pageId];
+    if (tile == null || tile.isDisposed) return null;
+    return tile;
+  }
+
+  /// Requests debounced, viewport-clipped high-DPI native MuPDF tiles for the
+  /// currently visible continuous-scroll pages whenever physical display scale
+  /// exceeds the base [BookRasterPage] resolution.
+  void updateScrollZoomTiles(
+    List<
+      ({
+        PageSummary summary,
+        ui.Rect visiblePageRect,
+        double effectiveScale,
+      })
+    >
+    requests,
+  ) {
+    if (_disposed || !_isScrollReaderActive || !repository.supportsNativeRgbaRender) {
+      return;
+    }
+    final book = _meta.book;
+    if (book == null || book.encrypted) {
+      _clearScrollZoomTiles(notify: true);
+      return;
+    }
+
+    final keepIds = <String>{};
+    final toRender =
+        <
+          ({
+            String pageId,
+            int sourceIndex,
+            double scale,
+            int clipX,
+            int clipY,
+            int clipW,
+            int clipH,
+            ui.Rect pageRect,
+          })
+        >[];
+
+    for (final req in requests.take(2)) {
+      final summary = req.summary;
+      final sourceIndex = summary.sourceIndex;
+      if (summary.isNotePage ||
+          sourceIndex == null ||
+          sourceIndex < 0 ||
+          sourceIndex >= book.pageCount ||
+          summary.width <= 0 ||
+          summary.height <= 0 ||
+          !req.effectiveScale.isFinite) {
+        continue;
+      }
+      final base = readerRasterForPage(summary.id);
+      final baseScale =
+          base?.scale ?? _baseRasterScaleFor(summary.width, summary.height);
+      if (req.effectiveScale <= baseScale * 1.15) continue;
+
+      final clampedRect = req.visiblePageRect.intersect(
+        ui.Rect.fromLTWH(0, 0, summary.width, summary.height),
+      );
+      if (clampedRect.isEmpty) continue;
+
+      final padX = clampedRect.width * 0.14;
+      final padY = clampedRect.height * 0.14;
+      final padded = ui.Rect.fromLTRB(
+        (clampedRect.left - padX).clamp(0.0, summary.width),
+        (clampedRect.top - padY).clamp(0.0, summary.height),
+        (clampedRect.right + padX).clamp(0.0, summary.width),
+        (clampedRect.bottom + padY).clamp(0.0, summary.height),
+      );
+      var targetScale = req.effectiveScale.clamp(baseScale, 8.0).toDouble();
+      final maxDim = math.max(padded.width, padded.height);
+      if (maxDim * targetScale > 2048.0) {
+        targetScale = (2048.0 / maxDim).clamp(baseScale, 8.0).toDouble();
+      }
+      if (targetScale <= baseScale * 1.1) continue;
+
+      keepIds.add(summary.id);
+      final existing = _scrollZoomTiles[summary.id];
+      if (existing != null &&
+          !existing.isDisposed &&
+          (existing.scale - targetScale).abs() < 0.15 &&
+          existing.pageRect.contains(clampedRect.topLeft) &&
+          existing.pageRect.contains(clampedRect.bottomRight)) {
+        continue;
+      }
+
+      final pagePxW = math.max(1, (summary.width * targetScale).floor());
+      final pagePxH = math.max(1, (summary.height * targetScale).floor());
+      final clipX = (padded.left * targetScale).floor().clamp(0, pagePxW - 1);
+      final clipY = (padded.top * targetScale).floor().clamp(0, pagePxH - 1);
+      final clipRight = (padded.right * targetScale).ceil().clamp(
+        clipX + 1,
+        pagePxW,
+      );
+      final clipBottom = (padded.bottom * targetScale).ceil().clamp(
+        clipY + 1,
+        pagePxH,
+      );
+      final clipW = (clipRight - clipX).clamp(1, 2048);
+      final clipH = (clipBottom - clipY).clamp(1, 2048);
+      final actualPageRect = ui.Rect.fromLTWH(
+        clipX / targetScale,
+        clipY / targetScale,
+        clipW / targetScale,
+        clipH / targetScale,
+      );
+      toRender.add((
+        pageId: summary.id,
+        sourceIndex: sourceIndex,
+        scale: targetScale,
+        clipX: clipX,
+        clipY: clipY,
+        clipW: clipW,
+        clipH: clipH,
+        pageRect: actualPageRect,
+      ));
+    }
+
+    var evicted = false;
+    final removeIds = [
+      for (final id in _scrollZoomTiles.keys)
+        if (!keepIds.contains(id)) id,
+    ];
+    for (final id in removeIds) {
+      _scrollZoomTiles.remove(id)?.dispose();
+      evicted = true;
+    }
+    if (toRender.isEmpty) {
+      if (evicted) _notify();
+      return;
+    }
+
+    final generation = ++_scrollZoomTileGeneration;
+    _scrollZoomTileTimer?.cancel();
+    _scrollZoomTileTimer = Timer(const Duration(milliseconds: 80), () {
+      unawaited(_runScrollZoomTileBatch(toRender, generation));
+    });
+    if (evicted) _notify();
+  }
+
+  Future<void> _runScrollZoomTileBatch(
+    List<
+      ({
+        String pageId,
+        int sourceIndex,
+        double scale,
+        int clipX,
+        int clipY,
+        int clipW,
+        int clipH,
+        ui.Rect pageRect,
+      })
+    >
+    batch,
+    int generation,
+  ) async {
+    for (final item in batch) {
+      if (_disposed ||
+          generation != _scrollZoomTileGeneration ||
+          !_isScrollReaderActive) {
+        return;
+      }
+      try {
+        final rendered = await repository.renderBookPageRgba(
+          documentId,
+          item.sourceIndex,
+          scale: item.scale,
+          clipX: item.clipX,
+          clipY: item.clipY,
+          clipW: item.clipW,
+          clipH: item.clipH,
+        );
+        if (_disposed ||
+            generation != _scrollZoomTileGeneration ||
+            !_isScrollReaderActive) {
+          return;
+        }
+        if (rendered == null) continue;
+        final image = await decodeRgbaImage(
+          rendered.pixels,
+          rendered.width,
+          rendered.height,
+        );
+        if (_disposed ||
+            generation != _scrollZoomTileGeneration ||
+            !_isScrollReaderActive) {
+          image.dispose();
+          return;
+        }
+        _scrollZoomTiles[item.pageId]?.dispose();
+        _scrollZoomTiles[item.pageId] = BookRasterTile(
+          pageId: item.pageId,
+          image: image,
+          pageRect: item.pageRect,
+          scale: item.scale,
+        );
+        _notify();
+      } catch (_) {
+        // Base scroll raster stays crisp and visible if tile render fails.
+      }
+    }
+  }
+
   /// Requests a high-DPI viewport-clipped native MuPDF tile when zoomed in
   /// beyond the base [BookRasterPage] resolution. Debounced so pinch-zoom
   /// gestures stay 120Hz smooth and only the settled viewport is rasterized.
@@ -999,6 +1222,7 @@ class EditorController extends ChangeNotifier {
       _readerAnchorGeneration++;
       _scrollWindow.clear();
       _scrollVectors.retain(const {});
+      _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
       _scheduleReaderData();
     } else {
@@ -1007,6 +1231,7 @@ class EditorController extends ChangeNotifier {
       _readerAnchorGeneration++;
       _scrollWindow.clear();
       _scrollVectors.retain(const {});
+      _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
       _clearTextSelectionState();
       final page = _page;
@@ -5252,6 +5477,7 @@ class EditorController extends ChangeNotifier {
     _rasters.dispose();
     _scrollRasters.dispose();
     _clearZoomTile();
+    _clearScrollZoomTiles();
     _thumbnails.clear();
     brushState.dispose();
     notice.dispose();

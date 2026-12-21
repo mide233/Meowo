@@ -84,6 +84,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   double? _pendingZoomScrollV;
   double? _pendingZoomScrollH;
   bool _zoomSyncScheduled = false;
+  double _devicePixelRatio = 1.0;
 
   double get scrollZoom => (_scrollZoom * _pinchScale)
       .clamp(kReaderScrollMinZoom, kReaderScrollMaxZoom)
@@ -269,7 +270,76 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           _horizontalController.jumpTo(clampedH);
         }
       }
+      _scheduleScrollZoomTiles();
     });
+  }
+
+  void _onHorizontalScrollChanged() {
+    if (!mounted || _disposed || _scrollPinching || _pinchLockActive) return;
+    _scheduleScrollZoomTiles();
+  }
+
+  void _scheduleScrollZoomTiles() {
+    if (!mounted || _disposed || _scrollPinching || controller.isDisposed) {
+      return;
+    }
+    if (!controller.meta.isBook ||
+        !controller.readerMode ||
+        controller.readerLayout != ReaderLayout.scroll) {
+      return;
+    }
+    final metrics = _metrics;
+    final vCtrl = _scrollController;
+    if (metrics == null ||
+        vCtrl == null ||
+        !vCtrl.hasClients ||
+        metrics.viewport.width <= 0 ||
+        metrics.viewport.height <= 0) {
+      return;
+    }
+    final viewport = metrics.viewport;
+    final v0 = vCtrl.position.pixels;
+    final h0 = _horizontalController.hasClients
+        ? _horizontalController.position.pixels
+        : 0.0;
+    final visible = metrics.visibleRange(v0);
+    if (visible.first < 0) {
+      controller.updateScrollZoomTiles(const []);
+      return;
+    }
+    final pages = controller.pages;
+    final requests =
+        <
+          ({
+            PageSummary summary,
+            ui.Rect visiblePageRect,
+            double effectiveScale,
+          })
+        >[];
+    for (var i = visible.first; i <= visible.last && requests.length < 2; i++) {
+      if (i < 0 || i >= pages.length) continue;
+      final summary = pages[i];
+      if (summary.isNotePage || summary.sourceIndex == null) continue;
+      final scale = metrics.scaleFor(i);
+      if (!scale.isFinite || scale <= 0) continue;
+      final effectiveScale = scale * _devicePixelRatio;
+      final pageTop = metrics.offsetForPage(i);
+      final visLeft = (h0 - metrics.pageLeft) / scale - summary.margins.left;
+      final visTop = (v0 - pageTop) / scale - summary.margins.top;
+      final visRight =
+          (h0 + viewport.width - metrics.pageLeft) / scale -
+          summary.margins.left;
+      final visBottom =
+          (v0 + viewport.height - pageTop) / scale - summary.margins.top;
+      final rect = ui.Rect.fromLTRB(visLeft, visTop, visRight, visBottom);
+      if (rect.isEmpty) continue;
+      requests.add((
+        summary: summary,
+        visiblePageRect: rect,
+        effectiveScale: effectiveScale,
+      ));
+    }
+    controller.updateScrollZoomTiles(requests);
   }
 
   Offset _clampPinchTranslation(Offset candidate, double scale) {
@@ -628,6 +698,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   @override
   void initState() {
     super.initState();
+    _horizontalController.addListener(_onHorizontalScrollChanged);
     controller.addListener(_onControllerChanged);
     _pagesSignature = _signatureFor(controller.pages);
     _observedControllerPageIndex = controller.pageIndex;
@@ -798,6 +869,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     controller.removeListener(_onControllerChanged);
     _scrollController?.removeListener(_onScrollChanged);
     _scrollController?.dispose();
+    _horizontalController.removeListener(_onHorizontalScrollChanged);
     _horizontalController.dispose();
     if (!outgoing.isDisposed) {
       scheduleMicrotask(() {
@@ -1550,6 +1622,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     controller.noteReaderScrollAnchor(anchor);
     _scheduleWindowUpdate();
     _scheduleAnchorSync();
+    _scheduleScrollZoomTiles();
   }
 
   void _scheduleAnchorSync() {
@@ -1815,6 +1888,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
   @override
   Widget build(BuildContext context) {
+    _devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final pages = controller.pages;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1901,6 +1975,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted || _disposed) return;
             _reportWindow();
+            _scheduleScrollZoomTiles();
           });
         } else if (preserveAnchor != null && preserveFraction != null) {
           final clampedAnchor = _clampedIndex(preserveAnchor);

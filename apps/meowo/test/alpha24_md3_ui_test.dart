@@ -417,6 +417,54 @@ void main() {
     await tester.pumpAndSettle();
     expect((scrollState.debugAnchorIndex - 19).abs(), lessThanOrEqualTo(1));
   });
+
+  testWidgets('Continuous scroll renders high-DPI zoom tile at 400% and evicts on reset', (tester) async {
+    _setPhoneSurface(tester, const Size(1000, 800));
+    final harness = (await tester.runAsync(createHarness))!;
+    addTearDown(() async {
+      harness.repository.dispose();
+      await harness.dispose();
+    });
+    final workspace = WorkspaceController(repository: harness.repository);
+    addTearDown(workspace.dispose);
+    await tester.runAsync(() async {
+      await workspace.initialize();
+      final pdfFile = File('${harness.dir.path}/sharp_scroll.pdf');
+      _writeManyPageTestPdf(pdfFile, 2);
+      final imported = await harness.repository.importBook(pdfFile.path);
+      await workspace.refresh();
+      await workspace.openDocument(imported.id);
+    });
+
+    await tester.pumpWidget(MeowoApp(workspace: workspace));
+    await tester.pumpAndSettle();
+    final controller = workspace.activeTab!;
+    controller.setReaderLayout(ReaderLayout.scroll);
+    await tester.pumpAndSettle();
+
+    final scrollState =
+        tester.state<ReaderScrollViewState>(find.byType(ReaderScrollView));
+    final pageId = controller.pages.first.id;
+    expect(controller.readerZoomTileForPage(pageId), isNull);
+
+    scrollState.setScrollZoom(4.0);
+    await tester.pump();
+    // Advance fake test clock past the 80ms scroll-zoom-tile debounce timer.
+    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 30 && controller.readerZoomTileForPage(pageId) == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+    }
+
+    final sharpTile = controller.readerZoomTileForPage(pageId);
+    expect(sharpTile, isNotNull);
+    expect(sharpTile!.scale, greaterThan(4.0));
+
+    // Resetting back to 100% evicts the high-DPI zoom tile cleanly.
+    scrollState.resetZoom();
+    await tester.pumpAndSettle();
+    expect(controller.readerZoomTileForPage(pageId), isNull);
+  });
 }
 
 class _SnapshotOnlyCoverRepo extends MeowoRepository {

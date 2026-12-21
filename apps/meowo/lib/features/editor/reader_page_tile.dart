@@ -234,6 +234,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     PageModel page,
     Map<String, ui.Image> images,
     BookRasterPage? raster,
+    BookRasterTile? rasterTile,
     BookVectorPage? vector,
   ) {
     final imageTokens = <String>[
@@ -246,6 +247,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       brushes: document.brushes,
       page: page,
       raster: raster,
+      rasterTile: rasterTile,
       vector: vector,
       imageTokens: imageTokens,
     );
@@ -269,6 +271,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       page: page,
       images: images,
       raster: raster,
+      rasterTile: rasterTile,
       vector: vector,
       paintBackground: true,
       paintStrokes: true,
@@ -690,8 +693,16 @@ class ReaderPageTileState extends State<ReaderPageTile> {
       final document = controller.meta;
       final images = _resolveImages(model);
       final raster = controller.readerRasterForPage(model.id);
+      final rasterTile = controller.readerZoomTileForPage(model.id);
       final vector = controller.readerVectorForPage(model.id);
-      final picture = _pictureFor(document, model, images, raster, vector);
+      final picture = _pictureFor(
+        document,
+        model,
+        images,
+        raster,
+        rasterTile,
+        vector,
+      );
       final highlights = _searchHighlightsFor(model);
       final links = controller.meta.isBook && controller.readerMode
           ? controller.readerLinksForDocumentPage(widget.index)
@@ -795,6 +806,7 @@ class _ReaderTileSceneKey {
     required this.brushes,
     required this.page,
     required this.raster,
+    required this.rasterTile,
     required this.vector,
     required this.imageTokens,
   });
@@ -804,6 +816,7 @@ class _ReaderTileSceneKey {
   final BrushSettings brushes;
   final PageModel page;
   final BookRasterPage? raster;
+  final BookRasterTile? rasterTile;
   final BookVectorPage? vector;
   final List<String> imageTokens;
 
@@ -816,6 +829,7 @@ class _ReaderTileSceneKey {
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
         !identical(raster, other.raster) ||
+        !identical(rasterTile, other.rasterTile) ||
         !identical(vector, other.vector)) {
       return false;
     }
@@ -833,6 +847,7 @@ class _ReaderTileSceneKey {
     identityHashCode(brushes),
     identityHashCode(page),
     identityHashCode(raster),
+    identityHashCode(rasterTile),
     identityHashCode(vector),
     Object.hashAll(imageTokens),
   );
