@@ -1,4 +1,8 @@
 #include "helpers.h"
+#include "fsrs.h"
+
+#include <cmath>
+#include <fstream>
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -502,4 +506,141 @@ TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
   EXPECT_CORE_ERROR(
       core.call({{"op", "list_document_backlinks"}, {"documentId", "../bad"}}),
       "bad_request");
+}
+
+TEST(TodoMemoTest, Fsrs5SchedulingLosslessBootstrapAndO1Diagnostics) {
+  // Exact FSRS-5 power-law forgetting curve: R(S, S) == 0.90.
+  EXPECT_NEAR(meowo::fsrs_retrievability(10.0, 10.0), 0.90, 1e-6);
+  EXPECT_GT(meowo::fsrs_next_interval(20.0, 0.85),
+            meowo::fsrs_next_interval(20.0, 0.95));
+
+  TempDir dir;
+  Core core(dir.path);
+
+  const int64_t t0 = 1766000000000LL;
+  const int64_t day = 86400LL * 1000LL;
+
+  const json c1 = core.call({{"op", "create_flashcard"},
+                             {"frontMarkdown", "FSRS Card"},
+                             {"backMarkdown", "Answer"},
+                             {"deck", "Physics"}});
+  const std::string id1 = c1["flashcard"]["id"];
+
+  const json c2 = core.call({{"op", "create_flashcard"},
+                             {"frontMarkdown", "SM2 Legacy Card"},
+                             {"backMarkdown", "Answer 2"},
+                             {"deck", "Physics"}});
+  const std::string id2 = c2["flashcard"]["id"];
+
+  // First FSRS-5 Good review: stability ~3.17d -> interval 3d at 90% retention.
+  const json r1 = core.call({{"op", "review_flashcard"},
+                             {"id", id1},
+                             {"rating", 3},
+                             {"scheduler", "fsrs"},
+                             {"desiredRetention", 0.90},
+                             {"nowMs", t0}});
+  EXPECT_GT(r1["flashcard"]["stability"].get<double>(), 3.0);
+  EXPECT_EQ(r1["flashcard"]["fsrsState"].get<int>(), 2);
+  EXPECT_GE(r1["flashcard"]["intervalDays"].get<int64_t>(), 3);
+
+  // Second FSRS-5 Good review after 4 days grows stability meaningfully.
+  const double s1 = r1["flashcard"]["stability"].get<double>();
+  const json r2 = core.call({{"op", "review_flashcard"},
+                             {"id", id1},
+                             {"rating", 3},
+                             {"scheduler", "fsrs"},
+                             {"desiredRetention", 0.90},
+                             {"nowMs", t0 + 4 * day}});
+  EXPECT_GT(r2["flashcard"]["stability"].get<double>(), s1 * 2.0);
+
+  // SM-2 card reviewed twice, then seamlessly switched to FSRS-5 (lossless bootstrap).
+  core.call({{"op", "review_flashcard"}, {"id", id2}, {"rating", 3}, {"scheduler", "sm2"}, {"nowMs", t0}});
+  core.call({{"op", "review_flashcard"}, {"id", id2}, {"rating", 3}, {"scheduler", "sm2"}, {"nowMs", t0 + day}});
+  const json r_boot = core.call({{"op", "review_flashcard"},
+                                 {"id", id2},
+                                 {"rating", 3},
+                                 {"scheduler", "fsrs"},
+                                 {"desiredRetention", 0.90},
+                                 {"nowMs", t0 + 7 * day}});
+  EXPECT_GT(r_boot["flashcard"]["stability"].get<double>(), 6.0);
+  EXPECT_GE(r_boot["flashcard"]["repetitions"].get<int64_t>(), 3);
+
+  // O(1) SQLite diagnostics inside get_study_heatmap.
+  const json hm = core.call({{"op", "get_study_heatmap"},
+                             {"deck", "Physics"},
+                             {"nowMs", t0 + 7 * day}});
+  ASSERT_TRUE(hm.contains("diagnostics"));
+  EXPECT_EQ(hm["diagnostics"]["totalCount"].get<int64_t>(), 2);
+  EXPECT_EQ(hm["diagnostics"]["forecast7Days"].size(), 7u);
+  EXPECT_TRUE(hm["diagnostics"]["avgRetrievability"].is_number_integer());
+  EXPECT_GE(hm["diagnostics"]["avgRetrievability"].get<int64_t>(), 80);
+}
+
+TEST(TodoMemoTest, ApkgRoundTripReadOnlyExportAndSecurityGuards) {
+  TempDir src_dir;
+  Core src_core(src_dir.path);
+
+  src_core.call({{"op", "create_flashcard"},
+                 {"frontMarkdown", "What is Newton's 2nd law?"},
+                 {"backMarkdown", "F = ma"},
+                 {"deck", "Mechanics"}});
+  src_core.call({{"op", "create_flashcard"},
+                 {"frontMarkdown", "<!--c:2-->\nThe {{c1::heart}} pumps {{c2::blood}}."},
+                 {"backMarkdown", "Circulatory system"},
+                 {"deck", "Biology"}});
+
+  const auto apkg_path = src_dir.path / "meowo-deck.apkg";
+  const json exp = src_core.call({{"op", "export_apkg"},
+                                  {"targetPath", apkg_path.string()}});
+  EXPECT_EQ(exp["exportedCount"].get<int64_t>(), 2);
+  EXPECT_GT(exp["size"].get<int64_t>(), 256);
+
+  // overwrite=false rejects existing file cleanly.
+  EXPECT_CORE_ERROR(
+      src_core.call({{"op", "export_apkg"},
+                     {"targetPath", apkg_path.string()},
+                     {"overwrite", false}}),
+      "target_exists");
+
+  // Read-only second instance is allowed to export_apkg without writing inside workspace!
+  Core ro_core(src_dir.path);
+  const auto ro_apkg = src_dir.path / "ro-deck.apkg";
+  const json ro_exp = ro_core.call({{"op", "export_apkg"},
+                                    {"targetPath", ro_apkg.string()},
+                                    {"deck", "Biology"}});
+  EXPECT_EQ(ro_exp["exportedCount"].get<int64_t>(), 1);
+
+  // Import into a brand new workspace and verify round-trip fidelity!
+  TempDir dst_dir;
+  Core dst_core(dst_dir.path);
+  const json imp = dst_core.call({{"op", "import_apkg"},
+                                  {"sourcePath", apkg_path.string()}});
+  EXPECT_EQ(imp["importedCount"].get<int64_t>(), 2);
+  const json listed = dst_core.call({{"op", "list_flashcards"}});
+  ASSERT_EQ(listed["flashcards"].size(), 2u);
+  bool found_basic = false;
+  bool found_cloze = false;
+  for (const auto& fc : listed["flashcards"]) {
+    if (fc["deck"] == "Mechanics" &&
+        fc["frontMarkdown"].get<std::string>().find("Newton") != std::string::npos) {
+      found_basic = true;
+    }
+    if (fc["deck"] == "Biology" &&
+        fc["frontMarkdown"].get<std::string>().rfind("<!--c:2-->\n", 0) == 0 &&
+        fc["frontMarkdown"].get<std::string>().find("{{c2::blood}}") != std::string::npos) {
+      found_cloze = true;
+    }
+  }
+  EXPECT_TRUE(found_basic);
+  EXPECT_TRUE(found_cloze);
+
+  // Corrupt non-ZIP file is rejected cleanly.
+  const auto bad_path = dst_dir.path / "corrupt.apkg";
+  {
+    std::ofstream bad(bad_path, std::ios::binary);
+    bad << "not a zip archive at all";
+  }
+  EXPECT_CORE_ERROR(
+      dst_core.call({{"op", "import_apkg"}, {"sourcePath", bad_path.string()}}),
+      "invalid_document_format");
 }

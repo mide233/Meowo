@@ -634,6 +634,7 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
     has_recurrence_column_ = false;
     has_memo_tags_table_ = false;
     has_flashcards_table_ = false;
+    has_fsrs_columns_ = false;
     has_study_activity_table_ = false;
     return;
   }
@@ -651,13 +652,18 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
        "ease", "interval_days", "repetitions", "due_at", "last_reviewed_at",
        "created_at", "updated_at"},
       {"id"});
+  bool fsrs_cols =
+      fc_table &&
+      table_has_column(*db_, "flashcards", "fsrs_stability") &&
+      table_has_column(*db_, "flashcards", "fsrs_difficulty") &&
+      table_has_column(*db_, "flashcards", "fsrs_state");
   bool act_table = table_has_columns(
       *db_, "study_activity",
       {"day_iso", "reviews", "notes_edited", "memos_created"}, {"day_iso"});
 
   if (allow_write &&
       (!todo_has_ref || !todo_has_rec || !memo_has_ref || !tags_table ||
-       !fc_table || !act_table)) {
+       !fc_table || !fsrs_cols || !act_table)) {
     Transaction tx(*db_);
     if (!todo_has_ref) {
       db_->exec("ALTER TABLE todo_items ADD COLUMN source_ref_json TEXT;");
@@ -702,11 +708,29 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
           "  due_at INTEGER NOT NULL,"
           "  last_reviewed_at INTEGER,"
           "  created_at INTEGER NOT NULL,"
-          "  updated_at INTEGER NOT NULL"
+          "  updated_at INTEGER NOT NULL,"
+          "  fsrs_stability REAL NOT NULL DEFAULT 0.0,"
+          "  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,"
+          "  fsrs_state INTEGER NOT NULL DEFAULT 0"
           ");"
           "CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);"
           "CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);");
       fc_table = true;
+      fsrs_cols = true;
+    } else if (!fsrs_cols) {
+      if (!table_has_column(*db_, "flashcards", "fsrs_stability")) {
+        db_->exec(
+            "ALTER TABLE flashcards ADD COLUMN fsrs_stability REAL NOT NULL DEFAULT 0.0;");
+      }
+      if (!table_has_column(*db_, "flashcards", "fsrs_difficulty")) {
+        db_->exec(
+            "ALTER TABLE flashcards ADD COLUMN fsrs_difficulty REAL NOT NULL DEFAULT 0.0;");
+      }
+      if (!table_has_column(*db_, "flashcards", "fsrs_state")) {
+        db_->exec(
+            "ALTER TABLE flashcards ADD COLUMN fsrs_state INTEGER NOT NULL DEFAULT 0;");
+      }
+      fsrs_cols = true;
     }
     if (!act_table) {
       db_->exec(
@@ -725,6 +749,7 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
   has_recurrence_column_ = todo_has_rec;
   has_memo_tags_table_ = tags_table;
   has_flashcards_table_ = fc_table;
+  has_fsrs_columns_ = fsrs_cols;
   has_study_activity_table_ = act_table;
 }
 

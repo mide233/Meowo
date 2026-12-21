@@ -33,7 +33,8 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'layer_limit' => l10n.layerLimit,
     'folder_depth_limit' => l10n.folderDepthLimit,
     'import_failed' || 'file_too_large' || 'file_unreadable' => l10n.errorImportFailed,
-    'file_not_found' => l10n.errorFileNotFound,
+    'file_not_found' || 'source_not_found' => l10n.errorFileNotFound,
+    'unsupported_format' => l10n.errorUnsupportedApkgFormat,
     'file_pick_failed' => l10n.errorFilePickFailed,
     'saf_busy' => l10n.errorSafBusy,
     'export_create_failed' => l10n.errorExportCreateFailed,
@@ -41,7 +42,7 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'export_copy_cancelled' => l10n.errorExportCopyCancelled,
     'bad_request' || 'invalid_order' || 'invalid_structure' || 'unknown_op' ||
     'invalid_handle' || 'bad_core' => l10n.errorInvalidRequest,
-    'storage_failed' || 'storage_open_failed' || 'storage_export_failed' ||
+    'storage_failed' || 'storage_io_failed' || 'storage_open_failed' || 'storage_export_failed' ||
     'file_write_failed' || 'asset_write_failed' || 'asset_read_failed' ||
     'asset_corrupt' || 'asset_invalid' || 'core_call_failed' => l10n.errorStorage,
     'folder_not_found' => l10n.errorFolderNotFound,

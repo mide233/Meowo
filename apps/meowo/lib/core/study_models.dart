@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'models.dart';
 
-/// Spaced-repetition flashcard scheduled via SM-2 with optional [SourceRef]
-/// deep-linking back to the exact PDF/EPUB page or Memo it came from.
+/// Spaced-repetition flashcard scheduled via FSRS-5 or SM-2 with optional
+/// [SourceRef] deep-linking back to the exact PDF/EPUB page or Memo it came from.
 class FlashcardModel {
   const FlashcardModel({
     required this.id,
@@ -18,6 +18,9 @@ class FlashcardModel {
     this.lastReviewedAt,
     required this.createdAt,
     required this.updatedAt,
+    this.stability = 0.0,
+    this.difficulty = 0.0,
+    this.fsrsState = 0,
   });
 
   final String id;
@@ -32,8 +35,53 @@ class FlashcardModel {
   final int? lastReviewedAt;
   final int createdAt;
   final int updatedAt;
+  final double stability;
+  final double difficulty;
+  final int fsrsState;
+
+  static const List<double> _fsrsW = <double>[
+    0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604,
+    0.0046, 1.54575, 0.1192, 1.01925, 1.9395, 0.11, 0.29605,
+    2.2698, 0.2315, 2.9898, 0.51655, 0.6621,
+  ];
+  static const double _fsrsFactor = 19.0 / 81.0;
 
   bool isDueAt(int nowMs) => dueAt <= nowMs;
+
+  /// Effective FSRS-5 memory stability in days (bootstrapped from SM-2 when
+  /// the card has not yet been reviewed under FSRS-5).
+  double get effectiveStability {
+    if (stability > 0 && stability.isFinite) return stability;
+    if (repetitions > 0) return math.max(0.5, intervalDays.toDouble());
+    return 0.0;
+  }
+
+  /// Current recall probability `R(t, S)` in `[0.0, 1.0]`, or `null` for New cards.
+  double? retrievabilityAt({int? nowMs}) {
+    final s = effectiveStability;
+    if (s <= 0 || lastReviewedAt == null) return null;
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final elapsedDays = now > lastReviewedAt!
+        ? (now - lastReviewedAt!) / 86400000.0
+        : 0.0;
+    return math
+        .pow(1.0 + _fsrsFactor * (elapsedDays / s), -0.5)
+        .toDouble()
+        .clamp(0.0, 1.0);
+  }
+
+  static String _formatIntervalDays(int days) {
+    final capped = days.clamp(1, 3650);
+    if (capped >= 365) {
+      final y = (capped / 365.0).toStringAsFixed(1);
+      return '${y}y';
+    }
+    if (capped >= 30) {
+      final mo = (capped / 30.0).round();
+      return '${mo}mo';
+    }
+    return '${capped}d';
+  }
 
   /// Pure preview of the next SM-2 interval shown on the 4 rating buttons.
   String previewIntervalLabel(int rating) {
@@ -64,16 +112,76 @@ class FlashcardModel {
         );
       }
     }
-    final cappedDays = math.min(days, 3650);
-    if (cappedDays >= 365) {
-      final y = (cappedDays / 365.0).toStringAsFixed(1);
-      return '${y}y';
+    return _formatIntervalDays(days);
+  }
+
+  /// Pure preview of the next FSRS-5 interval matching native `fsrs.cpp` 1:1.
+  String previewFsrsIntervalLabel(
+    int rating, {
+    double desiredRetention = 0.90,
+    int? nowMs,
+  }) {
+    final g = rating.clamp(1, 4);
+    if (g == 1) return '10m';
+    final ret = desiredRetention.isFinite
+        ? desiredRetention.clamp(0.80, 0.95)
+        : 0.90;
+    int nextInterval(double s) {
+      final raw = (s / _fsrsFactor) * (math.pow(ret, -2.0) - 1.0);
+      if (!raw.isFinite || raw < 1.0) return 1;
+      return raw.round().clamp(1, 3650);
     }
-    if (cappedDays >= 30) {
-      final mo = (cappedDays / 30.0).round();
-      return '${mo}mo';
+
+    double curS = stability;
+    double curD = difficulty;
+    int curState = fsrsState;
+    if (!curS.isFinite ||
+        curS <= 0 ||
+        !curD.isFinite ||
+        curD <= 0 ||
+        curState <= 0) {
+      if (repetitions > 0) {
+        final safeIvl = intervalDays.clamp(0, 3650);
+        final safeEase = ease.isFinite ? ease.clamp(1.3, 3.5) : 2.5;
+        curS = math.max(0.5, safeIvl.toDouble());
+        curD = (10.0 - ((safeEase - 1.3) / 2.2) * 7.0).clamp(1.0, 10.0);
+        curState = 2;
+      } else {
+        final initS = _fsrsW[g - 1].clamp(0.1, 36500.0);
+        return _formatIntervalDays(nextInterval(initS));
+      }
     }
-    return '${cappedDays}d';
+
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final elapsed = (lastReviewedAt != null && now > lastReviewedAt!)
+        ? (now - lastReviewedAt!) / 86400000.0
+        : 0.0;
+    final rNow = math
+        .pow(1.0 + _fsrsFactor * (elapsed / curS), -0.5)
+        .toDouble()
+        .clamp(0.0, 1.0);
+    final initD4 = (_fsrsW[4] - math.exp(_fsrsW[5] * 3) + 1.0).clamp(1.0, 10.0);
+    final deltaD = -_fsrsW[6] * (g - 3);
+    final dampedD = curD + deltaD * ((10.0 - curD) / 9.0);
+    final nextD = (_fsrsW[7] * initD4 + (1.0 - _fsrsW[7]) * dampedD)
+        .clamp(1.0, 10.0);
+
+    final double nextS;
+    if (elapsed < 1.0) {
+      nextS = (curS * math.exp(_fsrsW[17] * (g - 3 + _fsrsW[18])))
+          .clamp(0.1, 36500.0);
+    } else {
+      final hardPenalty = g == 2 ? _fsrsW[15] : 1.0;
+      final easyBonus = g == 4 ? _fsrsW[16] : 1.0;
+      final growth = math.exp(_fsrsW[8]) *
+          (11.0 - nextD) *
+          math.pow(curS, -_fsrsW[9]) *
+          (math.exp(_fsrsW[10] * (1.0 - rNow)) - 1.0) *
+          hardPenalty *
+          easyBonus;
+      nextS = (curS * (growth + 1.0)).clamp(0.1, 36500.0);
+    }
+    return _formatIntervalDays(nextInterval(nextS));
   }
 
   factory FlashcardModel.fromJson(Map<String, dynamic> json) => FlashcardModel(
@@ -89,6 +197,9 @@ class FlashcardModel {
     lastReviewedAt: readNullableInt(json['lastReviewedAt']),
     createdAt: readInt(json['createdAt']),
     updatedAt: readInt(json['updatedAt']),
+    stability: readDouble(json['stability'], 0.0),
+    difficulty: readDouble(json['difficulty'], 0.0),
+    fsrsState: readInt(json['fsrsState']),
   );
 }
 
@@ -138,6 +249,48 @@ class StudyDayActivity {
       );
 }
 
+class StudyHeatmapDiagnostics {
+  const StudyHeatmapDiagnostics({
+    required this.totalCount,
+    required this.masteredCount,
+    required this.learningCount,
+    required this.newOrLapsedCount,
+    required this.forecast7Days,
+    this.avgRetrievability,
+  });
+
+  final int totalCount;
+  final int masteredCount;
+  final int learningCount;
+  final int newOrLapsedCount;
+  final List<int> forecast7Days;
+  final int? avgRetrievability;
+
+  int get maxForecastBucket {
+    var m = 0;
+    for (final v in forecast7Days) {
+      if (v > m) m = v;
+    }
+    return m;
+  }
+
+  factory StudyHeatmapDiagnostics.fromJson(Map<String, dynamic> json) {
+    final rawForecast = asList(json['forecast7Days']);
+    final forecast = <int>[
+      for (var i = 0; i < 7; i++)
+        i < rawForecast.length ? readInt(rawForecast[i]) : 0,
+    ];
+    return StudyHeatmapDiagnostics(
+      totalCount: readInt(json['totalCount']),
+      masteredCount: readInt(json['masteredCount']),
+      learningCount: readInt(json['learningCount']),
+      newOrLapsedCount: readInt(json['newOrLapsedCount']),
+      forecast7Days: List.unmodifiable(forecast),
+      avgRetrievability: readNullableInt(json['avgRetrievability']),
+    );
+  }
+}
+
 class StudyHeatmapModel {
   const StudyHeatmapModel({
     required this.days,
@@ -145,6 +298,7 @@ class StudyHeatmapModel {
     required this.totalReviews,
     required this.dueFlashcards,
     required this.totalFlashcards,
+    this.diagnostics,
   });
 
   final List<StudyDayActivity> days;
@@ -152,18 +306,73 @@ class StudyHeatmapModel {
   final int totalReviews;
   final int dueFlashcards;
   final int totalFlashcards;
+  final StudyHeatmapDiagnostics? diagnostics;
 
-  factory StudyHeatmapModel.fromJson(Map<String, dynamic> json) =>
-      StudyHeatmapModel(
-        days: [
-          for (final raw in asList(json['days']))
-            StudyDayActivity.fromJson(asMap(raw)),
+  factory StudyHeatmapModel.fromJson(Map<String, dynamic> json) {
+    final rawDiag = json['diagnostics'];
+    return StudyHeatmapModel(
+      days: [
+        for (final raw in asList(json['days']))
+          StudyDayActivity.fromJson(asMap(raw)),
+      ],
+      streakDays: readInt(json['streakDays']),
+      totalReviews: readInt(json['totalReviews']),
+      dueFlashcards: readInt(json['dueFlashcards']),
+      totalFlashcards: readInt(json['totalFlashcards']),
+      diagnostics: rawDiag is Map
+          ? StudyHeatmapDiagnostics.fromJson(asMap(rawDiag))
+          : null,
+    );
+  }
+}
+
+class ApkgImportResult {
+  const ApkgImportResult({
+    required this.importedCount,
+    required this.skippedCount,
+    required this.deckNames,
+  });
+
+  final int importedCount;
+  final int skippedCount;
+  final List<String> deckNames;
+
+  factory ApkgImportResult.fromJson(Map<String, dynamic> json) =>
+      ApkgImportResult(
+        importedCount: readInt(json['importedCount']),
+        skippedCount: readInt(json['skippedCount']),
+        deckNames: [
+          for (final raw in asList(json['deckNames'])) readString(raw),
         ],
-        streakDays: readInt(json['streakDays']),
-        totalReviews: readInt(json['totalReviews']),
-        dueFlashcards: readInt(json['dueFlashcards']),
-        totalFlashcards: readInt(json['totalFlashcards']),
       );
+}
+
+class ApkgExportResult {
+  const ApkgExportResult({
+    required this.path,
+    required this.size,
+    required this.exportedCount,
+  });
+
+  final String path;
+  final int size;
+  final int exportedCount;
+
+  factory ApkgExportResult.fromJson(Map<String, dynamic> json) {
+    final path = json['path'];
+    final size = json['size'];
+    if (path is! String || path.isEmpty) {
+      throw const FormatException('export_apkg missing path');
+    }
+    if (size is! int || size < 0) {
+      throw const FormatException('export_apkg invalid size');
+    }
+    return ApkgExportResult(
+      path: path,
+      size: size,
+      exportedCount: readInt(json['exportedCount']),
+    );
+  }
 }
 
 /// Bidirectional knowledge backlinks aggregated for a single document (and

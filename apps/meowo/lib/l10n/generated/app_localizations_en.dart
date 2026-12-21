@@ -2688,4 +2688,46 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get studySwapFrontBack => 'Swap front & back';
+
+  @override
+  String get studySchedulerSettings => 'Memory scheduler';
+
+  @override
+  String get studySchedulerFsrs => 'FSRS-5 (Recommended)';
+
+  @override
+  String get studySchedulerSm2 => 'SM-2 (Classic)';
+
+  @override
+  String studyDesiredRetention(int percent) {
+    return 'Target retention: $percent%';
+  }
+
+  @override
+  String get studyFsrsDescription =>
+      'FSRS-5 models each card\'s memory stability and difficulty to cut reviews by ~25% at the same retention.';
+
+  @override
+  String get studyImportApkg => 'Import Anki deck (.apkg)';
+
+  @override
+  String get studyExportApkg => 'Export Anki deck (.apkg)';
+
+  @override
+  String studyExportApkgSuccess(int count) {
+    return 'Exported $count card(s) to Anki .apkg';
+  }
+
+  @override
+  String studyAvgRetention(int percent) {
+    return 'Recall $percent%';
+  }
+
+  @override
+  String get errorUnsupportedApkgFormat =>
+      'This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.';
+
+  @override
+  String get studySchedulerReadOnlyHint =>
+      'Workspace is read-only — changes apply to this session only.';
 }

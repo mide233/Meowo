@@ -1,17 +1,23 @@
 #include "workspace.h"
 
+#include "apkg_io.h"
 #include "common/error.h"
 #include "common/util.h"
+#include "fsrs.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace meowo {
 
@@ -278,7 +284,18 @@ std::string utc_day_iso_from_ms(int64_t ms) {
   return utc_day_iso_from_days(floor_div(ms, kMsPerDay));
 }
 
-json flashcard_from_row(Statement& stmt) {
+std::string flashcard_select_columns(bool has_fsrs_cols) {
+  if (has_fsrs_cols) {
+    return "id, front_markdown, back_markdown, deck, source_ref_json, "
+           "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+           "created_at, updated_at, fsrs_stability, fsrs_difficulty, fsrs_state";
+  }
+  return "id, front_markdown, back_markdown, deck, source_ref_json, "
+         "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+         "created_at, updated_at";
+}
+
+json flashcard_from_row(Statement& stmt, bool has_fsrs_cols = false) {
   json source_ref = nullptr;
   if (!stmt.is_null(4)) {
     const std::string raw = stmt.column_text(4);
@@ -287,6 +304,9 @@ json flashcard_from_row(Statement& stmt) {
       if (parsed.is_object()) source_ref = std::move(parsed);
     }
   }
+  const double stability = has_fsrs_cols ? stmt.column_double(12) : 0.0;
+  const double difficulty = has_fsrs_cols ? stmt.column_double(13) : 0.0;
+  const int64_t fsrs_state = has_fsrs_cols ? stmt.column_int64(14) : 0;
   return json{
       {"id", stmt.column_text(0)},
       {"frontMarkdown", stmt.column_text(1)},
@@ -301,7 +321,38 @@ json flashcard_from_row(Statement& stmt) {
        stmt.is_null(9) ? json(nullptr) : json(stmt.column_int64(9))},
       {"createdAt", stmt.column_int64(10)},
       {"updatedAt", stmt.column_int64(11)},
+      {"stability", std::isfinite(stability) ? stability : 0.0},
+      {"difficulty", std::isfinite(difficulty) ? difficulty : 0.0},
+      {"fsrsState", fsrs_state},
   };
+}
+
+void validate_apkg_export_target(const fs::path& target_path, bool overwrite) {
+  const fs::path parent = target_path.parent_path().empty()
+                              ? fs::path(".")
+                              : target_path.parent_path();
+  if (!is_directory_path(parent)) {
+    throw CoreError("target_directory_missing",
+                    "Target directory does not exist");
+  }
+  std::error_code ec;
+  const auto status = fs::symlink_status(target_path, ec);
+  if (ec == std::errc::no_such_file_or_directory ||
+      ec == std::errc::not_a_directory || ec == std::errc::filename_too_long) {
+    return;
+  }
+  if (ec) {
+    throw CoreError("target_directory_missing",
+                    "Unable to inspect target path: " + ec.message());
+  }
+  if (!fs::exists(status)) return;
+  if (!overwrite) {
+    throw CoreError("target_exists", "Target file already exists");
+  }
+  if (!fs::is_regular_file(status)) {
+    throw CoreError("target_exists",
+                    "Target exists and is not a regular file");
+  }
 }
 
 }  // namespace
@@ -341,9 +392,8 @@ json Workspace::list_flashcards(const json& request) {
   }
 
   const std::string sql =
-      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
-      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
-      "created_at, updated_at FROM flashcards" +
+      "SELECT " + flashcard_select_columns(has_fsrs_columns_) +
+      " FROM flashcards" +
       where + " ORDER BY due_at ASC, created_at ASC LIMIT ?;";
   Statement stmt(db_->get(), sql.c_str());
   int idx = 1;
@@ -353,7 +403,7 @@ json Workspace::list_flashcards(const json& request) {
 
   json cards = json::array();
   while (stmt.step_row()) {
-    cards.push_back(flashcard_from_row(stmt));
+    cards.push_back(flashcard_from_row(stmt, has_fsrs_columns_));
   }
 
   Statement due_stmt(db_->get(),
@@ -451,7 +501,10 @@ json Workspace::create_flashcard(const json& request) {
         {"dueAt", now},
         {"lastReviewedAt", nullptr},
         {"createdAt", now},
-        {"updatedAt", now}}},
+        {"updatedAt", now},
+        {"stability", 0.0},
+        {"difficulty", 0.0},
+        {"fsrsState", 0}}},
   };
 }
 
@@ -501,16 +554,15 @@ json Workspace::update_flashcard(const json& request) {
   upd.bind_text(5, id);
   upd.step_done();
 
-  Statement reload(
-      db_->get(),
-      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
-      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
-      "created_at, updated_at FROM flashcards WHERE id=?;");
+  const std::string reload_sql =
+      "SELECT " + flashcard_select_columns(has_fsrs_columns_) +
+      " FROM flashcards WHERE id=?;";
+  Statement reload(db_->get(), reload_sql.c_str());
   reload.bind_text(1, id);
   if (!reload.step_row()) {
     throw CoreError("document_not_found", "Flashcard not found");
   }
-  json card_json = flashcard_from_row(reload);
+  json card_json = flashcard_from_row(reload, has_fsrs_columns_);
   tx.commit();
   return json{{"flashcard", std::move(card_json)}};
 }
@@ -549,11 +601,32 @@ json Workspace::review_flashcard(const json& request) {
   }
   const int rating = static_cast<int>(*rating_opt);
   const int64_t now = validate_now_ms(request);
+  const std::string scheduler =
+      optional_string_field(request, "scheduler").value_or("sm2");
+  if (scheduler != "sm2" && scheduler != "fsrs") {
+    throw CoreError("bad_request", "scheduler must be 'sm2' or 'fsrs'");
+  }
+  double desired_retention = 0.90;
+  if (request.contains("desiredRetention") &&
+      !request["desiredRetention"].is_null()) {
+    if (!request["desiredRetention"].is_number()) {
+      throw CoreError("bad_request", "desiredRetention must be a number");
+    }
+    const double raw_ret = request["desiredRetention"].get<double>();
+    if (!std::isfinite(raw_ret) || raw_ret < 0.70 || raw_ret > 0.99) {
+      throw CoreError("bad_request", "desiredRetention out of range");
+    }
+    desired_retention = std::clamp(raw_ret, 0.80, 0.95);
+  }
 
   Transaction tx(*db_);
-  Statement fetch(
-      db_->get(),
-      "SELECT ease, interval_days, repetitions FROM flashcards WHERE id=?;");
+  const std::string fetch_sql =
+      has_fsrs_columns_
+          ? "SELECT ease, interval_days, repetitions, last_reviewed_at, "
+            "fsrs_stability, fsrs_difficulty, fsrs_state FROM flashcards WHERE id=?;"
+          : "SELECT ease, interval_days, repetitions, last_reviewed_at "
+            "FROM flashcards WHERE id=?;";
+  Statement fetch(db_->get(), fetch_sql.c_str());
   fetch.bind_text(1, id);
   if (!fetch.step_row()) {
     throw CoreError("document_not_found", "Flashcard not found");
@@ -561,6 +634,13 @@ json Workspace::review_flashcard(const json& request) {
   double ease = fetch.column_double(0);
   int64_t interval_days = fetch.column_int64(1);
   int64_t reps = fetch.column_int64(2);
+  const bool has_last_rev = !fetch.is_null(3);
+  const int64_t last_rev_ms = has_last_rev ? fetch.column_int64(3) : now;
+  double fsrs_s = has_fsrs_columns_ ? fetch.column_double(4) : 0.0;
+  double fsrs_d = has_fsrs_columns_ ? fetch.column_double(5) : 0.0;
+  int fsrs_state =
+      has_fsrs_columns_ ? static_cast<int>(fetch.column_int64(6)) : 0;
+
   if (!std::isfinite(ease)) {
     ease = 2.5;
   } else {
@@ -569,68 +649,121 @@ json Workspace::review_flashcard(const json& request) {
   interval_days = std::clamp<int64_t>(interval_days, 0, 3650);
   reps = std::clamp<int64_t>(reps, 0, 1000000);
 
-  // Classic SM-2 scheduling with 4 intuitive study ratings:
-  // 1 = Again (lapse: review again in 10 min)
-  // 2 = Hard  (gentle step / 1.2x interval, ease -0.15)
-  // 3 = Good  (1d -> 6d -> interval * ease)
-  // 4 = Easy  (4d -> 10d -> interval * ease * 1.3, ease +0.15)
   int64_t next_due = now;
-  if (rating == 1) {
-    reps = 0;
-    interval_days = 0;
-    ease = std::max(1.3, ease - 0.20);
-    next_due = now + 10 * kMsPerMinute;
-  } else if (rating == 2) {
-    ease = std::max(1.3, ease - 0.15);
-    if (reps == 0) {
-      interval_days = 1;
+  if (scheduler == "fsrs") {
+    FsrsCardState cur;
+    if (std::isfinite(fsrs_s) && std::isfinite(fsrs_d) &&
+        fsrs_s > 0.0 && fsrs_d > 0.0 && fsrs_state > 0) {
+      cur.stability = fsrs_s;
+      cur.difficulty = fsrs_d;
+      cur.state = fsrs_state;
+      cur.interval_days = interval_days;
+      cur.repetitions = reps;
     } else {
-      interval_days = std::max<int64_t>(
-          1, static_cast<int64_t>(std::llround(interval_days * 1.2)));
+      cur = fsrs_bootstrap_from_sm2(ease, interval_days, reps);
     }
-    reps += 1;
-  } else if (rating == 3) {
-    if (reps == 0) {
-      interval_days = 1;
-    } else if (reps == 1) {
-      interval_days = 6;
-    } else {
-      interval_days = std::max<int64_t>(
-          interval_days + 1,
-          static_cast<int64_t>(std::llround(interval_days * ease)));
-    }
-    reps += 1;
+    const double elapsed_days =
+        has_last_rev && now > last_rev_ms
+            ? static_cast<double>(now - last_rev_ms) /
+                  static_cast<double>(kMsPerDay)
+            : 0.0;
+    const FsrsStepResult step = fsrs_schedule_review(
+        cur, rating, elapsed_days, desired_retention, now);
+    fsrs_s = step.next.stability;
+    fsrs_d = step.next.difficulty;
+    fsrs_state = step.next.state;
+    interval_days = step.next.interval_days;
+    reps = step.next.repetitions;
+    next_due = step.next_due_ms;
+    // Keep legacy ease synchronized inversely with FSRS difficulty (1..10 -> 3.5..1.3).
+    ease = std::clamp(3.5 - ((fsrs_d - 1.0) / 9.0) * 2.2, 1.3, 3.5);
   } else {
-    ease = std::min(3.5, ease + 0.15);
-    if (reps == 0) {
-      interval_days = 4;
-    } else if (reps == 1) {
-      interval_days = 10;
+    // Classic SM-2 scheduling with 4 intuitive study ratings:
+    // 1 = Again (lapse: review again in 10 min)
+    // 2 = Hard  (gentle step / 1.2x interval, ease -0.15)
+    // 3 = Good  (1d -> 6d -> interval * ease)
+    // 4 = Easy  (4d -> 10d -> interval * ease * 1.3, ease +0.15)
+    if (rating == 1) {
+      reps = 0;
+      interval_days = 0;
+      ease = std::max(1.3, ease - 0.20);
+      next_due = now + 10 * kMsPerMinute;
+    } else if (rating == 2) {
+      ease = std::max(1.3, ease - 0.15);
+      if (reps == 0) {
+        interval_days = 1;
+      } else {
+        interval_days = std::max<int64_t>(
+            1, static_cast<int64_t>(std::llround(interval_days * 1.2)));
+      }
+      reps += 1;
+    } else if (rating == 3) {
+      if (reps == 0) {
+        interval_days = 1;
+      } else if (reps == 1) {
+        interval_days = 6;
+      } else {
+        interval_days = std::max<int64_t>(
+            interval_days + 1,
+            static_cast<int64_t>(std::llround(interval_days * ease)));
+      }
+      reps += 1;
     } else {
-      interval_days = std::max<int64_t>(
-          interval_days + 2,
-          static_cast<int64_t>(std::llround(interval_days * ease * 1.3)));
+      ease = std::min(3.5, ease + 0.15);
+      if (reps == 0) {
+        interval_days = 4;
+      } else if (reps == 1) {
+        interval_days = 10;
+      } else {
+        interval_days = std::max<int64_t>(
+            interval_days + 2,
+            static_cast<int64_t>(std::llround(interval_days * ease * 1.3)));
+      }
+      reps += 1;
     }
-    reps += 1;
-  }
-  interval_days = std::min<int64_t>(interval_days, 3650);
-  if (rating > 1) {
-    next_due = now + interval_days * kMsPerDay;
+    interval_days = std::min<int64_t>(interval_days, 3650);
+    if (rating > 1) {
+      next_due = now + interval_days * kMsPerDay;
+    }
+    // Keep FSRS fields bootstrapped smoothly when SM-2 is used.
+    const FsrsCardState synced = fsrs_bootstrap_from_sm2(ease, interval_days, reps);
+    fsrs_s = synced.stability;
+    fsrs_d = synced.difficulty;
+    fsrs_state = synced.state;
   }
 
   const std::string day_iso = utc_day_iso_from_ms(now);
-  Statement upd(
-      db_->get(),
-      "UPDATE flashcards SET ease=?, interval_days=?, repetitions=?, "
-      "due_at=?, last_reviewed_at=?, updated_at=? WHERE id=?;");
-  upd.bind_double(1, ease);
-  upd.bind_int64(2, interval_days);
-  upd.bind_int64(3, reps);
-  upd.bind_int64(4, next_due);
-  upd.bind_int64(5, now);
-  upd.bind_int64(6, now);
-  upd.bind_text(7, id);
-  upd.step_done();
+  if (has_fsrs_columns_) {
+    Statement upd(
+        db_->get(),
+        "UPDATE flashcards SET ease=?, interval_days=?, repetitions=?, "
+        "due_at=?, last_reviewed_at=?, updated_at=?, "
+        "fsrs_stability=?, fsrs_difficulty=?, fsrs_state=? WHERE id=?;");
+    upd.bind_double(1, ease);
+    upd.bind_int64(2, interval_days);
+    upd.bind_int64(3, reps);
+    upd.bind_int64(4, next_due);
+    upd.bind_int64(5, now);
+    upd.bind_int64(6, now);
+    upd.bind_double(7, fsrs_s);
+    upd.bind_double(8, fsrs_d);
+    upd.bind_int64(9, fsrs_state);
+    upd.bind_text(10, id);
+    upd.step_done();
+  } else {
+    Statement upd(
+        db_->get(),
+        "UPDATE flashcards SET ease=?, interval_days=?, repetitions=?, "
+        "due_at=?, last_reviewed_at=?, updated_at=? WHERE id=?;");
+    upd.bind_double(1, ease);
+    upd.bind_int64(2, interval_days);
+    upd.bind_int64(3, reps);
+    upd.bind_int64(4, next_due);
+    upd.bind_int64(5, now);
+    upd.bind_int64(6, now);
+    upd.bind_text(7, id);
+    upd.step_done();
+  }
 
   if (has_study_activity_table_) {
     Statement act(
@@ -642,16 +775,15 @@ json Workspace::review_flashcard(const json& request) {
     act.step_done();
   }
 
-  Statement reload(
-      db_->get(),
-      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
-      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
-      "created_at, updated_at FROM flashcards WHERE id=?;");
+  const std::string reload_sql =
+      "SELECT " + flashcard_select_columns(has_fsrs_columns_) +
+      " FROM flashcards WHERE id=?;";
+  Statement reload(db_->get(), reload_sql.c_str());
   reload.bind_text(1, id);
   if (!reload.step_row()) {
     throw CoreError("document_not_found", "Flashcard not found");
   }
-  json card_json = flashcard_from_row(reload);
+  json card_json = flashcard_from_row(reload, has_fsrs_columns_);
 
   Statement due_stmt(db_->get(),
                      "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
@@ -733,6 +865,14 @@ json Workspace::get_study_heatmap(const json& request) {
 
   int64_t due_cards = 0;
   int64_t total_cards = 0;
+  json diagnostics = {
+      {"totalCount", 0},
+      {"masteredCount", 0},
+      {"learningCount", 0},
+      {"newOrLapsedCount", 0},
+      {"forecast7Days", json::array({0, 0, 0, 0, 0, 0, 0})},
+      {"avgRetrievability", nullptr},
+  };
   if (has_flashcards_table_) {
     Statement d1(db_->get(),
                  "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
@@ -742,6 +882,106 @@ json Workspace::get_study_heatmap(const json& request) {
     Statement d2(db_->get(), "SELECT COUNT(*) FROM flashcards;");
     d2.step_row();
     total_cards = d2.column_int64(0);
+
+    // O(1) SQLite-native deck diagnostics (zero Markdown serialization!).
+    std::optional<std::string> diag_deck;
+    if (auto raw_deck = optional_string_field(request, "deck")) {
+      const std::string cleaned =
+          trim(validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes, true));
+      if (!cleaned.empty()) diag_deck = cleaned;
+    }
+    const int64_t tz_offset_min = std::clamp<int64_t>(
+        optional_int64_field(request, "tzOffsetMinutes").value_or(0), -840,
+        840);
+    const int64_t tz_offset_ms = tz_offset_min * kMsPerMinute;
+    const int64_t local_today_start_ms =
+        floor_div(now + tz_offset_ms, kMsPerDay) * kMsPerDay - tz_offset_ms;
+
+    const std::string where_deck = diag_deck ? " WHERE deck=?" : "";
+    const std::string agg_sql =
+        "SELECT COUNT(*), "
+        "COALESCE(SUM(CASE WHEN repetitions>=2 AND interval_days>=21 THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN repetitions>=1 AND NOT (repetitions>=2 AND interval_days>=21) THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN repetitions<=0 THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at<=? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>? AND due_at<? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>=? AND due_at<? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>=? AND due_at<? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>=? AND due_at<? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>=? AND due_at<? THEN 1 ELSE 0 END), 0), "
+        "COALESCE(SUM(CASE WHEN due_at>=? AND due_at<? THEN 1 ELSE 0 END), 0) "
+        "FROM flashcards" +
+        where_deck + ";";
+    Statement agg(db_->get(), agg_sql.c_str());
+    const int64_t d1_start = local_today_start_ms + kMsPerDay;
+    agg.bind_int64(1, d1_start - 1);
+    agg.bind_int64(2, d1_start - 1);
+    agg.bind_int64(3, local_today_start_ms + 2 * kMsPerDay);
+    agg.bind_int64(4, local_today_start_ms + 2 * kMsPerDay);
+    agg.bind_int64(5, local_today_start_ms + 3 * kMsPerDay);
+    agg.bind_int64(6, local_today_start_ms + 3 * kMsPerDay);
+    agg.bind_int64(7, local_today_start_ms + 4 * kMsPerDay);
+    agg.bind_int64(8, local_today_start_ms + 4 * kMsPerDay);
+    agg.bind_int64(9, local_today_start_ms + 5 * kMsPerDay);
+    agg.bind_int64(10, local_today_start_ms + 5 * kMsPerDay);
+    agg.bind_int64(11, local_today_start_ms + 6 * kMsPerDay);
+    agg.bind_int64(12, local_today_start_ms + 6 * kMsPerDay);
+    agg.bind_int64(13, local_today_start_ms + 7 * kMsPerDay);
+    if (diag_deck) agg.bind_text(14, *diag_deck);
+
+    if (agg.step_row()) {
+      diagnostics["totalCount"] = agg.column_int64(0);
+      diagnostics["masteredCount"] = agg.column_int64(1);
+      diagnostics["learningCount"] = agg.column_int64(2);
+      diagnostics["newOrLapsedCount"] = agg.column_int64(3);
+      diagnostics["forecast7Days"] = json::array({
+          agg.column_int64(4),
+          agg.column_int64(5),
+          agg.column_int64(6),
+          agg.column_int64(7),
+          agg.column_int64(8),
+          agg.column_int64(9),
+          agg.column_int64(10),
+      });
+    }
+
+    // Lightweight average FSRS retrievability across reviewed cards (including
+    // legacy SM-2 cards bootstrapped via interval_days).
+    {
+      const std::string ret_sql =
+          has_fsrs_columns_
+              ? "SELECT fsrs_stability, interval_days, last_reviewed_at "
+                "FROM flashcards "
+                "WHERE (fsrs_stability > 0.0 OR repetitions > 0) "
+                "AND last_reviewed_at IS NOT NULL" +
+                    std::string(diag_deck ? " AND deck=?" : "") + ";"
+              : "SELECT 0.0, interval_days, last_reviewed_at "
+                "FROM flashcards "
+                "WHERE repetitions > 0 AND last_reviewed_at IS NOT NULL" +
+                    std::string(diag_deck ? " AND deck=?" : "") + ";";
+      Statement ret_stmt(db_->get(), ret_sql.c_str());
+      if (diag_deck) ret_stmt.bind_text(1, *diag_deck);
+      double sum_r = 0.0;
+      int64_t count_r = 0;
+      while (ret_stmt.step_row()) {
+        const double raw_s = ret_stmt.column_double(0);
+        const int64_t ivl = std::clamp<int64_t>(ret_stmt.column_int64(1), 0, 3650);
+        const double eff_s = (std::isfinite(raw_s) && raw_s > 0.0)
+                                 ? raw_s
+                                 : std::max(0.5, static_cast<double>(ivl));
+        const int64_t lr = ret_stmt.column_int64(2);
+        const double elapsed =
+            now > lr ? static_cast<double>(now - lr) /
+                           static_cast<double>(kMsPerDay)
+                     : 0.0;
+        sum_r += fsrs_retrievability(elapsed, eff_s);
+        ++count_r;
+      }
+      if (count_r > 0) {
+        diagnostics["avgRetrievability"] = static_cast<int64_t>(
+            std::llround((sum_r / static_cast<double>(count_r)) * 100.0));
+      }
+    }
   }
 
   return json{
@@ -750,6 +990,155 @@ json Workspace::get_study_heatmap(const json& request) {
       {"totalReviews", total_reviews},
       {"dueFlashcards", due_cards},
       {"totalFlashcards", total_cards},
+      {"diagnostics", std::move(diagnostics)},
+  };
+}
+
+json Workspace::import_apkg(const json& request) {
+  require_writable();
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  for (auto it = request.begin(); it != request.end(); ++it) {
+    if (it.key() != "op" && it.key() != "sourcePath" &&
+        it.key() != "defaultDeck" && it.key() != "maxCards") {
+      throw CoreError("bad_request", "Unknown import_apkg field: " + it.key());
+    }
+  }
+  const std::string raw_source = require_string_field(request, "sourcePath");
+  if (has_nul_byte(raw_source) || !is_valid_utf8(raw_source) ||
+      trim(raw_source).empty()) {
+    throw CoreError("bad_request", "Invalid sourcePath");
+  }
+  std::string default_deck;
+  if (auto raw_deck = optional_string_field(request, "defaultDeck")) {
+    default_deck = trim(
+        validate_fc_utf8(*raw_deck, "defaultDeck", kMaxFlashcardDeckBytes, true));
+  }
+  const int64_t max_cards = std::clamp<int64_t>(
+      optional_int64_field(request, "maxCards").value_or(5000), 1, 5000);
+
+  const fs::path source_path(
+      reinterpret_cast<const char8_t*>(raw_source.data()),
+      reinterpret_cast<const char8_t*>(raw_source.data() + raw_source.size()));
+  const ApkgImportBatch batch =
+      read_apkg_file(source_path, import_dir(), default_deck, max_cards);
+
+  const int64_t now = now_ms();
+  int64_t imported = 0;
+  std::unordered_set<std::string> deck_set;
+
+  Transaction tx(*db_);
+  Statement ins(
+      db_->get(),
+      "INSERT INTO flashcards(id, front_markdown, back_markdown, deck, "
+      "source_ref_json, ease, interval_days, repetitions, due_at, "
+      "last_reviewed_at, created_at, updated_at) "
+      "VALUES(?, ?, ?, ?, NULL, 2.5, 0, 0, ?, NULL, ?, ?);");
+  for (const auto& card : batch.cards) {
+    ins.reset();
+    ins.bind_text(1, new_id());
+    ins.bind_text(2, card.front_markdown);
+    ins.bind_text(3, card.back_markdown);
+    ins.bind_text(4, card.deck);
+    ins.bind_int64(5, now);
+    ins.bind_int64(6, now);
+    ins.bind_int64(7, now);
+    ins.step_done();
+    ++imported;
+    if (!card.deck.empty()) deck_set.insert(card.deck);
+  }
+  tx.commit();
+
+  json deck_names = json::array();
+  for (const auto& d : deck_set) deck_names.push_back(d);
+  return json{
+      {"importedCount", imported},
+      {"skippedCount", batch.skipped_count},
+      {"deckNames", std::move(deck_names)},
+  };
+}
+
+json Workspace::export_apkg(const json& request) {
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  for (auto it = request.begin(); it != request.end(); ++it) {
+    if (it.key() != "op" && it.key() != "targetPath" &&
+        it.key() != "deck" && it.key() != "overwrite") {
+      throw CoreError("bad_request", "Unknown export_apkg field: " + it.key());
+    }
+  }
+  const std::string raw_target = require_string_field(request, "targetPath");
+  if (has_nul_byte(raw_target) || !is_valid_utf8(raw_target) ||
+      trim(raw_target).empty()) {
+    throw CoreError("bad_request", "Invalid targetPath");
+  }
+  const bool overwrite = optional_bool_field(request, "overwrite", false);
+  std::optional<std::string> filter_deck;
+  if (auto raw_deck = optional_string_field(request, "deck")) {
+    const std::string cleaned =
+        trim(validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes, true));
+    if (!cleaned.empty()) filter_deck = cleaned;
+  }
+
+  const fs::path target_path(
+      reinterpret_cast<const char8_t*>(raw_target.data()),
+      reinterpret_cast<const char8_t*>(raw_target.data() + raw_target.size()));
+  validate_apkg_export_target(target_path, overwrite);
+
+  std::vector<ApkgExportCard> cards;
+  {
+    const std::string sql =
+        "SELECT id, front_markdown, back_markdown, deck, created_at "
+        "FROM flashcards" +
+        std::string(filter_deck ? " WHERE deck=?" : "") +
+        " ORDER BY created_at ASC;";
+    Statement stmt(db_->get(), sql.c_str());
+    if (filter_deck) stmt.bind_text(1, *filter_deck);
+    while (stmt.step_row()) {
+      ApkgExportCard c;
+      c.id = stmt.column_text(0);
+      c.front_markdown = stmt.column_text(1);
+      c.back_markdown = stmt.column_text(2);
+      c.deck = stmt.column_text(3);
+      c.created_at_ms = stmt.column_int64(4);
+      cards.push_back(std::move(c));
+    }
+  }
+
+  // Stage transient SQLite & ZIP next to |target_path| (NEVER inside workspace
+  // root so read-only workspaces can export cleanly!).
+  const fs::path parent_dir = target_path.parent_path().empty()
+                                  ? fs::path(".")
+                                  : target_path.parent_path();
+  fs::path temp_zip = target_path;
+  temp_zip.concat(".tmp-" + new_id());
+
+  // write_apkg_file exclusively creates, writes, and fsyncs temp_zip, cleaning
+  // up only its own file on failure. Arm workspace cleanup ONLY after success!
+  const int64_t size = write_apkg_file(cards, temp_zip, parent_dir);
+  TempPath cleaner(temp_zip);
+  std::string pub_msg;
+  const PublishStatus pub =
+      publish_temp_file(temp_zip, target_path, overwrite, pub_msg);
+  if (pub == PublishStatus::kExists) {
+    throw CoreError("target_exists",
+                    pub_msg.empty() ? "Target file already exists" : pub_msg);
+  }
+  if (pub != PublishStatus::kOk) {
+    throw CoreError("storage_export_failed",
+                    pub_msg.empty() ? "Failed to publish Anki .apkg file"
+                                    : pub_msg);
+  }
+  cleaner.release();
+
+  return json{
+      {"path", raw_target},
+      {"size", size},
+      {"exportedCount", static_cast<int64_t>(cards.size())},
   };
 }
 

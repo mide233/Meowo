@@ -333,6 +333,7 @@ class MeowoRepository {
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
     'delete_asset',
+    'import_apkg',
     'import_book',
     'import_document',
     'import_markdown',
@@ -1332,11 +1333,15 @@ class MeowoRepository {
     String id,
     int rating, {
     int? nowMs,
+    String? scheduler,
+    double? desiredRetention,
   }) {
     final result = _call('review_flashcard', {
       'id': id,
       'rating': rating,
       'nowMs': ?nowMs,
+      'scheduler': ?scheduler,
+      'desiredRetention': ?desiredRetention,
     });
     return (
       flashcard: FlashcardModel.fromJson(asMap(result['flashcard'])),
@@ -1344,12 +1349,62 @@ class MeowoRepository {
     );
   }
 
-  StudyHeatmapModel getStudyHeatmap({int days = 84, int? nowMs}) {
+  StudyHeatmapModel getStudyHeatmap({
+    int days = 84,
+    String? deck,
+    int? tzOffsetMinutes,
+    int? nowMs,
+  }) {
     final result = _call('get_study_heatmap', {
       'days': days,
+      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
+      'tzOffsetMinutes': ?tzOffsetMinutes,
       'nowMs': ?nowMs,
     });
     return StudyHeatmapModel.fromJson(result);
+  }
+
+  ApkgImportResult importApkg(
+    String sourcePath, {
+    String? defaultDeck,
+    int maxCards = 5000,
+  }) {
+    final raw = _call('import_apkg', {
+      'sourcePath': sourcePath,
+      if (defaultDeck != null && defaultDeck.trim().isNotEmpty)
+        'defaultDeck': defaultDeck.trim(),
+      'maxCards': maxCards,
+    });
+    return _parseResponse('import_apkg', () => ApkgImportResult.fromJson(raw));
+  }
+
+  Future<ApkgImportResult> importApkgAsync(
+    String sourcePath, {
+    String? defaultDeck,
+    int maxCards = 5000,
+  }) async {
+    final raw = await _worker('import_apkg', {
+      'sourcePath': sourcePath,
+      if (defaultDeck != null && defaultDeck.trim().isNotEmpty)
+        'defaultDeck': defaultDeck.trim(),
+      'maxCards': maxCards,
+    });
+    return _parseResponse('import_apkg', () => ApkgImportResult.fromJson(raw));
+  }
+
+  /// Exports flashcards to an Anki-compatible `.apkg` archive on a worker
+  /// isolate. Must stay outside [_workerWriteOps] so read-only workspaces work.
+  Future<ApkgExportResult> exportApkgAsync(
+    String targetPath, {
+    String? deck,
+    bool overwrite = false,
+  }) async {
+    final raw = await _worker('export_apkg', {
+      'targetPath': targetPath,
+      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
+      'overwrite': overwrite,
+    });
+    return _parseResponse('export_apkg', () => ApkgExportResult.fromJson(raw));
   }
 
   DocumentBacklinks listDocumentBacklinks(

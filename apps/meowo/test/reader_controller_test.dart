@@ -715,10 +715,17 @@ class _FakeRepository implements MeowoRepository {
     String id,
     int rating, {
     int? nowMs,
+    String? scheduler,
+    double? desiredRetention,
   }) => throw UnimplementedError();
 
   @override
-  StudyHeatmapModel getStudyHeatmap({int days = 84, int? nowMs}) =>
+  StudyHeatmapModel getStudyHeatmap({
+    int days = 84,
+    String? deck,
+    int? tzOffsetMinutes,
+    int? nowMs,
+  }) =>
       const StudyHeatmapModel(
         days: [],
         streakDays: 0,
@@ -726,6 +733,27 @@ class _FakeRepository implements MeowoRepository {
         dueFlashcards: 0,
         totalFlashcards: 0,
       );
+
+  @override
+  ApkgImportResult importApkg(
+    String sourcePath, {
+    String? defaultDeck,
+    int maxCards = 5000,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<ApkgImportResult> importApkgAsync(
+    String sourcePath, {
+    String? defaultDeck,
+    int maxCards = 5000,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<ApkgExportResult> exportApkgAsync(
+    String targetPath, {
+    String? deck,
+    bool overwrite = false,
+  }) => throw UnimplementedError();
 
   @override
   DocumentBacklinks listDocumentBacklinks(

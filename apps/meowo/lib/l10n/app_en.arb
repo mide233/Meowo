@@ -1021,6 +1021,32 @@
   },
   "studyClozeHiddenBlank": "Hidden blank",
   "studySwapFrontBack": "Swap front & back",
+  "studySchedulerSettings": "Memory scheduler",
+  "studySchedulerFsrs": "FSRS-5 (Recommended)",
+  "studySchedulerSm2": "SM-2 (Classic)",
+  "studyDesiredRetention": "Target retention: {percent}%",
+  "@studyDesiredRetention": {
+    "placeholders": {
+      "percent": { "type": "int" }
+    }
+  },
+  "studyFsrsDescription": "FSRS-5 models each card's memory stability and difficulty to cut reviews by ~25% at the same retention.",
+  "studyImportApkg": "Import Anki deck (.apkg)",
+  "studyExportApkg": "Export Anki deck (.apkg)",
+  "studyExportApkgSuccess": "Exported {count} card(s) to Anki .apkg",
+  "@studyExportApkgSuccess": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "studyAvgRetention": "Recall {percent}%",
+  "@studyAvgRetention": {
+    "placeholders": {
+      "percent": { "type": "int" }
+    }
+  },
+  "errorUnsupportedApkgFormat": "This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.",
+  "studySchedulerReadOnlyHint": "Workspace is read-only — changes apply to this session only.",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

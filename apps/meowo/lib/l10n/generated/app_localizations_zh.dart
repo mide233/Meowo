@@ -2638,4 +2638,45 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get studySwapFrontBack => '互换正反面';
+
+  @override
+  String get studySchedulerSettings => '记忆调度算法';
+
+  @override
+  String get studySchedulerFsrs => 'FSRS-5（推荐）';
+
+  @override
+  String get studySchedulerSm2 => 'SM-2（经典）';
+
+  @override
+  String studyDesiredRetention(int percent) {
+    return '目标记忆保留率：$percent%';
+  }
+
+  @override
+  String get studyFsrsDescription =>
+      'FSRS-5 为每张卡片独立建模记忆稳定性与难度，同等保留率下可减少约 25% 复习负担。';
+
+  @override
+  String get studyImportApkg => '导入 Anki 卡包 (.apkg)';
+
+  @override
+  String get studyExportApkg => '导出 Anki 卡包 (.apkg)';
+
+  @override
+  String studyExportApkgSuccess(int count) {
+    return '已导出 $count 张卡片至 Anki .apkg';
+  }
+
+  @override
+  String studyAvgRetention(int percent) {
+    return '记忆率 $percent%';
+  }
+
+  @override
+  String get errorUnsupportedApkgFormat =>
+      '该 Anki 卡包使用了新版 .anki21b 格式，请在 Anki 导出时勾选“支持旧版 Anki”后重试。';
+
+  @override
+  String get studySchedulerReadOnlyHint => '当前资料库为只读模式，更改仅对本次会话生效。';
 }

@@ -5023,6 +5023,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Swap front & back'**
   String get studySwapFrontBack;
+
+  /// No description provided for @studySchedulerSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Memory scheduler'**
+  String get studySchedulerSettings;
+
+  /// No description provided for @studySchedulerFsrs.
+  ///
+  /// In en, this message translates to:
+  /// **'FSRS-5 (Recommended)'**
+  String get studySchedulerFsrs;
+
+  /// No description provided for @studySchedulerSm2.
+  ///
+  /// In en, this message translates to:
+  /// **'SM-2 (Classic)'**
+  String get studySchedulerSm2;
+
+  /// No description provided for @studyDesiredRetention.
+  ///
+  /// In en, this message translates to:
+  /// **'Target retention: {percent}%'**
+  String studyDesiredRetention(int percent);
+
+  /// No description provided for @studyFsrsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'FSRS-5 models each card\'s memory stability and difficulty to cut reviews by ~25% at the same retention.'**
+  String get studyFsrsDescription;
+
+  /// No description provided for @studyImportApkg.
+  ///
+  /// In en, this message translates to:
+  /// **'Import Anki deck (.apkg)'**
+  String get studyImportApkg;
+
+  /// No description provided for @studyExportApkg.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Anki deck (.apkg)'**
+  String get studyExportApkg;
+
+  /// No description provided for @studyExportApkgSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Exported {count} card(s) to Anki .apkg'**
+  String studyExportApkgSuccess(int count);
+
+  /// No description provided for @studyAvgRetention.
+  ///
+  /// In en, this message translates to:
+  /// **'Recall {percent}%'**
+  String studyAvgRetention(int percent);
+
+  /// No description provided for @errorUnsupportedApkgFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.'**
+  String get errorUnsupportedApkgFormat;
+
+  /// No description provided for @studySchedulerReadOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace is read-only — changes apply to this session only.'**
+  String get studySchedulerReadOnlyHint;
 }
 
 class _AppLocalizationsDelegate

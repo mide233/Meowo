@@ -10,6 +10,7 @@ import '../../data/repository.dart';
 import 'image_occlusion_card.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../platform/export_target.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
@@ -533,11 +534,17 @@ class StudyReviewScreen extends StatefulWidget {
   State<StudyReviewScreen> createState() => _StudyReviewScreenState();
 }
 
+const String _kStudySchedulerKey = 'study.scheduler';
+const String _kStudyRetentionKey = 'study.desiredRetention';
+
 class _StudyReviewScreenState extends State<StudyReviewScreen> {
   late String? _selectedDeck = widget.initialDeck;
   bool _showAnswer = false;
   bool _scratchpadOpen = false;
   bool _cramMode = false;
+  bool _apkgBusy = false;
+  String _scheduler = 'fsrs';
+  double _desiredRetention = 0.90;
   CramFilter _cramFilter = CramFilter.all;
   List<FlashcardModel> _cramQueue = <FlashcardModel>[];
   int _cramPracticed = 0;
@@ -545,17 +552,45 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   int _cardTurn = 0;
   int _readOnlyIndex = 0;
   late FlashcardListResult _list;
-  List<FlashcardModel> _allDeckCards = <FlashcardModel>[];
   late StudyHeatmapModel _heatmap;
-  late StudyDeckDiagnostics _diagnostics;
   final FocusNode _screenFocusNode = FocusNode(debugLabel: 'study-review-keys');
 
   bool get _readOnly => widget.workspace.readOnly;
+  bool get _useFsrs => _scheduler == 'fsrs';
+
+  StudyHeatmapDiagnostics get _diagnostics =>
+      _heatmap.diagnostics ??
+      const StudyHeatmapDiagnostics(
+        totalCount: 0,
+        masteredCount: 0,
+        learningCount: 0,
+        newOrLapsedCount: 0,
+        forecast7Days: <int>[0, 0, 0, 0, 0, 0, 0],
+      );
 
   @override
   void initState() {
     super.initState();
+    _loadSchedulerSettings();
     _reload();
+  }
+
+  void _loadSchedulerSettings() {
+    try {
+      final rawSched = widget.workspace.repository.getSetting(
+        _kStudySchedulerKey,
+      );
+      if (rawSched == 'sm2' || rawSched == 'fsrs') {
+        _scheduler = rawSched!;
+      }
+      final rawRet = widget.workspace.repository.getSetting(
+        _kStudyRetentionKey,
+      );
+      final parsedRet = rawRet == null ? null : double.tryParse(rawRet);
+      if (parsedRet != null && parsedRet.isFinite) {
+        _desiredRetention = parsedRet.clamp(0.80, 0.95);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -566,49 +601,172 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
 
   void _reload() {
     final repo = widget.workspace.repository;
-    // Single FFI query for the selected deck (derives due cards + diagnostics
-    // in memory, avoiding double 5000-row full-Markdown FFI scans!).
-    var allBatch = repo.listFlashcards(
-      deck: _selectedDeck,
-      dueOnly: false,
-      limit: 5000,
-    );
+    // Fetch only due cards + O(1) SQLite diagnostics (zero 5,000-row scan!).
+    _list = repo.listFlashcards(deck: _selectedDeck, dueOnly: true);
     if (_selectedDeck != null &&
-        !allBatch.decks.any((d) => d.deck == _selectedDeck)) {
+        !_list.decks.any((d) => d.deck == _selectedDeck)) {
       _selectedDeck = null;
-      allBatch = repo.listFlashcards(dueOnly: false, limit: 5000);
-    }
-    _allDeckCards = List<FlashcardModel>.of(allBatch.flashcards);
-    _diagnostics = computeStudyDiagnostics(_allDeckCards);
-
-    final deckCap = _selectedDeck == null
-        ? allBatch.totalCount
-        : (allBatch.decks
-                  .where((d) => d.deck == _selectedDeck)
-                  .map((d) => d.total)
-                  .firstOrNull ??
-              _allDeckCards.length);
-    if (_allDeckCards.length < deckCap) {
-      // Deck exceeds 5,000 cards: query due queue directly so no due card is missed.
-      _list = repo.listFlashcards(deck: _selectedDeck, dueOnly: true);
-    } else {
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final dueCards = _allDeckCards
-          .where((c) => c.dueAt <= nowMs)
-          .toList(growable: false);
-      _list = FlashcardListResult(
-        flashcards: dueCards,
-        dueCount: allBatch.dueCount,
-        totalCount: allBatch.totalCount,
-        decks: allBatch.decks,
-      );
+      _list = repo.listFlashcards(dueOnly: true);
     }
     if (_list.flashcards.isEmpty) {
       _readOnlyIndex = 0;
     } else if (_readOnlyIndex >= _list.flashcards.length) {
       _readOnlyIndex = 0;
     }
-    _heatmap = repo.getStudyHeatmap(days: 84);
+    _heatmap = repo.getStudyHeatmap(
+      days: 84,
+      deck: _selectedDeck,
+      tzOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
+    );
+  }
+
+  Future<void> _openSchedulerSettings() async {
+    final res = await showMeowoDialog<({String scheduler, double retention})>(
+      context: context,
+      builder: (_) => _StudySchedulerDialog(
+        initialScheduler: _scheduler,
+        initialRetention: _desiredRetention,
+        readOnly: _readOnly,
+      ),
+    );
+    if (res == null || !mounted) return;
+    setState(() {
+      _scheduler = res.scheduler;
+      _desiredRetention = res.retention;
+    });
+    if (!_readOnly) {
+      try {
+        widget.workspace.repository.setSetting(
+          _kStudySchedulerKey,
+          res.scheduler,
+        );
+        widget.workspace.repository.setSetting(
+          _kStudyRetentionKey,
+          res.retention.toStringAsFixed(2),
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _exportDeckApkg() async {
+    if (_apkgBusy) return;
+    setState(() => _apkgBusy = true);
+    ExportDestination? destination;
+    var committed = false;
+    try {
+      final rawDeck = (_selectedDeck ?? '').trim();
+      final sanitized = rawDeck
+          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final baseName = sanitized.isEmpty ? 'meowo-flashcards' : sanitized;
+      destination = await chooseExportDestination(
+        suggestedName: '$baseName.apkg',
+        mime: 'application/octet-stream',
+      );
+      if (destination == null || !mounted) return;
+      if (!destination.usesSaf && destination.exists) {
+        final confirmed = await showMeowoDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(ctx.l10n.exportOverwriteTitle),
+            content: SelectableText(
+              ctx.l10n.exportOverwriteBody(destination!.filePath),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(ctx.l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(ctx.l10n.replace),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      final res = await widget.workspace.repository.exportApkgAsync(
+        destination.filePath,
+        deck: _selectedDeck,
+        overwrite: destination.exists || destination.usesSaf,
+      );
+      await commitExportDestination(destination);
+      committed = true;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.studyExportApkgSuccess(res.exportedCount)),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
+    } finally {
+      if (destination != null && !committed) {
+        await discardExportDestination(destination);
+      }
+      if (mounted) setState(() => _apkgBusy = false);
+    }
+  }
+
+  Future<void> _importDeckApkg() async {
+    if (_apkgBusy || _readOnly) return;
+    setState(() => _apkgBusy = true);
+    PickedFile? picked;
+    try {
+      picked = await pickFileForImport(
+        extensions: const ['apkg'],
+        mimeTypes: const ['application/octet-stream', 'application/zip'],
+      );
+      if (picked == null || !mounted) return;
+      final res = await widget.workspace.repository.importApkgAsync(
+        picked.path,
+        defaultDeck: _selectedDeck,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (_selectedDeck != null &&
+            res.importedCount > 0 &&
+            !res.deckNames.contains(_selectedDeck)) {
+          _selectedDeck = res.deckNames.isNotEmpty ? res.deckNames.first : null;
+        }
+        _showAnswer = false;
+        _cardTurn++;
+        _reload();
+        if (_cramMode) {
+          final batch = widget.workspace.repository.listFlashcards(
+            deck: _selectedDeck,
+            dueOnly: false,
+            limit: 5000,
+          );
+          _cramQueue = buildCramQueue(batch.flashcards, _cramFilter);
+          _cramPracticed = 0;
+          _cramTotal = _cramQueue.length;
+        }
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(context.l10n.studyImportedCount(res.importedCount)),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(describeError(context.l10n, e))));
+    } finally {
+      if (picked != null) {
+        await discardPickedFile(picked);
+      }
+      if (mounted) setState(() => _apkgBusy = false);
+    }
   }
 
   void _exitCramIfEmpty() {
@@ -714,7 +872,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   }
 
   Future<void> _addCard() async {
-    if (_readOnly) return;
+    if (_readOnly || _apkgBusy) return;
     final createdList = await showCreateFlashcardsDialog(
       context,
       workspace: widget.workspace,
@@ -741,7 +899,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   }
 
   Future<void> _editCard(FlashcardModel card) async {
-    if (_readOnly) return;
+    if (_readOnly || _apkgBusy) return;
     final updated = await showEditFlashcardDialog(
       context,
       workspace: widget.workspace,
@@ -775,56 +933,19 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   }
 
   void _rate(FlashcardModel card, int rating) {
-    if (_readOnly) return;
+    if (_readOnly || _apkgBusy) return;
     try {
-      final res = widget.workspace.repository.reviewFlashcard(card.id, rating);
+      widget.workspace.repository.reviewFlashcard(
+        card.id,
+        rating,
+        scheduler: _scheduler,
+        desiredRetention: _desiredRetention,
+      );
       unawaited(HapticFeedback.selectionClick());
       setState(() {
         _showAnswer = false;
         _cardTurn++;
-        final idx = _allDeckCards.indexWhere((c) => c.id == card.id);
-        final deckCap = _selectedDeck == null
-            ? _list.totalCount
-            : (_list.decks
-                      .where((d) => d.deck == _selectedDeck)
-                      .map((d) => d.total)
-                      .firstOrNull ??
-                  _allDeckCards.length);
-        if (idx >= 0 && _allDeckCards.length >= deckCap) {
-          // Fast O(N) in-memory patch — avoids re-serializing up to 5,000 full
-          // Markdown flashcards across FFI on every rating tap!
-          _allDeckCards[idx] = res.flashcard;
-          final nowMs = DateTime.now().millisecondsSinceEpoch;
-          final dueCards = _allDeckCards
-              .where((c) => c.dueAt <= nowMs)
-              .toList()
-            ..sort((a, b) {
-              final dueCmp = a.dueAt.compareTo(b.dueAt);
-              return dueCmp != 0 ? dueCmp : a.createdAt.compareTo(b.createdAt);
-            });
-          final updatedDecks = _list.decks
-              .map((d) {
-                if (d.deck != card.deck) return d;
-                final nowDue = res.flashcard.dueAt <= nowMs;
-                final delta = nowDue ? 0 : -1;
-                return FlashcardDeckSummary(
-                  deck: d.deck,
-                  total: d.total,
-                  due: math.max(0, d.due + delta),
-                );
-              })
-              .toList(growable: false);
-          _list = FlashcardListResult(
-            flashcards: dueCards,
-            dueCount: res.dueCount,
-            totalCount: _list.totalCount,
-            decks: updatedDecks,
-          );
-          _diagnostics = computeStudyDiagnostics(_allDeckCards, nowMs: nowMs);
-          _heatmap = widget.workspace.repository.getStudyHeatmap(days: 84);
-        } else {
-          _reload();
-        }
+        _reload();
       });
     } catch (e) {
       if (!mounted) return;
@@ -835,7 +956,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
   }
 
   Future<void> _deleteCard(FlashcardModel card) async {
-    if (_readOnly) return;
+    if (_readOnly || _apkgBusy) return;
     try {
       widget.workspace.repository.deleteFlashcard(card.id);
       unawaited(HapticFeedback.mediumImpact());
@@ -1125,20 +1246,28 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
     final compactHeader = MediaQuery.sizeOf(context).width < 420 ||
         MediaQuery.textScalerOf(context).scale(14) > 18;
 
-    return Focus(
-      focusNode: _screenFocusNode,
-      autofocus: true,
-      onKeyEvent: _handleKeyEvent,
-      child: Scaffold(
-        backgroundColor: MeowoSurface.pageColor(scheme),
-        appBar: AppBar(
-          backgroundColor: MeowoSurface.chromeColor(scheme),
-          surfaceTintColor: Colors.transparent,
-          title: Text(
-            l10n.studyHubTitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+    return PopScope(
+      canPop: !_apkgBusy,
+      child: Focus(
+        focusNode: _screenFocusNode,
+        autofocus: true,
+        onKeyEvent: _handleKeyEvent,
+        child: Scaffold(
+          backgroundColor: MeowoSurface.pageColor(scheme),
+          appBar: AppBar(
+            backgroundColor: MeowoSurface.chromeColor(scheme),
+            surfaceTintColor: Colors.transparent,
+            bottom: _apkgBusy
+                ? const PreferredSize(
+                    preferredSize: Size.fromHeight(2),
+                    child: LinearProgressIndicator(minHeight: 2),
+                  )
+                : null,
+            title: Text(
+              l10n.studyHubTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           actions: [
             FocusTimerPill(timer: widget.workspace.focusTimer),
             if (!compactHeader && _list.totalCount > 0)
@@ -1167,6 +1296,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
               tooltip: l10n.more,
               onSelected: (val) {
                 if (val == 'browse') unawaited(_openBrowser());
+                if (val == 'scheduler') unawaited(_openSchedulerSettings());
                 if (val == 'cram') {
                   if (_cramMode) {
                     _exitCram();
@@ -1182,6 +1312,8 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                     ),
                   );
                 }
+                if (val == 'exportApkg') unawaited(_exportDeckApkg());
+                if (val == 'importApkg') unawaited(_importDeckApkg());
                 if (val == 'exportTsv') unawaited(_exportDeckTsv());
                 if (val == 'importTsv') unawaited(_importDeckTsv());
               },
@@ -1191,6 +1323,13 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                     value: 'browse',
                     child: Text(l10n.studyBrowseCards),
                   ),
+                PopupMenuItem(
+                  key: const ValueKey('study-scheduler-menu-item'),
+                  value: 'scheduler',
+                  child: Text(
+                    '${l10n.studySchedulerSettings} (${_useFsrs ? 'FSRS-5' : 'SM-2'})',
+                  ),
+                ),
                 if (_list.totalCount > 0)
                   PopupMenuItem(
                     value: 'cram',
@@ -1202,6 +1341,20 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                   PopupMenuItem(
                     value: 'graph',
                     child: Text(l10n.knowledgeGraphTitle),
+                  ),
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  key: const ValueKey('study-export-apkg-item'),
+                  value: 'exportApkg',
+                  enabled: _list.totalCount > 0 && !_apkgBusy,
+                  child: Text(l10n.studyExportApkg),
+                ),
+                if (!_readOnly)
+                  PopupMenuItem(
+                    key: const ValueKey('study-import-apkg-item'),
+                    value: 'importApkg',
+                    enabled: !_apkgBusy,
+                    child: Text(l10n.studyImportApkg),
                   ),
                 PopupMenuItem(
                   value: 'exportTsv',
@@ -1241,6 +1394,8 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                 showAnswer: _showAnswer,
                 readOnly: _readOnly,
                 cramMode: _cramMode,
+                useFsrs: _useFsrs,
+                desiredRetention: _desiredRetention,
                 onReveal: () => setState(() => _showAnswer = true),
                 onRate: (rating) => _rate(currentCard, rating),
                 onCramAgain: _cramAgain,
@@ -1381,6 +1536,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
                           repository: widget.workspace.repository,
                           showAnswer: _showAnswer,
                           readOnly: _readOnly,
+                          useFsrs: _useFsrs,
                           cramMode: _cramMode,
                           cramPracticed: _cramPracticed,
                           cramTotal: _cramTotal,
@@ -1538,6 +1694,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1549,7 +1706,7 @@ class _StudyHeatmapCard extends StatelessWidget {
   });
 
   final StudyHeatmapModel heatmap;
-  final StudyDeckDiagnostics diagnostics;
+  final StudyHeatmapDiagnostics diagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -1679,6 +1836,13 @@ class _StudyHeatmapCard extends StatelessWidget {
                   color: scheme.outline,
                   label: l10n.studyNewLabel(diagnostics.newOrLapsedCount),
                 ),
+                if (diagnostics.avgRetrievability != null)
+                  _StatBadge(
+                    label: l10n.studyAvgRetention(
+                      diagnostics.avgRetrievability!,
+                    ),
+                    highlight: diagnostics.avgRetrievability! >= 85,
+                  ),
               ],
             ),
             const SizedBox(height: 8),
@@ -1818,6 +1982,8 @@ class _StatBadge extends StatelessWidget {
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 11.5,
           fontWeight: FontWeight.w600,
@@ -1901,6 +2067,8 @@ class _StudyReviewActionBar extends StatelessWidget {
     required this.showAnswer,
     required this.readOnly,
     required this.cramMode,
+    required this.useFsrs,
+    required this.desiredRetention,
     required this.onReveal,
     required this.onRate,
     required this.onCramAgain,
@@ -1912,6 +2080,8 @@ class _StudyReviewActionBar extends StatelessWidget {
   final bool showAnswer;
   final bool readOnly;
   final bool cramMode;
+  final bool useFsrs;
+  final double desiredRetention;
   final VoidCallback onReveal;
   final ValueChanged<int> onRate;
   final VoidCallback onCramAgain;
@@ -1925,6 +2095,12 @@ class _StudyReviewActionBar extends StatelessWidget {
     final reduced = MeowoMotion.reduce(context);
 
     Widget rateBtn(int rating, String label, Color bg, Color fg) {
+      final intervalLabel = useFsrs
+          ? card.previewFsrsIntervalLabel(
+              rating,
+              desiredRetention: desiredRetention,
+            )
+          : card.previewIntervalLabel(rating);
       return Expanded(
         child: FilledButton(
           key: ValueKey('study-rate-$rating'),
@@ -1952,7 +2128,7 @@ class _StudyReviewActionBar extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                card.previewIntervalLabel(rating),
+                intervalLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -2109,6 +2285,7 @@ class _FlashcardReviewCard extends StatelessWidget {
     required this.repository,
     required this.showAnswer,
     required this.readOnly,
+    required this.useFsrs,
     required this.cramMode,
     required this.cramPracticed,
     required this.cramTotal,
@@ -2127,6 +2304,7 @@ class _FlashcardReviewCard extends StatelessWidget {
   final MeowoRepository repository;
   final bool showAnswer;
   final bool readOnly;
+  final bool useFsrs;
   final bool cramMode;
   final int cramPracticed;
   final int cramTotal;
@@ -2252,30 +2430,57 @@ class _FlashcardReviewCard extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             children: [
-              if (card.deck.isNotEmpty)
-                Container(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(MeowoRadius.pill),
-                  ),
-                  child: Text(
-                    card.deck,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSecondaryContainer,
-                    ),
-                  ),
-                )
-              else
-                const SizedBox.shrink(),
+              Builder(
+                builder: (context) {
+                  final ret = useFsrs ? card.retrievabilityAt() : null;
+                  if (card.deck.isEmpty && ret == null) {
+                    return const SizedBox.shrink();
+                  }
+                  final retPct = ret == null ? 0 : (ret * 100).round();
+                  final stabStr = card.effectiveStability >= 10
+                      ? '${card.effectiveStability.round()}d'
+                      : '${card.effectiveStability.toStringAsFixed(1)}d';
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (card.deck.isNotEmpty)
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 185),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(
+                              MeowoRadius.pill,
+                            ),
+                          ),
+                          child: Text(
+                            card.deck,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                      if (ret != null)
+                        Semantics(
+                          label: '${l10n.studyAvgRetention(retPct)}, $stabStr',
+                          excludeSemantics: true,
+                          child: _StatBadge(
+                            label: 'R $retPct% · S $stabStr',
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
               headerActions,
             ],
           ),
@@ -2774,6 +2979,163 @@ class _FlashcardBrowserSheetState extends State<_FlashcardBrowserSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _StudySchedulerDialog extends StatefulWidget {
+  const _StudySchedulerDialog({
+    required this.initialScheduler,
+    required this.initialRetention,
+    required this.readOnly,
+  });
+
+  final String initialScheduler;
+  final double initialRetention;
+  final bool readOnly;
+
+  @override
+  State<_StudySchedulerDialog> createState() => _StudySchedulerDialogState();
+}
+
+class _StudySchedulerDialogState extends State<_StudySchedulerDialog> {
+  late String _scheduler = widget.initialScheduler;
+  late double _retention = widget.initialRetention;
+
+  Widget _buildOption({
+    required String value,
+    required String label,
+    required ColorScheme scheme,
+  }) {
+    final selected = _scheduler == value;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: ValueKey('study-scheduler-opt-$value'),
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+        onTap: () => setState(() => _scheduler = value),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primaryContainer.withValues(alpha: 0.65)
+                : MeowoSurface.blockColor(scheme),
+            borderRadius: BorderRadius.circular(MeowoRadius.md),
+            border: Border.all(
+              color: selected
+                  ? scheme.primary
+                  : MeowoSurface.dividerColor(scheme),
+              width: selected ? 1.5 : 0.9,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                selected
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                size: 20,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final pct = (_retention * 100).round();
+    return AlertDialog(
+      key: const ValueKey('study-scheduler-dialog'),
+      scrollable: true,
+      title: Text(l10n.studySchedulerSettings),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildOption(
+              value: 'fsrs',
+              label: l10n.studySchedulerFsrs,
+              scheme: scheme,
+            ),
+            const SizedBox(height: 8),
+            _buildOption(
+              value: 'sm2',
+              label: l10n.studySchedulerSm2,
+              scheme: scheme,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              l10n.studyFsrsDescription,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            if (_scheduler == 'fsrs') ...[
+              const SizedBox(height: 14),
+              Text(
+                l10n.studyDesiredRetention(pct),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Slider(
+                key: const ValueKey('study-retention-slider'),
+                min: 0.80,
+                max: 0.95,
+                divisions: 15,
+                value: _retention.clamp(0.80, 0.95),
+                label: '$pct%',
+                onChanged: (v) => setState(
+                  () => _retention = double.parse(v.toStringAsFixed(2)),
+                ),
+              ),
+            ],
+            if (widget.readOnly) ...[
+              const SizedBox(height: 8),
+              Text(
+                l10n.studySchedulerReadOnlyHint,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('study-scheduler-save'),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((scheduler: _scheduler, retention: _retention)),
+          child: Text(l10n.save),
+        ),
+      ],
     );
   }
 }

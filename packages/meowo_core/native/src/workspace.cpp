@@ -109,7 +109,10 @@ CREATE TABLE flashcards (
   due_at INTEGER NOT NULL,
   last_reviewed_at INTEGER,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  fsrs_stability REAL NOT NULL DEFAULT 0.0,
+  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,
+  fsrs_state INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX flashcards_due_idx ON flashcards(due_at ASC);
 CREATE INDEX flashcards_deck_idx ON flashcards(deck, due_at ASC);
@@ -181,7 +184,10 @@ CREATE TABLE IF NOT EXISTS flashcards (
   due_at INTEGER NOT NULL,
   last_reviewed_at INTEGER,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  fsrs_stability REAL NOT NULL DEFAULT 0.0,
+  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,
+  fsrs_state INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);
 CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);
@@ -857,6 +863,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       has_recurrence_column_ = true;
       has_memo_tags_table_ = true;
       has_flashcards_table_ = true;
+      has_fsrs_columns_ = true;
       has_study_activity_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
@@ -1216,7 +1223,7 @@ json Workspace::invoke(const json& request) {
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
-      "get_memo", "list_flashcards", "get_study_heatmap",
+      "get_memo", "list_flashcards", "get_study_heatmap", "export_apkg",
       "list_document_backlinks", "get_knowledge_graph", "get_workspace_health",
       "export_workspace_backup", "inspect_workspace_backup",
   };
@@ -1289,6 +1296,8 @@ json Workspace::invoke(const json& request) {
   if (op == "delete_flashcard") return delete_flashcard(request);
   if (op == "review_flashcard") return review_flashcard(request);
   if (op == "get_study_heatmap") return get_study_heatmap(request);
+  if (op == "import_apkg") return import_apkg(request);
+  if (op == "export_apkg") return export_apkg(request);
   if (op == "list_document_backlinks") return list_document_backlinks(request);
   if (op == "get_knowledge_graph") return get_knowledge_graph(request);
   if (op == "get_workspace_health") return get_workspace_health();
