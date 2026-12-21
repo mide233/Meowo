@@ -100,14 +100,20 @@ class _PhysicalNibPainter extends CustomPainter {
     final barrelBottom = size.height + 2.0;
     final halfW = 6.2;
 
-    // Soft ambient ink glow behind tip when active.
+    // Soft ambient ink glow behind tip when active (radial gradient avoids
+    // per-frame MaskFilter.blur offscreen FBO passes on Impeller OpenGLES).
     if (selected) {
+      final glowCenter = Offset(cx, 12);
       canvas.drawCircle(
-        Offset(cx, 12),
-        10,
+        glowCenter,
+        15,
         Paint()
-          ..color = inkColor.withValues(alpha: dark ? 0.28 : 0.16)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+          ..shader = RadialGradient(
+            colors: [
+              inkColor.withValues(alpha: dark ? 0.30 : 0.18),
+              inkColor.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: glowCenter, radius: 15)),
       );
     }
 
@@ -230,12 +236,17 @@ class _PhysicalNibPainter extends CustomPainter {
     final halfW = 7.4;
 
     if (selected) {
+      final glowCenter = Offset(cx, 11);
       canvas.drawCircle(
-        Offset(cx, 11),
-        11,
+        glowCenter,
+        16,
         Paint()
-          ..color = inkColor.withValues(alpha: 0.34)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+          ..shader = RadialGradient(
+            colors: [
+              inkColor.withValues(alpha: 0.34),
+              inkColor.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: glowCenter, radius: 16)),
       );
     }
 
@@ -311,12 +322,17 @@ class _PhysicalNibPainter extends CustomPainter {
     final halfW = 7.4;
 
     if (selected) {
+      final glowCenter = Offset(cx, 12);
       canvas.drawCircle(
-        Offset(cx, 12),
-        10,
+        glowCenter,
+        15,
         Paint()
-          ..color = scheme.primary.withValues(alpha: 0.22)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+          ..shader = RadialGradient(
+            colors: [
+              scheme.primary.withValues(alpha: 0.24),
+              scheme.primary.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: glowCenter, radius: 15)),
       );
     }
 

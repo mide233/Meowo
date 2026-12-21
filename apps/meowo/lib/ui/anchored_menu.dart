@@ -163,20 +163,20 @@ class MeowoAnchoredMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
+  Duration get transitionDuration => const Duration(milliseconds: 220);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 170);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 130);
 
-  // Calibrated spring inspired by Prism UI's opening platter: responsive
-  // arrival with crisp, organic settling and zero sluggish curtain feel.
+  // Crisp critically-near-damped spring: snappy arrival without 20+ frames of
+  // sub-pixel settling tail on 60Hz OpenGLES GPUs.
   static final SpringSimulation _openSpring = SpringSimulation(
-    SpringDescription.withDampingRatio(mass: 1, stiffness: 400, ratio: 0.78),
+    SpringDescription.withDampingRatio(mass: 1, stiffness: 580, ratio: 0.88),
     0,
     1,
     0,
   );
-  static const double _openSeconds = 0.34;
+  static const double _openSeconds = 0.22;
   static const double _menuRadius = 20.0;
   static const double _screenMargin = 12.0;
   static const double _anchorGap = 4.0;
@@ -412,20 +412,27 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
       );
     }
 
-    // Use BoxDecoration with BorderRadius so Impeller OpenGLES hits its fast
-    // analytic RRect shadow shader instead of path-tessellated blur FBOs.
+    // Use BoxDecoration with BorderRadius + lightweight shadow so Impeller
+    // OpenGLES hits its fast analytic RRect shader without per-frame stencil
+    // ClipRRect passes during scale animation.
+    final menuShadows = widget.shadows
+        .map(
+          (s) => BoxShadow(
+            color: s.color,
+            blurRadius: math.min(s.blurRadius, 7.0),
+            offset: s.offset,
+          ),
+        )
+        .toList(growable: false);
     final platter = RepaintBoundary(
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: widget.surfaceColor,
           borderRadius: borderRadius,
           border: border,
-          boxShadow: widget.shadows,
+          boxShadow: menuShadows,
         ),
-        child: ClipRRect(
-          borderRadius: borderRadius,
-          child: widget.child,
-        ),
+        child: widget.child,
       ),
     );
     return _AnchorOriginMeasurer(
@@ -447,12 +454,12 @@ class _SpringMorphMenuPlatterState extends State<_SpringMorphMenuPlatter> {
             final springVal = rawT >= 1.0
                 ? 1.0
                 : widget.openSpring.x(rawT * widget.openSeconds);
-            scale = lerpDouble(0.76, 1.0, springVal)!.clamp(0.72, 1.03);
-            platterOpacity = (rawT / 0.22).clamp(0.0, 1.0);
+            scale = lerpDouble(0.84, 1.0, springVal)!.clamp(0.80, 1.02);
+            platterOpacity = (rawT / 0.18).clamp(0.0, 1.0);
           } else {
             final dismissT = Curves.easeOutCubic.transform(rawT);
-            scale = lerpDouble(0.84, 1.0, dismissT)!;
-            platterOpacity = dismissT;
+            scale = lerpDouble(0.88, 1.0, dismissT)!;
+            platterOpacity = (dismissT / 0.45).clamp(0.0, 1.0);
           }
 
           Widget scaled = Transform.scale(

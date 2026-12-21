@@ -55,10 +55,12 @@ abstract final class MeowoSurface {
     alpha: scheme.brightness == Brightness.dark ? 0.12 : 0.10,
   );
 
-  static RoundedSuperellipseBorder superellipse(
+  /// Rounded card/surface shape that hits Impeller's fast analytic RRect
+  /// fill/clip/shadow shaders on both Vulkan and OpenGLES backends.
+  static OutlinedBorder superellipse(
     double radius, {
     BorderSide side = BorderSide.none,
-  }) => RoundedSuperellipseBorder(
+  }) => RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(radius)),
     side: side,
   );
@@ -72,7 +74,7 @@ abstract final class MeowoSurface {
       return floating
           ? [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.32),
+                color: Colors.black.withValues(alpha: 0.30),
                 blurRadius: 12,
                 offset: const Offset(0, 4),
               ),
@@ -82,12 +84,7 @@ abstract final class MeowoSurface {
     if (floating) {
       return [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.05),
-          blurRadius: 2,
-          offset: const Offset(0, 1),
-        ),
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.08),
+          color: Colors.black.withValues(alpha: 0.10),
           blurRadius: 12,
           offset: const Offset(0, 4),
         ),
@@ -95,14 +92,9 @@ abstract final class MeowoSurface {
     }
     return [
       BoxShadow(
-        color: Colors.black.withValues(alpha: 0.04),
-        blurRadius: 4,
-        offset: const Offset(0, 1),
-      ),
-      BoxShadow(
-        color: Colors.black.withValues(alpha: 0.05),
-        blurRadius: 14,
-        offset: const Offset(0, 4),
+        color: Colors.black.withValues(alpha: 0.065),
+        blurRadius: 10,
+        offset: const Offset(0, 3),
       ),
     ];
   }

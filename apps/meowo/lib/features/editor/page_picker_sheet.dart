@@ -1311,21 +1311,19 @@ class _PageTileState extends State<_PageTile> {
         child: AnimatedContainer(
           duration: reduced ? Duration.zero : MeowoMotion.exitFast,
           curve: MeowoMotion.standard,
-          decoration: ShapeDecoration(
+          decoration: BoxDecoration(
             color: widget.selected
                 ? scheme.onSurface.withValues(alpha: 0.07)
                 : MeowoSurface.cardColor(scheme),
-            shape: MeowoSurface.superellipse(15),
+            borderRadius: BorderRadius.circular(15),
           ),
           foregroundDecoration: widget.selected
-              ? ShapeDecoration(
-                  shape: MeowoSurface.superellipse(
-                    15,
-                    side: BorderSide(
-                      color: scheme.primary,
-                      width: 2.0,
-                      strokeAlign: BorderSide.strokeAlignInside,
-                    ),
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(
+                    color: scheme.primary,
+                    width: 2.0,
+                    strokeAlign: BorderSide.strokeAlignInside,
                   ),
                 )
               : null,
@@ -1516,24 +1514,18 @@ class _PageTileState extends State<_PageTile> {
       child: AnimatedContainer(
         duration: reducedGrid ? Duration.zero : MeowoMotion.exitFast,
         curve: MeowoMotion.standard,
-        decoration: ShapeDecoration(
+        decoration: BoxDecoration(
           color: MeowoSurface.cardColor(scheme),
-          shape: MeowoSurface.superellipse(15),
+          borderRadius: BorderRadius.circular(15),
         ),
-        foregroundDecoration: ShapeDecoration(
-          shape: MeowoSurface.superellipse(
-            15,
-            side: widget.selected
-                ? BorderSide(
-                    color: scheme.primary,
-                    width: 2.0,
-                    strokeAlign: BorderSide.strokeAlignInside,
-                  )
-                : BorderSide(
-                    color: MeowoSurface.dividerColor(scheme),
-                    width: 0.75,
-                    strokeAlign: BorderSide.strokeAlignInside,
-                  ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: widget.selected
+                ? scheme.primary
+                : MeowoSurface.dividerColor(scheme),
+            width: widget.selected ? 2.0 : 0.75,
+            strokeAlign: BorderSide.strokeAlignInside,
           ),
         ),
         clipBehavior: Clip.antiAlias,

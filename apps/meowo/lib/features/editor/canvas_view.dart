@@ -206,6 +206,12 @@ class CanvasViewState extends State<CanvasView>
   bool _zoomPublishScheduled = false;
   ui.Picture? _staticPicture;
   _StaticSceneKey? _staticKey;
+  ui.Image? _staticBackingImage;
+  _StaticSceneKey? _staticBackingKey;
+  double _staticBackingScale = 0;
+  int _staticBakeGeneration = 0;
+  bool _staticBakePending = false;
+  Timer? _staticBakeTimer;
   int _staticRecordCount = 0;
   PageModel? _imageIdsPage;
   List<String> _imageIds = const [];
@@ -622,6 +628,100 @@ class CanvasViewState extends State<CanvasView>
     _staticPicture?.dispose();
     _staticPicture = null;
     _staticKey = null;
+    _clearStaticBacking();
+  }
+
+  void _clearStaticBacking() {
+    _staticBakeGeneration++;
+    _staticBakePending = false;
+    _staticBakeTimer?.cancel();
+    _staticBakeTimer = null;
+    _staticBackingImage?.dispose();
+    _staticBackingImage = null;
+    _staticBackingKey = null;
+    _staticBackingScale = 0;
+  }
+
+  void _maybeBakeStaticBacking(
+    ui.Picture picture,
+    _StaticSceneKey key,
+    PageModel page,
+    double screenScale,
+    double dpr,
+  ) {
+    if (_isInfinite || !mounted || screenScale <= 0 || !screenScale.isFinite) {
+      return;
+    }
+    // Skip async raster-thread texture baking under headless widget tests so
+    // FakeAsync pumpAndSettle stays deterministic and never leaks pending tasks.
+    if (WidgetsBinding.instance is! WidgetsFlutterBinding) return;
+    final margins = page.margins;
+    final totalW = page.width + margins.left + margins.right;
+    final totalH = page.height + margins.top + margins.bottom;
+    if (totalW <= 0 || totalH <= 0) return;
+
+    var bakeScale = screenScale * dpr;
+    final maxDim = math.max(totalW, totalH);
+    if (maxDim * bakeScale > 2048.0) {
+      bakeScale = 2048.0 / maxDim;
+    }
+    if (!bakeScale.isFinite || bakeScale <= 0) return;
+
+    if (_staticBackingKey == key &&
+        _staticBackingImage != null &&
+        (_staticBackingScale - bakeScale).abs() <= bakeScale * 0.15) {
+      return;
+    }
+    if (_staticBakePending && _staticBackingKey == key) return;
+
+    final pixelW = (totalW * bakeScale).round().clamp(1, 2048);
+    final pixelH = (totalH * bakeScale).round().clamp(1, 2048);
+    final generation = ++_staticBakeGeneration;
+    _staticBakePending = true;
+    _staticBackingKey = key;
+    _staticBakeTimer?.cancel();
+    // Defer GPU texture baking by 250ms so entry slide transitions and rapid
+    // consecutive ink strokes never contend with picture.toImage() on the
+    // raster thread.
+    _staticBakeTimer = Timer(const Duration(milliseconds: 250), () {
+      _staticBakeTimer = null;
+      if (!mounted ||
+          generation != _staticBakeGeneration ||
+          _staticKey != key ||
+          _staticPicture == null) {
+        return;
+      }
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
+      canvas.scale(bakeScale, bakeScale);
+      canvas.drawPicture(_staticPicture!);
+      final scaledPicture = recorder.endRecording();
+
+      unawaited(() async {
+        ui.Image? baked;
+        try {
+          baked = await scaledPicture.toImage(pixelW, pixelH);
+        } catch (_) {
+          baked = null;
+        } finally {
+          scaledPicture.dispose();
+        }
+        if (!mounted ||
+            generation != _staticBakeGeneration ||
+            _staticKey != key) {
+          baked?.dispose();
+          return;
+        }
+        _staticBakePending = false;
+        if (baked == null) return;
+        _staticBackingImage?.dispose();
+        _staticBackingImage = baked;
+        _staticBackingKey = key;
+        _staticBackingScale = bakeScale;
+        setState(() {});
+      }());
+    });
   }
 
   void _resetWheelState() {
@@ -877,6 +977,7 @@ class CanvasViewState extends State<CanvasView>
     _feedbackBadge.dispose();
     _liveInk.dispose();
     _staticPicture?.dispose();
+    _clearStaticBacking();
     controller.removeListener(_onControllerChanged);
     controller.brushState.removeListener(_onBrushStateChanged);
     _clearPendingSearchReveal();
@@ -1058,6 +1159,22 @@ class CanvasViewState extends State<CanvasView>
           rasterTile,
           vector,
         );
+        if (!_isInfinite && _zoom <= 1.35 && _staticKey != null) {
+          final hasComplexStaticContent =
+              page.background != PageBackground.blank ||
+              (page.body?.markdown.trim().isNotEmpty ?? false) ||
+              page.layers.any((l) => l.visible && l.elements.isNotEmpty) ||
+              vector != null;
+          if (hasComplexStaticContent) {
+            _maybeBakeStaticBacking(
+              picture,
+              _staticKey!,
+              page,
+              _lastScale,
+              MediaQuery.devicePixelRatioOf(context),
+            );
+          }
+        }
 
         final cursor = switch (controller.tool) {
           EditorTool.hand => SystemMouseCursors.grab,
@@ -1128,6 +1245,12 @@ class CanvasViewState extends State<CanvasView>
                                   offset: _offset,
                                   scale: _lastScale,
                                   staticPicture: picture,
+                                  staticBackingImage:
+                                      (!_isInfinite &&
+                                          _zoom <= 1.35 &&
+                                          _staticBackingKey == _staticKey)
+                                      ? _staticBackingImage
+                                      : null,
                                 ),
                               ),
                             ),
@@ -1308,6 +1431,7 @@ class CanvasViewState extends State<CanvasView>
     _staticPicture = recorder.endRecording();
     _staticKey = key;
     _staticRecordCount++;
+    _clearStaticBacking();
     return _staticPicture!;
   }
 
@@ -2975,6 +3099,7 @@ class _CanvasStaticPainter extends CustomPainter {
     required this.offset,
     required this.scale,
     required this.staticPicture,
+    this.staticBackingImage,
   });
 
   final PageModel page;
@@ -2982,6 +3107,7 @@ class _CanvasStaticPainter extends CustomPainter {
   final Offset offset;
   final double scale;
   final ui.Picture staticPicture;
+  final ui.Image? staticBackingImage;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3003,10 +3129,38 @@ class _CanvasStaticPainter extends CustomPainter {
       offset.dx + (page.width + margins.right) * scale,
       offset.dy + (page.height + margins.bottom) * scale,
     );
-    canvas.drawShadow(Path()..addRect(rect), Colors.black, 12, false);
-    canvas.translate(offset.dx, offset.dy);
-    canvas.scale(scale);
-    canvas.drawPicture(staticPicture);
+    // Use analytic RRect blur instead of canvas.drawShadow(Path) so Impeller
+    // OpenGLES hits its 1-pass RRectBlur shader rather than allocating a
+    // full-page offscreen path shadow FBO every frame.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        rect.shift(const Offset(0, 4)),
+        const Radius.circular(2),
+      ),
+      Paint()
+        ..color = const Color(0x1E000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+    final backing = staticBackingImage;
+    if (backing != null) {
+      // Single GPU textured quad — eliminates per-frame path tessellation,
+      // saveLayer highlighters, and markdown glyph redraw on Impeller OpenGLES.
+      canvas.drawImageRect(
+        backing,
+        Rect.fromLTWH(
+          0,
+          0,
+          backing.width.toDouble(),
+          backing.height.toDouble(),
+        ),
+        rect,
+        Paint()..filterQuality = FilterQuality.low,
+      );
+    } else {
+      canvas.translate(offset.dx, offset.dy);
+      canvas.scale(scale);
+      canvas.drawPicture(staticPicture);
+    }
     canvas.restore();
   }
 
@@ -3016,5 +3170,6 @@ class _CanvasStaticPainter extends CustomPainter {
       offset != oldDelegate.offset ||
       scale != oldDelegate.scale ||
       !identical(page, oldDelegate.page) ||
-      !identical(staticPicture, oldDelegate.staticPicture);
+      !identical(staticPicture, oldDelegate.staticPicture) ||
+      !identical(staticBackingImage, oldDelegate.staticBackingImage);
 }

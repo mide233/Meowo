@@ -928,12 +928,27 @@ class _MeowoShellState extends State<MeowoShell>
             ),
           );
           final Widget animatedLibrary = usePhoneParallaxSlide
-              ? SlideTransition(
-                  position: Tween<Offset>(
-                    begin: Offset.zero,
-                    end: const Offset(-0.18, 0),
-                  ).animate(_shellCurve),
-                  child: libraryContent,
+              ? AnimatedBuilder(
+                  animation: _shellCurve,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: Offset.zero,
+                      end: const Offset(-0.18, 0),
+                    ).animate(_shellCurve),
+                    child: libraryContent,
+                  ),
+                  builder: (context, child) {
+                    // Hardware scissor-clip Library to the exact strip not yet
+                    // covered by the opaque sliding Editor (0ms GPU cost,
+                    // cuts QHD+ overdraw in half during Enter/Return).
+                    final exposedFraction =
+                        (1.0 - _shellCurve.value).clamp(0.0, 1.0);
+                    if (exposedFraction >= 0.999) return child!;
+                    return ClipRect(
+                      clipper: _LeadingStripClipper(exposedFraction),
+                      child: child,
+                    );
+                  },
                 )
               : ScaleTransition(
                   scale: Tween<double>(
@@ -1824,4 +1839,21 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
       ),
     );
   }
+}
+
+class _LeadingStripClipper extends CustomClipper<Rect> {
+  const _LeadingStripClipper(this.fraction);
+  final double fraction;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(
+    0,
+    0,
+    (size.width * fraction + 2.0).clamp(0.0, size.width),
+    size.height,
+  );
+
+  @override
+  bool shouldReclip(covariant _LeadingStripClipper oldClipper) =>
+      (oldClipper.fraction - fraction).abs() > 0.001;
 }

@@ -312,20 +312,20 @@ abstract final class MeowoTheme {
             : scheme.surfaceContainer,
         surfaceTintColor: Colors.transparent,
         dragHandleColor: scheme.onSurface.withValues(alpha: 0.22),
-        shape: const RoundedSuperellipseBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: floatingFill,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedSuperellipseBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(28)),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: const RoundedSuperellipseBorder(
+          shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(14)),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -333,7 +333,7 @@ abstract final class MeowoTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: const RoundedSuperellipseBorder(
+          shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(14)),
           ),
           side: BorderSide(color: dividerColor),
@@ -363,7 +363,7 @@ abstract final class MeowoTheme {
         backgroundColor: scheme.surfaceContainerHigh,
         selectedColor: scheme.primaryContainer,
         checkmarkColor: scheme.onPrimaryContainer,
-        shape: const RoundedSuperellipseBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(12)),
         ),
         side: BorderSide.none,
@@ -377,7 +377,7 @@ abstract final class MeowoTheme {
         behavior: SnackBarBehavior.floating,
         backgroundColor: scheme.inverseSurface,
         contentTextStyle: TextStyle(color: scheme.onInverseSurface, fontSize: 13),
-        shape: const RoundedSuperellipseBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(16)),
         ),
       ),
