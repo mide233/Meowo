@@ -200,3 +200,18 @@
   - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.22-android-arm64.apk` **33.1 MB**、`dist/meowo-1.0.0-alpha.22-linux-x64.tar.gz` **42.1 MB**；Linux 8s 冒烟 `exit 124` 无崩溃；
   - Pixel 3 XL Android 15 真机实测通过 Alpha.19（笔型/书写窗）与 Alpha.20（既有 v2 PDF 自动迁移 v3、页面留白右侧笔记栏、连续滚动直接批注，logcat 零异常）；2560×1600 Pixel Tablet AVD 实测通过 Alpha.19 与 Alpha.22（等轴网格 + 一键分屏康奈尔伴随笔记本 + 双屏独立手写，logcat 零异常）；Windows x64 尚未在真实 Windows 主机编译实测。
 - 详情见 `docs/agent/reports/2026-12-21-alpha19-to-alpha22-delivery.md`。
+
+## D-056 · Alpha.23 核心导入、渲染与跨 ABI 传输架构升级
+
+- 状态：`Delivered / Verified（2026-12-21；分支 dev-agent，版本 1.0.0-alpha.23+23，核心 1.0.0-alpha.23，文档 Schema v3；未 push、未发布）`
+- 决策与实现：
+  1. **Native MuPDF 直出 RGBA 分块渲染 + 零锁瞬态 BLOB 会话缓存**：新增 `BookSessionCache`（有界 2 会话 / 8 页 `fz_display_list` LRU；每次渲染后立即关闭 `sqlite3_blob` 与只读 `sqlite3*`，调用间零文件句柄、零 SQLite 读锁）与 C ABI `meowo_render_book_page_rgba` / `meowo_buffer_free`；Flutter 侧新增持久化 `NativeRenderWorker`（`TransferableTypedData` 零拷贝回传）与 `BookRasterCache`（基础页 + 视口裁剪 2×–8× 高清缩放瓦片 `BookRasterTile`），彻底取代 PDF 运行期 SVG-over-JSON 主轨（保留 `render_book_pages_svg` 兼容旧调用与兜底）。
+  2. **PDF 秒级懒导入**：未加密 PDF 导入改走 `inspect_pdf_for_lazy_import` + 单事务写库，不再预渲染/存储 `book_page` PNG（`sourceAssetId=null`, `renderMode="native_lazy"`），缩略图与 `export_pdf` 兜底轨直接按需从 `book_source` BLOB 渲染；加密 PDF 与 EPUB 固定页保持快照模式，并保留可选 `preRenderSnapshots` 兼容参数。
+  3. **跨 C ABI 二进制笔迹传输（`MPK1`）**：新增 `meowo_get_page_packed` / `meowo_save_document_packed` 与纯 Dart `packed_codec.dart`，将 `MPT1` 二进制 `float32[3]` 点列直接透传过 C ABI，消除巨型笔迹页 JSON 往返；Release 实测 20k 笔加载 `179.75 ms → 69.72 ms`（2.58× 加速）。
+  4. **EPUB 重排 Native 布局会话缓存**：`get_epub_reflow_page` 接入 `BookSessionCache` 并经持久化 `NativeRenderWorker` 调用，同尺寸/字号翻页命中已排版会话。
+  5. **`.meowo` 归档包导入闭环（`import_document`）+ 资产缓存目录清理**：支持校验/迁移 v2→v3/分配新 ID/原子导入 `.meowo` 文件并接入资料库 UI（新增 ARB 键 `importMeowo`），并在应用启动/恢复时有界清理过期 `meowo-assets-*` 临时目录。
+- 验证结果：
+  - `scripts/verify.sh --bench` exit 0：Android bridge 静态校验通过、C++23 零告警、CTest 1/1、GTest **137/137（10 套件，新增 Alpha23 5 项）**、`flutter gen-l10n`、`flutter analyze` **No issues found**、Flutter **551/551（新增 `alpha23_pipeline_test.dart` 4 项）**；
+  - Release 基准：`load_20k_strokes_packed_ms` **69.72 ms**（对比 JSON `179.75 ms`，2.58× 加速）、`open_500_page_doc_ms` **4.23 ms**、`save_single_element_avg_ms` **4.87 ms**、峰值 RSS **139.32 MiB**；
+  - `scripts/stress_large_pdf.sh` exit 0：120 MiB PDF 导入 **615.7 ms** / 峰值 RSS **16.61 MiB**；329 MiB PDF 懒导入 **1614.8 ms** / 峰值 RSS **22.54 MiB**（含按需 BLOB 兜底 PDF 导出）；
+  - 产物均 `< 50 MB`：`dist/meowo-1.0.0-alpha.23-android-arm64.apk` **33.3 MB**（`--verify-only` 通过）、`dist/meowo-1.0.0-alpha.23-linux-x64.tar.gz` **42.2 MB**（8s `xvfb-run` 冒烟 `exit 124` 无崩溃）；尚未在本轮重新上真机/平板 AVD 实测（待设备重新授权或需要时执行）。

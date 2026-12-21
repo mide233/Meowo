@@ -4,6 +4,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../features/editor/asset_cache.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
@@ -181,6 +182,11 @@ class _MeowoShellState extends State<MeowoShell> {
 
   Future<void> _defaultOpenTempSweep() async {
     await sweepOpenTemp();
+    await cleanupStaleAssetTempDirs(
+      activeDocumentIds: {
+        for (final tab in widget.workspace.tabs) tab.documentId,
+      },
+    );
   }
 
   Future<void> _guard(Future<void> Function() action) async {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,25 @@ class _MalformedCatalogCore implements MeowoCore {
 
   @override
   Map<String, dynamic> call(String op, [Map<String, dynamic>? args]) => response;
+
+  @override
+  RenderedRgbaBytes renderBookPageRgba(
+    String documentId,
+    int pageIndex,
+    double scale, {
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) => throw UnimplementedError();
+
+  @override
+  Uint8List getPagePacked(Map<String, dynamic> args) =>
+      throw UnimplementedError();
+
+  @override
+  Map<String, dynamic> saveDocumentPacked(Uint8List payload) =>
+      throw UnimplementedError();
 
   @override
   void close() {}

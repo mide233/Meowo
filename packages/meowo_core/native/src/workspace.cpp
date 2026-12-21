@@ -440,6 +440,7 @@ Workspace::Workspace(fs::path root, bool take_lock)
     throw CoreError("workspace_unavailable", "Library documents directory is missing");
   }
   open_or_create_workspace_db(fresh, take_lock);
+  book_sessions_ = std::make_unique<BookSessionCache>();
   // Background workers (take_lock=false) only perform one focused operation;
   // they must not scan or clean the library while the UI instance owns it.
   if (!read_only_ && take_lock) {
@@ -448,7 +449,9 @@ Workspace::Workspace(fs::path root, bool take_lock)
   }
 }
 
-Workspace::~Workspace() = default;
+Workspace::~Workspace() {
+  if (book_sessions_) book_sessions_->clear();
+}
 
 void Workspace::acquire_lock() {
   const fs::path lock_path = root_ / ".meowo.lock";
@@ -1002,7 +1005,7 @@ json Workspace::invoke(const json& request) {
       "list_assets",   "extract_asset",  "export_document", "export_markdown",
       "statistics",    "probe_book",     "render_book_pages_svg", "export_pdf",
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
-      "get_epub_reflow_page",
+      "get_epub_reflow_page", "evict_book_session",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1039,6 +1042,7 @@ json Workspace::invoke(const json& request) {
   if (op == "list_assets") return list_assets(request);
   if (op == "delete_asset") return delete_asset(request);
   if (op == "export_document") return export_document(request);
+  if (op == "import_document") return import_document(request);
   if (op == "export_markdown") return export_markdown(request);
   if (op == "probe_book") return probe_book(request);
   if (op == "import_book") return import_book(request);
@@ -1049,6 +1053,7 @@ json Workspace::invoke(const json& request) {
   if (op == "get_book_page_reader_data") return get_book_page_reader_data(request);
   if (op == "search_book_text") return search_book_text(request);
   if (op == "get_epub_reflow_page") return get_epub_reflow_page(request);
+  if (op == "evict_book_session") return evict_book_session(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 
@@ -1241,6 +1246,51 @@ json Workspace::get_page(const json& request) {
   return load_page(doc, "", static_cast<int>(*raw_index));
 }
 
+std::vector<uint8_t> Workspace::get_page_packed(const json& request) {
+  std::lock_guard<std::mutex> guard(invoke_mutex_);
+  if (!request.is_object()) throw CoreError("bad_request", "Request must be an object");
+  const std::string id = require_string_field(request, "documentId");
+  const auto page_id = optional_string_field(request, "pageId");
+  const auto raw_index = optional_int64_field(request, "pageIndex");
+  if (raw_index && (*raw_index < 0 || *raw_index > std::numeric_limits<int>::max())) {
+    throw CoreError("bad_request", "pageIndex is out of range");
+  }
+  if (page_id) {
+    if (page_id->empty()) throw CoreError("bad_request", "pageId must not be empty");
+    if (!safe_id(*page_id)) throw CoreError("bad_request", "Invalid pageId");
+    Database doc = open_document_db(document_path(id), true);
+    return load_page_packed(doc, *page_id, -1);
+  }
+  Database doc = open_document_db(document_path(id), true);
+  if (!raw_index) {
+    throw CoreError("bad_request", "Either pageId or pageIndex is required");
+  }
+  return load_page_packed(doc, "", static_cast<int>(*raw_index));
+}
+
+json Workspace::save_document_packed(const uint8_t* payload, size_t payload_size) {
+  std::lock_guard<std::mutex> guard(invoke_mutex_);
+  require_writable();
+  const PackedRequest packed = decode_mpk1_request(payload, payload_size);
+  const std::string id = require_string_field(packed.header, "documentId");
+  const fs::path path = document_path(id);
+  if (!path_entry_exists(path)) throw CoreError("document_not_found", "Document not found");
+  const SaveDocumentResult saved =
+      save_document_file_packed(path, packed.header, packed.stroke_blobs);
+  if (!saved.catalog_dirty) {
+    Statement update(db_->get(), "UPDATE documents SET updated_at=? WHERE id=?;");
+    update.bind_int64(1, saved.updated_at);
+    update.bind_text(2, id);
+    update.step_done();
+    if (sqlite3_changes(db_->get()) == 0) {
+      sync_document_catalog(id);
+    }
+  } else {
+    sync_document_catalog(id);
+  }
+  return saved.payload;
+}
+
 json Workspace::save_document(const json& request) {
   require_writable();
   const std::string id = require_string_field(request, "documentId");
@@ -1362,6 +1412,7 @@ json Workspace::restore_document(const json& request) {
 json Workspace::purge_document(const json& request) {
   require_writable();
   const std::string id = require_string_field(request, "id");
+  if (book_sessions_) book_sessions_->evict(id);
   const fs::path path = document_path(id);
   bool any_entry = path_entry_exists(path);
   for (const char* suffix : {"-wal", "-shm", "-journal"}) {
@@ -1440,6 +1491,7 @@ json Workspace::bulk_document_action(const json& request) {
 
 json Workspace::bulk_purge_documents(const json& request) {
   require_writable();
+  if (book_sessions_) book_sessions_->clear();
   if (!request.contains("ids") || !request["ids"].is_array()) {
     throw CoreError("bad_request", "ids must be an array");
   }
@@ -1490,6 +1542,7 @@ json Workspace::bulk_purge_documents(const json& request) {
 
 json Workspace::empty_trash() {
   require_writable();
+  if (book_sessions_) book_sessions_->clear();
   std::vector<std::string> ids;
   {
     Statement stmt(db_->get(), "SELECT id FROM documents WHERE deleted_at IS NOT NULL;");
@@ -1748,6 +1801,116 @@ json Workspace::export_document(const json& request) {
   validate_export_target(target_path, overwrite);
   copy_document_snapshot(source, target_path, overwrite);
   return json{{"path", target_path.string()}, {"size", file_size_or_zero(target_path)}};
+}
+
+json Workspace::import_document(const json& request) {
+  require_writable();
+  const std::string source = require_path_field(request, "sourcePath");
+  const auto requested_title = optional_string_field(request, "title");
+  const auto requested_folder = optional_string_field(request, "folderId");
+  const fs::path source_path(source);
+  if (!path_entry_exists(source_path)) {
+    throw CoreError("file_not_found", "Document package not found");
+  }
+  std::error_code ec;
+  const auto st = fs::symlink_status(source_path, ec);
+  if (ec || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+    throw CoreError("invalid_document_format",
+                    "Document package must be a regular file");
+  }
+  int64_t file_size = 0;
+  std::string size_err;
+  if (!regular_file_size(source_path, file_size, size_err)) {
+    throw CoreError("file_unreadable",
+                    "Unable to inspect document package: " + size_err);
+  }
+  if (file_size <= 0 ||
+      static_cast<uint64_t>(file_size) > static_cast<uint64_t>(kMaxAssetBytes)) {
+    throw CoreError("asset_too_large",
+                    "Document package exceeds the 512 MiB import limit");
+  }
+  if (requested_folder && !requested_folder->empty() &&
+      !find_folder(*requested_folder)) {
+    throw CoreError("folder_not_found", "Target folder not found");
+  }
+
+  // Strictly validate source .meowo read-only before copying into the workspace.
+  json source_meta;
+  size_t page_count = 0;
+  {
+    Database probe_db = open_document_db(source_path, true);
+    source_meta = load_document_meta(probe_db);
+    const json pages = load_pages(probe_db);
+    page_count = pages.size();
+    if (page_count == 0) {
+      throw CoreError("invalid_document_format", "Document package has no pages");
+    }
+  }
+
+  const std::string new_doc_id = new_id();
+  const fs::path temp_doc = documents_dir() / (".import-" + new_doc_id + ".meowo");
+  TempPath cleanup(temp_doc);
+  TempPath cleanup_wal(fs::path(temp_doc.string() + "-wal"));
+  TempPath cleanup_shm(fs::path(temp_doc.string() + "-shm"));
+  TempPath cleanup_journal(fs::path(temp_doc.string() + "-journal"));
+
+  // Copy via SQLite online backup API so WAL/standalone files copy cleanly.
+  {
+    Database src_db = open_document_db(source_path, true);
+    src_db.backup_to(temp_doc);
+  }
+
+  std::string title = requested_title.value_or("");
+  if (trim(title).empty()) title = json_string(source_meta, "title");
+  if (trim(title).empty()) title = sanitize_utf8(source_path.stem().string());
+  title = validate_title(title);
+
+  // Open writable: automatically runs lossless v2 -> v3 migration if needed,
+  // assigns a fresh unique document id, and resets to clean DELETE mode.
+  {
+    Database imported_db = open_document_db(temp_doc, false);
+    const int64_t ts = now_ms();
+    Transaction tx(imported_db);
+    Statement update(
+        imported_db.get(),
+        "UPDATE document SET id=?, title=?, created_at=?, updated_at=?;");
+    update.bind_text(1, new_doc_id);
+    update.bind_text(2, title);
+    update.bind_int64(3, ts);
+    update.bind_int64(4, ts);
+    update.step_done();
+    tx.commit();
+    finalize_document_file(imported_db);
+  }
+  remove_path_quietly(fs::path(temp_doc.string() + "-wal"));
+  remove_path_quietly(fs::path(temp_doc.string() + "-shm"));
+  remove_path_quietly(fs::path(temp_doc.string() + "-journal"));
+
+  const fs::path final_path = document_path(new_doc_id);
+  std::string publish_msg;
+  const PublishStatus status =
+      publish_temp_file(temp_doc, final_path, false, publish_msg);
+  if (status != PublishStatus::kOk) {
+    throw CoreError("storage_failed",
+                    "Unable to finalize imported document: " + publish_msg);
+  }
+  cleanup.release();
+  cleanup_wal.release();
+  cleanup_shm.release();
+  cleanup_journal.release();
+
+  sync_document_catalog(new_doc_id);
+  if (requested_folder && !requested_folder->empty()) {
+    Statement move_stmt(db_->get(),
+                        "UPDATE documents SET folder_id=? WHERE id=?;");
+    move_stmt.bind_text(1, *requested_folder);
+    move_stmt.bind_text(2, new_doc_id);
+    move_stmt.step_done();
+  }
+  return json{{"id", new_doc_id},
+              {"title", title},
+              {"kind", json_string(source_meta, "kind")},
+              {"pages", static_cast<int64_t>(page_count)}};
 }
 
 json Workspace::export_markdown(const json& request) {

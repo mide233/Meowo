@@ -861,16 +861,23 @@ json Workspace::import_book(const json& request) {
   title = validate_title(title);
 
   const std::string id = new_id();
+  const bool pre_render_snapshots =
+      optional_bool_field(request, "preRenderSnapshots", false);
+  const bool lazy_pdf = pdf && !probe.encrypted && !pre_render_snapshots;
   const fs::path render_dir = import_dir() / id;
-  ensure_directory(render_dir, "book_import_failed");
   TempPath render_cleanup(render_dir);
+  if (!lazy_pdf) {
+    ensure_directory(render_dir, "book_import_failed");
+  }
   const fs::path temp_doc = documents_dir() / (".import-" + id + ".meowo");
   TempPath doc_cleanup(temp_doc);
 
   write_progress(progress_path, "rendering", 0, probe.pageCount, 0);
   const MuPdfResult rendered =
-      render_with_mupdf(source_path.string(), render_dir.string(), password, 0,
-                        progress_path);
+      lazy_pdf ? inspect_pdf_for_lazy_import(source_path.string(), password, 0,
+                                             progress_path)
+               : render_with_mupdf(source_path.string(), render_dir.string(),
+                                   password, 0, progress_path);
   if (!rendered.ok) {
     throw CoreError("book_import_failed",
                     rendered.error.empty() ? "Unable to render book pages" : rendered.error);
@@ -912,6 +919,7 @@ json Workspace::import_book(const json& request) {
             {"title", probe_title},
             {"author", probe_author},
             {"vector", vector},
+            {"renderMode", lazy_pdf ? "native_lazy" : "snapshot"},
             {"encrypted", probe.encrypted}};
   if (!vector_reason.empty()) book["vectorFallbackReason"] = vector_reason;
 
@@ -933,47 +941,71 @@ json Workspace::import_book(const json& request) {
       tx.commit();
     }
     write_progress(progress_path, "saving", 0, rendered.pageCount, 0);
-    for (int i = 0; i < rendered.pageCount; ++i) {
-      const MuPdfPage& page = rendered.pages[static_cast<size_t>(i)];
-      char page_name[64];
-      std::snprintf(page_name, sizeof(page_name), "page-%04d.png", i + 1);
-      char text_name[64];
-      std::snprintf(text_name, sizeof(text_name), "page-%04d.txt", i + 1);
-      const fs::path png_path = render_dir / page_name;
-      if (!path_entry_exists(png_path)) {
-        throw CoreError("book_import_failed", "Rendered page image is missing");
-      }
-      int64_t png_size = 0;
-      std::string png_error;
-      if (!regular_file_size(png_path, png_size, png_error)) {
-        throw CoreError("book_import_failed",
-                        "Rendered page image is invalid: " + png_error);
-      }
-      if (static_cast<uint64_t>(png_size) > static_cast<uint64_t>(kMaxAssetBytes)) {
-        throw CoreError("asset_too_large", "Rendered page exceeds the asset limit");
-      }
-      const std::string page_asset_id = new_id();
-      const std::string page_id = new_id();
-      const std::string layer_id = new_id();
-      std::string text;
-      if (auto content = read_small_text_file(render_dir / text_name, kMaxPageSearchBytes)) {
-        text = truncate_utf8(sanitize_utf8(*content), kMaxPageSearchBytes);
-      }
+    if (lazy_pdf) {
+      // Single atomic transaction for all page & layer metadata — zero PNG
+      // raster assets, zero per-page fsync storms!
       Transaction tx(doc);
-      insert_page_row(
-          doc,
-          json{{"id", page_id}, {"index", i}, {"width", page.width},
-               {"height", page.height}, {"background", "blank"},
-               {"isNotePage", false}, {"sourceIndex", i},
-               {"sourceAssetId", page_asset_id}, {"body", nullptr},
-               {"textContent", text}});
-      insert_layer_row(doc, json{{"id", layer_id}, {"pageId", page_id}, {"index", 0},
-                                 {"name", ""}, {"visible", true}, {"locked", false},
-                                 {"opacity", 1.0}});
-      save_asset_from_file(doc, page_asset_id, page_name, "image/png", "book_page",
-                           png_path, png_size);
+      for (int i = 0; i < rendered.pageCount; ++i) {
+        const MuPdfPage& page = rendered.pages[static_cast<size_t>(i)];
+        const std::string page_id = new_id();
+        const std::string layer_id = new_id();
+        insert_page_row(
+            doc,
+            json{{"id", page_id}, {"index", i}, {"width", page.width},
+                 {"height", page.height}, {"background", "blank"},
+                 {"isNotePage", false}, {"sourceIndex", i},
+                 {"sourceAssetId", nullptr}, {"body", nullptr},
+                 {"textContent", page.text}});
+        insert_layer_row(doc, json{{"id", layer_id}, {"pageId", page_id}, {"index", 0},
+                                   {"name", ""}, {"visible", true}, {"locked", false},
+                                   {"opacity", 1.0}});
+      }
       tx.commit();
-      write_progress(progress_path, "saving", i + 1, rendered.pageCount, i + 1);
+      write_progress(progress_path, "saving", rendered.pageCount,
+                     rendered.pageCount, rendered.pageCount);
+    } else {
+      for (int i = 0; i < rendered.pageCount; ++i) {
+        const MuPdfPage& page = rendered.pages[static_cast<size_t>(i)];
+        char page_name[64];
+        std::snprintf(page_name, sizeof(page_name), "page-%04d.png", i + 1);
+        char text_name[64];
+        std::snprintf(text_name, sizeof(text_name), "page-%04d.txt", i + 1);
+        const fs::path png_path = render_dir / page_name;
+        if (!path_entry_exists(png_path)) {
+          throw CoreError("book_import_failed", "Rendered page image is missing");
+        }
+        int64_t png_size = 0;
+        std::string png_error;
+        if (!regular_file_size(png_path, png_size, png_error)) {
+          throw CoreError("book_import_failed",
+                          "Rendered page image is invalid: " + png_error);
+        }
+        if (static_cast<uint64_t>(png_size) > static_cast<uint64_t>(kMaxAssetBytes)) {
+          throw CoreError("asset_too_large", "Rendered page exceeds the asset limit");
+        }
+        const std::string page_asset_id = new_id();
+        const std::string page_id = new_id();
+        const std::string layer_id = new_id();
+        std::string text;
+        if (auto content = read_small_text_file(render_dir / text_name, kMaxPageSearchBytes)) {
+          text = truncate_utf8(sanitize_utf8(*content), kMaxPageSearchBytes);
+        }
+        Transaction tx(doc);
+        insert_page_row(
+            doc,
+            json{{"id", page_id}, {"index", i}, {"width", page.width},
+                 {"height", page.height}, {"background", "blank"},
+                 {"isNotePage", false}, {"sourceIndex", i},
+                 {"sourceAssetId", page_asset_id}, {"body", nullptr},
+                 {"textContent", text}});
+        insert_layer_row(doc, json{{"id", layer_id}, {"pageId", page_id}, {"index", 0},
+                                   {"name", ""}, {"visible", true}, {"locked", false},
+                                   {"opacity", 1.0}});
+        save_asset_from_file(doc, page_asset_id, page_name, "image/png", "book_page",
+                             png_path, png_size);
+        tx.commit();
+        write_progress(progress_path, "saving", i + 1, rendered.pageCount, i + 1);
+      }
     }
   }
 
@@ -1334,6 +1366,26 @@ json Workspace::export_pdf(const json& request) {
           }
           return load_asset_bytes(source_db, page_asset, kMaxFallbackPngBytes);
         };
+      } else if (source_index >= 0 && !book_ref.value("encrypted", false)) {
+        // Lazy-imported unencrypted PDF: render fallback PNG on-demand directly
+        // from the stored book_source BLOB via MuPDF session cache.
+        const fs::path path = doc_path;
+        const std::string asset_id = json_string(book_ref, "assetId");
+        const std::string fmt = json_string(book_ref, "format");
+        const int src_idx = source_index;
+        BookSessionCache* cache = book_sessions_.get();
+        out.loadFallbackPng = [path, doc_id, asset_id, fmt, src_idx, cache]() {
+          std::string png;
+          std::string err;
+          if (!cache ||
+              !cache->render_page_png_bytes(path, doc_id, asset_id, fmt,
+                                            src_idx, 150.0, png, err)) {
+            throw CoreError("pdf_export_failed",
+                            err.empty() ? "Unable to render on-demand page fallback"
+                                        : err);
+          }
+          return png;
+        };
       }
     }
     export_request.pages.push_back(std::move(out));
@@ -1632,14 +1684,9 @@ json Workspace::get_epub_reflow_page(const json& request) {
   if (asset_id.empty()) {
     throw CoreError("source_unavailable", "EPUB source asset is missing");
   }
-  sqlite3_int64 rowid = 0;
-  int64_t blob_size = 0;
-  if (!resolve_sqlite_blob_asset(doc.get(), asset_id, kMaxVectorSourceBytes,
-                                 rowid, blob_size)) {
-    throw CoreError("source_unavailable", "EPUB source asset cannot be streamed");
-  }
-  const MuPdfEpubReflowPage page = render_epub_reflow_page_from_blob(
-      doc.get(), rowid, blob_size, page_index, width, height, font_size);
+  const MuPdfEpubReflowPage page = book_sessions_->render_epub_reflow_page(
+      document_path(document_id), document_id, asset_id, page_index, width,
+      height, font_size);
   if (!page.ok) {
     throw CoreError("source_open_failed",
                     page.error.empty() ? "Unable to render reflowable EPUB page"
@@ -1651,6 +1698,81 @@ json Workspace::get_epub_reflow_page(const json& request) {
               {"height", page.height},
               {"svg", page.svg},
               {"text", page.text}};
+}
+
+RgbaRenderResult Workspace::render_book_page_rgba(
+    const std::string& document_id,
+    int32_t page_index,
+    double scale,
+    int32_t clip_x,
+    int32_t clip_y,
+    int32_t clip_w,
+    int32_t clip_h) {
+  std::lock_guard<std::mutex> guard(invoke_mutex_);
+  RgbaRenderResult out;
+  if (!safe_id(document_id)) {
+    out.error_code = "bad_request";
+    out.error_message = "Invalid documentId";
+    return out;
+  }
+  const fs::path path = document_path(document_id);
+  std::string format;
+  std::string asset_id;
+  try {
+    Database doc = open_document_db(path, true);
+    const json meta = load_document_meta(doc);
+    if (json_string(meta, "kind") != "book" || !meta.contains("book") ||
+        !meta["book"].is_object()) {
+      out.error_code = "not_a_book";
+      out.error_message = "Document is not a book";
+      return out;
+    }
+    const json& book = meta["book"];
+    if (book.value("encrypted", false)) {
+      out.error_code = "vector_unavailable";
+      out.error_message = "Encrypted book uses stored raster page snapshots";
+      return out;
+    }
+    format = json_string(book, "format");
+    if (format != "pdf" && format != "epub") {
+      out.error_code = "vector_unavailable";
+      out.error_message = "Unsupported book format";
+      return out;
+    }
+    asset_id = json_string(book, "assetId");
+    if (asset_id.empty()) {
+      out.error_code = "source_unavailable";
+      out.error_message = "Book source asset is missing";
+      return out;
+    }
+  } catch (const CoreError& e) {
+    out.error_code = e.code();
+    out.error_message = e.message();
+    return out;
+  } catch (const std::exception& e) {
+    out.error_code = "source_open_failed";
+    out.error_message = e.what();
+    return out;
+  }
+  return book_sessions_->render_page_rgba(path, document_id, asset_id, format,
+                                          page_index, scale, clip_x, clip_y,
+                                          clip_w, clip_h);
+}
+
+json Workspace::evict_book_session(const json& request) {
+  const auto doc_id = optional_string_field(request, "documentId");
+  if (doc_id && !doc_id->empty()) {
+    if (!safe_id(*doc_id)) {
+      throw CoreError("bad_request", "Invalid documentId");
+    }
+    book_sessions_->evict(*doc_id);
+  } else {
+    book_sessions_->clear();
+  }
+  return json{{"evicted", true},
+              {"activeSessions", book_sessions_->active_session_count()},
+              {"epubLayoutHits", book_sessions_->epub_layout_hits()},
+              {"displayListHits", book_sessions_->display_list_hits()}};
 }
 
 }  // namespace meowo

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -14,7 +15,68 @@ typedef _InvokeNative = Pointer<Utf8> Function(Uint64, Pointer<Utf8>, Pointer<Po
 typedef _InvokeDart = Pointer<Utf8> Function(int, Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 typedef _FreeNative = Void Function(Pointer<Utf8>);
 typedef _FreeDart = void Function(Pointer<Utf8>);
+typedef _BufferFreeNative = Void Function(Pointer<Uint8>);
+typedef _BufferFreeDart = void Function(Pointer<Uint8>);
 typedef _VersionNative = Pointer<Utf8> Function();
+typedef _RenderRgbaNative = Pointer<Uint8> Function(
+  Uint64,
+  Pointer<Utf8>,
+  Int32,
+  Double,
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _RenderRgbaDart = Pointer<Uint8> Function(
+  int,
+  Pointer<Utf8>,
+  int,
+  double,
+  int,
+  int,
+  int,
+  int,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Int32>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _GetPagePackedNative = Pointer<Uint8> Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Size>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _GetPagePackedDart = Pointer<Uint8> Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Size>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _SaveDocPackedNative = Pointer<Utf8> Function(
+  Uint64,
+  Pointer<Uint8>,
+  Size,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _SaveDocPackedDart = Pointer<Utf8> Function(
+  int,
+  Pointer<Uint8>,
+  int,
+  Pointer<Pointer<Utf8>>,
+);
+
+typedef RenderedRgbaBytes = ({
+  Uint8List pixels,
+  int width,
+  int height,
+  int stride,
+});
 
 /// Thin, synchronous wrapper around the C ABI.
 ///
@@ -32,6 +94,14 @@ class MeowoCore {
   late final _InvokeDart _invoke =
       _library.lookupFunction<_InvokeNative, _InvokeDart>('meowo_invoke');
   late final _FreeDart _free = _library.lookupFunction<_FreeNative, _FreeDart>('meowo_free');
+  late final _BufferFreeDart _bufferFree =
+      _library.lookupFunction<_BufferFreeNative, _BufferFreeDart>('meowo_buffer_free');
+  late final _RenderRgbaDart _renderRgba =
+      _library.lookupFunction<_RenderRgbaNative, _RenderRgbaDart>('meowo_render_book_page_rgba');
+  late final _GetPagePackedDart _getPagePacked =
+      _library.lookupFunction<_GetPagePackedNative, _GetPagePackedDart>('meowo_get_page_packed');
+  late final _SaveDocPackedDart _saveDocPacked =
+      _library.lookupFunction<_SaveDocPackedNative, _SaveDocPackedDart>('meowo_save_document_packed');
 
   static String? _cachedPath;
 
@@ -102,6 +172,126 @@ class MeowoCore {
       }
     } finally {
       malloc.free(payload);
+      calloc.free(error);
+    }
+  }
+
+  /// Renders a book page (or viewport-clipped high-DPI tile when
+  /// [clipW] > 0 && [clipH] > 0) directly to tightly packed RGBA8888 pixels.
+  RenderedRgbaBytes renderBookPageRgba(
+    String documentId,
+    int pageIndex,
+    double scale, {
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) {
+    if (_closed) {
+      throw MeowoException('invalid_handle', 'Library handle has already been closed.');
+    }
+    final docIdPtr = documentId.toNativeUtf8();
+    final outW = calloc<Int32>();
+    final outH = calloc<Int32>();
+    final outStride = calloc<Int32>();
+    final error = calloc<Pointer<Utf8>>();
+    try {
+      final raw = _renderRgba(
+        _handle,
+        docIdPtr,
+        pageIndex,
+        scale,
+        clipX,
+        clipY,
+        clipW,
+        clipH,
+        outW,
+        outH,
+        outStride,
+        error,
+      );
+      if (raw == nullptr) {
+        throw _parseError(error, _library, fallbackCode: 'render_failed');
+      }
+      try {
+        final w = outW.value;
+        final h = outH.value;
+        final stride = outStride.value;
+        if (w <= 0 || h <= 0 || stride < w * 4) {
+          throw MeowoException('bad_core', 'Core returned invalid RGBA dimensions.');
+        }
+        final totalBytes = stride * h;
+        final copy = Uint8List(totalBytes);
+        copy.setAll(0, raw.asTypedList(totalBytes));
+        return (pixels: copy, width: w, height: h, stride: stride);
+      } finally {
+        _bufferFree(raw);
+      }
+    } finally {
+      malloc.free(docIdPtr);
+      calloc.free(outW);
+      calloc.free(outH);
+      calloc.free(outStride);
+      calloc.free(error);
+    }
+  }
+
+  /// Loads one page in compact binary MPK1 format (zero JSON arrays for strokes).
+  Uint8List getPagePacked(Map<String, dynamic> args) {
+    if (_closed) {
+      throw MeowoException('invalid_handle', 'Library handle has already been closed.');
+    }
+    final payload = jsonEncode(args).toNativeUtf8();
+    final outSize = calloc<Size>();
+    final error = calloc<Pointer<Utf8>>();
+    try {
+      final raw = _getPagePacked(_handle, payload, outSize, error);
+      if (raw == nullptr) {
+        throw _parseError(error, _library, fallbackCode: 'core_call_failed');
+      }
+      try {
+        final len = outSize.value;
+        if (len <= 0) {
+          throw MeowoException('bad_core', 'Core returned empty MPK1 page payload.');
+        }
+        final copy = Uint8List(len);
+        copy.setAll(0, raw.asTypedList(len));
+        return copy;
+      } finally {
+        _bufferFree(raw);
+      }
+    } finally {
+      malloc.free(payload);
+      calloc.free(outSize);
+      calloc.free(error);
+    }
+  }
+
+  /// Saves a document batch in compact binary MPK1 format.
+  Map<String, dynamic> saveDocumentPacked(Uint8List payload) {
+    if (_closed) {
+      throw MeowoException('invalid_handle', 'Library handle has already been closed.');
+    }
+    final nativeBuf = malloc<Uint8>(payload.length);
+    final error = calloc<Pointer<Utf8>>();
+    try {
+      nativeBuf.asTypedList(payload.length).setAll(0, payload);
+      final result = _saveDocPacked(_handle, nativeBuf, payload.length, error);
+      if (result == nullptr) {
+        throw _parseError(error, _library, fallbackCode: 'core_call_failed');
+      }
+      try {
+        final decoded = jsonDecode(result.toDartString());
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return decoded.cast<String, dynamic>();
+        throw MeowoException('bad_core', 'Core returned non-object JSON for save_document_packed.');
+      } on FormatException catch (e) {
+        throw MeowoException('bad_core', 'Core returned invalid JSON: ${e.message}');
+      } finally {
+        _free(result);
+      }
+    } finally {
+      malloc.free(nativeBuf);
       calloc.free(error);
     }
   }

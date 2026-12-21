@@ -150,6 +150,19 @@ int main() {
     if (loaded_strokes["layers"][0]["elements"].size() != 20000) {
       throw std::runtime_error("stroke count mismatch");
     }
+    t = Clock::now();
+    const std::string packed_req =
+        json{{"documentId", strokes_id}, {"pageId", strokes_page}}.dump();
+    size_t packed_size = 0;
+    char* packed_err = nullptr;
+    uint8_t* packed_buf =
+        meowo_get_page_packed(handle, packed_req.c_str(), &packed_size, &packed_err);
+    if (!packed_buf) {
+      throw std::runtime_error("get_page_packed failed: " + error_text(packed_err));
+    }
+    metrics["load_20k_strokes_packed_ms"] = ms_since(t);
+    metrics["load_20k_strokes_packed_bytes"] = packed_size;
+    meowo_buffer_free(packed_buf);
     double single_total_ms = 0;
     for (int i = 0; i < 50; ++i) {
       const std::string id = "single-" + std::to_string(i);

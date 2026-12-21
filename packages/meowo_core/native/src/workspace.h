@@ -1,14 +1,17 @@
 #pragma once
 
+#include "book_session_cache.h"
 #include "common/platform_fs.h"
 #include "common/sqlite.h"
 #include "common/util.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace meowo {
 
@@ -24,6 +27,17 @@ class Workspace {
   json invoke(const json& request);
   json info();
 
+  // Binary fast-path APIs (serialized under invoke_mutex_).
+  RgbaRenderResult render_book_page_rgba(const std::string& document_id,
+                                         int32_t page_index,
+                                         double scale,
+                                         int32_t clip_x,
+                                         int32_t clip_y,
+                                         int32_t clip_w,
+                                         int32_t clip_h);
+  std::vector<uint8_t> get_page_packed(const json& request);
+  json save_document_packed(const uint8_t* payload, size_t payload_size);
+
  private:
   enum class ProbeStatus { kValid, kInvalidFormat, kUnavailable };
   struct ProbeResult {
@@ -36,6 +50,7 @@ class Workspace {
   bool read_only_ = false;
   AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
+  std::unique_ptr<BookSessionCache> book_sessions_;
   std::optional<std::string> legacy_backup_;
   std::mutex invoke_mutex_;
 
@@ -97,6 +112,7 @@ class Workspace {
   json list_assets(const json& request);
   json delete_asset(const json& request);
   json export_document(const json& request);
+  json import_document(const json& request);
   json export_markdown(const json& request);
 
   // Book / PDF ops (implemented in book_ops.cpp).
@@ -109,6 +125,7 @@ class Workspace {
   json get_book_page_reader_data(const json& request);
   json search_book_text(const json& request);
   json get_epub_reflow_page(const json& request);
+  json evict_book_session(const json& request);
 
   friend struct BookOpsAccess;
 };

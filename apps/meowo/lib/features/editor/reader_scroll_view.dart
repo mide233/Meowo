@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_smoother.dart';

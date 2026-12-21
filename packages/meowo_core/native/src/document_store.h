@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace meowo {
@@ -42,8 +43,27 @@ struct SaveDocumentResult {
 };
 
 json load_page(Database& db, const std::string& page_id, int page_index);
+// Encodes a page in compact binary MPK1 format (JSON header without stroke
+// point arrays + raw little-endian float32[3] stroke table).
+std::vector<uint8_t> load_page_packed(Database& db, const std::string& page_id,
+                                      int page_index);
+
 SaveDocumentResult save_document_file_detailed(const std::filesystem::path& path,
                                                const json& request);
+// Decodes an MPK1 binary save payload and commits it atomically.
+// Outputs the target documentId so Workspace can sync its catalog.
+SaveDocumentResult save_document_file_packed(
+    const std::filesystem::path& path, const json& request,
+    const std::unordered_map<std::string, std::vector<uint8_t>>& packed_blobs);
+
+// Parses an MPK1 binary buffer into its JSON header and validated MPT1
+// points_blob table (keyed by stroke element id).
+struct PackedRequest {
+  json header;
+  std::unordered_map<std::string, std::vector<uint8_t>> stroke_blobs;
+};
+PackedRequest decode_mpk1_request(const uint8_t* payload, size_t payload_size);
+
 json save_document_file(const std::filesystem::path& path, const json& request);
 json update_document_title(const std::filesystem::path& path,
                            const std::string& title);

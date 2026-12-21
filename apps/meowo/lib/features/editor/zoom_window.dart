@@ -461,6 +461,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               document: controller.meta,
                               page: page,
                               images: images,
+                              raster: controller.currentRaster,
+                              rasterTile: controller.currentZoomTile,
                               vector: controller.currentVector,
                               box: syncedBox,
                               scale: scale,
@@ -499,6 +501,8 @@ class _ZoomWindowPainter extends CustomPainter {
     required this.document,
     required this.page,
     required this.images,
+    required this.raster,
+    required this.rasterTile,
     required this.vector,
     required this.box,
     required this.scale,
@@ -508,6 +512,8 @@ class _ZoomWindowPainter extends CustomPainter {
   final DocumentMeta document;
   final PageModel page;
   final Map<String, ui.Image> images;
+  final dynamic raster;
+  final dynamic rasterTile;
   final dynamic vector;
   final Rect box;
   final double scale;
@@ -524,6 +530,8 @@ class _ZoomWindowPainter extends CustomPainter {
       document: document,
       page: page,
       images: images,
+      raster: raster,
+      rasterTile: rasterTile,
       vector: vector,
       paintBackground: true,
       paintStrokes: true,

@@ -142,6 +142,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importMarkdown => '导入 Markdown';
 
   @override
+  String get importMeowo => '导入 .meowo 笔记包';
+
+  @override
   String get searchHint => '搜索文档';
 
   @override

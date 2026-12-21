@@ -156,6 +156,33 @@ class _FakeRepository implements MeowoRepository {
   @override
   String get libraryRoot => '';
 
+  @override
+  bool get supportsNativeRgbaRender => false;
+
+  @override
+  void dispose() {}
+
+  @override
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
+    String documentId,
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async => null;
+
+  @override
+  Future<void> evictBookSession([String? documentId]) async {}
+
+  @override
+  Future<ImportResult> importDocument(
+    String path, {
+    String? title,
+    String? folderId,
+  }) => throw UnimplementedError();
+
   final List<String> settingReads = [];
   final List<({String key, String? value})> settingWrites = [];
   Object? setSettingError;
@@ -401,6 +428,7 @@ class _FakeRepository implements MeowoRepository {
     String password = '',
     String? title,
     String progressPath = '',
+    bool preRenderSnapshots = false,
   }) async =>
       throw UnimplementedError();
 

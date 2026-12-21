@@ -24,8 +24,12 @@ constexpr double kMaxPageDimensionPt = 20000.0;
 constexpr double kMaxPageMarginPt = 1200.0;
 constexpr size_t kMaxPageTextContentBytes = 256ull * 1024ull;
 constexpr uint32_t kStrokePointsBlobMagic = 0x3154504Du;  // "MPT1" little-endian
+constexpr uint32_t kPackedWireMagic = 0x314B504Du;        // "MPK1" little-endian
 constexpr size_t kStrokePointsBlobHeaderBytes = 8;
 constexpr size_t kStrokePointsBlobPointBytes = 12;
+constexpr size_t kMaxPackedJsonBytes = 64ull * 1024ull * 1024ull;
+constexpr uint32_t kMaxPackedStrokes = 500000u;
+constexpr uint32_t kMaxPackedPointsPerStroke = 1000000u;
 
 void write_le_u32(uint8_t* dst, uint32_t value) {
   dst[0] = static_cast<uint8_t>(value & 0xFFu);
@@ -636,7 +640,10 @@ void insert_or_update_layer(Database& db, const json& layer) {
   stmt.step_done();
 }
 
-void insert_or_update_element(Database& db, const json& item, bool v3) {
+void insert_or_update_element(
+    Database& db, const json& item, bool v3,
+    const std::unordered_map<std::string, std::vector<uint8_t>>* packed_blobs =
+        nullptr) {
   if (!item.is_object()) throw CoreError("bad_request", "Element must be an object");
   const std::string id = require_string_field(item, "id");
   const std::string layer_id = require_string_field(item, "layerId");
@@ -661,13 +668,28 @@ void insert_or_update_element(Database& db, const json& item, bool v3) {
       throw CoreError("bad_request", "Element references a missing layer");
     }
   }
+  const std::vector<uint8_t>* external_blob = nullptr;
+  if (packed_blobs && type == "stroke") {
+    const auto found = packed_blobs->find(id);
+    if (found != packed_blobs->end()) external_blob = &found->second;
+  }
   if (v3) {
     std::vector<uint8_t> packed_points;
-    bool has_points_blob = false;
+    const std::vector<uint8_t>* blob_to_store = nullptr;
     std::string stored_json;
-    if (type == "stroke" && data.contains("points") && data["points"].is_array()) {
+    if (external_blob != nullptr) {
+      blob_to_store = external_blob;
+      if (data.contains("points")) {
+        json slim = data;
+        slim.erase("points");
+        stored_json = slim.dump();
+      } else {
+        stored_json = data.dump();
+      }
+    } else if (type == "stroke" && data.contains("points") &&
+               data["points"].is_array()) {
       packed_points = pack_stroke_points_blob(data["points"]);
-      has_points_blob = true;
+      blob_to_store = &packed_points;
       json slim = data;
       slim.erase("points");
       stored_json = slim.dump();
@@ -686,13 +708,21 @@ void insert_or_update_element(Database& db, const json& item, bool v3) {
     stmt.bind_int(3, index);
     stmt.bind_text(4, type);
     stmt.bind_text(5, stored_json);
-    if (has_points_blob) {
-      stmt.bind_blob(6, packed_points.data(), packed_points.size());
+    if (blob_to_store != nullptr) {
+      stmt.bind_blob(6, blob_to_store->data(), blob_to_store->size());
     } else {
       stmt.bind_null(6);
     }
     stmt.step_done();
     return;
+  }
+  std::string legacy_json;
+  if (external_blob != nullptr) {
+    json expanded = data;
+    expanded["points"] = unpack_stroke_points_blob(*external_blob);
+    legacy_json = expanded.dump();
+  } else {
+    legacy_json = data.dump();
   }
   Statement stmt(
       db.get(),
@@ -705,7 +735,7 @@ void insert_or_update_element(Database& db, const json& item, bool v3) {
   stmt.bind_text(2, layer_id);
   stmt.bind_int(3, index);
   stmt.bind_text(4, type);
-  stmt.bind_text(5, data.dump());
+  stmt.bind_text(5, legacy_json);
   stmt.step_done();
 }
 
@@ -1342,8 +1372,284 @@ json load_page(Database& db, const std::string& page_id, int page_index) {
   return page;
 }
 
-SaveDocumentResult save_document_file_detailed(const fs::path& path,
-                                               const json& request) {
+std::vector<uint8_t> load_page_packed(Database& db, const std::string& page_id,
+                                      int page_index) {
+  std::string resolved_id = page_id;
+  if (resolved_id.empty()) {
+    Statement stmt(db.get(), "SELECT id FROM pages WHERE page_index=?;");
+    stmt.bind_int(1, page_index);
+    if (!stmt.step_row()) throw CoreError("page_not_found", "Page not found");
+    resolved_id = stmt.column_text(0);
+  }
+  const bool v3 = db_is_schema_v3(db);
+  Statement page_stmt(
+      db.get(),
+      v3 ? "SELECT id, page_index, width, height, background, is_note_page, source_index, "
+           "source_asset_id, body_json, text_content, margin_json FROM pages WHERE id=?;"
+         : "SELECT id, page_index, width, height, background, is_note_page, source_index, "
+           "source_asset_id, body_json, text_content FROM pages WHERE id=?;");
+  page_stmt.bind_text(1, resolved_id);
+  if (!page_stmt.step_row()) throw CoreError("page_not_found", "Page not found");
+  json body = nullptr;
+  if (!page_stmt.is_null(8)) {
+    body = parse_json_strict(page_stmt.column_text(8), "pages.body_json");
+    if (!body.is_object()) {
+      throw CoreError("invalid_document_format", "Page body must be an object");
+    }
+  }
+  constexpr size_t kMaxPageTextBytes = kMaxPageTextContentBytes;
+  const std::string text_content =
+      truncate_utf8(sanitize_utf8(page_stmt.column_text(9)), kMaxPageTextBytes);
+  json page{{"id", page_stmt.column_text(0)},
+            {"index", page_stmt.column_int(1)},
+            {"width", page_stmt.column_double(2)},
+            {"height", page_stmt.column_double(3)},
+            {"background", page_stmt.column_text(4)},
+            {"isNotePage", page_stmt.column_int(5) != 0},
+            {"sourceIndex", page_stmt.is_null(6) ? json(nullptr) : json(page_stmt.column_int(6))},
+            {"sourceAssetId", page_stmt.is_null(7) ? json(nullptr) : json(page_stmt.column_text(7))},
+            {"body", std::move(body)},
+            {"textContent", text_content}};
+  if (v3 && !page_stmt.is_null(10)) {
+    const std::string raw_margin = page_stmt.column_text(10);
+    if (!raw_margin.empty() && raw_margin != "{}") {
+      const json parsed_json = parse_json_strict(raw_margin, "pages.margin_json");
+      const ParsedMargins parsed =
+          parse_and_validate_margins(parsed_json, "invalid_document_format");
+      if (!parsed.is_zero()) page["margins"] = parsed.to_json();
+    }
+  }
+
+  struct PackedStrokeEntry {
+    std::string id;
+    uint32_t point_count = 0;
+    // Raw little-endian float32[3] * point_count bytes.
+    std::vector<uint8_t> raw_floats;
+  };
+  std::vector<PackedStrokeEntry> packed_strokes;
+  size_t stroke_table_bytes = 4;  // uint32 stroke_count
+
+  json layers = json::array();
+  Statement layer_stmt(
+      db.get(),
+      "SELECT id, layer_index, name, visible, locked, opacity FROM layers "
+      "WHERE page_id=? ORDER BY layer_index, id;");
+  layer_stmt.bind_text(1, resolved_id);
+  while (layer_stmt.step_row()) {
+    json layer{{"id", layer_stmt.column_text(0)},
+               {"index", layer_stmt.column_int(1)},
+               {"name", layer_stmt.column_text(2)},
+               {"visible", layer_stmt.column_int(3) != 0},
+               {"locked", layer_stmt.column_int(4) != 0},
+               {"opacity", layer_stmt.column_double(5)}};
+    json elements = json::array();
+    Statement element_stmt(
+        db.get(),
+        v3 ? "SELECT id, kind, data_json, points_blob FROM elements WHERE layer_id=? "
+             "ORDER BY element_index, id;"
+           : "SELECT id, kind, data_json FROM elements WHERE layer_id=? "
+             "ORDER BY element_index, id;");
+    element_stmt.bind_text(1, layer["id"].get<std::string>());
+    while (element_stmt.step_row()) {
+      const std::string element_id = element_stmt.column_text(0);
+      const std::string kind = element_stmt.column_text(1);
+      json parsed = parse_json_strict(element_stmt.column_text(2), "elements.data_json");
+      if (!parsed.is_object() || json_string(parsed, "id") != element_id ||
+          json_string(parsed, "type") != kind) {
+        throw CoreError("invalid_document_format", "Element metadata does not match its row");
+      }
+      if (kind == "stroke") {
+        if (v3 && !element_stmt.is_null(3)) {
+          const std::vector<uint8_t> blob = element_stmt.column_blob(3);
+          if (blob.size() < kStrokePointsBlobHeaderBytes ||
+              read_le_u32(blob.data()) != kStrokePointsBlobMagic) {
+            throw CoreError("invalid_document_format", "Corrupt stroke points_blob");
+          }
+          const uint32_t count = read_le_u32(blob.data() + 4);
+          const size_t raw_bytes =
+              static_cast<size_t>(count) * kStrokePointsBlobPointBytes;
+          if (blob.size() != kStrokePointsBlobHeaderBytes + raw_bytes) {
+            throw CoreError("invalid_document_format", "Stroke points_blob size mismatch");
+          }
+          const uint8_t* ptr = blob.data() + kStrokePointsBlobHeaderBytes;
+          for (uint32_t i = 0; i < count; ++i) {
+            const float x = read_le_f32(ptr);
+            const float y = read_le_f32(ptr + 4);
+            const float p = read_le_f32(ptr + 8);
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(p)) {
+              throw CoreError("invalid_document_format", "Non-finite value in points_blob");
+            }
+            ptr += kStrokePointsBlobPointBytes;
+          }
+          parsed.erase("points");
+          try {
+            validate_element_payload(parsed);
+          } catch (const CoreError&) {
+            throw CoreError("invalid_document_format", "Element data is invalid");
+          }
+          PackedStrokeEntry entry;
+          entry.id = element_id;
+          entry.point_count = count;
+          entry.raw_floats.assign(blob.begin() + kStrokePointsBlobHeaderBytes,
+                                  blob.end());
+          stroke_table_bytes += 4 + entry.id.size() + 4 + entry.raw_floats.size();
+          packed_strokes.push_back(std::move(entry));
+        } else {
+          try {
+            validate_element_payload(parsed);
+          } catch (const CoreError&) {
+            throw CoreError("invalid_document_format", "Element data is invalid");
+          }
+          if (parsed.contains("points") && parsed["points"].is_array()) {
+            const std::vector<uint8_t> mpt1 = pack_stroke_points_blob(parsed["points"]);
+            const uint32_t count = read_le_u32(mpt1.data() + 4);
+            parsed.erase("points");
+            PackedStrokeEntry entry;
+            entry.id = element_id;
+            entry.point_count = count;
+            entry.raw_floats.assign(mpt1.begin() + kStrokePointsBlobHeaderBytes,
+                                    mpt1.end());
+            stroke_table_bytes += 4 + entry.id.size() + 4 + entry.raw_floats.size();
+            packed_strokes.push_back(std::move(entry));
+          }
+        }
+      } else {
+        try {
+          validate_element_payload(parsed);
+        } catch (const CoreError&) {
+          throw CoreError("invalid_document_format", "Element data is invalid");
+        }
+      }
+      elements.push_back(std::move(parsed));
+    }
+    layer["elements"] = std::move(elements);
+    layers.push_back(std::move(layer));
+  }
+  page["layers"] = std::move(layers);
+
+  const std::string header_json = json_dump(page);
+  if (header_json.size() > kMaxPackedJsonBytes) {
+    throw CoreError("internal_error", "Packed page header exceeds safety limit");
+  }
+  std::vector<uint8_t> out;
+  out.resize(8 + header_json.size() + stroke_table_bytes);
+  uint8_t* dst = out.data();
+  write_le_u32(dst, kPackedWireMagic);
+  write_le_u32(dst + 4, static_cast<uint32_t>(header_json.size()));
+  dst += 8;
+  if (!header_json.empty()) {
+    std::memcpy(dst, header_json.data(), header_json.size());
+    dst += header_json.size();
+  }
+  write_le_u32(dst, static_cast<uint32_t>(packed_strokes.size()));
+  dst += 4;
+  for (const auto& entry : packed_strokes) {
+    write_le_u32(dst, static_cast<uint32_t>(entry.id.size()));
+    dst += 4;
+    if (!entry.id.empty()) {
+      std::memcpy(dst, entry.id.data(), entry.id.size());
+      dst += entry.id.size();
+    }
+    write_le_u32(dst, entry.point_count);
+    dst += 4;
+    if (!entry.raw_floats.empty()) {
+      std::memcpy(dst, entry.raw_floats.data(), entry.raw_floats.size());
+      dst += entry.raw_floats.size();
+    }
+  }
+  return out;
+}
+
+PackedRequest decode_mpk1_request(const uint8_t* payload, size_t payload_size) {
+  if (!payload || payload_size < 12) {
+    throw CoreError("bad_request", "MPK1 payload is truncated");
+  }
+  if (read_le_u32(payload) != kPackedWireMagic) {
+    throw CoreError("bad_request", "Unknown MPK1 payload magic");
+  }
+  const uint32_t json_len = read_le_u32(payload + 4);
+  if (json_len == 0 || json_len > kMaxPackedJsonBytes ||
+      static_cast<size_t>(json_len) > payload_size - 12) {
+    throw CoreError("bad_request", "MPK1 header length is invalid");
+  }
+  const std::string_view header_view(reinterpret_cast<const char*>(payload + 8),
+                                     json_len);
+  if (!is_valid_utf8_view(header_view)) {
+    throw CoreError("bad_request", "MPK1 header is not valid UTF-8");
+  }
+  PackedRequest out;
+  try {
+    out.header = json::parse(header_view.begin(), header_view.end());
+  } catch (const nlohmann::json::exception& e) {
+    throw CoreError("bad_request", std::string("Invalid MPK1 JSON: ") + e.what());
+  }
+  if (!out.header.is_object()) {
+    throw CoreError("bad_request", "MPK1 header must be a JSON object");
+  }
+
+  size_t pos = 8 + static_cast<size_t>(json_len);
+  if (pos + 4 > payload_size) {
+    throw CoreError("bad_request", "MPK1 stroke count is missing");
+  }
+  const uint32_t stroke_count = read_le_u32(payload + pos);
+  pos += 4;
+  if (stroke_count > kMaxPackedStrokes) {
+    throw CoreError("bad_request", "MPK1 stroke count exceeds limit");
+  }
+  out.stroke_blobs.reserve(stroke_count);
+  for (uint32_t s = 0; s < stroke_count; ++s) {
+    if (pos + 4 > payload_size) {
+      throw CoreError("bad_request", "MPK1 stroke id length is truncated");
+    }
+    const uint32_t id_len = read_le_u32(payload + pos);
+    pos += 4;
+    if (id_len == 0 || id_len > 128 || pos + id_len + 4 > payload_size) {
+      throw CoreError("bad_request", "MPK1 stroke id is invalid");
+    }
+    std::string id(reinterpret_cast<const char*>(payload + pos), id_len);
+    pos += id_len;
+    if (!safe_id(id)) {
+      throw CoreError("bad_request", "MPK1 stroke id contains invalid characters");
+    }
+    const uint32_t pt_count = read_le_u32(payload + pos);
+    pos += 4;
+    if (pt_count > kMaxPackedPointsPerStroke) {
+      throw CoreError("bad_request", "MPK1 stroke point count exceeds limit");
+    }
+    const size_t raw_bytes =
+        static_cast<size_t>(pt_count) * kStrokePointsBlobPointBytes;
+    if (raw_bytes > payload_size - pos) {
+      throw CoreError("bad_request", "MPK1 stroke points are truncated");
+    }
+    const uint8_t* ptr = payload + pos;
+    for (uint32_t i = 0; i < pt_count; ++i) {
+      const float x = read_le_f32(ptr);
+      const float y = read_le_f32(ptr + 4);
+      const float p = read_le_f32(ptr + 8);
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(p)) {
+        throw CoreError("bad_request", "MPK1 stroke point contains non-finite float");
+      }
+      ptr += kStrokePointsBlobPointBytes;
+    }
+    std::vector<uint8_t> mpt1(kStrokePointsBlobHeaderBytes + raw_bytes);
+    write_le_u32(mpt1.data(), kStrokePointsBlobMagic);
+    write_le_u32(mpt1.data() + 4, pt_count);
+    if (raw_bytes > 0) {
+      std::memcpy(mpt1.data() + kStrokePointsBlobHeaderBytes, payload + pos,
+                  raw_bytes);
+    }
+    pos += raw_bytes;
+    out.stroke_blobs[std::move(id)] = std::move(mpt1);
+  }
+  if (pos != payload_size) {
+    throw CoreError("bad_request", "MPK1 payload has trailing bytes");
+  }
+  return out;
+}
+
+SaveDocumentResult save_document_file_packed(
+    const fs::path& path, const json& request,
+    const std::unordered_map<std::string, std::vector<uint8_t>>& packed_blobs) {
   Database db = open_document_db(path);
   const bool v3 = db_is_schema_v3(db);
   Transaction tx(db);
@@ -1397,9 +1703,6 @@ SaveDocumentResult save_document_file_detailed(const fs::path& path,
     }
   }
 
-  // Page upserts. Book source content is read-only: geometry/source fields,
-  // page body and extracted text cannot be modified, while annotations are
-  // stored as ordinary elements on the source page's layers.
   if (request.contains("upsertPages")) {
     if (!request["upsertPages"].is_array()) {
       throw CoreError("bad_request", "upsertPages must be an array");
@@ -1534,7 +1837,8 @@ SaveDocumentResult save_document_file_detailed(const fs::path& path,
           if (el_type == "text" || el_type == "attachment") catalog_dirty = true;
         }
       }
-      insert_or_update_element(db, item, v3);
+      insert_or_update_element(db, item, v3,
+                               packed_blobs.empty() ? nullptr : &packed_blobs);
     }
   }
 
@@ -1607,6 +1911,12 @@ SaveDocumentResult save_document_file_detailed(const fs::path& path,
   tx.commit();
   return SaveDocumentResult{json{{"updatedAt", updated_at}}, catalog_dirty,
                             updated_at};
+}
+
+SaveDocumentResult save_document_file_detailed(const fs::path& path,
+                                               const json& request) {
+  static const std::unordered_map<std::string, std::vector<uint8_t>> kEmptyBlobs;
+  return save_document_file_packed(path, request, kEmptyBlobs);
 }
 
 json save_document_file(const fs::path& path, const json& request) {

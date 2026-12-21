@@ -44,6 +44,7 @@
   "importPdf": "导入 PDF",
   "importEpub": "导入 EPUB",
   "importMarkdown": "导入 Markdown",
+  "importMeowo": "导入 .meowo 笔记包",
   "searchHint": "搜索文档",
   "sortBy": "排序",
   "sortUpdated": "最近修改",

@@ -122,6 +122,9 @@ class _ScrollPerfRepository extends MeowoRepository {
     }
   }
 
+  @override
+  bool get supportsNativeRgbaRender => false;
+
   final DocumentOpenResult opened;
   final Map<String, PageModel> models = {};
   final Map<String, String> settings = {};

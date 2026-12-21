@@ -821,6 +821,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
             title: Text(l10n.importMarkdown),
           ),
         ),
+        PopupMenuItem(
+          value: ImportKind.meowo,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: Text(l10n.importMeowo),
+          ),
+        ),
       ],
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 8),
@@ -1277,17 +1286,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ImportKind.pdf => const ['application/pdf'],
           ImportKind.epub => const ['application/epub+zip'],
           ImportKind.markdown => const ['text/markdown', 'text/plain'],
+          ImportKind.meowo => const ['application/octet-stream'],
         },
         extensions: switch (kind) {
           ImportKind.pdf => const ['pdf'],
           ImportKind.epub => const ['epub'],
           ImportKind.markdown => const ['md', 'markdown'],
+          ImportKind.meowo => const ['meowo'],
         },
       );
       if (picked == null || !mounted) return;
       final inputPath = picked.path;
       var password = '';
-      if (kind != ImportKind.markdown) {
+      if (kind == ImportKind.pdf || kind == ImportKind.epub) {
         ProbeInfo? probe;
         while (mounted) {
           try {
@@ -1945,6 +1956,7 @@ class _ImportOverlay extends StatelessWidget {
       ImportKind.pdf => 'PDF',
       ImportKind.epub => 'EPUB',
       ImportKind.markdown => 'Markdown',
+      ImportKind.meowo => 'Meowo',
       null => '',
     };
     final phaseLabel = switch (workspace.importPhase) {

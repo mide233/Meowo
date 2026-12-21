@@ -11,6 +11,8 @@ namespace meowo {
 struct MuPdfPage {
   double width = 0;
   double height = 0;
+  // Populated directly in memory by inspect_pdf_for_lazy_import (bounded 256 KiB).
+  std::string text;
 };
 
 struct MuPdfResult {
@@ -81,6 +83,14 @@ struct MuPdfEpubReflowPage {
 MuPdfEpubReflowPage render_epub_reflow_page_from_blob(
     sqlite3* db, int64_t rowid, int64_t size, int pageIndex, double width,
     double height, double fontSize);
+
+// Fast lazy-import path for unencrypted PDFs: reads page dimensions and
+// extracts bounded search text directly into memory without rendering PNGs or
+// creating temporary files on disk.
+MuPdfResult inspect_pdf_for_lazy_import(const std::string& sourcePath,
+                                        const std::string& password,
+                                        int maxPages,
+                                        const std::string& progressPath = "");
 
 // Renders a PDF or EPUB to page-0001.png ... in outputDir using MuPDF.
 // The caller owns outputDir and must clean it up. Text is written alongside

@@ -14,7 +14,7 @@ enum LibraryFilter { all, favorites, trash }
 
 enum LibrarySort { updated, opened, created, title }
 
-enum ImportKind { pdf, epub, markdown }
+enum ImportKind { pdf, epub, markdown, meowo }
 
 class _SignalNotifier extends ChangeNotifier {
   void emit() => notifyListeners();
@@ -882,6 +882,11 @@ class WorkspaceController extends ChangeNotifier {
       final ImportResult result;
       if (kind == ImportKind.markdown) {
         result = await repository.importMarkdown(path, progressPath: progressPath);
+      } else if (kind == ImportKind.meowo) {
+        result = await repository.importDocument(
+          path,
+          folderId: selectedFolderId,
+        );
       } else {
         result = await repository.importBook(
           path,
@@ -925,6 +930,7 @@ class WorkspaceController extends ChangeNotifier {
       tab.dispose();
     }
     _tabs.clear();
+    repository.dispose();
     _themeLocaleNotifier.dispose();
     super.dispose();
   }

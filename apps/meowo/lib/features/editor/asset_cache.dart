@@ -8,6 +8,46 @@ import 'package:flutter/foundation.dart';
 
 import '../../data/repository.dart';
 
+const String _assetTempPrefix = 'meowo-assets-';
+
+/// Removes stale `meowo-assets-<docId>` extraction directories from
+/// [rootDir] (defaults to [Directory.systemTemp]). Only deletes real
+/// directories (never symlinks) that are not in [activeDocumentIds] and older
+/// than [maxAge]. Swallows all I/O errors so startup is never blocked.
+Future<int> cleanupStaleAssetTempDirs({
+  Directory? rootDir,
+  Set<String> activeDocumentIds = const {},
+  Duration maxAge = const Duration(hours: 24),
+  int maxDeletes = 64,
+}) async {
+  final root = rootDir ?? Directory.systemTemp;
+  var deleted = 0;
+  try {
+    if (!await root.exists()) return 0;
+    final cutoff = DateTime.now().subtract(maxAge);
+    await for (final entity in root.list(followLinks: false)) {
+      if (deleted >= maxDeletes) break;
+      try {
+        final type = await FileSystemEntity.type(entity.path, followLinks: false);
+        if (type != FileSystemEntityType.directory) continue;
+        final name = entity.path.split(Platform.pathSeparator).last;
+        if (!name.startsWith(_assetTempPrefix)) continue;
+        final docId = name.substring(_assetTempPrefix.length);
+        if (docId.isEmpty || activeDocumentIds.contains(docId)) continue;
+        final stat = await entity.stat();
+        if (stat.modified.isAfter(cutoff)) continue;
+        await Directory(entity.path).delete(recursive: true);
+        deleted++;
+      } catch (_) {
+        // Ignore individual entry races/permissions.
+      }
+    }
+  } catch (_) {
+    // Best-effort cleanup.
+  }
+  return deleted;
+}
+
 /// Keeps decoded images alive for a batch consumer (e.g. PDF/PNG rendering).
 ///
 /// Call [release] in a `finally` block once the caller no longer paints the

@@ -362,6 +362,12 @@ abstract class AppLocalizations {
   /// **'Import Markdown'**
   String get importMarkdown;
 
+  /// No description provided for @importMeowo.
+  ///
+  /// In en, this message translates to:
+  /// **'Import .meowo package'**
+  String get importMeowo;
+
   /// No description provided for @searchHint.
   ///
   /// In en, this message translates to:

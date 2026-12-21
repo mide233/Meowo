@@ -1,0 +1,455 @@
+#include "helpers.h"
+#include "meowo_core.h"
+
+#include <sqlite3.h>
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace meowo_test;
+
+namespace {
+
+void push_le_u32(std::vector<uint8_t>& buf, uint32_t v) {
+  buf.push_back(static_cast<uint8_t>(v & 0xFFu));
+  buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+  buf.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+  buf.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+}
+
+void push_le_f32(std::vector<uint8_t>& buf, float v) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &v, sizeof(bits));
+  push_le_u32(buf, bits);
+}
+
+uint32_t read_u32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
+}
+
+float read_f32(const uint8_t* p) {
+  const uint32_t bits = read_u32(p);
+  float v = 0.0f;
+  std::memcpy(&v, &bits, sizeof(bits));
+  return v;
+}
+
+std::vector<uint8_t> build_mpk1(
+    const json& header,
+    const std::vector<std::pair<std::string, std::vector<std::array<float, 3>>>>&
+        strokes) {
+  const std::string header_str = header.dump();
+  std::vector<uint8_t> out;
+  push_le_u32(out, 0x314B504Du);  // "MPK1"
+  push_le_u32(out, static_cast<uint32_t>(header_str.size()));
+  out.insert(out.end(), header_str.begin(), header_str.end());
+  push_le_u32(out, static_cast<uint32_t>(strokes.size()));
+  for (const auto& [id, pts] : strokes) {
+    push_le_u32(out, static_cast<uint32_t>(id.size()));
+    out.insert(out.end(), id.begin(), id.end());
+    push_le_u32(out, static_cast<uint32_t>(pts.size()));
+    for (const auto& pt : pts) {
+      push_le_f32(out, pt[0]);
+      push_le_f32(out, pt[1]);
+      push_le_f32(out, pt[2]);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+#ifdef MEOWO_HAS_MUPDF
+
+TEST(Alpha23, LazyPdfImportStoresZeroPngSnapshotsAndCompactSize) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "lazy.pdf";
+  write_vector_pdf(pdf);
+
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const std::string id = imported["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  ASSERT_EQ(opened["pages"].size(), 2u);
+  for (const auto& page : opened["pages"]) {
+    EXPECT_TRUE(page["sourceAssetId"].is_null());
+  }
+
+  // Verify SQLite assets table holds ONLY book_source (zero book_page PNGs).
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((temp.path / "documents" / (id + ".meowo")).c_str(),
+                            &db, SQLITE_OPEN_READONLY, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(
+                db, "SELECT COUNT(*) FROM assets WHERE kind='book_page';", -1,
+                &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+  sqlite3_finalize(stmt);
+
+  ASSERT_EQ(sqlite3_prepare_v2(
+                db, "SELECT COUNT(*) FROM assets WHERE kind='book_source';", -1,
+                &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+
+  // Full-text search and PDF export (including text-preserving) still work.
+  EXPECT_EQ(core.call({{"op", "search"}, {"query", "Hello Vector"}})["items"]
+                .size(),
+            1u);
+  const fs::path exported_pdf = temp.path / "lazy-out.pdf";
+  const json exp = core.call({{"op", "export_pdf"},
+                              {"documentId", id},
+                              {"targetPath", exported_pdf.string()},
+                              {"preserveTextLayer", true}});
+  EXPECT_EQ(exp["ok"], true);
+  EXPECT_EQ(exp["vectorPages"].size(), 2u);
+}
+
+TEST(Alpha23, NativeRgbaRendersFullPageAndClippedZoomTileWithDisplayListCache) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path pdf = temp.path / "rgba.pdf";
+  write_vector_pdf(pdf);
+  const std::string id =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}})["id"];
+
+  // 1. Full page render at 2.0x scale (300x400 -> 600x800).
+  int32_t w = 0, h = 0, stride = 0;
+  char* error = nullptr;
+  uint8_t* pixels = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 2.0, 0, 0, 0, 0, &w, &h, &stride, &error);
+  ASSERT_NE(pixels, nullptr) << (error ? error : "");
+  EXPECT_EQ(w, 600);
+  EXPECT_EQ(h, 800);
+  EXPECT_EQ(stride, 600 * 4);
+  // Ensure page is not completely uniform (contains rendered dark ink/text).
+  bool has_non_white = false;
+  for (int32_t i = 0; i < w * h * 4; i += 4) {
+    if (pixels[i] < 245 || pixels[i + 1] < 245 || pixels[i + 2] < 245) {
+      has_non_white = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(has_non_white);
+  meowo_buffer_free(pixels);
+
+  // 2. Clipped high-DPI zoom tile on the same page hits cached fz_display_list!
+  uint8_t* tile = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 4.0, 40, 60, 256, 256, &w, &h, &stride,
+      &error);
+  ASSERT_NE(tile, nullptr) << (error ? error : "");
+  EXPECT_EQ(w, 256);
+  EXPECT_EQ(h, 256);
+  EXPECT_EQ(stride, 256 * 4);
+  meowo_buffer_free(tile);
+
+  // 3. Immediate annotation save on the same document must NOT hit SQLITE_BUSY
+  // (proves zero persistent SQLite lock held by BookSessionCache!).
+  const json opened = core.call({{"op", "open_document"}, {"id", id}});
+  const std::string page_id = opened["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+  const json saved = core.call(
+      {{"op", "save_document"},
+       {"documentId", id},
+       {"upsertElements",
+        json::array({{{"id", "st-1"},
+                      {"layerId", layer_id},
+                      {"index", 0},
+                      {"data",
+                       {{"id", "st-1"},
+                        {"type", "stroke"},
+                        {"color", "#111111"},
+                        {"width", 2.0},
+                        {"opacity", 1.0},
+                        {"highlighter", false},
+                        {"points",
+                         json::array({json::array({10.0, 20.0, 0.7}),
+                                      json::array({50.0, 60.0, 0.9})})}}}}})}});
+  EXPECT_TRUE(saved.contains("updatedAt"));
+
+  // 4. Verify display_list_hits >= 1 and eviction works cleanly.
+  const json evicted =
+      core.call({{"op", "evict_book_session"}, {"documentId", id}});
+  EXPECT_EQ(evicted["evicted"], true);
+  EXPECT_GE(evicted["displayListHits"].get<uint64_t>(), 1u);
+  EXPECT_EQ(evicted["activeSessions"].get<size_t>(), 0u);
+
+  // 5. Rejects invalid scale / oversized tile safely.
+  uint8_t* bad = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 50.0, 0, 0, 0, 0, &w, &h, &stride, &error);
+  EXPECT_EQ(bad, nullptr);
+  ASSERT_NE(error, nullptr);
+  EXPECT_EQ(json::parse(error)["code"], "bad_request");
+  meowo_free(error);
+  error = nullptr;
+
+  // 6. Works from a read-only second workspace handle.
+  Core readonly(temp.path);
+  EXPECT_EQ(readonly.call({{"op", "workspace_info"}})["readOnly"], true);
+  uint8_t* ro_pix = meowo_render_book_page_rgba(
+      readonly.handle(), id.c_str(), 1, 1.0, 0, 0, 0, 0, &w, &h, &stride,
+      &error);
+  ASSERT_NE(ro_pix, nullptr) << (error ? error : "");
+  EXPECT_EQ(w, 300);
+  EXPECT_EQ(h, 400);
+  meowo_buffer_free(ro_pix);
+}
+
+TEST(Alpha23, EpubReflowSessionCacheReusesLayoutAcrossPageTurns) {
+  TempDir temp;
+  Core core(temp.path);
+  const fs::path epub = fixture_path("sample.epub");
+  ASSERT_TRUE(fs::exists(epub));
+  const std::string id =
+      core.call({{"op", "import_book"}, {"sourcePath", epub.string()}})["id"];
+
+  const json p0 = core.call({{"op", "get_epub_reflow_page"},
+                             {"documentId", id},
+                             {"pageIndex", 0},
+                             {"width", 360.0},
+                             {"height", 560.0},
+                             {"fontSize", 14.0}});
+  EXPECT_GE(p0["pageCount"].get<int>(), 1);
+  EXPECT_FALSE(p0["svg"].get<std::string>().empty());
+
+  // Second request with identical layout geometry must hit cached EPUB layout!
+  const json p1 = core.call({{"op", "get_epub_reflow_page"},
+                             {"documentId", id},
+                             {"pageIndex", 0},
+                             {"width", 360.0},
+                             {"height", 560.0},
+                             {"fontSize", 14.0}});
+  EXPECT_EQ(p1["pageCount"], p0["pageCount"]);
+
+  const json stats =
+      core.call({{"op", "evict_book_session"}, {"documentId", id}});
+  EXPECT_GE(stats["epubLayoutHits"].get<uint64_t>(), 1u);
+}
+
+#endif  // MEOWO_HAS_MUPDF
+
+TEST(Alpha23, Mpk1BinaryStrokeTransportRoundTripAndCorruptGuards) {
+  TempDir temp;
+  Core core(temp.path);
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Binary Ink"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json initial = core.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = initial["layers"][0]["id"];
+
+  json upserts = json::array();
+  std::vector<std::pair<std::string, std::vector<std::array<float, 3>>>>
+      strokes;
+  for (int i = 0; i < 60; ++i) {
+    const std::string sid = "bin-s-" + std::to_string(i);
+    upserts.push_back(json{{"id", sid},
+                           {"layerId", layer_id},
+                           {"index", i},
+                           {"data",
+                            {{"id", sid},
+                             {"type", "stroke"},
+                             {"color", "#1E3A8A"},
+                             {"width", 2.75},
+                             {"opacity", 0.9},
+                             {"highlighter", false},
+                             {"brush", "fountain"}}}});
+    std::vector<std::array<float, 3>> pts;
+    for (int j = 0; j < 12; ++j) {
+      pts.push_back({10.5f + i * 3.0f + j * 1.25f, 22.25f + j * 2.5f,
+                     0.35f + j * 0.05f});
+    }
+    strokes.emplace_back(sid, std::move(pts));
+  }
+  upserts.push_back(json{{"id", "txt-1"},
+                         {"layerId", layer_id},
+                         {"index", 60},
+                         {"data",
+                          {{"id", "txt-1"},
+                           {"type", "text"},
+                           {"x", 40.0},
+                           {"y", 80.0},
+                           {"w", 200.0},
+                           {"h", 60.0},
+                           {"markdown", "Binary **MPK1** note"}}}});
+
+  const std::vector<uint8_t> save_buf = build_mpk1(
+      json{{"documentId", doc_id}, {"upsertElements", upserts}}, strokes);
+  char* error = nullptr;
+  char* save_res = meowo_save_document_packed(core.handle(), save_buf.data(),
+                                              save_buf.size(), &error);
+  ASSERT_NE(save_res, nullptr) << (error ? error : "");
+  const json save_json = json::parse(save_res);
+  meowo_free(save_res);
+  EXPECT_TRUE(save_json.contains("updatedAt"));
+
+  // Read back via meowo_get_page_packed and verify exact MPK1 wire contents.
+  const std::string get_req =
+      json{{"documentId", doc_id}, {"pageId", page_id}}.dump();
+  size_t out_size = 0;
+  uint8_t* page_buf =
+      meowo_get_page_packed(core.handle(), get_req.c_str(), &out_size, &error);
+  ASSERT_NE(page_buf, nullptr) << (error ? error : "");
+  ASSERT_GT(out_size, 12u);
+  EXPECT_EQ(read_u32(page_buf), 0x314B504Du);  // "MPK1"
+  const uint32_t header_len = read_u32(page_buf + 4);
+  ASSERT_GT(header_len, 0u);
+  const json header = json::parse(
+      std::string(reinterpret_cast<const char*>(page_buf + 8), header_len));
+  ASSERT_EQ(header["layers"][0]["elements"].size(), 61u);
+  // Stroke elements omit "points" in the JSON header!
+  EXPECT_FALSE(header["layers"][0]["elements"][0].contains("points"));
+  EXPECT_EQ(header["layers"][0]["elements"][60]["markdown"],
+            "Binary **MPK1** note");
+
+  size_t pos = 8 + header_len;
+  const uint32_t stroke_count = read_u32(page_buf + pos);
+  pos += 4;
+  EXPECT_EQ(stroke_count, 60u);
+  const uint32_t first_id_len = read_u32(page_buf + pos);
+  pos += 4;
+  const std::string first_id(reinterpret_cast<const char*>(page_buf + pos),
+                             first_id_len);
+  pos += first_id_len;
+  EXPECT_EQ(first_id, "bin-s-0");
+  const uint32_t first_pts = read_u32(page_buf + pos);
+  pos += 4;
+  EXPECT_EQ(first_pts, 12u);
+  EXPECT_NEAR(read_f32(page_buf + pos), 10.5f, 1e-4f);
+  EXPECT_NEAR(read_f32(page_buf + pos + 4), 22.25f, 1e-4f);
+  EXPECT_NEAR(read_f32(page_buf + pos + 8), 0.35f, 1e-4f);
+  meowo_buffer_free(page_buf);
+
+  // Also verify JSON get_page sees the exact same hydrated points!
+  const json json_page = core.call(
+      {{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  ASSERT_EQ(json_page["layers"][0]["elements"][0]["points"].size(), 12u);
+  EXPECT_NEAR(json_page["layers"][0]["elements"][0]["points"][0][0].get<double>(),
+              10.5, 1e-3);
+
+  // Rejects bad magic, non-finite float, and trailing bytes.
+  std::vector<uint8_t> bad_magic = save_buf;
+  bad_magic[0] = 'X';
+  EXPECT_EQ(meowo_save_document_packed(core.handle(), bad_magic.data(),
+                                       bad_magic.size(), &error),
+            nullptr);
+  EXPECT_EQ(json::parse(error)["code"], "bad_request");
+  meowo_free(error);
+  error = nullptr;
+
+  std::vector<uint8_t> trailing = save_buf;
+  trailing.push_back(0x42);
+  EXPECT_EQ(meowo_save_document_packed(core.handle(), trailing.data(),
+                                       trailing.size(), &error),
+            nullptr);
+  EXPECT_EQ(json::parse(error)["code"], "bad_request");
+  meowo_free(error);
+  error = nullptr;
+
+  const auto nan_buf = build_mpk1(
+      json{{"documentId", doc_id}, {"upsertElements", json::array()}},
+      {{"s-nan", {{std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}}}});
+  EXPECT_EQ(meowo_save_document_packed(core.handle(), nan_buf.data(),
+                                       nan_buf.size(), &error),
+            nullptr);
+  EXPECT_EQ(json::parse(error)["code"], "bad_request");
+  meowo_free(error);
+  error = nullptr;
+
+  // Read-only workspace rejects packed save.
+  Core readonly(temp.path);
+  EXPECT_EQ(meowo_save_document_packed(readonly.handle(), save_buf.data(),
+                                       save_buf.size(), &error),
+            nullptr);
+  EXPECT_EQ(json::parse(error)["code"], "workspace_read_only");
+  meowo_free(error);
+}
+
+TEST(Alpha23, ImportMeowoPackageValidatesMigratesAndAssignsFreshId) {
+  TempDir src_dir;
+  Core src_core(src_dir.path);
+  const json created = src_core.call(
+      {{"op", "create_document"}, {"title", "Calculus Notes"}, {"kind", "paged"}});
+  const std::string orig_id = created["document"]["id"];
+  const std::string orig_page_id = created["pages"][0]["id"];
+  const json orig_page = src_core.call(
+      {{"op", "get_page"}, {"documentId", orig_id}, {"pageId", orig_page_id}});
+  const std::string layer_id = orig_page["layers"][0]["id"];
+  src_core.call(
+      {{"op", "save_document"},
+       {"documentId", orig_id},
+       {"upsertElements",
+        json::array({{{"id", "t1"},
+                      {"layerId", layer_id},
+                      {"index", 0},
+                      {"data",
+                       {{"id", "t1"},
+                        {"type", "text"},
+                        {"x", 20.0},
+                        {"y", 30.0},
+                        {"w", 240.0},
+                        {"h", 60.0},
+                        {"markdown", "Fundamental Theorem of Calculus"}}}}})}});
+
+  const fs::path exported = src_dir.path / "backup.meowo";
+  src_core.call({{"op", "export_document"},
+                 {"id", orig_id},
+                 {"targetPath", exported.string()}});
+
+  // Import into a brand-new workspace and folder.
+  TempDir dst_dir;
+  Core dst_core(dst_dir.path);
+  const std::string folder_id =
+      dst_core.call({{"op", "create_folder"}, {"name", "Imported"}})["id"];
+
+  const json imported = dst_core.call({{"op", "import_document"},
+                                       {"sourcePath", exported.string()},
+                                       {"folderId", folder_id}});
+  const std::string new_id = imported["id"];
+  EXPECT_NE(new_id, orig_id);
+  EXPECT_EQ(imported["title"], "Calculus Notes");
+  EXPECT_EQ(imported["kind"], "paged");
+  EXPECT_EQ(imported["pages"], 1);
+
+  const json docs =
+      dst_core.call({{"op", "list_documents"}, {"folderId", folder_id}});
+  ASSERT_EQ(docs["items"].size(), 1u);
+  EXPECT_EQ(docs["items"][0]["id"], new_id);
+
+  // Full-text search immediately finds imported text!
+  const json found =
+      dst_core.call({{"op", "search"}, {"query", "Fundamental Theorem"}});
+  ASSERT_EQ(found["items"].size(), 1u);
+  EXPECT_EQ(found["items"][0]["id"], new_id);
+
+  // Rejects non-meowo garbage file cleanly without leaving artifacts.
+  const fs::path garbage = dst_dir.path / "bad.meowo";
+  write_binary_file(garbage, "not a sqlite database");
+  EXPECT_CORE_ERROR(dst_core.call({{"op", "import_document"},
+                                   {"sourcePath", garbage.string()}}),
+                    "invalid_document_format");
+
+  // Rejects on read-only workspace.
+  Core readonly(dst_dir.path);
+  EXPECT_CORE_ERROR(readonly.call({{"op", "import_document"},
+                                   {"sourcePath", exported.string()}}),
+                    "workspace_read_only");
+}

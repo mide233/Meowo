@@ -144,6 +144,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importMarkdown => 'Import Markdown';
 
   @override
+  String get importMeowo => 'Import .meowo package';
+
+  @override
   String get searchHint => 'Search documents';
 
   @override

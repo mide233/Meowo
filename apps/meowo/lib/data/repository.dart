@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:isolate';
 
 import '../core/errors.dart';
 import '../core/meowo_core.dart';
 import '../core/models.dart';
 import 'export_models.dart';
+import 'packed_codec.dart';
+import 'render_worker.dart';
 import 'save_batch.dart';
 
 typedef ExportDocumentResult = ({String path, int size});
@@ -295,15 +298,32 @@ class MeowoRepository {
   final String libraryRoot;
 
   bool? _readOnly;
+  NativeRenderWorker? _renderWorker;
 
   /// Whether the workspace handle was opened read-only because another
   /// instance holds the library lock.
   bool get readOnly => _readOnly ??= workspaceInfo().readOnly;
 
+  /// Whether this repository supports direct native MuPDF RGBA page/tile
+  /// rendering via [renderBookPageRgba]. Real workspaces return true; legacy
+  /// SVG-mock test repositories may override to false.
+  bool get supportsNativeRgbaRender => true;
+
+  NativeRenderWorker _ensureRenderWorker() =>
+      _renderWorker ??= NativeRenderWorker(libraryRoot: libraryRoot);
+
+  /// Releases the persistent native render worker isolate and its cached MuPDF
+  /// sessions. Safe to call multiple times.
+  void dispose() {
+    _renderWorker?.dispose();
+    _renderWorker = null;
+  }
+
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
     'delete_asset',
     'import_book',
+    'import_document',
     'import_markdown',
   };
 
@@ -470,7 +490,8 @@ class MeowoRepository {
 
   int saveDocument(String documentId, SaveBatch batch) {
     if (batch.isEmpty) return DateTime.now().millisecondsSinceEpoch;
-    final result = _call('save_document', batch.toRequest(documentId));
+    final payload = encodeSaveBatchMpk1(documentId, batch);
+    final result = core.saveDocumentPacked(payload);
     return readInt(result['updatedAt']);
   }
 
@@ -488,7 +509,10 @@ class MeowoRepository {
 
   void deleteDocument(String id) => _call('delete_document', {'id': id});
   void restoreDocument(String id) => _call('restore_document', {'id': id});
-  void purgeDocument(String id) => _call('purge_document', {'id': id});
+  void purgeDocument(String id) {
+    unawaited(_renderWorker?.evictBookSession(id));
+    _call('purge_document', {'id': id});
+  }
 
   int bulkDocumentAction(Iterable<String> ids, String action, {String? folderId}) {
     final result = _call('bulk_document_action', {
@@ -500,11 +524,13 @@ class MeowoRepository {
   }
 
   List<String> bulkPurgeDocuments(Iterable<String> ids) {
+    unawaited(_renderWorker?.evictBookSession());
     final result = _call('bulk_purge_documents', {'ids': ids.toList()});
     return [for (final raw in asList(result['ids'])) readString(raw)];
   }
 
   List<String> emptyTrash() {
+    unawaited(_renderWorker?.evictBookSession());
     final result = _call('empty_trash');
     return [for (final raw in asList(result['ids'])) readString(raw)];
   }
@@ -570,7 +596,8 @@ class MeowoRepository {
       'pageId': ?pageId,
       if (pageId == null) 'pageIndex': ?pageIndex,
     };
-    return PageModel.fromJson(_call('get_page', args));
+    final packed = core.getPagePacked(args);
+    return _parseResponse('get_page', () => decodePageMpk1(packed));
   }
 
   Future<AssetInfo> addAssetFromFile(
@@ -717,12 +744,14 @@ class MeowoRepository {
     String password = '',
     String? title,
     String progressPath = '',
+    bool preRenderSnapshots = false,
   }) async {
     final result = await _worker('import_book', {
       'sourcePath': path,
       if (password.isNotEmpty) 'password': password,
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
       if (progressPath.isNotEmpty) 'progressPath': progressPath,
+      if (preRenderSnapshots) 'preRenderSnapshots': true,
     });
     return ImportResult.fromJson(result);
   }
@@ -738,6 +767,49 @@ class MeowoRepository {
       if (progressPath.isNotEmpty) 'progressPath': progressPath,
     });
     return ImportResult.fromJson(result);
+  }
+
+  /// Imports a standalone `.meowo` document package (schema v2 or v3),
+  /// validating integrity read-only before migrating and assigning a new ID.
+  Future<ImportResult> importDocument(
+    String path, {
+    String? title,
+    String? folderId,
+  }) async {
+    final result = await _worker('import_document', {
+      'sourcePath': path,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+    });
+    return ImportResult.fromJson(result);
+  }
+
+  /// Renders a book page (or viewport-clipped zoom tile) directly to RGBA8888
+  /// pixels via the persistent native render worker (zero JSON/SVG overhead).
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
+    String documentId,
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async {
+    if (!supportsNativeRgbaRender) return null;
+    return _ensureRenderWorker().renderBookPageRgba(
+      documentId,
+      pageIndex,
+      scale,
+      clipX: clipX,
+      clipY: clipY,
+      clipW: clipW,
+      clipH: clipH,
+    );
+  }
+
+  /// Evicts cached MuPDF sessions on the persistent render worker.
+  Future<void> evictBookSession([String? documentId]) async {
+    await _renderWorker?.evictBookSession(documentId);
   }
 
   Future<Map<int, String>> renderBookPagesSvg(String documentId, List<int> pageIndexes) async {
@@ -800,7 +872,7 @@ class MeowoRepository {
     required double height,
     required double fontSize,
   }) async {
-    final result = await _worker('get_epub_reflow_page', {
+    final result = await _ensureRenderWorker().invoke('get_epub_reflow_page', {
       'documentId': documentId,
       'pageIndex': pageIndex,
       'width': width,

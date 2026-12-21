@@ -123,8 +123,9 @@ TEST(MupdfExport, FlattensVisibleAnnotationAppearances) {
   Core core(temp.path);
   const fs::path pdf = temp / "annotated.pdf";
   write_binary_file(pdf, annotated_pdf_bytes());
-  const json imported =
-      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const json imported = core.call({{"op", "import_book"},
+                                   {"sourcePath", pdf.string()},
+                                   {"preRenderSnapshots", true}});
   const std::string id = imported["id"];
   const fs::path target = temp / "annotated-out.pdf";
   const json result = core.call({{"op", "export_pdf"},
@@ -242,8 +243,9 @@ TEST(MupdfExport, CorruptSourceFallsBackToStoredPng) {
   Core core(temp.path);
   const fs::path pdf = temp / "source.pdf";
   write_vector_pdf(pdf);
-  const json imported =
-      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const json imported = core.call({{"op", "import_book"},
+                                   {"sourcePath", pdf.string()},
+                                   {"preRenderSnapshots", true}});
   const std::string id = imported["id"];
 
   const fs::path garbage = temp / "garbage.bin";
@@ -281,8 +283,9 @@ TEST(MupdfExport, CancelDuringLastPageDoesNotOverwriteExistingTarget) {
   Core core(temp.path);
   const fs::path pdf = temp / "slow.pdf";
   write_binary_file(pdf, rect_pages_pdf_bytes(150000));
-  const json imported =
-      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const json imported = core.call({{"op", "import_book"},
+                                   {"sourcePath", pdf.string()},
+                                   {"preRenderSnapshots", true}});
   const std::string id = imported["id"];
 
   const std::string old_bytes = "OLD_PDF_BYTES";

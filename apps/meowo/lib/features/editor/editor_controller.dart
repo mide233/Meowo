@@ -15,6 +15,7 @@ import '../../platform/export_target.dart';
 import '../../platform/open_temp_cleanup.dart';
 import '../../ui/theme.dart';
 import 'asset_cache.dart';
+import 'book_raster.dart';
 import 'book_vector.dart';
 import 'brush_presets.dart';
 import 'brush_state.dart';
@@ -86,12 +87,19 @@ class EditorController extends ChangeNotifier {
   late final AssetImageCache assetCache;
   final BrushState brushState = BrushState();
   final BookVectorCache _vectors = BookVectorCache();
+  final BookRasterCache _rasters = BookRasterCache(maxEntries: 4);
   static const int maxScrollVectorActivePages = 5;
   static const int maxScrollVectorTotalPages = 6;
   static const int maxVectorBatchPages = 8;
   final BookVectorCache _scrollVectors = BookVectorCache(
     maxEntries: maxScrollVectorTotalPages,
   );
+  final BookRasterCache _scrollRasters = BookRasterCache(
+    maxEntries: maxScrollVectorTotalPages,
+  );
+  BookRasterTile? _zoomTile;
+  int _zoomTileGeneration = 0;
+  Timer? _zoomTileTimer;
 
   DocumentMeta _meta;
   PageModel? _page;
@@ -243,6 +251,11 @@ class EditorController extends ChangeNotifier {
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
   BookVectorPage? get currentVector => _page == null ? null : _vectors[_page!.id];
+  BookRasterPage? get currentRaster => _page == null ? null : _rasters[_page!.id];
+  BookRasterTile? get currentZoomTile =>
+      (_page != null && _zoomTile != null && _zoomTile!.pageId == _page!.id && !_zoomTile!.isDisposed)
+          ? _zoomTile
+          : null;
 
   @visibleForTesting
   PageThumbnailCache get debugThumbnails => _thumbnails;
@@ -666,9 +679,209 @@ class EditorController extends ChangeNotifier {
     return _assetIdsCache;
   }
 
+  double _baseRasterScaleFor(double width, double height) {
+    final longest = math.max(1.0, math.max(width, height));
+    // Target ~1800 px on the long edge (crisp Retina/tablet base image, <= ~12 MiB RGBA).
+    return (1800.0 / longest).clamp(0.5, 2.5).toDouble();
+  }
+
+  void _clearZoomTile() {
+    _zoomTileGeneration++;
+    _zoomTileTimer?.cancel();
+    _zoomTileTimer = null;
+    _zoomTile?.dispose();
+    _zoomTile = null;
+  }
+
+  /// Requests a high-DPI viewport-clipped native MuPDF tile when zoomed in
+  /// beyond the base [BookRasterPage] resolution. Debounced so pinch-zoom
+  /// gestures stay 120Hz smooth and only the settled viewport is rasterized.
+  void requestZoomTile(
+    PageModel page,
+    ui.Rect visiblePageRect,
+    double effectiveScale,
+  ) {
+    if (_disposed || !repository.supportsNativeRgbaRender) return;
+    final book = _meta.book;
+    final sourceIndex = page.sourceIndex;
+    if (book == null ||
+        book.encrypted ||
+        page.isNotePage ||
+        sourceIndex == null ||
+        sourceIndex < 0 ||
+        sourceIndex >= book.pageCount) {
+      return;
+    }
+    final base = _rasters[page.id];
+    final baseScale = base?.scale ?? _baseRasterScaleFor(page.width, page.height);
+    if (effectiveScale <= baseScale * 1.15) {
+      if (_zoomTile != null && _zoomTile!.pageId == page.id) {
+        _clearZoomTile();
+        _notify();
+      }
+      return;
+    }
+    final clampedRect = visiblePageRect.intersect(
+      ui.Rect.fromLTWH(0, 0, page.width, page.height),
+    );
+    if (clampedRect.isEmpty) return;
+
+    // Cap tile scale so rendered tile stays within 2048x2048 px (<= 16 MiB RGBA).
+    var targetScale = effectiveScale.clamp(baseScale, 8.0).toDouble();
+    final maxDim = math.max(clampedRect.width, clampedRect.height);
+    if (maxDim * targetScale > 2048.0) {
+      targetScale = (2048.0 / maxDim).clamp(baseScale, 8.0).toDouble();
+    }
+    if (targetScale <= baseScale * 1.1) return;
+
+    final existing = _zoomTile;
+    if (existing != null &&
+        !existing.isDisposed &&
+        existing.pageId == page.id &&
+        (existing.scale - targetScale).abs() < 0.12 &&
+        existing.pageRect.contains(clampedRect.topLeft) &&
+        existing.pageRect.contains(clampedRect.bottomRight)) {
+      return;
+    }
+
+    // Pad slightly around viewport so tiny pans stay inside the sharp tile.
+    final padX = clampedRect.width * 0.12;
+    final padY = clampedRect.height * 0.12;
+    final padded = ui.Rect.fromLTRB(
+      (clampedRect.left - padX).clamp(0.0, page.width),
+      (clampedRect.top - padY).clamp(0.0, page.height),
+      (clampedRect.right + padX).clamp(0.0, page.width),
+      (clampedRect.bottom + padY).clamp(0.0, page.height),
+    );
+    final clipX = (padded.left * targetScale).floor();
+    final clipY = (padded.top * targetScale).floor();
+    final clipW = math.max(1, ((padded.right * targetScale).ceil() - clipX).clamp(1, 2048));
+    final clipH = math.max(1, ((padded.bottom * targetScale).ceil() - clipY).clamp(1, 2048));
+    final actualPageRect = ui.Rect.fromLTWH(
+      clipX / targetScale,
+      clipY / targetScale,
+      clipW / targetScale,
+      clipH / targetScale,
+    );
+
+    final generation = ++_zoomTileGeneration;
+    _zoomTileTimer?.cancel();
+    _zoomTileTimer = Timer(const Duration(milliseconds: 70), () {
+      unawaited(
+        _runZoomTileRender(
+          pageId: page.id,
+          sourceIndex: sourceIndex,
+          scale: targetScale,
+          clipX: clipX,
+          clipY: clipY,
+          clipW: clipW,
+          clipH: clipH,
+          pageRect: actualPageRect,
+          generation: generation,
+        ),
+      );
+    });
+  }
+
+  Future<void> _runZoomTileRender({
+    required String pageId,
+    required int sourceIndex,
+    required double scale,
+    required int clipX,
+    required int clipY,
+    required int clipW,
+    required int clipH,
+    required ui.Rect pageRect,
+    required int generation,
+  }) async {
+    try {
+      final rendered = await repository.renderBookPageRgba(
+        documentId,
+        sourceIndex,
+        scale: scale,
+        clipX: clipX,
+        clipY: clipY,
+        clipW: clipW,
+        clipH: clipH,
+      );
+      if (_disposed || generation != _zoomTileGeneration || _page?.id != pageId) {
+        return;
+      }
+      if (rendered == null) return;
+      final image = await decodeRgbaImage(
+        rendered.pixels,
+        rendered.width,
+        rendered.height,
+      );
+      if (_disposed || generation != _zoomTileGeneration || _page?.id != pageId) {
+        image.dispose();
+        return;
+      }
+      _zoomTile?.dispose();
+      _zoomTile = BookRasterTile(
+        pageId: pageId,
+        image: image,
+        pageRect: pageRect,
+        scale: scale,
+      );
+      _notify();
+    } catch (_) {
+      // Base raster remains crisp and visible if tile render fails.
+    }
+  }
+
   Future<void> _loadVectorFor(PageModel page) async {
     final book = _meta.book;
     final sourceIndex = page.sourceIndex;
+    final key = page.id;
+    if (_zoomTile != null && _zoomTile!.pageId != key) {
+      _clearZoomTile();
+    }
+    final canRgba =
+        repository.supportsNativeRgbaRender &&
+        book != null &&
+        !book.encrypted &&
+        !page.isNotePage &&
+        sourceIndex != null &&
+        sourceIndex >= 0 &&
+        sourceIndex < book.pageCount;
+    if (canRgba) {
+      final generation = ++_vectorGeneration;
+      _rasters.retain({key});
+      _vectors.retain(const {});
+      if (_rasters[key] != null) {
+        _notify();
+        return;
+      }
+      final scale = _baseRasterScaleFor(page.width, page.height);
+      final loaded = await _rasters.load(key, () async {
+        final rendered = await repository.renderBookPageRgba(
+          documentId,
+          sourceIndex,
+          scale: scale,
+        );
+        if (rendered == null) return null;
+        final image = await decodeRgbaImage(
+          rendered.pixels,
+          rendered.width,
+          rendered.height,
+        );
+        return BookRasterCache.wrap(
+          image,
+          ui.Size(page.width, page.height),
+          scale,
+        );
+      });
+      if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
+      if (loaded != null) {
+        _notify();
+        return;
+      }
+      // Fall through to SVG/PNG fallback if native RGBA returned null.
+    } else {
+      _rasters.retain(const {});
+    }
+
     final eligible =
         book != null &&
         book.supportsVector &&
@@ -682,7 +895,6 @@ class EditorController extends ChangeNotifier {
       return;
     }
     final generation = ++_vectorGeneration;
-    final key = page.id;
     _vectors.retain({key});
     if (_vectors[key] != null) {
       _notify();
@@ -1092,7 +1304,10 @@ class EditorController extends ChangeNotifier {
   List<({String pageId, int sourceIndex})> _desiredScrollVectorPages() {
     if (!_isScrollReaderActive) return const [];
     final book = _meta.book;
-    if (book == null || !book.supportsVector) return const [];
+    final eligibleBook = repository.supportsNativeRgbaRender
+        ? (book != null && !book.encrypted)
+        : (book != null && book.supportsVector);
+    if (!eligibleBook) return const [];
     final eligible = <({int documentIndex, String pageId, int sourceIndex})>[];
     for (final index in _scrollWindow) {
       if (index < 0 || index >= _pages.length) continue;
@@ -1127,6 +1342,28 @@ class EditorController extends ChangeNotifier {
     if (!_isScrollReaderActive) return;
     final desired = _desiredScrollVectorPages();
     final desiredIds = {for (final entry in desired) entry.pageId};
+    if (repository.supportsNativeRgbaRender) {
+      _scrollRasters.retain(desiredIds);
+      _scrollVectors.retain(const {});
+      if (_scrollWindow.isEmpty || _scrollVectorInFlight) return;
+      final missing = <({String pageId, int sourceIndex})>[];
+      final seenSource = <int>{};
+      for (final entry in desired) {
+        if (_scrollRasters[entry.pageId] != null) continue;
+        if (_scrollRasters.isUnavailable(entry.pageId)) continue;
+        if (_scrollRasters.isPending(entry.pageId)) continue;
+        if (!seenSource.add(entry.sourceIndex)) continue;
+        missing.add(entry);
+        if (missing.length >= maxVectorBatchPages) break;
+      }
+      if (missing.isEmpty) return;
+      final generation = _scrollVectorGeneration;
+      final requestId = ++_scrollVectorRequestId;
+      _scrollVectorInFlight = true;
+      _debugReaderVectorBatchRequests++;
+      unawaited(_runScrollRasterBatch(missing, generation, requestId));
+      return;
+    }
     _scrollVectors.retain(desiredIds);
     if (_scrollWindow.isEmpty) return;
     if (_scrollVectorInFlight) return;
@@ -1220,6 +1457,75 @@ class EditorController extends ChangeNotifier {
         }
       }
     }
+  }
+
+  Future<void> _runScrollRasterBatch(
+    List<({String pageId, int sourceIndex})> batch,
+    int generation,
+    int requestId,
+  ) async {
+    var changed = false;
+    try {
+      for (final entry in batch) {
+        if (_disposed ||
+            generation != _scrollVectorGeneration ||
+            !_isScrollReaderActive) {
+          return;
+        }
+        final desiredNow = {
+          for (final item in _desiredScrollVectorPages()) item.pageId,
+        };
+        if (!desiredNow.contains(entry.pageId)) continue;
+        final summary = _pages.cast<PageSummary?>().firstWhere(
+          (p) => p?.id == entry.pageId,
+          orElse: () => null,
+        );
+        final w = summary?.width ?? 595.276;
+        final h = summary?.height ?? 841.89;
+        final scale = _baseRasterScaleFor(w, h);
+        final loaded = await _scrollRasters.load(entry.pageId, () async {
+          final rendered = await repository.renderBookPageRgba(
+            documentId,
+            entry.sourceIndex,
+            scale: scale,
+          );
+          if (rendered == null) return null;
+          final image = await decodeRgbaImage(
+            rendered.pixels,
+            rendered.width,
+            rendered.height,
+          );
+          return BookRasterCache.wrap(image, ui.Size(w, h), scale);
+        });
+        if (_disposed ||
+            generation != _scrollVectorGeneration ||
+            !_isScrollReaderActive) {
+          return;
+        }
+        if (loaded != null) {
+          changed = true;
+        }
+      }
+    } catch (_) {
+      // Unavailable entries are marked inside BookRasterCache.load.
+    } finally {
+      if (requestId == _scrollVectorRequestId) {
+        _scrollVectorInFlight = false;
+      }
+      if (!_disposed &&
+          generation == _scrollVectorGeneration &&
+          _isScrollReaderActive) {
+        if (changed) _notify();
+        _scheduleScrollVectors();
+      }
+    }
+  }
+
+  BookRasterPage? readerRasterForPage(String pageId) {
+    if (_disposed) return null;
+    final scroll = _scrollRasters[pageId];
+    if (scroll != null) return scroll;
+    return _rasters[pageId];
   }
 
   BookVectorPage? readerVectorForPage(String pageId) {
@@ -2402,19 +2708,50 @@ class EditorController extends ChangeNotifier {
     return _thumbnails.load(summary.id, () async {
       final model = _pageModelFor(summary);
       final lease = await assetCache.loadManyLease(_assetIdsFor(model));
+      BookRasterPage? thumbRaster;
       try {
         if (_disposed) return null;
         final longest = model.width > model.height ? model.width : model.height;
         final ratio = (220 / (longest <= 0 ? 1 : longest)).clamp(0.02, 0.6).toDouble();
+        if (repository.supportsNativeRgbaRender &&
+            _meta.isBook &&
+            !model.isNotePage &&
+            model.sourceIndex != null &&
+            !(_meta.book?.encrypted ?? true)) {
+          try {
+            final rendered = await repository.renderBookPageRgba(
+              documentId,
+              model.sourceIndex!,
+              scale: math.max(0.15, ratio),
+            );
+            if (rendered != null && !_disposed) {
+              final img = await decodeRgbaImage(
+                rendered.pixels,
+                rendered.width,
+                rendered.height,
+              );
+              thumbRaster = BookRasterCache.wrap(
+                img,
+                ui.Size(model.width, model.height),
+                math.max(0.15, ratio),
+              );
+            }
+          } catch (_) {
+            // Fall back to stored PNG if available.
+          }
+        }
+        if (_disposed) return null;
         return await renderPagedPagePng(
           document: _meta,
           page: model,
           images: lease.images,
+          raster: thumbRaster,
           pixelRatio: ratio,
           maxDimension: 320,
           maxPixels: 200000,
         );
       } finally {
+        thumbRaster?.dispose();
         lease.release();
       }
     });
@@ -4888,6 +5225,9 @@ class EditorController extends ChangeNotifier {
     assetCache.dispose();
     _vectors.dispose();
     _scrollVectors.dispose();
+    _rasters.dispose();
+    _scrollRasters.dispose();
+    _clearZoomTile();
     _thumbnails.clear();
     brushState.dispose();
     notice.dispose();

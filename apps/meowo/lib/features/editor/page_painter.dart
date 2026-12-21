@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../ui/theme.dart';
+import 'book_raster.dart';
 import 'book_vector.dart';
 import 'ink_geometry.dart';
 import 'markdown_text.dart';
@@ -704,6 +705,8 @@ void paintPagedContent(
   required DocumentMeta document,
   required PageModel page,
   required Map<String, ui.Image> images,
+  BookRasterPage? raster,
+  BookRasterTile? rasterTile,
   BookVectorPage? vector,
   required bool paintBackground,
   required bool paintStrokes,
@@ -718,7 +721,9 @@ void paintPagedContent(
         canvas.drawRect(expandedRect, Paint()..color = AppColors.paper);
       }
       canvas.drawRect(pageRect, Paint()..color = Colors.white);
-      if (vector != null) {
+      if (raster != null && !raster.isDisposed) {
+        paintBookRaster(canvas, pageRect, raster, tile: rasterTile);
+      } else if (vector != null) {
         paintBookVector(canvas, pageRect, vector);
       } else if (page.sourceAssetId != null && images[page.sourceAssetId] != null) {
         canvas.drawImageRect(

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import 'book_raster.dart';
 import 'book_vector.dart';
 import 'page_painter.dart';
 
@@ -60,6 +61,7 @@ Future<Uint8List> renderPagedPagePng({
   required DocumentMeta document,
   required PageModel page,
   required Map<String, ui.Image> images,
+  BookRasterPage? raster,
   BookVectorPage? vector,
   required double pixelRatio,
   double maxDimension = 4096,
@@ -87,6 +89,7 @@ Future<Uint8List> renderPagedPagePng({
     document: document,
     page: page,
     images: images,
+    raster: raster,
     vector: vector,
     paintBackground: true,
     paintStrokes: true,

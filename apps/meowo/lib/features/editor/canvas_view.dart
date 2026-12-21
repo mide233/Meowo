@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
@@ -254,6 +255,8 @@ class CanvasViewState extends State<CanvasView> {
       paper: paper ?? current.paper,
       brushes: brushes ?? current.brushes,
       page: page ?? current.page,
+      raster: current.raster,
+      rasterTile: current.rasterTile,
       vector: identical(vector, _unsetSceneInput)
           ? current.vector
           : vector as BookVectorPage?,
@@ -908,13 +911,32 @@ class CanvasViewState extends State<CanvasView> {
         _scheduleZoomPublish();
 
         final images = _resolveImages(page);
+        final raster = controller.currentRaster;
+        final rasterTile = controller.currentZoomTile;
         final vector = controller.currentVector;
+        if (!_isInfinite &&
+            document.isBook &&
+            !page.isNotePage &&
+            _lastScale > 0 &&
+            !viewport.isEmpty) {
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          final effectiveScale = _lastScale * dpr;
+          final topLeft = _toPage(Offset.zero);
+          final bottomRight = _toPage(Offset(viewport.width, viewport.height));
+          controller.requestZoomTile(
+            page,
+            Rect.fromLTRB(topLeft.dx, topLeft.dy, bottomRight.dx, bottomRight.dy),
+            effectiveScale,
+          );
+        }
         final picture = _pictureFor(
           document.kind,
           document.paper,
           document.brushes,
           page,
           images,
+          raster,
+          rasterTile,
           vector,
         );
 
@@ -1038,6 +1060,8 @@ class CanvasViewState extends State<CanvasView> {
     BrushSettings brushes,
     PageModel page,
     Map<String, ui.Image> images,
+    BookRasterPage? raster,
+    BookRasterTile? rasterTile,
     BookVectorPage? vector,
   ) {
     final imageTokens = <String>[
@@ -1049,6 +1073,8 @@ class CanvasViewState extends State<CanvasView> {
       paper: paper,
       brushes: brushes,
       page: page,
+      raster: raster,
+      rasterTile: rasterTile,
       vector: vector,
       imageTokens: imageTokens,
     );
@@ -1083,6 +1109,8 @@ class CanvasViewState extends State<CanvasView> {
         document: sceneMeta,
         page: page,
         images: images,
+        raster: raster,
+        rasterTile: rasterTile,
         vector: vector,
         paintBackground: true,
         paintStrokes: true,
@@ -2443,6 +2471,8 @@ class _StaticSceneKey {
     required this.paper,
     required this.brushes,
     required this.page,
+    required this.raster,
+    required this.rasterTile,
     required this.vector,
     required this.imageTokens,
   });
@@ -2451,6 +2481,8 @@ class _StaticSceneKey {
   final PaperSpec paper;
   final BrushSettings brushes;
   final PageModel page;
+  final BookRasterPage? raster;
+  final BookRasterTile? rasterTile;
   final BookVectorPage? vector;
   final List<String> imageTokens;
 
@@ -2462,6 +2494,8 @@ class _StaticSceneKey {
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
+        !identical(raster, other.raster) ||
+        !identical(rasterTile, other.rasterTile) ||
         !identical(vector, other.vector)) {
       return false;
     }
@@ -2478,6 +2512,8 @@ class _StaticSceneKey {
     identityHashCode(paper),
     identityHashCode(brushes),
     identityHashCode(page),
+    identityHashCode(raster),
+    identityHashCode(rasterTile),
     identityHashCode(vector),
     Object.hashAll(imageTokens),
   );

@@ -1,8 +1,8 @@
-# Meowo Alpha.22 构建产物（`1.0.0-alpha.22+22`）
+# Meowo Alpha.23 构建产物（`1.0.0-alpha.23+23`）
 
-- 版本：`1.0.0-alpha.22+22`（核心 `1.0.0-alpha.22`，文档 Schema **v3**，向后兼容读取 v2 `.meowo`）
+- 版本：`1.0.0-alpha.23+23`（核心 `1.0.0-alpha.23`，文档 Schema **v3**，向后兼容读取 v2 `.meowo`）
 - 日期：2026-12-21
-- 分支：`dev-agent`（基线 Alpha.18 `4f6f6b7`）
+- 分支：`dev-agent`（基线 Alpha.22 `d78cf08`）
 - 说明：本目录只包含本地内部测试产物，不是正式发布；APK 使用 Android Debug 证书签名，不能用于商店发布。
 - 二进制文件由 `.gitignore` 忽略（`dist/*.apk`、`dist/*.tar.gz`）；版本库只跟踪本说明与 `SHA256SUMS`。
 
@@ -10,18 +10,24 @@
 
 | 产物 | 大小 | SHA256 |
 |---|---:|---|
-| `meowo-1.0.0-alpha.22-linux-x64.tar.gz` | 42,106,853 B (42.1 MB) | `f9391e77876617c4d43894139817a7e31928d4ecabd6a94e8144ed4d295ec4c6` |
-| `meowo-1.0.0-alpha.22-android-arm64.apk` | 33,149,834 B (33.1 MB) | `b872beb76496b2b6999d13154878207d94fd7e5e4f0e736d3c60314ebf5061dc` |
+| `meowo-1.0.0-alpha.23-linux-x64.tar.gz` | 42,194,252 B (42.2 MB) | `ea3ce5362623dc5f393fb80289823b1c145d0c3132705627703caed142f5df63` |
+| `meowo-1.0.0-alpha.23-android-arm64.apk` | 33,311,014 B (33.3 MB) | `0ecfb5abe2d9e4244462a8ba20ee6aff3f8554477fedde1cff99248c8402c2ca` |
 
-- 旧 Alpha.18 二进制已移除；`SHA256SUMS` 已更新，`sha256sum -c SHA256SUMS` 通过。
+- 旧 Alpha.22 二进制已移除；`SHA256SUMS` 已更新，`sha256sum -c SHA256SUMS` 通过。
 - Linux 包顶层目录 `bundle/meowo`；8 秒 `xvfb-run` 冒烟 `exit 124`（正常超时无崩溃）。
-- Android APK：`scripts/build_android_apk.sh --verify-only` 通过（`arm64-v8a`，`1.0.0-alpha.22+22`）。
+- Android APK：`scripts/build_android_apk.sh --verify-only` 通过（`arm64-v8a`，`1.0.0-alpha.23+23`）。
 
-## Alpha.19–Alpha.22 主要变化
+## Alpha.23 核心架构升级（导入、渲染与跨 ABI 传输重构）
 
-- **Alpha.19**：多笔型（圆珠笔/钢笔/毛笔/虚线）+ One-Euro 防抖平滑 + `BrushState` 状态切片 + 笔迹旋转/套索改色/改粗细/转图形 + GoodNotes 式局部放大书写窗 + 单路径/虚线 PDF 矢量导出 + 容器内 Android 15 2560×1600 Pixel Tablet AVD 验收基建。
-- **Alpha.20**：Schema v2 → v3 原子无损在线自动迁移（只读 v2 零写入）+ 二进制 `"MPT1"` 紧凑笔迹点 BLOB + 坐标原点不变的 `margin_insets` 页面留白（支持 PDF 源页）+ 保留可选中文本层的 PDF 导出 + 零拷贝 SQLite BLOB 重排 EPUB 引擎（字号/4 种护眼主题）+ 连续滚动直接批注/橡皮/触控笔自动墨水/缩放。
-- **Alpha.21**：左右分屏对照（可拖拽分割线、自动创建康奈尔伴随笔记本、跨屏一键摘录）+ 纯 Dart 零依赖 LaTeX 数学公式（`$...$`/`$$...$$`）+ 网格边框 GFM 表格 + 4 套矢量纸张模板（康奈尔/清单/五线谱/等轴网格）。
-- **Alpha.22**：跨平台原生 `platform_fs.h/.cpp`（POSIX/Win32 文件锁/独占写/原子发布统一封装）+ `MEOWO_API` DLL 导出 + Windows MSVC CMake / `scripts/build_windows.ps1` + Flutter Windows x64 Runner + Windows Ink / S-Pen 悬停笔尖预览 + 分屏局部宽度 `LayoutBuilder` 图层自适应。
-
-详见 [Alpha.19–Alpha.22 交付与验证报告](../docs/agent/reports/2026-12-21-alpha19-to-alpha22-delivery.md)。
+1. **Native MuPDF 直出 RGBA 分块渲染引擎（`meowo_render_book_page_rgba` + `BookSessionCache` + `BookRasterCache`）**：
+   - 彻底摆脱 PDF 渲染的「MuPDF → SVG XML 字符串 → JSON IPC → Dart XML 编译」瓶颈，原生 MuPDF DisplayList LRU（8 页/会话）+ 瞬态零锁 SQLite BLOB 流直出 RGBA8888 像素，经持久化 `NativeRenderWorker` + `TransferableTypedData` 零拷贝送入 Flutter `ui.decodeImageFromPixels`。
+   - 支持任意缩放倍率（2×–8×）下的视口裁剪高清瓦片叠加（`BookRasterTile`），突破旧 128 MiB 矢量上限（支持至 512 MiB），100% 还原 PDF 混合模式/遮罩/渐变/复杂字体。
+   - 会话在调用间保持 0 打开文件句柄与 0 SQLite 读锁，彻底避免 WAL 写入竞争与 Windows 文件占用问题。
+2. **PDF 秒级懒导入（去导入期全量预渲染 PNG）**：
+   - 未加密 PDF 导入走 `inspect_pdf_for_lazy_import` + 单事务写入元数据与全文索引，零 `book_page` PNG 快照存储（`sourceAssetId = null`, `renderMode = "native_lazy"`），大幅缩减导入耗时与 `.meowo` 体积（加密 PDF 与 EPUB 固定页快照不受影响，`export_pdf` 兜底轨支持从 `book_source` BLOB 按需渲染）。
+3. **跨 C ABI 二进制笔迹传输（`MPK1`：`meowo_get_page_packed` / `meowo_save_document_packed`）**：
+   - 直接在 SQLite `MPT1` `points_blob` 与 Flutter `ByteData` 间传输紧凑 little-endian `float32[3]` 点列，彻底消除 20,000 笔巨型笔记页的 JSON 数组序列化/反序列化；Release 实测 20k 笔加载由 `179.75 ms` 降至 **`69.72 ms`（2.58× 加速）**。
+4. **EPUB 重排 Native 布局会话缓存**：
+   - 复用 `BookSessionCache` 缓存已排版 `fz_document*`，同视口/字号翻页跳过全书 `fz_layout_document` 重排。
+5. **`.meowo` 笔记包完整反向导入闭环（`import_document`）与资产临时目录自动清理**：
+   - 新增只读校验 → SQLite 在线拷贝 → v2→v3 自动迁移 → 分配新 ID → 原子发布并同步搜索索引的 `import_document` 与资料库导入 UI；启动/恢复时自动回收过期 `meowo-assets-*` 临时目录。

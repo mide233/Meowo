@@ -44,6 +44,7 @@
   "importPdf": "Import PDF",
   "importEpub": "Import EPUB",
   "importMarkdown": "Import Markdown",
+  "importMeowo": "Import .meowo package",
   "searchHint": "Search documents",
   "sortBy": "Sort",
   "sortUpdated": "Recently updated",

@@ -45,12 +45,13 @@ TEST(BookImport, ProbesImportsAndRendersVectorPdf) {
   EXPECT_EQ(doc["book"]["format"], "pdf");
   EXPECT_EQ(doc["book"]["mime"], "application/pdf");
   EXPECT_EQ(doc["book"]["vector"], "svg");
+  EXPECT_EQ(doc["book"]["renderMode"], "native_lazy");
   EXPECT_EQ(doc["book"]["encrypted"], false);
   EXPECT_EQ(doc["book"]["pageCount"], 2);
   ASSERT_EQ(opened["pages"].size(), 2u);
   EXPECT_EQ(opened["pages"][0]["sourceIndex"], 0);
   EXPECT_EQ(opened["pages"][1]["sourceIndex"], 1);
-  EXPECT_FALSE(opened["pages"][0]["sourceAssetId"].is_null());
+  EXPECT_TRUE(opened["pages"][0]["sourceAssetId"].is_null());
   EXPECT_NEAR(opened["pages"][0]["width"].get<double>(), 300.0, 0.01);
   EXPECT_NEAR(opened["pages"][0]["height"].get<double>(), 400.0, 0.01);
 
@@ -109,7 +110,9 @@ TEST(BookImport, OversizedSourceRejectsVectorAndExportsRasterFallback) {
   Core core(temp.path);
   const fs::path pdf = temp.path / "oversized.pdf";
   write_vector_pdf(pdf);
-  const json imported = core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
+  const json imported = core.call({{"op", "import_book"},
+                                   {"sourcePath", pdf.string()},
+                                   {"preRenderSnapshots", true}});
   const std::string id = imported["id"];
   const fs::path document_db = temp.path / "documents" / (id + ".meowo");
   const json opened = core.call({{"op", "open_document"}, {"id", id}});

@@ -115,6 +115,7 @@ _createRepo() async {
 Future<void> _disposeRepo(
   ({Directory dir, MeowoCore core, MeowoRepository repository}) ctx,
 ) async {
+  ctx.repository.dispose();
   ctx.core.close();
   try {
     await ctx.dir.delete(recursive: true);
@@ -783,12 +784,14 @@ void main() {
     await _waitFor(
       () =>
           controller.debugReaderVectorInFlight == 0 &&
-          (controller.readerVectorForPage(controller.pages[0].id) != null ||
+          (controller.readerRasterForPage(controller.pages[0].id) != null ||
+              controller.readerVectorForPage(controller.pages[0].id) != null ||
               controller.debugReaderScrollVectorUnavailable(
                 controller.pages[0].id,
               )),
       reason: 'vector page 0 settled',
     );
+    expect(controller.readerRasterForPage(controller.pages[0].id), isNotNull);
     if (controller.readerVectorForPage(controller.pages[0].id) != null) {
       expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
       expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
@@ -831,6 +834,7 @@ void main() {
     final secondCore = await MeowoCore.open(ctx.dir.path);
     addTearDown(secondCore.close);
     final readOnlyRepo = MeowoRepository(core: secondCore, libraryRoot: ctx.dir.path);
+    addTearDown(readOnlyRepo.dispose);
     expect(readOnlyRepo.readOnly, isTrue);
     final readOnly = EditorController(
       repository: readOnlyRepo,
@@ -846,12 +850,14 @@ void main() {
       () =>
           readOnly.debugReaderVectorInFlight == 0 &&
           readOnly.debugReaderVectorBatchRequests > 0 &&
-          (readOnly.readerVectorForPage(readOnly.pages[0].id) != null ||
+          (readOnly.readerRasterForPage(readOnly.pages[0].id) != null ||
+              readOnly.readerVectorForPage(readOnly.pages[0].id) != null ||
               readOnly.debugReaderScrollVectorUnavailable(
                 readOnly.pages[0].id,
               )),
       reason: 'read-only vector page 0 settled',
     );
+    expect(readOnly.readerRasterForPage(readOnly.pages[0].id), isNotNull);
     await readOnly.loadReaderPageModel(0);
     expect(readOnly.syncReaderScrollPage(0), isTrue);
     expect(readOnly.pageIndex, 0);

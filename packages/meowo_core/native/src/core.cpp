@@ -229,4 +229,175 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error) {
 
 void meowo_free(char* ptr) { std::free(ptr); }
 
+void meowo_buffer_free(uint8_t* ptr) { std::free(ptr); }
+
+uint8_t* meowo_render_book_page_rgba(uint64_t handle,
+                                     const char* document_id,
+                                     int32_t page_index,
+                                     double scale,
+                                     int32_t clip_x,
+                                     int32_t clip_y,
+                                     int32_t clip_w,
+                                     int32_t clip_h,
+                                     int32_t* out_width,
+                                     int32_t* out_height,
+                                     int32_t* out_stride,
+                                     char** error) {
+  if (error) *error = nullptr;
+  if (out_width) *out_width = 0;
+  if (out_height) *out_height = 0;
+  if (out_stride) *out_stride = 0;
+  try {
+    if (!document_id || !*document_id) {
+      meowo::set_error(error,
+                       meowo::error_json("bad_request", "document_id is empty"));
+      return nullptr;
+    }
+    std::shared_ptr<meowo::Workspace> workspace;
+    {
+      std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
+      const auto found = meowo::g_handles.find(handle);
+      if (found != meowo::g_handles.end()) workspace = found->second;
+    }
+    if (!workspace) {
+      meowo::set_error(error, meowo::error_json("invalid_handle",
+                                                "Library handle is invalid"));
+      return nullptr;
+    }
+    const std::string doc_id(document_id);
+    if (!meowo::is_valid_utf8(doc_id)) {
+      meowo::set_error(error, meowo::error_json("bad_request",
+                                                "document_id is not valid UTF-8"));
+      return nullptr;
+    }
+    meowo::RgbaRenderResult result = workspace->render_book_page_rgba(
+        doc_id, page_index, scale, clip_x, clip_y, clip_w, clip_h);
+    if (!result.ok || !result.pixels) {
+      if (result.pixels) std::free(result.pixels);
+      meowo::set_error(
+          error,
+          meowo::error_json(
+              result.error_code.empty() ? "render_failed" : result.error_code,
+              result.error_message.empty() ? "Unable to render book page"
+                                           : result.error_message));
+      return nullptr;
+    }
+    if (out_width) *out_width = result.width;
+    if (out_height) *out_height = result.height;
+    if (out_stride) *out_stride = result.stride;
+    return result.pixels;
+  } catch (...) {
+    try {
+      meowo::set_error_from_exception(error);
+    } catch (...) {
+      if (error && !*error) {
+        meowo::set_error(error,
+                         "{\"code\":\"internal_error\",\"message\":\"native error\"}");
+      }
+    }
+    return nullptr;
+  }
+}
+
+uint8_t* meowo_get_page_packed(uint64_t handle,
+                               const char* request_json,
+                               size_t* out_size,
+                               char** error) {
+  if (error) *error = nullptr;
+  if (out_size) *out_size = 0;
+  try {
+    if (!request_json || !out_size) {
+      meowo::set_error(error,
+                       meowo::error_json("bad_request", "Invalid arguments"));
+      return nullptr;
+    }
+    std::shared_ptr<meowo::Workspace> workspace;
+    {
+      std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
+      const auto found = meowo::g_handles.find(handle);
+      if (found != meowo::g_handles.end()) workspace = found->second;
+    }
+    if (!workspace) {
+      meowo::set_error(error, meowo::error_json("invalid_handle",
+                                                "Library handle is invalid"));
+      return nullptr;
+    }
+    const std::string_view req_view(request_json);
+    if (req_view.empty() || !meowo::is_valid_utf8_view(req_view) ||
+        !meowo::nesting_within_limit(req_view, 256)) {
+      meowo::set_error(error,
+                       meowo::error_json("bad_request", "Invalid request JSON"));
+      return nullptr;
+    }
+    const nlohmann::json parsed =
+        nlohmann::json::parse(req_view.begin(), req_view.end());
+    const std::vector<uint8_t> packed = workspace->get_page_packed(parsed);
+    uint8_t* buf = static_cast<uint8_t*>(std::malloc(packed.size()));
+    if (!buf) {
+      meowo::set_error(error, meowo::error_json("out_of_memory", "Out of memory"));
+      return nullptr;
+    }
+    if (!packed.empty()) {
+      std::memcpy(buf, packed.data(), packed.size());
+    }
+    *out_size = packed.size();
+    return buf;
+  } catch (...) {
+    try {
+      meowo::set_error_from_exception(error);
+    } catch (...) {
+      if (error && !*error) {
+        meowo::set_error(error,
+                         "{\"code\":\"internal_error\",\"message\":\"native error\"}");
+      }
+    }
+    return nullptr;
+  }
+}
+
+char* meowo_save_document_packed(uint64_t handle,
+                                 const uint8_t* payload,
+                                 size_t payload_size,
+                                 char** error) {
+  if (error) *error = nullptr;
+  try {
+    if (!payload || payload_size == 0) {
+      meowo::set_error(error,
+                       meowo::error_json("bad_request", "Empty MPK1 payload"));
+      return nullptr;
+    }
+    std::shared_ptr<meowo::Workspace> workspace;
+    {
+      std::lock_guard<std::mutex> lock(meowo::g_handles_mutex);
+      const auto found = meowo::g_handles.find(handle);
+      if (found != meowo::g_handles.end()) workspace = found->second;
+    }
+    if (!workspace) {
+      meowo::set_error(error, meowo::error_json("invalid_handle",
+                                                "Library handle is invalid"));
+      return nullptr;
+    }
+    const nlohmann::json result =
+        workspace->save_document_packed(payload, payload_size);
+    const std::string output = meowo::json_dump(result);
+    char* text = static_cast<char*>(std::malloc(output.size() + 1));
+    if (!text) {
+      meowo::set_error(error, meowo::error_json("out_of_memory", "Out of memory"));
+      return nullptr;
+    }
+    std::memcpy(text, output.c_str(), output.size() + 1);
+    return text;
+  } catch (...) {
+    try {
+      meowo::set_error_from_exception(error);
+    } catch (...) {
+      if (error && !*error) {
+        meowo::set_error(error,
+                         "{\"code\":\"internal_error\",\"message\":\"native error\"}");
+      }
+    }
+    return nullptr;
+  }
+}
+
 }  // extern "C"

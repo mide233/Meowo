@@ -145,6 +145,9 @@ class _FailSaveRepository extends MeowoRepository {
 class _ControlledVectorRepository extends MeowoRepository {
   _ControlledVectorRepository({required super.core, required super.libraryRoot});
 
+  @override
+  bool get supportsNativeRgbaRender => false;
+
   Completer<Map<int, String>>? vectorCompleter;
 
   @override
@@ -201,6 +204,9 @@ class _FailingVectorRepository extends MeowoRepository {
   _FailingVectorRepository({required super.core, required super.libraryRoot});
 
   @override
+  bool get supportsNativeRgbaRender => false;
+
+  @override
   Future<Map<int, String>> renderBookPagesSvg(
     String documentId,
     List<int> pageIndexes,
@@ -211,6 +217,9 @@ class _FailingVectorRepository extends MeowoRepository {
 
 class _ScrollTestRepository extends MeowoRepository {
   _ScrollTestRepository({required super.core, required super.libraryRoot});
+
+  @override
+  bool get supportsNativeRgbaRender => false;
 
   int saveCalls = 0;
   BookSearchResult? searchResult;
@@ -2280,7 +2289,10 @@ void main() {
       await workspace.initialize();
       final file = File('${harness.dir.path}/fail-save.pdf');
       writeTestPdf(file);
-      final imported = await repo.importBook(file.path);
+      final imported = await repo.importBook(
+        file.path,
+        preRenderSnapshots: true,
+      );
       await workspace.openDocument(imported.id);
       final active = workspace.activeTab!;
       await active.loadReaderInfo();
@@ -2541,7 +2553,10 @@ void main() {
       await workspace.initialize();
       final file = File('${harness.dir.path}/static-book.pdf');
       _writeOutlinePdf(file);
-      final imported = await repo.importBook(file.path);
+      final imported = await repo.importBook(
+        file.path,
+        preRenderSnapshots: true,
+      );
       await workspace.openDocument(imported.id);
       final active = workspace.activeTab!;
       await active.loadReaderInfo();
@@ -4489,7 +4504,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -4982,7 +4999,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5238,7 +5257,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5481,7 +5502,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5709,7 +5732,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5856,7 +5881,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -6061,7 +6088,10 @@ void main() {
       for (var i = 0; i < 2; i++) {
         final file = File('${harness.dir.path}/swap-scroll-$i.pdf');
         _writeSelectionPdf(file, count: 1);
-        final imported = await repo.importBook(file.path);
+        final imported = await repo.importBook(
+        file.path,
+        preRenderSnapshots: true,
+      );
         final controller = EditorController(
           repository: repo,
           opened: repo.openDocument(imported.id),
@@ -6155,7 +6185,9 @@ void main() {
       tester,
       () =>
           controller.pages.every(
-            (page) => controller.readerVectorForPage(page.id) != null,
+            (page) =>
+                controller.readerRasterForPage(page.id) != null ||
+                controller.readerVectorForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -6648,7 +6680,10 @@ void main() {
     final setup = (await tester.runAsync(() async {
       final file = File('${harness.dir.path}/labels-picker.pdf');
       _writeManyPagePdf(file, 4);
-      final imported = await repo.importBook(file.path);
+      final imported = await repo.importBook(
+        file.path,
+        preRenderSnapshots: true,
+      );
       final controller = EditorController(
         repository: repo,
         opened: repo.openDocument(imported.id),
@@ -6835,7 +6870,10 @@ void main() {
     final controller = (await tester.runAsync(() async {
       final file = File('${harness.dir.path}/labels-annotate.pdf');
       writeTestPdf(file);
-      final imported = await repo.importBook(file.path);
+      final imported = await repo.importBook(
+        file.path,
+        preRenderSnapshots: true,
+      );
       final opened = repo.openDocument(imported.id);
       final c = EditorController(
         repository: repo,
