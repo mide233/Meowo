@@ -2111,4 +2111,40 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readerSmartCropUnavailable => '当前页无可识别文本边界';
+
+  @override
+  String get brushTape => '遮挡胶带';
+
+  @override
+  String get tapeRevealAll => '揭开全部胶带';
+
+  @override
+  String get tapeCoverAll => '遮盖全部胶带';
+
+  @override
+  String get toolLaser => '激光笔';
+
+  @override
+  String get focusTimerTitle => '专注计时';
+
+  @override
+  String get focusTimerStart => '开始';
+
+  @override
+  String get focusTimerPause => '暂停';
+
+  @override
+  String get focusTimerResume => '继续';
+
+  @override
+  String get focusTimerReset => '重置';
+
+  @override
+  String get focusTimerDone => '本轮专注已完成！';
+
+  @override
+  String get memoRediscoverTitle => '每日回顾';
+
+  @override
+  String get memoRediscoverShuffle => '换一条';
 }

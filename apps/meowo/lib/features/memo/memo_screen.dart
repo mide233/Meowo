@@ -48,6 +48,8 @@ class _MemoScreenState extends State<MemoScreen> {
   Timer? _searchDebounce;
   bool _showFormatBar = false;
   bool _didInitialScroll = false;
+  bool _rediscoverDismissed = false;
+  int _rediscoverSeed = DateTime.now().day;
 
   MemoController get memoController => widget.workspace.memoController;
 
@@ -847,6 +849,115 @@ class _MemoScreenState extends State<MemoScreen> {
               if (memoController.tags.isNotEmpty ||
                   memoController.selectedTag != null)
                 const SizedBox(height: 4),
+              if (!_rediscoverDismissed &&
+                  memos.length >= 3 &&
+                  memoController.query.isEmpty &&
+                  memoController.selectedTag == null &&
+                  !memoController.pinnedOnly)
+                Builder(
+                  builder: (context) {
+                    final m = memos[_rediscoverSeed % memos.length];
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        wide ? 28 : 14,
+                        2,
+                        wide ? 28 : 14,
+                        6,
+                      ),
+                      child: Material(
+                        key: const ValueKey('memo-rediscover-card'),
+                        color: scheme.secondaryContainer.withValues(alpha: 0.42),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(MeowoRadius.md),
+                          side: BorderSide(
+                            color: scheme.primary.withValues(alpha: 0.22),
+                            width: 0.85,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => _openDetail(m),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.auto_awesome_outlined,
+                                      size: 15,
+                                      color: scheme.primary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      l10n.memoRediscoverTitle,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.primary,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    IconButton(
+                                      key: const ValueKey(
+                                        'memo-rediscover-shuffle',
+                                      ),
+                                      tooltip: l10n.memoRediscoverShuffle,
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () => setState(
+                                        () => _rediscoverSeed++,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.shuffle_rounded,
+                                        size: 16,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey(
+                                        'memo-rediscover-close',
+                                      ),
+                                      tooltip: l10n.close,
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () => setState(
+                                        () => _rediscoverDismissed = true,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 16,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  m.basicMarkdown.trim().isNotEmpty
+                                      ? m.basicMarkdown.trim()
+                                      : m.detailMarkdown.trim(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: MeowoType.bodyStyle(
+                                    scheme.onSurface,
+                                  ).copyWith(height: 1.4),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               Expanded(
                 child: memos.isEmpty
                     ? Center(

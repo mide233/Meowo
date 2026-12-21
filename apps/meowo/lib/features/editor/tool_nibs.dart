@@ -207,6 +207,12 @@ class _PhysicalNibPainter extends CustomPainter {
             ..strokeWidth = 1.4
             ..strokeCap = StrokeCap.round,
         );
+      case BrushKind.tape:
+        final roller = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(cx, 6.4), width: 10.0, height: 5.2),
+          const Radius.circular(2.0),
+        );
+        canvas.drawRRect(roller, tipPaint);
       case BrushKind.ballpoint:
         final tip = Path()
           ..moveTo(cx, 2.8)

@@ -22,6 +22,7 @@ import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
 import '../editor/page_painter.dart';
 import '../editor/study_dialogs.dart';
+import '../study/focus_timer.dart';
 import '../study/study_review_screen.dart';
 import 'document_cover_cache.dart';
 
@@ -1612,14 +1613,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _studyHubButton(BuildContext context) {
-    return IconButton(
-      key: const ValueKey('library-study-btn'),
-      tooltip: context.l10n.studyHubTitle,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: MeowoControl.toolbarIconConstraints,
-      onPressed: _openStudyHub,
-      icon: const Icon(Icons.style_outlined, size: MeowoIconSize.md),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListenableBuilder(
+          listenable: workspace.focusTimer,
+          builder: (context, _) {
+            if (!workspace.focusTimer.isActive &&
+                !workspace.focusTimer.completed) {
+              return const SizedBox.shrink();
+            }
+            return FocusTimerPill(timer: workspace.focusTimer);
+          },
+        ),
+        IconButton(
+          key: const ValueKey('library-study-btn'),
+          tooltip: context.l10n.studyHubTitle,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: MeowoControl.toolbarIconConstraints,
+          onPressed: _openStudyHub,
+          icon: const Icon(Icons.style_outlined, size: MeowoIconSize.md),
+        ),
+      ],
     );
   }
 

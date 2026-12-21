@@ -27,7 +27,7 @@ import 'page_thumbnail_cache.dart';
 import 'reader_page_labels.dart';
 import 'reader_text_selection.dart';
 
-enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape }
+enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape, laser }
 
 enum SaveStatus { saved, saving, failed }
 
@@ -267,6 +267,88 @@ class EditorController extends ChangeNotifier {
   bool get canRedo => _redoStack.isNotEmpty;
   bool get hasSelection => _selectedIds.isNotEmpty;
   bool get isDisposed => _disposed;
+  final Set<String> _revealedTapeIds = {};
+  Set<String> get revealedTapeIds => UnmodifiableSetView(_revealedTapeIds);
+
+  /// True when the active page contains at least one visible Study Tape stroke.
+  bool get pageHasTapeStrokes {
+    final page = _page;
+    if (page == null) return false;
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement && !el.highlighter && el.brush == BrushKind.tape) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// True when every visible Study Tape stroke on the active page is currently revealed.
+  bool get allPageTapeRevealed {
+    final page = _page;
+    if (page == null) return false;
+    var found = false;
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement && !el.highlighter && el.brush == BrushKind.tape) {
+          found = true;
+          if (!_revealedTapeIds.contains(el.id)) return false;
+        }
+      }
+    }
+    return found;
+  }
+
+  /// Ephemerally peels or re-covers a tapped Study Tape strip (works even in
+  /// read-only and reader modes with zero document writes).
+  bool tryToggleTapeAt(ui.Offset pagePoint) {
+    if (_disposed) return false;
+    final page = _page;
+    if (page == null) return false;
+    for (final layer in page.layers.reversed) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements.reversed) {
+        if (el is StrokeElement && !el.highlighter && el.brush == BrushKind.tape) {
+          final radius = math.max(12.0, el.width * 1.45);
+          if (strokeTouches(el, pagePoint, radius)) {
+            if (!_revealedTapeIds.remove(el.id)) {
+              _revealedTapeIds.add(el.id);
+            }
+            _notify();
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Toggles visibility of all Study Tape strips on the active page at once.
+  void toggleAllTapeVisibility() {
+    if (_disposed) return;
+    final page = _page;
+    if (page == null) return;
+    final ids = <String>[];
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      for (final el in layer.elements) {
+        if (el is StrokeElement && !el.highlighter && el.brush == BrushKind.tape) {
+          ids.add(el.id);
+        }
+      }
+    }
+    if (ids.isEmpty) return;
+    final allRevealed = ids.every(_revealedTapeIds.contains);
+    if (allRevealed) {
+      _revealedTapeIds.removeAll(ids);
+    } else {
+      _revealedTapeIds.addAll(ids);
+    }
+    _notify();
+  }
   String? _inlineEditingElementId;
   VoidCallback? _inlineCommitHook;
   bool _committingInline = false;

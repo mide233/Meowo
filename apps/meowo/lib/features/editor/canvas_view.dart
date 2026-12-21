@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
@@ -137,6 +138,12 @@ class CanvasViewState extends State<CanvasView>
   // Zoom Window target box drag state.
   bool _draggingZoomBox = false;
   Offset? _zoomBoxDragLast;
+
+  // Ephemeral 120Hz Laser Pointer fading trail (0% CPU when idle).
+  Ticker? _laserTicker;
+  final List<({Offset point, int timeMs})> _laserTrail = [];
+  bool _laserDrawing = false;
+  static const int _kLaserFadeMs = 1100;
 
   // Draw-and-hold QuickShape state (with live post-snap drag refinement).
   Timer? _quickShapeTimer;
@@ -704,6 +711,7 @@ class CanvasViewState extends State<CanvasView>
     _snappedShapePoints = null;
     _quickShapeMatch = null;
     _quickShapeLastLocal = null;
+    _clearLaserTrail();
     _touchStrokeStartTime = null;
     _selecting = false;
     _selectAdditive = false;
@@ -867,6 +875,7 @@ class CanvasViewState extends State<CanvasView>
         prevKey.readingTheme != nextKey.readingTheme ||
         prevKey.paperTone != nextKey.paperTone ||
         prevKey.hiddenElementId != nextKey.hiddenElementId ||
+        prevKey.revealedTapeToken != nextKey.revealedTapeToken ||
         !identical(prevKey.paper, nextKey.paper) ||
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
@@ -1152,6 +1161,30 @@ class CanvasViewState extends State<CanvasView>
         (!_isInfinite && !controller.readerMode && controller.brushState.zoomWindowOpen)
             ? controller.brushState.zoomWindowBox
             : null;
+    _liveInk.laserTrail = List.of(_laserTrail);
+    _liveInk.laserNowMs = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  void _ensureLaserTicker() {
+    _laserTicker ??= createTicker(_onLaserTick);
+    if (!_laserTicker!.isActive) {
+      _laserTicker!.start();
+    }
+  }
+
+  void _onLaserTick(Duration _) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _laserTrail.removeWhere((p) => now - p.timeMs > _kLaserFadeMs);
+    if (_laserTrail.isEmpty && !_laserDrawing) {
+      _laserTicker?.stop();
+    }
+    _notifyLiveInk();
+  }
+
+  void _clearLaserTrail() {
+    _laserDrawing = false;
+    _laserTrail.clear();
+    _laserTicker?.stop();
   }
 
   void _notifyLiveInk() {
@@ -1163,6 +1196,8 @@ class CanvasViewState extends State<CanvasView>
   void dispose() {
     _zoomAnimController.dispose();
     _pageTurnAnimController.dispose();
+    _laserTicker?.dispose();
+    _laserTicker = null;
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _feedbackTimer?.cancel();
@@ -1375,7 +1410,8 @@ class CanvasViewState extends State<CanvasView>
           EditorTool.pen ||
           EditorTool.highlighter ||
           EditorTool.eraser ||
-          EditorTool.shape => SystemMouseCursors.precise,
+          EditorTool.shape ||
+          EditorTool.laser => SystemMouseCursors.precise,
         };
         final searchHighlights = _searchHighlightsFor(page);
         final textSelectionQuads = controller.selectedTextQuads;
@@ -1525,6 +1561,32 @@ class CanvasViewState extends State<CanvasView>
                     scale: _lastScale,
                     viewport: viewport,
                   ),
+                if (controller.pageHasTapeStrokes && !controller.isInlineEditing)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: ActionChip(
+                      key: const ValueKey('canvas-tape-toggle-pill'),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      avatar: Icon(
+                        controller.allPageTapeRevealed
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        controller.allPageTapeRevealed
+                            ? context.l10n.tapeCoverAll
+                            : context.l10n.tapeRevealAll,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      onPressed: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.toggleAllTapeVisibility();
+                      },
+                    ),
+                  ),
                 Positioned(
                   top: 12,
                   left: 0,
@@ -1619,6 +1681,9 @@ class CanvasViewState extends State<CanvasView>
         (!controller.readOnly && !controller.readerMode)
             ? controller.inlineEditingElementId
             : null;
+    final revealedTapeIds = controller.revealedTapeIds;
+    final revealedTapeList = revealedTapeIds.toList()..sort();
+    final revealedTapeToken = revealedTapeList.join(',');
     final key = _StaticSceneKey(
       kind: kind,
       paper: paper,
@@ -1631,6 +1696,7 @@ class CanvasViewState extends State<CanvasView>
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
       hiddenElementId: hiddenElementId,
+      revealedTapeToken: revealedTapeToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -1657,6 +1723,7 @@ class CanvasViewState extends State<CanvasView>
         images: images,
         paintStrokes: true,
         hiddenElementId: hiddenElementId,
+        revealedTapeIds: revealedTapeIds,
       );
     } else {
       paintPagedContent(
@@ -1672,6 +1739,7 @@ class CanvasViewState extends State<CanvasView>
         readingTheme: controller.readingTheme,
         paperTone: controller.paperTone,
         hiddenElementId: hiddenElementId,
+        revealedTapeIds: revealedTapeIds,
       );
     }
     _staticPicture = recorder.endRecording();
@@ -2317,6 +2385,16 @@ class CanvasViewState extends State<CanvasView>
           _drawingWidth = controller.activeWidth;
           _drawingHighlighter = false;
         });
+      case EditorTool.laser:
+        _toolPointer = event.pointer;
+        _toolKind = event.kind;
+        _laserDrawing = true;
+        _laserTrail.add((
+          point: point,
+          timeMs: DateTime.now().millisecondsSinceEpoch,
+        ));
+        _ensureLaserTicker();
+        _notifyLiveInk();
       case EditorTool.hand:
         break;
     }
@@ -2485,6 +2563,17 @@ class CanvasViewState extends State<CanvasView>
             ) ??
             const <Offset>[];
         _notifyLiveInk();
+      case EditorTool.laser:
+        if (!_laserDrawing || event.pointer != _toolPointer) return;
+        _laserTrail.add((
+          point: point,
+          timeMs: DateTime.now().millisecondsSinceEpoch,
+        ));
+        if (_laserTrail.length > 180) {
+          _laserTrail.removeRange(0, _laserTrail.length - 180);
+        }
+        _ensureLaserTicker();
+        _notifyLiveInk();
       case EditorTool.hand:
         break;
     }
@@ -2640,6 +2729,11 @@ class CanvasViewState extends State<CanvasView>
             minimumExtent: minimumExtent,
           );
         }
+      case EditorTool.laser:
+        if (event.pointer != _toolPointer) return;
+        _toolPointer = null;
+        _toolKind = null;
+        _laserDrawing = false;
       case EditorTool.hand:
         break;
     }
@@ -2678,6 +2772,11 @@ class CanvasViewState extends State<CanvasView>
       return;
     }
     final pagePoint = _toPage(localPosition);
+    // Ephemeral Study Tape peel/cover works in BOTH Annotate and Reader modes.
+    if (controller.pageHasTapeStrokes && controller.tryToggleTapeAt(pagePoint)) {
+      unawaited(HapticFeedback.selectionClick());
+      return;
+    }
     if (controller.meta.isBook && controller.readerMode) {
       final links = controller.currentBookLinks;
       if (links.isNotEmpty) {
@@ -2848,6 +2947,7 @@ class CanvasViewState extends State<CanvasView>
     _snappedShapePoints = null;
     _quickShapeMatch = null;
     _quickShapeLastLocal = null;
+    _clearLaserTrail();
     _touchStrokeStartTime = null;
     if (_erasing) {
       _erasing = false;
@@ -3262,6 +3362,7 @@ class _StaticSceneKey {
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
     this.hiddenElementId,
+    this.revealedTapeToken = '',
   });
 
   final DocumentKind kind;
@@ -3275,6 +3376,7 @@ class _StaticSceneKey {
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
   final String? hiddenElementId;
+  final String revealedTapeToken;
 
   @override
   bool operator ==(Object other) {
@@ -3284,6 +3386,7 @@ class _StaticSceneKey {
         readingTheme != other.readingTheme ||
         paperTone != other.paperTone ||
         hiddenElementId != other.hiddenElementId ||
+        revealedTapeToken != other.revealedTapeToken ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -3312,6 +3415,7 @@ class _StaticSceneKey {
     readingTheme,
     paperTone,
     hiddenElementId,
+    revealedTapeToken,
   );
 }
 
@@ -3329,6 +3433,8 @@ class _CanvasLiveInk extends ChangeNotifier {
   double hoverRadius = 3.0;
   Color hoverColor = const Color(0xCC2B2A27);
   Rect? zoomWindowBox;
+  List<({Offset point, int timeMs})> laserTrail = const [];
+  int laserNowMs = 0;
 
   void bump() => notifyListeners();
 }
@@ -3419,6 +3525,55 @@ class _CanvasPainter extends CustomPainter {
         brush: liveInk.brush,
         darkSurface: darkSurface,
       );
+    }
+    if (liveInk.laserTrail.isNotEmpty) {
+      final invScale = 1.0 / math.max(scale, 0.25);
+      final trail = liveInk.laserTrail;
+      final nowMs = liveInk.laserNowMs;
+      for (var i = 1; i < trail.length; i++) {
+        final a = trail[i - 1];
+        final b = trail[i];
+        final age = (nowMs - b.timeMs).clamp(0, 1100);
+        final life = 1.0 - age / 1100.0;
+        if (life <= 0.01) continue;
+        // Soft outer crimson glow
+        canvas.drawLine(
+          a.point,
+          b.point,
+          Paint()
+            ..color = const Color(0xFFEF4444).withValues(alpha: 0.36 * life)
+            ..strokeWidth = (10.0 * life + 3.0) * invScale
+            ..strokeCap = StrokeCap.round,
+        );
+        // Bright laser core
+        canvas.drawLine(
+          a.point,
+          b.point,
+          Paint()
+            ..color = const Color(0xFFFFF5F5).withValues(alpha: 0.92 * life)
+            ..strokeWidth = (3.0 * life + 1.0) * invScale
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+      final tip = trail.last;
+      final tipLife = 1.0 - (nowMs - tip.timeMs).clamp(0, 1100) / 1100.0;
+      if (tipLife > 0.02) {
+        canvas.drawCircle(
+          tip.point,
+          10.0 * invScale,
+          Paint()..color = const Color(0xFFEF4444).withValues(alpha: 0.34 * tipLife),
+        );
+        canvas.drawCircle(
+          tip.point,
+          4.2 * invScale,
+          Paint()..color = const Color(0xFFDC2626).withValues(alpha: 0.95 * tipLife),
+        );
+        canvas.drawCircle(
+          tip.point,
+          1.8 * invScale,
+          Paint()..color = Colors.white.withValues(alpha: tipLife),
+        );
+      }
     }
     if (liveInk.zoomWindowBox != null) {
       final box = liveInk.zoomWindowBox!;

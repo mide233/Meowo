@@ -122,7 +122,8 @@ enum BrushKind {
   brush,
   marker,
   pencil,
-  dashed;
+  dashed,
+  tape;
 
   static BrushKind parse(String? raw) => switch (raw) {
     'fountain' => BrushKind.fountain,
@@ -130,6 +131,7 @@ enum BrushKind {
     'marker' => BrushKind.marker,
     'pencil' => BrushKind.pencil,
     'dashed' => BrushKind.dashed,
+    'tape' => BrushKind.tape,
     _ => BrushKind.ballpoint,
   };
 }

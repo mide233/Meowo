@@ -1658,6 +1658,13 @@ class EditorBottomBar extends StatelessWidget {
                         enabled: !controller.readOnly,
                         onTap: () => controller.setTool(EditorTool.shape),
                       ),
+                      _ToolButton(
+                        key: const ValueKey('tool-laser'),
+                        icon: Icons.flare_rounded,
+                        label: l10n.toolLaser,
+                        selected: controller.tool == EditorTool.laser,
+                        onTap: () => controller.setTool(EditorTool.laser),
+                      ),
                       if (!infinite && !controller.readOnly)
                         ListenableBuilder(
                           listenable: controller.brushState,
@@ -1845,6 +1852,12 @@ class EditorBottomBar extends StatelessWidget {
                                   value: BrushKind.dashed,
                                   checked: currentBrush == BrushKind.dashed,
                                   child: Text(l10n.brushDashed),
+                                ),
+                                CheckedPopupMenuItem(
+                                  key: const ValueKey('brush-kind-tape'),
+                                  value: BrushKind.tape,
+                                  checked: currentBrush == BrushKind.tape,
+                                  child: Text(l10n.brushTape),
                                 ),
                               ],
                             );
@@ -2596,6 +2609,7 @@ IconData _brushKindIcon(BrushKind kind) {
     BrushKind.marker => Icons.border_color_outlined,
     BrushKind.pencil => Icons.edit_outlined,
     BrushKind.dashed => Icons.more_horiz,
+    BrushKind.tape => Icons.visibility_off_outlined,
   };
 }
 
@@ -2669,6 +2683,7 @@ Future<void> _showQuickBrushSheet(
                                   BrushKind.marker => l10n.brushMarker,
                                   BrushKind.pencil => l10n.brushPencil,
                                   BrushKind.dashed => l10n.brushDashed,
+                                  BrushKind.tape => l10n.brushTape,
                                 },
                                 style: TextStyle(
                                   fontWeight: selected

@@ -2154,4 +2154,40 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get readerSmartCropUnavailable =>
       'No text bounds available on this page';
+
+  @override
+  String get brushTape => 'Study tape';
+
+  @override
+  String get tapeRevealAll => 'Reveal tape';
+
+  @override
+  String get tapeCoverAll => 'Cover tape';
+
+  @override
+  String get toolLaser => 'Laser pointer';
+
+  @override
+  String get focusTimerTitle => 'Focus timer';
+
+  @override
+  String get focusTimerStart => 'Start';
+
+  @override
+  String get focusTimerPause => 'Pause';
+
+  @override
+  String get focusTimerResume => 'Resume';
+
+  @override
+  String get focusTimerReset => 'Reset';
+
+  @override
+  String get focusTimerDone => 'Focus session complete!';
+
+  @override
+  String get memoRediscoverTitle => 'Rediscover';
+
+  @override
+  String get memoRediscoverShuffle => 'Another memo';
 }

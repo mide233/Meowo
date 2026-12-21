@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../data/repository.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
+import '../features/study/focus_timer.dart';
 import '../features/todo/todo_controller.dart';
 
 enum HomeSection { library, todo, memo }
@@ -80,6 +81,7 @@ class WorkspaceController extends ChangeNotifier {
   HomeSection homeSection = HomeSection.library;
   TodoController? _todoController;
   MemoController? _memoController;
+  final FocusTimerController focusTimer = FocusTimerController();
 
   TodoController get todoController {
     final existing = _todoController;
@@ -1317,6 +1319,7 @@ class WorkspaceController extends ChangeNotifier {
     _todoController = null;
     _memoController?.dispose();
     _memoController = null;
+    focusTimer.dispose();
     repository.dispose();
     _themeLocaleNotifier.dispose();
     super.dispose();

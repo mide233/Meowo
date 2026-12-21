@@ -186,7 +186,8 @@ double _radiusFor(
     BrushKind.brush => baseWidth * (0.24 + p * 1.48) * taper,
     BrushKind.marker => baseWidth * (0.95 + p * 0.45),
     BrushKind.pencil => baseWidth * (0.45 + p * 0.80),
-    BrushKind.ballpoint || BrushKind.dashed => baseWidth * (0.45 + p * 0.85),
+    BrushKind.ballpoint || BrushKind.dashed || BrushKind.tape =>
+      baseWidth * (0.45 + p * 0.85),
   };
   return w * 0.5;
 }

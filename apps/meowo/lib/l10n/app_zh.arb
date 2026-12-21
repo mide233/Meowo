@@ -720,6 +720,18 @@
   "studyAllDecks": "全部卡组",
   "readerSmartCrop": "智能切边适配",
   "readerSmartCropUnavailable": "当前页无可识别文本边界",
+  "brushTape": "遮挡胶带",
+  "tapeRevealAll": "揭开全部胶带",
+  "tapeCoverAll": "遮盖全部胶带",
+  "toolLaser": "激光笔",
+  "focusTimerTitle": "专注计时",
+  "focusTimerStart": "开始",
+  "focusTimerPause": "暂停",
+  "focusTimerResume": "继续",
+  "focusTimerReset": "重置",
+  "focusTimerDone": "本轮专注已完成！",
+  "memoRediscoverTitle": "每日回顾",
+  "memoRediscoverShuffle": "换一条",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

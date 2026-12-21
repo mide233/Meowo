@@ -14,6 +14,7 @@ import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
+import 'focus_timer.dart';
 
 /// Opens a crisp dialog to create a new SM-2 spaced-repetition flashcard,
 /// optionally linked to a book page or memo via [sourceRef].
@@ -313,6 +314,7 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          FocusTimerPill(timer: widget.workspace.focusTimer),
           if (!_readOnly)
             Padding(
               padding: const EdgeInsets.only(right: 10),

@@ -267,6 +267,7 @@ void _paintStrokeData(
   required List<Offset> curve,
   BrushKind brush = BrushKind.ballpoint,
   bool darkSurface = false,
+  bool tapeRevealed = false,
 }) {
   if (count <= 0 || opacity <= 0 || width <= 0) return;
   final effectiveAlpha = highlighter
@@ -303,6 +304,53 @@ void _paintStrokeData(
   }
 
   final isDashed = !highlighter && brush == BrushKind.dashed;
+  final isTape = !highlighter && brush == BrushKind.tape;
+  if (isTape) {
+    final tapeWidth = math.max(12.0, width * 2.6);
+    final basePath = _smoothStrokePath(count, pointAt);
+    if (tapeRevealed) {
+      canvas.drawPath(
+        basePath,
+        Paint()
+          ..color = color.withValues(alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawPath(
+        _dashPath(basePath, math.max(2.0, tapeWidth * 0.18)),
+        Paint()
+          ..color = color.withValues(alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..strokeCap = StrokeCap.round,
+      );
+    } else {
+      // Opaque masking tape strip with crisp subtle diagonal hatch sheen.
+      canvas.drawPath(
+        basePath,
+        Paint()
+          ..color = color.withValues(alpha: effectiveAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      final sheenColor = color.computeLuminance() > 0.55
+          ? const Color(0x28000000)
+          : const Color(0x30FFFFFF);
+      canvas.drawPath(
+        _dashPath(basePath, math.max(3.0, tapeWidth * 0.25)),
+        Paint()
+          ..color = sheenColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeWidth * 0.62
+          ..strokeCap = StrokeCap.butt,
+      );
+    }
+    return;
+  }
   final isRibbonBrush =
       !highlighter &&
       (brush == BrushKind.fountain ||
@@ -442,6 +490,7 @@ void paintStrokeElement(
   required List<Offset> curve,
   BrushKind brush = BrushKind.ballpoint,
   bool darkSurface = false,
+  bool tapeRevealed = false,
 }) {
   _paintStrokeData(
     canvas,
@@ -465,6 +514,7 @@ void paintStroke(
   double layerOpacity,
   BrushSettings brushes, {
   bool darkSurface = false,
+  bool tapeRevealed = false,
 }) {
   _paintStrokeData(
     canvas,
@@ -479,6 +529,7 @@ void paintStroke(
     curve: brushes.curveFor(element.highlighter),
     brush: element.brush,
     darkSurface: darkSurface,
+    tapeRevealed: tapeRevealed,
   );
 }
 
@@ -698,6 +749,7 @@ void paintPageLayers(
   Rect? visibleWorld,
   bool darkSurface = false,
   String? hiddenElementId,
+  Set<String> revealedTapeIds = const {},
 }) {
   if (!document.isInfinite) paintBody(canvas, page, document);
   for (final layer in page.layers) {
@@ -717,6 +769,9 @@ void paintPageLayers(
               layer.opacity,
               document.brushes,
               darkSurface: darkSurface,
+              tapeRevealed:
+                  element.brush == BrushKind.tape &&
+                  revealedTapeIds.contains(element.id),
             );
           }
         case TextElement():
@@ -772,6 +827,7 @@ void paintPagedContent(
   ReadingTheme readingTheme = ReadingTheme.paper,
   PaperTone paperTone = PaperTone.paper,
   String? hiddenElementId,
+  Set<String> revealedTapeIds = const {},
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
   final expandedRect = page.expandedRect;
@@ -853,6 +909,7 @@ void paintPagedContent(
     paintStrokes: paintStrokes,
     darkSurface: isBookSource ? activeTheme.isDark : paperTone.isDark,
     hiddenElementId: hiddenElementId,
+    revealedTapeIds: revealedTapeIds,
   );
   canvas.restore();
 }

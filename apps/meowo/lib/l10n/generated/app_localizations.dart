@@ -4069,6 +4069,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No text bounds available on this page'**
   String get readerSmartCropUnavailable;
+
+  /// No description provided for @brushTape.
+  ///
+  /// In en, this message translates to:
+  /// **'Study tape'**
+  String get brushTape;
+
+  /// No description provided for @tapeRevealAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Reveal tape'**
+  String get tapeRevealAll;
+
+  /// No description provided for @tapeCoverAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Cover tape'**
+  String get tapeCoverAll;
+
+  /// No description provided for @toolLaser.
+  ///
+  /// In en, this message translates to:
+  /// **'Laser pointer'**
+  String get toolLaser;
+
+  /// No description provided for @focusTimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Focus timer'**
+  String get focusTimerTitle;
+
+  /// No description provided for @focusTimerStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get focusTimerStart;
+
+  /// No description provided for @focusTimerPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get focusTimerPause;
+
+  /// No description provided for @focusTimerResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume'**
+  String get focusTimerResume;
+
+  /// No description provided for @focusTimerReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get focusTimerReset;
+
+  /// No description provided for @focusTimerDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Focus session complete!'**
+  String get focusTimerDone;
+
+  /// No description provided for @memoRediscoverTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rediscover'**
+  String get memoRediscoverTitle;
+
+  /// No description provided for @memoRediscoverShuffle.
+  ///
+  /// In en, this message translates to:
+  /// **'Another memo'**
+  String get memoRediscoverShuffle;
 }
 
 class _AppLocalizationsDelegate

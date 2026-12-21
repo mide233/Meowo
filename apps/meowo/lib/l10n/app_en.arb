@@ -720,6 +720,18 @@
   "studyAllDecks": "All decks",
   "readerSmartCrop": "Fit text width",
   "readerSmartCropUnavailable": "No text bounds available on this page",
+  "brushTape": "Study tape",
+  "tapeRevealAll": "Reveal tape",
+  "tapeCoverAll": "Cover tape",
+  "toolLaser": "Laser pointer",
+  "focusTimerTitle": "Focus timer",
+  "focusTimerStart": "Start",
+  "focusTimerPause": "Pause",
+  "focusTimerResume": "Resume",
+  "focusTimerReset": "Reset",
+  "focusTimerDone": "Focus session complete!",
+  "memoRediscoverTitle": "Rediscover",
+  "memoRediscoverShuffle": "Another memo",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {
