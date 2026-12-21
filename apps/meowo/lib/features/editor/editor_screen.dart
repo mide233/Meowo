@@ -38,10 +38,16 @@ import 'text_style_dialog.dart';
 import 'zoom_window.dart';
 
 class EditorScreen extends StatefulWidget {
-  const EditorScreen({super.key, required this.controller, required this.workspace});
+  const EditorScreen({
+    super.key,
+    required this.controller,
+    required this.workspace,
+    this.leadingTabsSlot,
+  });
 
   final EditorController controller;
   final WorkspaceController workspace;
+  final Widget? leadingTabsSlot;
 
   @override
   State<EditorScreen> createState() => EditorScreenState();
@@ -260,7 +266,7 @@ class EditorScreenState extends State<EditorScreen> {
       onDeletePage: _deletePage,
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
-      onFitPage: () => _canvasKey.currentState?.resetToFit(),
+      onFitPage: () => _canvasKey.currentState?.animateResetToFit(),
       onToggleLayers: _toggleLayers,
       onEditSelection: _editSelection,
       onFitTextSelection: _fitSelectionTextToContent,
@@ -456,14 +462,21 @@ class EditorScreenState extends State<EditorScreen> {
             children: [
               ClipRect(
                 child: AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : (_focusMode
+                            ? MeowoMotion.exitFast
+                            : MeowoMotion.enterMedium),
+                  curve: _focusMode
+                      ? MeowoMotion.exit
+                      : MeowoMotion.standard,
                   alignment: Alignment.topCenter,
                   child: _focusMode
                       ? const SizedBox.shrink()
                       : EditorTopBar(
                           controller: controller,
                           actions: actions,
+                          leadingTabsSlot: widget.leadingTabsSlot,
                           focusMode: _focusMode,
                           onToggleFocus: () =>
                               setState(() => _focusMode = !_focusMode),
@@ -524,25 +537,75 @@ class EditorScreenState extends State<EditorScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (controller.hasTextSelection)
-                          TextSelectionBar(
-                            controller: controller,
-                            onCopy: () => unawaited(_copySelectedText()),
-                            onClear: controller.clearTextSelection,
-                            onHighlight: controller.readOnly
-                                ? null
-                                : _highlightSelectedText,
-                            onQuote: controller.readOnly
-                                ? null
-                                : _quoteSelectedText,
+                          TweenAnimationBuilder<double>(
+                            key: const ValueKey('text-sel-anim'),
+                            tween: Tween(begin: 0.0, end: 1.0),
+                            duration: MeowoMotion.reduce(context)
+                                ? Duration.zero
+                                : MeowoMotion.enterFast,
+                            curve: MeowoMotion.standard,
+                            builder: (context, t, child) => Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, (1 - t) * 10),
+                                child: child,
+                              ),
+                            ),
+                            child: TextSelectionBar(
+                              controller: controller,
+                              onCopy: () => unawaited(_copySelectedText()),
+                              onClear: controller.clearTextSelection,
+                              onHighlight: controller.readOnly
+                                  ? null
+                                  : _highlightSelectedText,
+                              onQuote: controller.readOnly
+                                  ? null
+                                  : _quoteSelectedText,
+                            ),
                           )
                         else if (controller.hasSelection)
-                          SelectionBar(controller: controller, actions: actions),
+                          TweenAnimationBuilder<double>(
+                            key: const ValueKey('elem-sel-anim'),
+                            tween: Tween(begin: 0.0, end: 1.0),
+                            duration: MeowoMotion.reduce(context)
+                                ? Duration.zero
+                                : MeowoMotion.enterFast,
+                            curve: MeowoMotion.standard,
+                            builder: (context, t, child) => Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, (1 - t) * 10),
+                                child: child,
+                              ),
+                            ),
+                            child: SelectionBar(
+                              controller: controller,
+                              actions: actions,
+                            ),
+                          ),
                         if (!controller.meta.isInfinite && !controller.readOnly)
                           ListenableBuilder(
                             listenable: controller.brushState,
                             builder: (context, _) =>
                                 controller.brushState.zoomWindowOpen
-                                    ? ZoomWindowPanel(controller: controller)
+                                    ? TweenAnimationBuilder<double>(
+                                        key: const ValueKey('zoom-win-anim'),
+                                        tween: Tween(begin: 0.0, end: 1.0),
+                                        duration: MeowoMotion.reduce(context)
+                                            ? Duration.zero
+                                            : MeowoMotion.enterMedium,
+                                        curve: MeowoMotion.standard,
+                                        builder: (context, t, child) => Opacity(
+                                          opacity: t,
+                                          child: Transform.translate(
+                                            offset: Offset(0, (1 - t) * 14),
+                                            child: child,
+                                          ),
+                                        ),
+                                        child: ZoomWindowPanel(
+                                          controller: controller,
+                                        ),
+                                      )
                                     : const SizedBox.shrink(),
                           ),
                         EditorBottomBar(
@@ -560,6 +623,38 @@ class EditorScreenState extends State<EditorScreen> {
                       workspacePane = Stack(
                         children: [
                           Positioned.fill(child: canvasSurface),
+                          Positioned(
+                            top: 10,
+                            left: 14,
+                            right: 14,
+                            child: IgnorePointer(
+                              ignoring: _focusMode,
+                              child: AnimatedSlide(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : (_focusMode
+                                          ? MeowoMotion.exitFast
+                                          : MeowoMotion.enterMedium),
+                                curve: _focusMode
+                                    ? MeowoMotion.exit
+                                    : MeowoMotion.standard,
+                                offset: (_focusMode && !reduced)
+                                    ? const Offset(0, -1.2)
+                                    : Offset.zero,
+                                child: AnimatedOpacity(
+                                  duration: _focusMode
+                                      ? MeowoMotion.exitFast
+                                      : MeowoMotion.enterFast,
+                                  opacity: _focusMode ? 0.0 : 1.0,
+                                  child: EditorFloatingCornerPills(
+                                    controller: controller,
+                                    actions: actions,
+                                    zoomNotifier: _zoomNotifier,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                           Positioned(
                             left: 0,
                             right: 0,
@@ -653,26 +748,54 @@ class EditorScreenState extends State<EditorScreen> {
                         if (wide)
                           ClipRect(
                             child: AnimatedSize(
-                              duration: const Duration(milliseconds: 240),
-                              curve: Curves.easeOutCubic,
+                              duration: reduced
+                                  ? Duration.zero
+                                  : ((_layersPanelOpen && !_focusMode)
+                                        ? MeowoMotion.enterMedium
+                                        : MeowoMotion.exitFast),
+                              curve: (_layersPanelOpen && !_focusMode)
+                                  ? MeowoMotion.standard
+                                  : MeowoMotion.exit,
                               alignment: Alignment.centerLeft,
-                              child: (_layersPanelOpen && !_focusMode)
-                                  ? Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const VerticalDivider(width: 1),
-                                        SizedBox(
-                                          width: 268,
-                                          child: LayersPanel(
-                                            controller: controller,
-                                            onClose: () => setState(
-                                              () => _layersPanelOpen = false,
+                              child: AnimatedSlide(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : ((_layersPanelOpen && !_focusMode)
+                                          ? MeowoMotion.enterMedium
+                                          : MeowoMotion.exitFast),
+                                curve: (_layersPanelOpen && !_focusMode)
+                                    ? MeowoMotion.standard
+                                    : MeowoMotion.exit,
+                                offset:
+                                    (_layersPanelOpen && !_focusMode) || reduced
+                                    ? Offset.zero
+                                    : const Offset(0.16, 0),
+                                child: AnimatedOpacity(
+                                  duration: (_layersPanelOpen && !_focusMode)
+                                      ? MeowoMotion.enterFast
+                                      : MeowoMotion.exitFast,
+                                  opacity: (_layersPanelOpen && !_focusMode)
+                                      ? 1.0
+                                      : 0.0,
+                                  child: (_layersPanelOpen && !_focusMode)
+                                      ? Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const VerticalDivider(width: 1),
+                                            SizedBox(
+                                              width: 248,
+                                              child: LayersPanel(
+                                                controller: controller,
+                                                onClose: () => setState(
+                                                  () => _layersPanelOpen = false,
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                      ],
-                                    )
-                                  : const SizedBox.shrink(),
+                                          ],
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                              ),
                             ),
                           ),
                       ],

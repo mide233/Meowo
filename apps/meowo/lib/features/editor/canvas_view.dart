@@ -87,8 +87,11 @@ class CanvasView extends StatefulWidget {
 }
 
 class CanvasViewState extends State<CanvasView>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _zoomAnimController;
+  late final AnimationController _pageTurnAnimController;
+  int _lastAnimatedPageIndex = -1;
+  int _pageTurnDirection = 1;
   double _animStartZoom = 1.0;
   double _animEndZoom = 1.0;
   Offset _animStartOffset = Offset.zero;
@@ -307,6 +310,12 @@ class CanvasViewState extends State<CanvasView>
       vsync: this,
       duration: const Duration(milliseconds: 260),
     )..addListener(_onZoomAnimTick);
+    _pageTurnAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+      value: 1.0,
+    );
+    _lastAnimatedPageIndex = controller.pageIndex;
     controller.addListener(_onControllerChanged);
     controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
@@ -362,7 +371,7 @@ class CanvasViewState extends State<CanvasView>
     _zoomAnimController.forward(from: 0);
   }
 
-  void _animateResetToFit() {
+  void animateResetToFit() {
     if (MeowoMotion.reduce(context)) {
       resetToFit();
       return;
@@ -410,12 +419,26 @@ class CanvasViewState extends State<CanvasView>
       _resetWheelState();
       _imageIdsPage = null;
       _imageIds = const [];
+      _lastAnimatedPageIndex = widget.controller.pageIndex;
+      _pageTurnAnimController.value = 1.0;
       return;
     }
     final page = controller.page;
     if (page == null) return;
     if (_fittedPageId != null && _fittedPageId != page.id) {
       _resetViewForNewPage(keepZoom: controller.readerMode);
+    }
+    final currentIdx = controller.pageIndex;
+    if (!_isInfinite &&
+        _lastAnimatedPageIndex >= 0 &&
+        currentIdx != _lastAnimatedPageIndex) {
+      _pageTurnDirection = currentIdx > _lastAnimatedPageIndex ? 1 : -1;
+      _lastAnimatedPageIndex = currentIdx;
+      if (!MeowoMotion.reduce(context)) {
+        _pageTurnAnimController.forward(from: 0.0);
+      }
+    } else {
+      _lastAnimatedPageIndex = currentIdx;
     }
   }
 
@@ -842,6 +865,7 @@ class CanvasViewState extends State<CanvasView>
   @override
   void dispose() {
     _zoomAnimController.dispose();
+    _pageTurnAnimController.dispose();
     _cancelQuickShapeTimer();
     _cancelHandLongPress();
     _feedbackTimer?.cancel();
@@ -1052,7 +1076,23 @@ class CanvasViewState extends State<CanvasView>
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: MouseRegion(
+                  child: AnimatedBuilder(
+                    animation: _pageTurnAnimController,
+                    builder: (context, child) {
+                      final t = MeowoMotion.standard.transform(
+                        _pageTurnAnimController.value,
+                      );
+                      final dx = (1.0 - t) * 22.0 * _pageTurnDirection;
+                      final opacity = 0.80 + 0.20 * t;
+                      return Opacity(
+                        opacity: opacity.clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(dx, 0),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: MouseRegion(
                     cursor: cursor,
                     onExit: (_) {
                       if (_hoverCursor != null) {
@@ -1102,6 +1142,7 @@ class CanvasViewState extends State<CanvasView>
                     ),
                   ),
                 ),
+                ),
                 Positioned(
                   top: 12,
                   left: 0,
@@ -1110,28 +1151,61 @@ class CanvasViewState extends State<CanvasView>
                     child: ValueListenableBuilder<String?>(
                       valueListenable: _feedbackBadge,
                       builder: (context, label, _) {
-                        if (label == null) return const SizedBox.shrink();
                         final scheme = Theme.of(context).colorScheme;
-                        return Center(
-                          child: Container(
-                            key: const ValueKey('canvas-feedback-badge'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.inverseSurface.withValues(alpha: 0.88),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: scheme.onInverseSurface,
-                                fontWeight: FontWeight.w500,
+                        final reduced = MeowoMotion.reduce(context);
+                        return AnimatedSwitcher(
+                          duration: reduced
+                              ? MeowoMotion.exitFast
+                              : MeowoMotion.enterFast,
+                          reverseDuration: MeowoMotion.exitFast,
+                          switchInCurve: MeowoMotion.standard,
+                          switchOutCurve: MeowoMotion.exit,
+                          transitionBuilder: (child, anim) {
+                            if (reduced) {
+                              return FadeTransition(opacity: anim, child: child);
+                            }
+                            return FadeTransition(
+                              opacity: anim,
+                              child: ScaleTransition(
+                                scale: Tween<double>(
+                                  begin: 0.94,
+                                  end: 1.0,
+                                ).animate(anim),
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, -0.18),
+                                    end: Offset.zero,
+                                  ).animate(anim),
+                                  child: child,
+                                ),
                               ),
-                            ),
-                          ),
+                            );
+                          },
+                          child: label == null
+                              ? const SizedBox.shrink()
+                              : Center(
+                                  key: ValueKey('canvas-feedback-$label'),
+                                  child: Container(
+                                    key: const ValueKey('canvas-feedback-badge'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: scheme.inverseSurface
+                                          .withValues(alpha: 0.90),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onInverseSurface,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         );
                       },
                     ),
@@ -2113,7 +2187,7 @@ class CanvasViewState extends State<CanvasView>
         if (_atFitZoom) {
           _animateZoomAt(localPosition, 2.2);
         } else {
-          _animateResetToFit();
+          animateResetToFit();
         }
         return;
       }

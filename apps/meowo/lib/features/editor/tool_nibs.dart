@@ -31,16 +31,20 @@ class PhysicalToolNib extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final reduced = MeowoMotion.reduce(context);
+    final matrix = Matrix4.identity();
+    if (!reduced) {
+      matrix.translateByDouble(0.0, selected ? -7.5 : 1.5, 0.0, 1.0);
+      if (selected) {
+        matrix.rotateZ(-0.045);
+      }
+    }
     return AnimatedContainer(
       duration: reduced
           ? Duration.zero
           : (selected ? MeowoMotion.enterMedium : MeowoMotion.exitFast),
       curve: selected ? MeowoMotion.standard : MeowoMotion.exit,
-      transform: Matrix4.translationValues(
-        0,
-        reduced ? 0.0 : (selected ? -6.0 : 1.0),
-        0,
-      ),
+      transform: matrix,
+      transformAlignment: Alignment.bottomCenter,
       width: 34,
       height: 44,
       child: Opacity(
@@ -407,6 +411,8 @@ class LiveInkPreviewRibbon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final reduced = MeowoMotion.reduce(context);
+    final animDuration = reduced ? Duration.zero : MeowoMotion.enterFast;
     return Container(
       height: 58,
       decoration: BoxDecoration(
@@ -418,15 +424,25 @@ class LiveInkPreviewRibbon extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: CustomPaint(
-        painter: _LiveInkRibbonPainter(
-          color: color,
-          strokeWidth: strokeWidth,
-          highlighter: highlighter,
-          brushKind: brushKind,
-          gridColor: scheme.outlineVariant.withValues(alpha: 0.25),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: strokeWidth),
+        duration: animDuration,
+        curve: MeowoMotion.standard,
+        builder: (context, animatedWidth, _) => TweenAnimationBuilder<Color?>(
+          tween: ColorTween(end: color),
+          duration: animDuration,
+          curve: MeowoMotion.standard,
+          builder: (context, animatedColor, _) => CustomPaint(
+            painter: _LiveInkRibbonPainter(
+              color: animatedColor ?? color,
+              strokeWidth: animatedWidth,
+              highlighter: highlighter,
+              brushKind: brushKind,
+              gridColor: scheme.outlineVariant.withValues(alpha: 0.25),
+            ),
+            child: const SizedBox.expand(),
+          ),
         ),
-        child: const SizedBox.expand(),
       ),
     );
   }

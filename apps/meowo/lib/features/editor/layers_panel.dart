@@ -72,10 +72,14 @@ class LayersPanel extends StatelessWidget {
                     final displayName = layer.name.isEmpty
                         ? l10n.layerDefault(layer.index + 1)
                         : layer.name;
-                    return Container(
+                    return AnimatedContainer(
+                      duration: MeowoMotion.enterFast,
+                      curve: MeowoMotion.standard,
                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: active ? scheme.secondaryContainer.withValues(alpha: 0.65) : null,
+                        color: active
+                            ? scheme.secondaryContainer.withValues(alpha: 0.65)
+                            : Colors.transparent,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Column(
@@ -176,11 +180,18 @@ class LayersPanel extends StatelessWidget {
                                 ),
                             ],
                           ),
-                          if (active)
-                            Padding(
+                          MeowoReveal(
+                            visible: active,
+                            slideOffset: const Offset(0, -0.08),
+                            alignment: Alignment.topCenter,
+                            child: Padding(
                               padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                              child: _LayerOpacitySlider(controller: controller, layer: layer),
+                              child: _LayerOpacitySlider(
+                                controller: controller,
+                                layer: layer,
+                              ),
                             ),
+                          ),
                         ],
                       ),
                     );

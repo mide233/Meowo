@@ -94,12 +94,14 @@ class EditorTopBar extends StatelessWidget {
     super.key,
     required this.controller,
     required this.actions,
+    this.leadingTabsSlot,
     this.focusMode = false,
     this.onToggleFocus,
   });
 
   final EditorController controller;
   final EditorScreenActions actions;
+  final Widget? leadingTabsSlot;
   final bool focusMode;
   final VoidCallback? onToggleFocus;
 
@@ -144,50 +146,61 @@ class EditorTopBar extends StatelessWidget {
     return Material(
       color: scheme.surface,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
+        constraints: const BoxConstraints(minHeight: 46),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             children: [
               IconButton(
                 tooltip: l10n.backToLibrary,
+                visualDensity: VisualDensity.compact,
                 onPressed: actions.onBack,
-                icon: const Icon(Icons.arrow_back),
+                icon: const Icon(Icons.arrow_back, size: 21),
               ),
-              Expanded(
-                child: Semantics(
-                  button: !controller.readOnly,
-                  enabled: !controller.readOnly,
-                  label: controller.meta.title,
-                  hint: controller.readOnly ? null : l10n.renameDocument,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: controller.readOnly ? null : actions.onRename,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ExcludeSemantics(
-                              child: Text(
-                                controller.meta.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleMedium,
+              if (leadingTabsSlot != null)
+                Expanded(child: leadingTabsSlot!)
+              else
+                Expanded(
+                  child: Semantics(
+                    button: !controller.readOnly,
+                    enabled: !controller.readOnly,
+                    label: controller.meta.title,
+                    hint: controller.readOnly ? null : l10n.renameDocument,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: controller.readOnly ? null : actions.onRename,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ExcludeSemantics(
+                                child: Text(
+                                  controller.meta.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
                               ),
                             ),
-                          ),
-                          if (controller.readOnly)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: Icon(Icons.lock_outline, size: 15, color: scheme.outline),
-                            ),
-                        ],
+                            if (controller.readOnly)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 6),
+                                child: Icon(
+                                  Icons.lock_outline,
+                                  size: 15,
+                                  color: scheme.outline,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               _SaveIndicator(controller: controller, compact: compact),
               IconButton(
                 tooltip: l10n.undo,
@@ -281,62 +294,92 @@ class _SaveIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    switch (controller.saveStatus) {
-      case SaveStatus.saved:
-        if (compact) {
-          return Tooltip(
-            message: l10n.saveSaved,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Icon(Icons.cloud_done_outlined, size: 16, color: scheme.outline),
-            ),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.cloud_done_outlined, size: 15, color: scheme.outline),
-              const SizedBox(width: 4),
-              Text(l10n.saveSaved, style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-            ],
-          ),
-        );
-      case SaveStatus.saving:
-        if (compact) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 6),
-            child: SizedBox(
-              width: 13,
-              height: 13,
-              child: CircularProgressIndicator(strokeWidth: 1.8),
-            ),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(strokeWidth: 1.6),
+    final Widget content = switch (controller.saveStatus) {
+      SaveStatus.saved =>
+        compact
+            ? Tooltip(
+                key: const ValueKey('save-saved-compact'),
+                message: l10n.saveSaved,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Icon(
+                    Icons.cloud_done_outlined,
+                    size: 16,
+                    color: scheme.outline,
+                  ),
+                ),
+              )
+            : Padding(
+                key: const ValueKey('save-saved'),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.cloud_done_outlined,
+                      size: 15,
+                      color: scheme.outline,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      l10n.saveSaved,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(width: 5),
-              Text(l10n.saveSaving, style: const TextStyle(fontSize: 11)),
-            ],
-          ),
-        );
-      case SaveStatus.failed:
-        return IconButton(
-          tooltip: l10n.saveFailedBody,
-          visualDensity: VisualDensity.compact,
-          onPressed: controller.retrySave,
-          icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
-        );
-    }
+      SaveStatus.saving =>
+        compact
+            ? const Padding(
+                key: ValueKey('save-saving-compact'),
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 1.8),
+                ),
+              )
+            : Padding(
+                key: const ValueKey('save-saving'),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.6),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(l10n.saveSaving, style: const TextStyle(fontSize: 11)),
+                  ],
+                ),
+              ),
+      SaveStatus.failed => IconButton(
+        key: const ValueKey('save-failed'),
+        tooltip: l10n.saveFailedBody,
+        visualDensity: VisualDensity.compact,
+        onPressed: controller.retrySave,
+        icon: Icon(Icons.error_outline, size: 20, color: scheme.error),
+      ),
+    };
+    return AnimatedSwitcher(
+      duration: MeowoMotion.enterFast,
+      reverseDuration: MeowoMotion.exitFast,
+      switchInCurve: MeowoMotion.standard,
+      switchOutCurve: MeowoMotion.exit,
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+          child: child,
+        ),
+      ),
+      child: content,
+    );
   }
 }
 
@@ -895,29 +938,6 @@ class EditorBottomBar extends StatelessWidget {
           const PopupMenuDivider(),
           PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
         ],
-      );
-    }
-
-    Widget buildGlassPill({required Widget child}) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: DecoratedBox(
-            decoration: MeowoSurface.floatingGlassDecoration(
-              context,
-              radius: 18,
-              lightAlpha: 0.86,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: child,
-              ),
-            ),
-          ),
-        ),
       );
     }
 
@@ -1609,147 +1629,11 @@ class EditorBottomBar extends StatelessWidget {
     }
 
     if (floatingOverlay && wideDock) {
-      final leftPill = buildGlassPill(
-        child: infinite
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(width: 4),
-                  Icon(Icons.open_with, size: 15, color: scheme.primary),
-                  const SizedBox(width: 4),
-                  compactIcon(
-                    tooltip: l10n.resetOrigin,
-                    icon: Icons.my_location_outlined,
-                    onPressed: actions.onResetInfiniteOrigin,
-                  ),
-                  compactIcon(
-                    tooltip: l10n.fitContent,
-                    icon: Icons.fit_screen_outlined,
-                    onPressed: actions.onFitInfiniteContent,
-                  ),
-                  compactIcon(
-                    key: const ValueKey('page-background-button'),
-                    tooltip: l10n.pageBackground,
-                    icon: Icons.wallpaper_outlined,
-                    onPressed: controller.readOnly
-                        ? null
-                        : actions.onPickPageBackground,
-                  ),
-                ],
-              )
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  compactIcon(
-                    tooltip: l10n.previousPage,
-                    icon: Icons.chevron_left,
-                    onPressed: controller.previousSummary != null
-                        ? () => controller.turnPage(-1)
-                        : null,
-                  ),
-                  Tooltip(
-                    message: l10n.pageOverview,
-                    child: TextButton(
-                      key: const ValueKey('page-count-button'),
-                      onPressed: actions.onOpenPagePicker,
-                      style: TextButton.styleFrom(
-                        minimumSize: Size.zero,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        l10n.pageIndicator(
-                          controller.pageLabelOrNumber(controller.pageIndex),
-                          controller.pages.length,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        softWrap: false,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                  ),
-                  compactIcon(
-                    tooltip: l10n.nextPage,
-                    icon: Icons.chevron_right,
-                    onPressed: controller.nextSummary != null
-                        ? () => controller.turnPage(1)
-                        : null,
-                  ),
-                  if (controller.meta.isBook)
-                    compactIcon(
-                      tooltip: l10n.bookSourceHint,
-                      icon: Icons.info_outline,
-                      onPressed: () =>
-                          showMessageDialog(context, l10n.bookSourceHint),
-                    ),
-                ],
-              ),
-      );
-      final rightPill = buildGlassPill(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!infinite) ...[
-              buildPageMoreMenu(),
-              compactIcon(
-                tooltip: l10n.fitPage,
-                icon: Icons.fit_screen_outlined,
-                onPressed: actions.onFitPage,
-              ),
-            ],
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: _ZoomLabel(notifier: zoomNotifier),
-            ),
-          ],
-        ),
-      );
       return SafeArea(
         top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final singleRow = constraints.maxWidth >= 1040;
-            if (singleRow) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    leftPill,
-                    const SizedBox(width: 12),
-                    Expanded(child: Center(child: buildSculpturalDock())),
-                    const SizedBox(width: 12),
-                    rightPill,
-                  ],
-                ),
-              );
-            }
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      leftPill,
-                      const Spacer(),
-                      rightPill,
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Center(child: buildSculpturalDock()),
-                ],
-              ),
-            );
-          },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          child: Center(child: buildSculpturalDock()),
         ),
       );
     }
@@ -2080,23 +1964,43 @@ class _QuickColorDot extends StatelessWidget {
         child: Tooltip(
           message: label,
           excludeFromSemantics: true,
-          child: InkWell(
-            key: ValueKey('quick-color-$hex'),
-            borderRadius: BorderRadius.circular(18),
-            onTap: enabled ? onTap : null,
-            child: SizedBox(
-              width: 32,
-              height: 44,
-              child: Center(
-                child: Container(
-                  width: selected ? 20 : 16,
-                  height: selected ? 20 : 16,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: selected ? scheme.primary : scheme.outline,
-                      width: selected ? 2.2 : 1.0,
+          child: MeowoPressScale(
+            enabled: enabled,
+            child: InkWell(
+              key: ValueKey('quick-color-$hex'),
+              borderRadius: BorderRadius.circular(18),
+              onTap: enabled
+                  ? () {
+                      unawaited(HapticFeedback.selectionClick());
+                      onTap();
+                    }
+                  : null,
+              child: SizedBox(
+                width: 32,
+                height: 44,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: MeowoMotion.reduce(context)
+                        ? Duration.zero
+                        : MeowoMotion.enterFast,
+                    curve: MeowoMotion.standard,
+                    width: selected ? 21 : 16,
+                    height: selected ? 21 : 16,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? scheme.primary : scheme.outline,
+                        width: selected ? 2.4 : 1.0,
+                      ),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color: color.withValues(alpha: 0.35),
+                                blurRadius: 6,
+                              ),
+                            ]
+                          : const [],
                     ),
                   ),
                 ),
@@ -2279,6 +2183,241 @@ IconData _shapeKindIcon(ShapeKind kind) {
     ShapeKind.rectangle => Icons.crop_square,
     ShapeKind.ellipse => Icons.circle_outlined,
   };
+}
+
+class _EditorGlassPill extends StatelessWidget {
+  const _EditorGlassPill({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: DecoratedBox(
+          decoration: MeowoSurface.floatingGlassDecoration(
+            context,
+            radius: 18,
+            lightAlpha: 0.86,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating frosted corner status pills (`< Page >` on leading corner,
+/// `[more] [fit] [zoom%]` on trailing corner) that sit in the empty studio-desk
+/// margins at the top of wide tablet canvases, costing ZERO vertical page height
+/// and leaving the entire bottom width free for the sculptural physical-nib dock.
+class EditorFloatingCornerPills extends StatelessWidget {
+  const EditorFloatingCornerPills({
+    super.key,
+    required this.controller,
+    required this.actions,
+    required this.zoomNotifier,
+  });
+
+  final EditorController controller;
+  final EditorScreenActions actions;
+  final ValueNotifier<double> zoomNotifier;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final infinite = controller.kind == DocumentKind.infinite;
+
+    Widget compactIcon({
+      Key? key,
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback? onPressed,
+    }) {
+      return IconButton(
+        key: key,
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 19),
+      );
+    }
+
+    final leadingPill = _EditorGlassPill(
+      child: infinite
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 4),
+                Icon(Icons.open_with, size: 15, color: scheme.primary),
+                const SizedBox(width: 4),
+                compactIcon(
+                  tooltip: l10n.resetOrigin,
+                  icon: Icons.my_location_outlined,
+                  onPressed: actions.onResetInfiniteOrigin,
+                ),
+                compactIcon(
+                  tooltip: l10n.fitContent,
+                  icon: Icons.fit_screen_outlined,
+                  onPressed: actions.onFitInfiniteContent,
+                ),
+                compactIcon(
+                  key: const ValueKey('page-background-button'),
+                  tooltip: l10n.pageBackground,
+                  icon: Icons.wallpaper_outlined,
+                  onPressed: controller.readOnly
+                      ? null
+                      : actions.onPickPageBackground,
+                ),
+              ],
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                compactIcon(
+                  tooltip: l10n.previousPage,
+                  icon: Icons.chevron_left,
+                  onPressed: controller.previousSummary != null
+                      ? () => controller.turnPage(-1)
+                      : null,
+                ),
+                Tooltip(
+                  message: l10n.pageOverview,
+                  child: TextButton(
+                    key: const ValueKey('page-count-button'),
+                    onPressed: actions.onOpenPagePicker,
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: MeowoDirectionalTicker(
+                      valueKey:
+                          '${controller.pageIndex}-${controller.pages.length}',
+                      numericOrder: controller.pageIndex,
+                      child: Text(
+                        l10n.pageIndicator(
+                          controller.pageLabelOrNumber(controller.pageIndex),
+                          controller.pages.length,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                compactIcon(
+                  tooltip: l10n.nextPage,
+                  icon: Icons.chevron_right,
+                  onPressed: controller.nextSummary != null
+                      ? () => controller.turnPage(1)
+                      : null,
+                ),
+                if (controller.meta.isBook)
+                  compactIcon(
+                    tooltip: l10n.bookSourceHint,
+                    icon: Icons.info_outline,
+                    onPressed: () =>
+                        showMessageDialog(context, l10n.bookSourceHint),
+                  ),
+              ],
+            ),
+    );
+
+    final trailingPill = _EditorGlassPill(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!infinite) ...[
+            PopupMenuButton<String>(
+              tooltip: l10n.more,
+              icon: const Icon(Icons.more_horiz, size: 19),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              onSelected: (value) {
+                switch (value) {
+                  case 'add':
+                    actions.onAddPage();
+                  case 'duplicate':
+                    actions.onDuplicatePage();
+                  case 'background':
+                    actions.onPickPageBackground();
+                  case 'delete':
+                    actions.onDeletePage();
+                  case 'fit':
+                    actions.onFitPage();
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'add',
+                  enabled: !controller.readOnly,
+                  child: Text(l10n.addPage),
+                ),
+                PopupMenuItem(
+                  value: 'duplicate',
+                  enabled: !controller.readOnly && !controller.isBookSourcePage,
+                  child: Text(l10n.duplicatePage),
+                ),
+                PopupMenuItem(
+                  value: 'background',
+                  key: const ValueKey('page-more-background'),
+                  enabled: !controller.readOnly && !controller.isBookSourcePage,
+                  child: Text(l10n.pageBackground),
+                ),
+                PopupMenuItem(
+                  value: 'delete',
+                  enabled:
+                      !controller.readOnly &&
+                      controller.pages.length > 1 &&
+                      !controller.isBookSourcePage,
+                  child: Text(l10n.deletePage),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
+              ],
+            ),
+            compactIcon(
+              tooltip: l10n.fitPage,
+              icon: Icons.fit_screen_outlined,
+              onPressed: actions.onFitPage,
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: _ZoomLabel(notifier: zoomNotifier),
+          ),
+        ],
+      ),
+    );
+
+    return Row(
+      children: [
+        leadingPill,
+        const Spacer(),
+        trailingPill,
+      ],
+    );
+  }
 }
 
 class _ZoomLabel extends StatelessWidget {

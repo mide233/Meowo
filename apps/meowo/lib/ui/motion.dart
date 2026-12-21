@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 /// Shared motion tokens and reusable primitives calibrated for crisp,
@@ -105,6 +107,188 @@ class MeowoIconSwap extends StatelessWidget {
         );
       },
       child: child,
+    );
+  }
+}
+
+/// Smooth expand/collapse + directional glide + fade for contextual bars,
+/// sheets, and inline controls (SelectionBar, ZoomWindow, JumpBack chip,
+/// Layer opacity slider, Library bulk-action bar).
+class MeowoReveal extends StatelessWidget {
+  const MeowoReveal({
+    super.key,
+    required this.visible,
+    required this.child,
+    this.slideOffset = const Offset(0, 0.14),
+    this.alignment = Alignment.bottomCenter,
+  });
+
+  final bool visible;
+  final Widget child;
+  final Offset slideOffset;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MeowoMotion.reduce(context);
+    final duration = visible ? MeowoMotion.enterMedium : MeowoMotion.exitFast;
+    final curve = visible ? MeowoMotion.standard : MeowoMotion.exit;
+    return ClipRect(
+      child: AnimatedSize(
+        duration: reduced ? Duration.zero : duration,
+        curve: curve,
+        alignment: alignment,
+        child: AnimatedSlide(
+          duration: reduced ? Duration.zero : duration,
+          curve: curve,
+          offset: (visible || reduced) ? Offset.zero : slideOffset,
+          child: AnimatedOpacity(
+            duration: reduced ? MeowoMotion.exitFast : duration,
+            curve: curve,
+            opacity: visible ? 1.0 : 0.0,
+            child: visible ? child : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Directional vertical ticker transition for changing numeric counters such as
+/// page indicators (`18 / 91` -> `19 / 91`). Slides upward when advancing and
+/// downward when stepping back.
+class MeowoDirectionalTicker extends StatefulWidget {
+  const MeowoDirectionalTicker({
+    super.key,
+    required this.valueKey,
+    required this.numericOrder,
+    required this.child,
+  });
+
+  final Object valueKey;
+  final int numericOrder;
+  final Widget child;
+
+  @override
+  State<MeowoDirectionalTicker> createState() => _MeowoDirectionalTickerState();
+}
+
+class _MeowoDirectionalTickerState extends State<MeowoDirectionalTicker> {
+  int _lastOrder = 0;
+  int _direction = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastOrder = widget.numericOrder;
+  }
+
+  @override
+  void didUpdateWidget(covariant MeowoDirectionalTicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.numericOrder != _lastOrder) {
+      _direction = widget.numericOrder > _lastOrder ? 1 : -1;
+      _lastOrder = widget.numericOrder;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MeowoMotion.reduce(context);
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: reduced ? MeowoMotion.exitFast : const Duration(milliseconds: 180),
+        reverseDuration: const Duration(milliseconds: 120),
+        switchInCurve: MeowoMotion.standard,
+        switchOutCurve: MeowoMotion.exit,
+        transitionBuilder: (child, animation) {
+          if (reduced) {
+            return FadeTransition(opacity: animation, child: child);
+          }
+          final isIncoming = child.key == ValueKey(widget.valueKey);
+          final beginDy = isIncoming ? (0.38 * _direction) : (-0.38 * _direction);
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0, beginDy),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: KeyedSubtree(
+          key: ValueKey(widget.valueKey),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Staggered first-appearance entrance (`fade + 12px upward glide + 0.98->1.0
+/// scale`) for curated cards and grid items. Caps stagger index at 8 so long
+/// lists never feel sluggish, and renders immediately under reduced motion.
+class MeowoStaggeredEntrance extends StatefulWidget {
+  const MeowoStaggeredEntrance({
+    super.key,
+    required this.index,
+    required this.child,
+  });
+
+  final int index;
+  final Widget child;
+
+  @override
+  State<MeowoStaggeredEntrance> createState() => _MeowoStaggeredEntranceState();
+}
+
+class _MeowoStaggeredEntranceState extends State<MeowoStaggeredEntrance> {
+  bool _shown = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    final delayMs = (widget.index.clamp(0, 8)) * 28;
+    if (delayMs == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _shown = true);
+      });
+    } else {
+      _timer = Timer(Duration(milliseconds: delayMs), () {
+        if (mounted) setState(() => _shown = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MeowoMotion.reduce(context)) {
+      return widget.child;
+    }
+    return AnimatedOpacity(
+      opacity: _shown ? 1.0 : 0.0,
+      duration: MeowoMotion.enterMedium,
+      curve: MeowoMotion.standard,
+      child: AnimatedSlide(
+        offset: _shown ? Offset.zero : const Offset(0, 0.045),
+        duration: MeowoMotion.enterPanel,
+        curve: MeowoMotion.standard,
+        child: AnimatedScale(
+          scale: _shown ? 1.0 : 0.98,
+          duration: MeowoMotion.enterMedium,
+          curve: MeowoMotion.standard,
+          child: widget.child,
+        ),
+      ),
     );
   }
 }

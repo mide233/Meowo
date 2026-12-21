@@ -398,13 +398,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ],
           ),
         ),
-        if (workspace.filter == LibraryFilter.trash &&
-            !_selecting &&
-            !workspace.readOnly &&
-            workspace.documents.isNotEmpty)
-          _buildTrashAction(context, wide: true),
-        if (_selecting) _buildSelectionSection(context, wide: true),
-        if (workspace.error != null) _buildErrorBanner(context, wide: true),
+        MeowoReveal(
+          visible:
+              workspace.filter == LibraryFilter.trash &&
+              !_selecting &&
+              !workspace.readOnly &&
+              workspace.documents.isNotEmpty,
+          slideOffset: const Offset(0, -0.15),
+          alignment: Alignment.topCenter,
+          child:
+              (workspace.filter == LibraryFilter.trash &&
+                  !_selecting &&
+                  !workspace.readOnly &&
+                  workspace.documents.isNotEmpty)
+              ? _buildTrashAction(context, wide: true)
+              : const SizedBox.shrink(),
+        ),
+        MeowoReveal(
+          visible: _selecting,
+          slideOffset: const Offset(0, -0.15),
+          alignment: Alignment.topCenter,
+          child: _selecting
+              ? _buildSelectionSection(context, wide: true)
+              : const SizedBox.shrink(),
+        ),
+        MeowoReveal(
+          visible: workspace.error != null,
+          slideOffset: const Offset(0, -0.15),
+          alignment: Alignment.topCenter,
+          child: workspace.error != null
+              ? _buildErrorBanner(context, wide: true)
+              : const SizedBox.shrink(),
+        ),
         const SizedBox(height: 8),
         Expanded(child: _buildList(context, wide: true)),
       ],
@@ -690,96 +715,137 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _buildList(BuildContext context, {required bool wide}) {
+    final reduced = MeowoMotion.reduce(context);
+    final viewKey = ValueKey(
+      '${workspace.filter.name}-${workspace.selectedFolderId ?? ''}-$_listView-${workspace.documents.isEmpty}',
+    );
+    Widget content;
     if (workspace.loading && workspace.documents.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (workspace.documents.isEmpty) {
-      return Center(
+      content = const Center(
+        key: ValueKey('lib-loading'),
+        child: CircularProgressIndicator(),
+      );
+    } else if (workspace.documents.isEmpty) {
+      content = Center(
+        key: const ValueKey('lib-empty'),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: _buildEmptyStateContent(context),
         ),
       );
-    }
-    if (_listView) {
-      return ListView.separated(
+    } else if (_listView) {
+      content = ListView.separated(
+        key: viewKey,
         padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
         itemCount: workspace.documents.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) => _buildDocumentCard(
-          context,
-          workspace.documents[index],
-          compactRow: true,
+        itemBuilder: (context, index) => MeowoStaggeredEntrance(
+          index: index,
+          child: _buildDocumentCard(
+            context,
+            workspace.documents[index],
+            compactRow: true,
+          ),
         ),
       );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showHero =
-            wide &&
-            !_selecting &&
-            workspace.filter == LibraryFilter.all &&
-            workspace.selectedFolderId == null &&
-            workspace.query.trim().isEmpty &&
-            workspace.documents.length >= 2 &&
-            constraints.maxWidth >= 660;
-        final delegate = _gridDelegate(
-          context,
-          availableWidth: constraints.maxWidth - (wide ? 56 : 28),
-        );
-        if (!showHero) {
-          return GridView.builder(
-            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
-            gridDelegate: delegate,
-            itemCount: workspace.documents.length,
-            itemBuilder: (context, index) =>
-                _buildDocumentCard(context, workspace.documents[index]),
+    } else {
+      content = LayoutBuilder(
+        key: viewKey,
+        builder: (context, constraints) {
+          final showHero =
+              wide &&
+              !_selecting &&
+              workspace.filter == LibraryFilter.all &&
+              workspace.selectedFolderId == null &&
+              workspace.query.trim().isEmpty &&
+              workspace.documents.length >= 2 &&
+              constraints.maxWidth >= 660;
+          final delegate = _gridDelegate(
+            context,
+            availableWidth: constraints.maxWidth - (wide ? 56 : 28),
           );
+          if (!showHero) {
+            return GridView.builder(
+              padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
+              gridDelegate: delegate,
+              itemCount: workspace.documents.length,
+              itemBuilder: (context, index) => MeowoStaggeredEntrance(
+                index: index,
+                child: _buildDocumentCard(context, workspace.documents[index]),
+              ),
+            );
+          }
+          final heroDoc = workspace.documents.first;
+          final restDocs = workspace.documents.sublist(1);
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
+                sliver: SliverToBoxAdapter(
+                  child: MeowoStaggeredEntrance(
+                    index: 0,
+                    child: _DocumentCard(
+                      key: const ValueKey('library-hero-card'),
+                      document: heroDoc,
+                      coverCache: _coverCache,
+                      heroSpotlight: true,
+                      readingPosition: workspace.readingPositionFor(heroDoc.id),
+                      readOnly: workspace.readOnly,
+                      selectionMode: _selecting,
+                      selected: _selected.contains(heroDoc.id),
+                      snippet: _visibleSnippetFor(heroDoc),
+                      onTap: () {
+                        if (!heroDoc.isDeleted) {
+                          unawaited(
+                            _guard(() => workspace.openDocument(heroDoc.id)),
+                          );
+                        }
+                      },
+                      onLongPress: workspace.readOnly
+                          ? null
+                          : () => _startSelection(heroDoc.id),
+                      onToggleSelection: () => _toggleSelection(heroDoc.id),
+                      onMenu: (value) => _handleDocumentMenu(heroDoc, value),
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
+                sliver: SliverGrid(
+                  gridDelegate: delegate,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => MeowoStaggeredEntrance(
+                      index: index + 1,
+                      child: _buildDocumentCard(context, restDocs[index]),
+                    ),
+                    childCount: restDocs.length,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    }
+    return AnimatedSwitcher(
+      duration: reduced ? MeowoMotion.exitFast : MeowoMotion.enterMedium,
+      reverseDuration: MeowoMotion.exitFast,
+      switchInCurve: MeowoMotion.standard,
+      switchOutCurve: MeowoMotion.exit,
+      transitionBuilder: (child, animation) {
+        if (reduced) {
+          return FadeTransition(opacity: animation, child: child);
         }
-        final heroDoc = workspace.documents.first;
-        final restDocs = workspace.documents.sublist(1);
-        return CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
-              sliver: SliverToBoxAdapter(
-                child: _DocumentCard(
-                  key: const ValueKey('library-hero-card'),
-                  document: heroDoc,
-                  coverCache: _coverCache,
-                  heroSpotlight: true,
-                  readingPosition: workspace.readingPositionFor(heroDoc.id),
-                  readOnly: workspace.readOnly,
-                  selectionMode: _selecting,
-                  selected: _selected.contains(heroDoc.id),
-                  snippet: _visibleSnippetFor(heroDoc),
-                  onTap: () {
-                    if (!heroDoc.isDeleted) {
-                      unawaited(_guard(() => workspace.openDocument(heroDoc.id)));
-                    }
-                  },
-                  onLongPress: workspace.readOnly
-                      ? null
-                      : () => _startSelection(heroDoc.id),
-                  onToggleSelection: () => _toggleSelection(heroDoc.id),
-                  onMenu: (value) => _handleDocumentMenu(heroDoc, value),
-                ),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
-              sliver: SliverGrid(
-                gridDelegate: delegate,
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) =>
-                      _buildDocumentCard(context, restDocs[index]),
-                  childCount: restDocs.length,
-                ),
-              ),
-            ),
-          ],
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.988, end: 1.0).animate(animation),
+            child: child,
+          ),
         );
       },
+      child: content,
     );
   }
 
@@ -790,19 +856,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
       decoration: InputDecoration(
         hintText: l10n.searchHint,
         prefixIcon: const Icon(Icons.search, size: 20),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: l10n.clearSelection,
-                icon: const Icon(Icons.clear, size: 18),
-                onPressed: () {
-                  _search.clear();
-                  _debounce?.cancel();
-                  _clearSelection();
-                  unawaited(_guard(() => workspace.setQuery('')));
-                  setState(() {});
-                },
-              ),
+        suffixIcon: MeowoIconSwap(
+          child: _search.text.isEmpty
+              ? const SizedBox.shrink(key: ValueKey('search-clear-empty'))
+              : IconButton(
+                  key: const ValueKey('search-clear-btn'),
+                  tooltip: l10n.clearSelection,
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () {
+                    _search.clear();
+                    _debounce?.cancel();
+                    _clearSelection();
+                    unawaited(_guard(() => workspace.setQuery('')));
+                    setState(() {});
+                  },
+                ),
+        ),
         isDense: true,
       ),
       onChanged: (value) {
@@ -2319,12 +2388,23 @@ class _DocumentCard extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 6),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: LinearProgressIndicator(
-                                value: currentPage / pageCount,
-                                minHeight: 5,
-                                backgroundColor: scheme.surfaceContainerHighest,
+                            TweenAnimationBuilder<double>(
+                              tween: Tween<double>(
+                                begin: 0.0,
+                                end: currentPage / pageCount,
+                              ),
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.enterPanel,
+                              curve: MeowoMotion.standard,
+                              builder: (context, val, _) => ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: val,
+                                  minHeight: 5,
+                                  backgroundColor:
+                                      scheme.surfaceContainerHighest,
+                                ),
                               ),
                             ),
                             const SizedBox(height: 14),

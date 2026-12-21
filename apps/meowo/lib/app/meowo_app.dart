@@ -294,7 +294,26 @@ class _MeowoShellState extends State<MeowoShell> {
               !identical(currentTab, companionTab);
           final hideTabs =
               !splitActive && currentTab != null && currentTab.readerMode;
+          final inlineTabsInEditor =
+              currentTab != null &&
+              !hideTabs &&
+              !splitActive &&
+              viewportWidth >= 760;
           final l10n = context.l10n;
+          Widget buildTabsBar({required bool inline}) => _TabsBar(
+            key: const ValueKey('meowo-tabs-bar'),
+            workspace: workspace,
+            inline: inline,
+            onShowLibrary: () => _guard(workspace.showLibrary),
+            onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
+            onClose: (tab) => _guard(() => workspace.closeTab(tab)),
+            onToggleSplit: () => _guard(
+              () => workspace.toggleSplitScreen(
+                notesSuffix: l10n.splitNotesSuffix,
+              ),
+            ),
+            onSwapSplit: workspace.swapSplitPanes,
+          );
           Widget body;
           if (currentTab == null) {
             body = LibraryScreen(workspace: workspace);
@@ -366,6 +385,9 @@ class _MeowoShellState extends State<MeowoShell> {
               key: _editorKey,
               controller: currentTab,
               workspace: workspace,
+              leadingTabsSlot: inlineTabsInEditor
+                  ? buildTabsBar(inline: true)
+                  : null,
             );
           }
           final hideRedundantSinglePhoneTab =
@@ -388,20 +410,9 @@ class _MeowoShellState extends State<MeowoShell> {
                   children: [
                     if (workspace.tabs.isNotEmpty &&
                         !hideTabs &&
-                        !hideRedundantSinglePhoneTab)
-                      _TabsBar(
-                        key: const ValueKey('meowo-tabs-bar'),
-                        workspace: workspace,
-                        onShowLibrary: () => _guard(workspace.showLibrary),
-                        onActivate: (tab) => _guard(() => workspace.activateTab(tab)),
-                        onClose: (tab) => _guard(() => workspace.closeTab(tab)),
-                        onToggleSplit: () => _guard(
-                          () => workspace.toggleSplitScreen(
-                            notesSuffix: l10n.splitNotesSuffix,
-                          ),
-                        ),
-                        onSwapSplit: workspace.swapSplitPanes,
-                      ),
+                        !hideRedundantSinglePhoneTab &&
+                        !inlineTabsInEditor)
+                      buildTabsBar(inline: false),
                     Expanded(
                       child: Builder(
                         builder: (context) {
@@ -471,6 +482,7 @@ class _TabsBar extends StatefulWidget {
   const _TabsBar({
     super.key,
     required this.workspace,
+    this.inline = false,
     required this.onShowLibrary,
     required this.onActivate,
     required this.onClose,
@@ -479,6 +491,7 @@ class _TabsBar extends StatefulWidget {
   });
 
   final WorkspaceController workspace;
+  final bool inline;
   final VoidCallback onShowLibrary;
   final ValueChanged<EditorController> onActivate;
   final ValueChanged<EditorController> onClose;
@@ -522,21 +535,19 @@ class _TabsBarState extends State<_TabsBar> {
       _lastCount = workspace.tabs.length;
       _scheduleEnsureActiveVisible();
     }
-    return Material(
-      color: scheme.surface,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        padding: const EdgeInsetsDirectional.fromSTEB(6, 3, 6, 2),
-        child: Row(
-          children: [
-            Tooltip(
-              message: l10n.libraryTab,
-              excludeFromSemantics: true,
-              child: Semantics(
-                button: true,
+    final row = Row(
+      children: [
+        if (!widget.inline) ...[
+          Tooltip(
+            message: l10n.libraryTab,
+            excludeFromSemantics: true,
+            child: Semantics(
+              button: true,
+              enabled: !importing,
+              selected: workspace.activeTab == null,
+              label: l10n.libraryTab,
+              child: MeowoPressScale(
                 enabled: !importing,
-                selected: workspace.activeTab == null,
-                label: l10n.libraryTab,
                 child: Material(
                   color: Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
@@ -546,7 +557,10 @@ class _TabsBarState extends State<_TabsBar> {
                     child: AnimatedContainer(
                       duration: MeowoMotion.exitFast,
                       curve: MeowoMotion.standard,
-                      constraints: const BoxConstraints(minWidth: 44, minHeight: 38),
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 38,
+                      ),
                       padding: narrow
                           ? const EdgeInsets.symmetric(horizontal: 10)
                           : const EdgeInsetsDirectional.fromSTEB(10, 0, 12, 0),
@@ -590,79 +604,95 @@ class _TabsBarState extends State<_TabsBar> {
                 ),
               ),
             ),
-            const SizedBox(width: 4),
-            const SizedBox(height: 22, child: VerticalDivider(width: 1)),
-            const SizedBox(width: 4),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // On narrow/portrait viewports (including 200% font scale),
-                  // fit up to 2 tabs without clipping the trailing close button.
-                  final count = workspace.tabs.length;
-                  final double tabMaxWidth;
-                  if (narrow && count > 0 && count <= 2 && constraints.maxWidth.isFinite) {
-                    tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
-                  } else {
-                    tabMaxWidth = narrow ? 168.0 : 220.0;
-                  }
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final tab in workspace.tabs)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: _buildTab(
-                              context,
-                              tab,
-                              scheme,
-                              active: tab == workspace.activeTab,
-                              secondary: tab == workspace.secondaryTab,
-                              importing: importing,
-                              l10n: l10n,
-                              maxWidth: tabMaxWidth,
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
+          ),
+          const SizedBox(width: 4),
+          const SizedBox(height: 22, child: VerticalDivider(width: 1)),
+          const SizedBox(width: 4),
+        ],
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // On narrow/portrait viewports (including 200% font scale),
+              // fit up to 2 tabs without clipping the trailing close button.
+              final count = workspace.tabs.length;
+              final double tabMaxWidth;
+              if (narrow &&
+                  count > 0 &&
+                  count <= 2 &&
+                  constraints.maxWidth.isFinite) {
+                tabMaxWidth = (constraints.maxWidth / count).clamp(112.0, 220.0);
+              } else {
+                tabMaxWidth = narrow
+                    ? 168.0
+                    : (widget.inline && count == 1 ? 340.0 : 220.0);
+              }
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final tab in workspace.tabs)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 4),
+                        child: _buildTab(
+                          context,
+                          tab,
+                          scheme,
+                          active: tab == workspace.activeTab,
+                          secondary: tab == workspace.secondaryTab,
+                          importing: importing,
+                          l10n: l10n,
+                          maxWidth: tabMaxWidth,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        if (MediaQuery.sizeOf(context).width >= 680 &&
+            workspace.activeTab != null &&
+            (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
+          const SizedBox(height: 20, child: VerticalDivider(width: 1)),
+          if (workspace.isSplitScreen)
+            IconButton(
+              key: const ValueKey('tabs-split-swap'),
+              tooltip: l10n.splitScreenSwap,
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              onPressed: importing ? null : widget.onSwapSplit,
+              icon: const Icon(Icons.swap_horiz),
+            ),
+          IconButton(
+            key: const ValueKey('tabs-split-toggle'),
+            tooltip: workspace.isSplitScreen
+                ? l10n.splitScreenClose
+                : l10n.splitScreenOpen,
+            visualDensity: VisualDensity.compact,
+            iconSize: 18,
+            isSelected: workspace.isSplitScreen,
+            onPressed: importing ? null : widget.onToggleSplit,
+            icon: MeowoIconSwap(
+              child: Icon(
+                workspace.isSplitScreen
+                    ? Icons.view_sidebar
+                    : Icons.vertical_split_outlined,
+                key: ValueKey(workspace.isSplitScreen),
               ),
             ),
-            if (MediaQuery.sizeOf(context).width >= 680 &&
-                workspace.activeTab != null &&
-                (!workspace.readOnly || workspace.tabs.length >= 2)) ...[
-              const SizedBox(height: 22, child: VerticalDivider(width: 1)),
-              if (workspace.isSplitScreen)
-                IconButton(
-                  key: const ValueKey('tabs-split-swap'),
-                  tooltip: l10n.splitScreenSwap,
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 18,
-                  onPressed: importing ? null : widget.onSwapSplit,
-                  icon: const Icon(Icons.swap_horiz),
-                ),
-              IconButton(
-                key: const ValueKey('tabs-split-toggle'),
-                tooltip: workspace.isSplitScreen
-                    ? l10n.splitScreenClose
-                    : l10n.splitScreenOpen,
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                isSelected: workspace.isSplitScreen,
-                onPressed: importing ? null : widget.onToggleSplit,
-                icon: MeowoIconSwap(
-                  child: Icon(
-                    workspace.isSplitScreen
-                        ? Icons.view_sidebar
-                        : Icons.vertical_split_outlined,
-                    key: ValueKey(workspace.isSplitScreen),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+          ),
+        ],
+      ],
+    );
+    if (widget.inline) {
+      return row;
+    }
+    return Material(
+      color: scheme.surface,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsetsDirectional.fromSTEB(6, 3, 6, 2),
+        child: row,
       ),
     );
   }

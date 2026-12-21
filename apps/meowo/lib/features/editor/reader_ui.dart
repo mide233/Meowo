@@ -773,28 +773,34 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (showJumpBack)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: ActionChip(
-                              key: const ValueKey('reader-jump-back'),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              avatar: const Icon(Icons.undo, size: 15),
-                              label: Text(
-                                l10n.readerJumpBack(
-                                  controller.pageLabelOrNumber(backIndex),
+                      MeowoReveal(
+                        visible: showJumpBack,
+                        slideOffset: const Offset(0, 0.25),
+                        alignment: Alignment.topLeft,
+                        child: showJumpBack
+                            ? Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: ActionChip(
+                                    key: const ValueKey('reader-jump-back'),
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    avatar: const Icon(Icons.undo, size: 15),
+                                    label: Text(
+                                      l10n.readerJumpBack(
+                                        controller.pageLabelOrNumber(backIndex),
+                                      ),
+                                    ),
+                                    onPressed:
+                                        widget.onJumpBack ??
+                                        () => unawaited(controller.jumpBack()),
+                                  ),
                                 ),
-                              ),
-                              onPressed:
-                                  widget.onJumpBack ??
-                                  () => unawaited(controller.jumpBack()),
-                            ),
-                          ),
-                        ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                       ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 54),
                         child: Row(
@@ -886,33 +892,63 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              Text(
-                                                l10n.readingProgressFormat(
-                                                  pageToken,
-                                                  total,
-                                                ),
-                                                textAlign: TextAlign.center,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(
-                                                  context,
-                                                ).textTheme.labelLarge?.copyWith(
-                                                  fontFeatures: const [
-                                                    FontFeature.tabularFigures(),
-                                                  ],
+                                              MeowoDirectionalTicker(
+                                                valueKey:
+                                                    '$pageToken-$total-${_scrubPageIndex != null}',
+                                                numericOrder: displayIndex,
+                                                child: Text(
+                                                  l10n.readingProgressFormat(
+                                                    pageToken,
+                                                    total,
+                                                  ),
+                                                  textAlign: TextAlign.center,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelLarge
+                                                      ?.copyWith(
+                                                        fontFeatures: const [
+                                                          FontFeature.tabularFigures(),
+                                                        ],
+                                                      ),
                                                 ),
                                               ),
                                               const SizedBox(height: 4),
-                                              ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(2),
-                                                child: LinearProgressIndicator(
-                                                  value: fraction,
-                                                  minHeight:
-                                                      _scrubPageIndex != null
-                                                      ? 5
-                                                      : 3,
+                                              TweenAnimationBuilder<double>(
+                                                tween: Tween<double>(
+                                                  end: fraction,
                                                 ),
+                                                duration:
+                                                    _scrubPageIndex != null ||
+                                                        reduced
+                                                    ? Duration.zero
+                                                    : MeowoMotion.enterFast,
+                                                curve: MeowoMotion.standard,
+                                                builder: (context, animVal, _) =>
+                                                    AnimatedContainer(
+                                                      duration:
+                                                          MeowoMotion.exitFast,
+                                                      curve:
+                                                          MeowoMotion.standard,
+                                                      height:
+                                                          _scrubPageIndex !=
+                                                              null
+                                                          ? 6
+                                                          : 3.5,
+                                                      child: ClipRRect(
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              3,
+                                                            ),
+                                                        child:
+                                                            LinearProgressIndicator(
+                                                              value: animVal,
+                                                              minHeight: 6,
+                                                            ),
+                                                      ),
+                                                    ),
                                               ),
                                             ],
                                           ),
