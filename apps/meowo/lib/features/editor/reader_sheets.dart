@@ -14,6 +14,7 @@ import '../../ui/tokens.dart';
 import '../../ui/text_limits.dart';
 import 'bookmarks_markdown.dart';
 import 'editor_controller.dart';
+import 'highlight_harvest.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
 

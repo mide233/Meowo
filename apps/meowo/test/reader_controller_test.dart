@@ -721,6 +721,24 @@ class _FakeRepository implements MeowoRepository {
         dueFlashcards: 0,
         totalFlashcards: 0,
       );
+
+  @override
+  DocumentBacklinks listDocumentBacklinks(
+    String documentId, {
+    int? pageIndex,
+    int limit = 50,
+    int? nowMs,
+  }) =>
+      DocumentBacklinks.empty;
+
+  @override
+  Future<DocumentBacklinks> listDocumentBacklinksAsync(
+    String documentId, {
+    int? pageIndex,
+    int limit = 50,
+    int? nowMs,
+  }) async =>
+      DocumentBacklinks.empty;
 }
 
 ({

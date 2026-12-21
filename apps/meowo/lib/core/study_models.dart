@@ -165,3 +165,63 @@ class StudyHeatmapModel {
         totalFlashcards: readInt(json['totalFlashcards']),
       );
 }
+
+/// Bidirectional knowledge backlinks aggregated for a single document (and
+/// optional page) across Flashcards, Memos, and Todo tasks.
+class DocumentBacklinks {
+  const DocumentBacklinks({
+    required this.flashcards,
+    required this.memos,
+    required this.todos,
+    required this.flashcardCount,
+    required this.dueFlashcardCount,
+    required this.memoCount,
+    required this.todoCount,
+  });
+
+  static const DocumentBacklinks empty = DocumentBacklinks(
+    flashcards: [],
+    memos: [],
+    todos: [],
+    flashcardCount: 0,
+    dueFlashcardCount: 0,
+    memoCount: 0,
+    todoCount: 0,
+  );
+
+  final List<FlashcardModel> flashcards;
+  final List<MemoItemModel> memos;
+  final List<TodoItemModel> todos;
+  final int flashcardCount;
+  final int dueFlashcardCount;
+  final int memoCount;
+  final int todoCount;
+
+  int get totalCount => flashcardCount + memoCount + todoCount;
+  bool get isEmpty => totalCount == 0;
+
+  factory DocumentBacklinks.fromJson(Map<String, dynamic> json) {
+    final counts = json['counts'] is Map ? asMap(json['counts']) : const <String, dynamic>{};
+    final cards = [
+      for (final raw in asList(json['flashcards']))
+        FlashcardModel.fromJson(asMap(raw)),
+    ];
+    final memos = [
+      for (final raw in asList(json['memos']))
+        MemoItemModel.fromJson(asMap(raw)),
+    ];
+    final todos = [
+      for (final raw in asList(json['todos']))
+        TodoItemModel.fromJson(asMap(raw)),
+    ];
+    return DocumentBacklinks(
+      flashcards: List<FlashcardModel>.unmodifiable(cards),
+      memos: List<MemoItemModel>.unmodifiable(memos),
+      todos: List<TodoItemModel>.unmodifiable(todos),
+      flashcardCount: readInt(counts['flashcards'], cards.length),
+      dueFlashcardCount: readInt(counts['dueFlashcards'], 0),
+      memoCount: readInt(counts['memos'], memos.length),
+      todoCount: readInt(counts['todos'], todos.length),
+    );
+  }
+}

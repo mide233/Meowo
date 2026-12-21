@@ -1216,6 +1216,7 @@ json Workspace::invoke(const json& request) {
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
       "get_memo", "list_flashcards", "get_study_heatmap",
+      "list_document_backlinks",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1286,6 +1287,7 @@ json Workspace::invoke(const json& request) {
   if (op == "delete_flashcard") return delete_flashcard(request);
   if (op == "review_flashcard") return review_flashcard(request);
   if (op == "get_study_heatmap") return get_study_heatmap(request);
+  if (op == "list_document_backlinks") return list_document_backlinks(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 

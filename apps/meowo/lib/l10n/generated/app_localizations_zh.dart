@@ -2253,4 +2253,63 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get stampRightTriangle => '直角三角形';
+
+  @override
+  String get navTabLinks => '关联';
+
+  @override
+  String get backlinksTitle => '知识关联';
+
+  @override
+  String get backlinksAllPages => '全文档';
+
+  @override
+  String backlinksThisPage(String label) {
+    return '第 $label 页';
+  }
+
+  @override
+  String get backlinksEmpty => '在阅读中选中文字创建便签、记忆卡片或待办后，关联知识会自动汇聚于此。';
+
+  @override
+  String get backlinksFlashcards => '记忆卡片';
+
+  @override
+  String get backlinksMemos => '便签';
+
+  @override
+  String get backlinksTodos => '待办';
+
+  @override
+  String backlinksReviewCards(int count) {
+    return '复习 $count 张卡片';
+  }
+
+  @override
+  String get harvestDigestCopy => '复制高亮摘录 (MD)';
+
+  @override
+  String get harvestFlashcards => '提取记忆卡片';
+
+  @override
+  String get harvestDialogTitle => '从高亮与遮挡胶带提取卡片';
+
+  @override
+  String get harvestEmpty => '在书籍文字上使用荧光笔或记忆遮挡胶带，即可一键提取填空与摘录卡片。';
+
+  @override
+  String harvestCreateSelected(int count) {
+    return '创建 $count 张卡片';
+  }
+
+  @override
+  String harvestCreatedCount(int count) {
+    return '已创建 $count 张关联卡片';
+  }
+
+  @override
+  String get harvestBadgeTape => '遮挡胶带';
+
+  @override
+  String get harvestBadgeHighlight => '高亮摘录';
 }

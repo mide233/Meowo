@@ -1325,4 +1325,35 @@ class MeowoRepository {
     });
     return StudyHeatmapModel.fromJson(result);
   }
+
+  DocumentBacklinks listDocumentBacklinks(
+    String documentId, {
+    int? pageIndex,
+    int limit = 50,
+    int? nowMs,
+  }) {
+    final result = _call('list_document_backlinks', {
+      'documentId': documentId,
+      'pageIndex': ?pageIndex,
+      'limit': limit,
+      'nowMs': ?nowMs,
+    });
+    return DocumentBacklinks.fromJson(result);
+  }
+
+  /// Read-only worker query for bidirectional document backlinks (never blocks UI).
+  Future<DocumentBacklinks> listDocumentBacklinksAsync(
+    String documentId, {
+    int? pageIndex,
+    int limit = 50,
+    int? nowMs,
+  }) async {
+    final result = await _worker('list_document_backlinks', {
+      'documentId': documentId,
+      'pageIndex': ?pageIndex,
+      'limit': limit,
+      'nowMs': ?nowMs,
+    });
+    return DocumentBacklinks.fromJson(result);
+  }
 }

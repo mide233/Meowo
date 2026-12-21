@@ -450,3 +450,56 @@ TEST(TodoMemoTest, FlashcardsSm2SchedulingAndHeatmap) {
   const json del = core.call({{"op", "delete_flashcard"}, {"id", fc_id}});
   EXPECT_EQ(del["deleted"], true);
 }
+
+TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc = core.call({{"op", "create_document"}, {"title", "Optics Textbook"}});
+  const std::string doc_id = doc["document"]["id"];
+  const json other = core.call({{"op", "create_document"}, {"title", "Other Book"}});
+  const std::string other_id = other["document"]["id"];
+
+  // Create linked Flashcard (p.2), Memo (p.2), Memo (p.5), Todo (p.5), and unrelated item.
+  core.call({{"op", "create_flashcard"},
+             {"frontMarkdown", "Snell's Law?"},
+             {"backMarkdown", "$$n_1\\sin\\theta_1 = n_2\\sin\\theta_2$$"},
+             {"deck", "Optics"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 2}, {"pageLabel", "3"}}}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Key insight on refraction #optics"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 2}, {"pageLabel", "3"}}}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Dispersion prism notes"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 5}, {"pageLabel", "6"}}}});
+  core.call({{"op", "create_todo_item"},
+             {"title", "Derive Brewster angle"},
+             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 5}, {"pageLabel", "6"}}}});
+  core.call({{"op", "create_memo"},
+             {"basicMarkdown", "Unrelated note"},
+             {"sourceRef", {{"documentId", other_id}, {"pageIndex", 0}}}});
+
+  const json all = core.call({{"op", "list_document_backlinks"}, {"documentId", doc_id}});
+  EXPECT_EQ(all["counts"]["flashcards"], 1);
+  EXPECT_EQ(all["counts"]["memos"], 2);
+  EXPECT_EQ(all["counts"]["todos"], 1);
+  EXPECT_EQ(all["flashcards"].size(), 1u);
+  EXPECT_EQ(all["memos"].size(), 2u);
+  EXPECT_EQ(all["todos"].size(), 1u);
+
+  const json page2 = core.call(
+      {{"op", "list_document_backlinks"}, {"documentId", doc_id}, {"pageIndex", 2}});
+  EXPECT_EQ(page2["counts"]["flashcards"], 1);
+  EXPECT_EQ(page2["counts"]["memos"], 1);
+  EXPECT_EQ(page2["counts"]["todos"], 0);
+
+  const json page5 = core.call(
+      {{"op", "list_document_backlinks"}, {"documentId", doc_id}, {"pageIndex", 5}});
+  EXPECT_EQ(page5["counts"]["flashcards"], 0);
+  EXPECT_EQ(page5["counts"]["memos"], 1);
+  EXPECT_EQ(page5["counts"]["todos"], 1);
+
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "list_document_backlinks"}, {"documentId", "../bad"}}),
+      "bad_request");
+}

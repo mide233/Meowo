@@ -2299,4 +2299,65 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get stampRightTriangle => 'Right triangle';
+
+  @override
+  String get navTabLinks => 'Links';
+
+  @override
+  String get backlinksTitle => 'Knowledge links';
+
+  @override
+  String get backlinksAllPages => 'All pages';
+
+  @override
+  String backlinksThisPage(String label) {
+    return 'Page $label';
+  }
+
+  @override
+  String get backlinksEmpty =>
+      'Select text in Reader to create linked Memos, Flashcards, or Tasks — they will appear here automatically.';
+
+  @override
+  String get backlinksFlashcards => 'Flashcards';
+
+  @override
+  String get backlinksMemos => 'Memos';
+
+  @override
+  String get backlinksTodos => 'Tasks';
+
+  @override
+  String backlinksReviewCards(int count) {
+    return 'Review $count cards';
+  }
+
+  @override
+  String get harvestDigestCopy => 'Copy highlights Markdown';
+
+  @override
+  String get harvestFlashcards => 'Harvest flashcards';
+
+  @override
+  String get harvestDialogTitle => 'Harvest flashcards from annotations';
+
+  @override
+  String get harvestEmpty =>
+      'Highlight PDF text or draw Study Tape over key terms to auto-generate flashcards.';
+
+  @override
+  String harvestCreateSelected(int count) {
+    return 'Create $count cards';
+  }
+
+  @override
+  String harvestCreatedCount(int count) {
+    return 'Created $count linked flashcards';
+  }
+
+  @override
+  String get harvestBadgeTape => 'Study tape';
+
+  @override
+  String get harvestBadgeHighlight => 'Highlight';
 }

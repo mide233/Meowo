@@ -780,6 +780,51 @@
   "stampVenn": "Venn",
   "stampDiamond": "Flowchart",
   "stampRightTriangle": "Right triangle",
+  "navTabLinks": "Links",
+  "backlinksTitle": "Knowledge links",
+  "backlinksAllPages": "All pages",
+  "backlinksThisPage": "Page {label}",
+  "@backlinksThisPage": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "backlinksEmpty": "Select text in Reader to create linked Memos, Flashcards, or Tasks — they will appear here automatically.",
+  "backlinksFlashcards": "Flashcards",
+  "backlinksMemos": "Memos",
+  "backlinksTodos": "Tasks",
+  "backlinksReviewCards": "Review {count} cards",
+  "@backlinksReviewCards": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "harvestDigestCopy": "Copy highlights Markdown",
+  "harvestFlashcards": "Harvest flashcards",
+  "harvestDialogTitle": "Harvest flashcards from annotations",
+  "harvestEmpty": "Highlight PDF text or draw Study Tape over key terms to auto-generate flashcards.",
+  "harvestCreateSelected": "Create {count} cards",
+  "@harvestCreateSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "harvestCreatedCount": "Created {count} linked flashcards",
+  "@harvestCreatedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "harvestBadgeTape": "Study tape",
+  "harvestBadgeHighlight": "Highlight",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -754,6 +754,16 @@ class EditorScreenState extends State<EditorScreen>
                 }
               },
               onSelectPage: (index) => unawaited(_navigateToPage(index)),
+              onOpenMemo: (memoId) => unawaited(
+                widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
+              ),
+              onReviewFlashcards: () => unawaited(
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+                  ),
+                ),
+              ),
               onClose: () => setState(() => _navPanelOpen = false),
             ),
           ),
@@ -1882,6 +1892,20 @@ class EditorScreenState extends State<EditorScreen>
       context,
       controller: controller,
       initialTab: DocumentNavTab.outline,
+      onOpenMemo: (memoId) {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
+      },
+      onReviewFlashcards: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+            ),
+          ),
+        );
+      },
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);
@@ -2625,6 +2649,20 @@ class EditorScreenState extends State<EditorScreen>
       context,
       controller: controller,
       initialTab: DocumentNavTab.pages,
+      onOpenMemo: (memoId) {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
+      },
+      onReviewFlashcards: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+            ),
+          ),
+        );
+      },
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);

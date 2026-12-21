@@ -4345,6 +4345,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Right triangle'**
   String get stampRightTriangle;
+
+  /// No description provided for @navTabLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'Links'**
+  String get navTabLinks;
+
+  /// No description provided for @backlinksTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Knowledge links'**
+  String get backlinksTitle;
+
+  /// No description provided for @backlinksAllPages.
+  ///
+  /// In en, this message translates to:
+  /// **'All pages'**
+  String get backlinksAllPages;
+
+  /// No description provided for @backlinksThisPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {label}'**
+  String backlinksThisPage(String label);
+
+  /// No description provided for @backlinksEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Select text in Reader to create linked Memos, Flashcards, or Tasks — they will appear here automatically.'**
+  String get backlinksEmpty;
+
+  /// No description provided for @backlinksFlashcards.
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcards'**
+  String get backlinksFlashcards;
+
+  /// No description provided for @backlinksMemos.
+  ///
+  /// In en, this message translates to:
+  /// **'Memos'**
+  String get backlinksMemos;
+
+  /// No description provided for @backlinksTodos.
+  ///
+  /// In en, this message translates to:
+  /// **'Tasks'**
+  String get backlinksTodos;
+
+  /// No description provided for @backlinksReviewCards.
+  ///
+  /// In en, this message translates to:
+  /// **'Review {count} cards'**
+  String backlinksReviewCards(int count);
+
+  /// No description provided for @harvestDigestCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy highlights Markdown'**
+  String get harvestDigestCopy;
+
+  /// No description provided for @harvestFlashcards.
+  ///
+  /// In en, this message translates to:
+  /// **'Harvest flashcards'**
+  String get harvestFlashcards;
+
+  /// No description provided for @harvestDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Harvest flashcards from annotations'**
+  String get harvestDialogTitle;
+
+  /// No description provided for @harvestEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight PDF text or draw Study Tape over key terms to auto-generate flashcards.'**
+  String get harvestEmpty;
+
+  /// No description provided for @harvestCreateSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Create {count} cards'**
+  String harvestCreateSelected(int count);
+
+  /// No description provided for @harvestCreatedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Created {count} linked flashcards'**
+  String harvestCreatedCount(int count);
+
+  /// No description provided for @harvestBadgeTape.
+  ///
+  /// In en, this message translates to:
+  /// **'Study tape'**
+  String get harvestBadgeTape;
+
+  /// No description provided for @harvestBadgeHighlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight'**
+  String get harvestBadgeHighlight;
 }
 
 class _AppLocalizationsDelegate

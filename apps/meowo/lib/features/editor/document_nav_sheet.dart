@@ -7,11 +7,12 @@ import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import 'backlinks_sheet.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
 import 'reader_sheets.dart';
 
-enum DocumentNavTab { pages, outline, bookmarks, annotations }
+enum DocumentNavTab { pages, outline, bookmarks, annotations, links }
 
 /// Harmonious left-docked navigation inspector combining Pages (页面) and
 /// Outline (目录). Matches the tonal surface language of [LayersPanel] and keeps
@@ -25,6 +26,8 @@ class DocumentNavPanel extends StatelessWidget {
     required this.onTabChanged,
     required this.onClose,
     this.onSelectPage,
+    this.onOpenMemo,
+    this.onReviewFlashcards,
     this.docked = false,
   });
 
@@ -33,6 +36,8 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<DocumentNavTab> onTabChanged;
   final VoidCallback onClose;
   final ValueChanged<int>? onSelectPage;
+  final ValueChanged<String>? onOpenMemo;
+  final VoidCallback? onReviewFlashcards;
   final bool docked;
 
   @override
@@ -42,8 +47,8 @@ class DocumentNavPanel extends StatelessWidget {
     final isBook = controller.meta.isBook;
     final effectiveTab = isBook
         ? tab
-        : (tab == DocumentNavTab.annotations
-            ? DocumentNavTab.annotations
+        : (tab == DocumentNavTab.annotations || tab == DocumentNavTab.links
+            ? tab
             : DocumentNavTab.pages);
 
     final bookTabIndex = switch (effectiveTab) {
@@ -51,6 +56,14 @@ class DocumentNavPanel extends StatelessWidget {
       DocumentNavTab.outline => 1,
       DocumentNavTab.bookmarks => 2,
       DocumentNavTab.annotations => 3,
+      DocumentNavTab.links => 4,
+    };
+
+    final noteTabIndex = switch (effectiveTab) {
+      DocumentNavTab.pages => 0,
+      DocumentNavTab.annotations => 1,
+      DocumentNavTab.links => 2,
+      _ => 0,
     };
 
     final (activeTitle, activeIcon) = switch (effectiveTab) {
@@ -63,6 +76,10 @@ class DocumentNavPanel extends StatelessWidget {
       DocumentNavTab.annotations => (
         l10n.navTabAnnotations,
         Icons.draw_outlined,
+      ),
+      DocumentNavTab.links => (
+        l10n.backlinksTitle,
+        Icons.hub_outlined,
       ),
     };
 
@@ -143,6 +160,13 @@ class DocumentNavPanel extends StatelessWidget {
                         label: l10n.navTabAnnotations,
                         iconOnly: true,
                       ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-links'),
+                        value: DocumentNavTab.links,
+                        icon: Icons.hub_outlined,
+                        label: l10n.navTabLinks,
+                        iconOnly: true,
+                      ),
                     ],
                   )
                 : MeowoSegmentedControl<DocumentNavTab>(
@@ -162,6 +186,13 @@ class DocumentNavPanel extends StatelessWidget {
                         value: DocumentNavTab.annotations,
                         icon: Icons.draw_outlined,
                         label: l10n.navTabAnnotations,
+                        iconOnly: true,
+                      ),
+                      MeowoSegment(
+                        key: const ValueKey('nav-tab-links'),
+                        value: DocumentNavTab.links,
+                        icon: Icons.hub_outlined,
+                        label: l10n.navTabLinks,
                         iconOnly: true,
                       ),
                     ],
@@ -215,10 +246,21 @@ class DocumentNavPanel extends StatelessWidget {
                           keepOpenOnNavigate: docked,
                         ),
                       ),
+                      KeyedSubtree(
+                        key: const ValueKey('links-nav-tab'),
+                        child: BacklinksInspectorTab(
+                          key: const ValueKey('nav-body-links'),
+                          controller: controller,
+                          onSelectPage: docked ? onSelectPage : null,
+                          onOpenMemo: onOpenMemo,
+                          onReviewFlashcards: onReviewFlashcards,
+                          keepOpenOnNavigate: docked,
+                        ),
+                      ),
                     ],
                   )
                 : _AnimatedNavTabBody(
-                    index: effectiveTab == DocumentNavTab.pages ? 0 : 1,
+                    index: noteTabIndex,
                     children: [
                       KeyedSubtree(
                         key: const ValueKey('page-picker-sheet'),
@@ -240,6 +282,17 @@ class DocumentNavPanel extends StatelessWidget {
                           keepOpenOnNavigate: docked,
                         ),
                       ),
+                      KeyedSubtree(
+                        key: const ValueKey('links-nav-tab'),
+                        child: BacklinksInspectorTab(
+                          key: const ValueKey('nav-body-links'),
+                          controller: controller,
+                          onSelectPage: docked ? onSelectPage : null,
+                          onOpenMemo: onOpenMemo,
+                          onReviewFlashcards: onReviewFlashcards,
+                          keepOpenOnNavigate: docked,
+                        ),
+                      ),
                     ],
                   ),
           ),
@@ -256,11 +309,16 @@ Future<int?> showDocumentNavigationSideSheet(
   BuildContext context, {
   required EditorController controller,
   DocumentNavTab initialTab = DocumentNavTab.pages,
+  ValueChanged<String>? onOpenMemo,
+  VoidCallback? onReviewFlashcards,
 }) {
   final reduced = MeowoMotion.reduce(context);
   final effectiveTab = controller.meta.isBook
       ? initialTab
-      : DocumentNavTab.pages;
+      : (initialTab == DocumentNavTab.annotations ||
+            initialTab == DocumentNavTab.links
+            ? initialTab
+            : DocumentNavTab.pages);
   return Navigator.of(context, rootNavigator: true).push<int>(
     PageRouteBuilder<int>(
       opaque: false,
@@ -275,6 +333,8 @@ Future<int?> showDocumentNavigationSideSheet(
         return _ModalDocumentNavSheet(
           controller: controller,
           initialTab: effectiveTab,
+          onOpenMemo: onOpenMemo,
+          onReviewFlashcards: onReviewFlashcards,
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
@@ -305,10 +365,14 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   const _ModalDocumentNavSheet({
     required this.controller,
     required this.initialTab,
+    this.onOpenMemo,
+    this.onReviewFlashcards,
   });
 
   final EditorController controller;
   final DocumentNavTab initialTab;
+  final ValueChanged<String>? onOpenMemo;
+  final VoidCallback? onReviewFlashcards;
 
   @override
   State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
@@ -346,6 +410,8 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
               child: DocumentNavPanel(
                 controller: widget.controller,
                 tab: _tab,
+                onOpenMemo: widget.onOpenMemo,
+                onReviewFlashcards: widget.onReviewFlashcards,
                 onTabChanged: (next) {
                   if (next != _tab) setState(() => _tab = next);
                 },

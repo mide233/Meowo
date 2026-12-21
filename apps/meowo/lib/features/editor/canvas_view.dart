@@ -20,6 +20,7 @@ import 'ink_smoother.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
+import 'snap_guides.dart';
 
 const double kInfiniteMinZoom = 0.1;
 const double kInfiniteMaxZoom = 8.0;
@@ -125,6 +126,12 @@ class CanvasViewState extends State<CanvasView>
   Offset? _rotatePivot;
   double _rotateStartAngle = 0;
   double? _rotateLiveDegrees;
+  Rect? _moveStartBounds;
+  List<Rect> _moveSiblingBounds = const [];
+  List<SnapGuideLine> _snapGuides = const [];
+  bool _wasSnappedX = false;
+  bool _wasSnappedY = false;
+  bool _wasRotateSnapped = false;
 
   // Text side-reflow handle state (0 = left, 1 = right).
   int _textReflowHandle = -1;
@@ -1526,6 +1533,7 @@ class CanvasViewState extends State<CanvasView>
                                         ) <
                                         1e-3,
                                 rotateLiveDegrees: _rotateLiveDegrees,
+                                snapGuides: _snapGuides,
                                 lassoRectangle: controller.lassoRectangle,
                                 brushes: document.brushes,
                                 textSelectionQuads: textSelectionQuads,
@@ -3107,7 +3115,10 @@ class CanvasViewState extends State<CanvasView>
         _rotatePivot = pivot;
         _rotateStartAngle = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx);
         _rotateLiveDegrees = 0;
+        _wasRotateSnapped = true;
+        _liveInk.rotateLiveDegrees = 0;
       });
+      _liveInk.bump();
       return true;
     }
     final reflowHandle = _hitTextReflowHandle(point, bounds);
@@ -3135,10 +3146,29 @@ class CanvasViewState extends State<CanvasView>
     final tolerance = 8 / _lastScale;
     if (bounds.inflate(tolerance).contains(point)) {
       controller.beginSelectionTransform();
+      final siblings = <Rect>[];
+      final page = controller.page;
+      if (page != null) {
+        final selected = controller.selectedIds;
+        for (final layer in page.layers) {
+          if (!layer.visible) continue;
+          for (final el in layer.elements) {
+            if (!selected.contains(el.id)) {
+              final b = el.visualBounds;
+              if (!b.isEmpty && b.isFinite) siblings.add(b);
+            }
+          }
+        }
+      }
       setState(() {
         _selecting = true;
         _selectGesture = 'move';
         _selectStart = point;
+        _moveStartBounds = bounds;
+        _moveSiblingBounds = siblings;
+        _snapGuides = const [];
+        _wasSnappedX = false;
+        _wasSnappedY = false;
       });
       return true;
     }
@@ -3179,7 +3209,33 @@ class CanvasViewState extends State<CanvasView>
     if (_selectGesture == 'move') {
       final start = _selectStart;
       if (start == null) return;
-      controller.updateSelectionTranslation(point - start);
+      final rawDelta = point - start;
+      final startBounds = _moveStartBounds;
+      if (startBounds != null) {
+        final page = controller.page;
+        final snap = computeTranslationSnap(
+          startBounds: startBounds,
+          rawDelta: rawDelta,
+          pageSize: (!_isInfinite && page != null)
+              ? Size(page.width, page.height)
+              : null,
+          siblingBounds: _moveSiblingBounds,
+          threshold: 6.0 / math.max(_lastScale, 0.25),
+          axisLock: HardwareKeyboard.instance.isShiftPressed,
+        );
+        if ((snap.snappedX && !_wasSnappedX) ||
+            (snap.snappedY && !_wasSnappedY)) {
+          unawaited(HapticFeedback.selectionClick());
+        }
+        _wasSnappedX = snap.snappedX;
+        _wasSnappedY = snap.snappedY;
+        _snapGuides = snap.guides;
+        _liveInk.snapGuides = snap.guides;
+        _liveInk.bump();
+        controller.updateSelectionTranslation(snap.delta);
+      } else {
+        controller.updateSelectionTranslation(rawDelta);
+      }
       return;
     }
     if (_selectGesture == 'scale') {
@@ -3205,20 +3261,21 @@ class CanvasViewState extends State<CanvasView>
     if (_selectGesture == 'rotate') {
       final pivot = _rotatePivot;
       if (pivot == null) return;
-      var delta = math.atan2(point.dy - pivot.dy, point.dx - pivot.dx) - _rotateStartAngle;
-      if (HardwareKeyboard.instance.isShiftPressed) {
-        const snap = math.pi / 12.0; // 15° increments
-        delta = (delta / snap).round() * snap;
-      } else {
-        // Gentle magnetic snap within 3° of 0°/90°/180°/270°.
-        const quarter = math.pi / 2.0;
-        final nearest = (delta / quarter).round() * quarter;
-        if ((delta - nearest).abs() < (3.0 * math.pi / 180.0)) {
-          delta = nearest;
-        }
+      final rawDelta =
+          math.atan2(point.dy - pivot.dy, point.dx - pivot.dx) -
+          _rotateStartAngle;
+      final snap = computeRotationSnap(
+        rawDelta,
+        strict15Deg: HardwareKeyboard.instance.isShiftPressed,
+      );
+      if (snap.snapped && !_wasRotateSnapped) {
+        unawaited(HapticFeedback.selectionClick());
       }
-      _rotateLiveDegrees = normalizeElementRotation(delta * 180.0 / math.pi);
-      controller.updateSelectionRotation(delta);
+      _wasRotateSnapped = snap.snapped;
+      _rotateLiveDegrees = normalizeElementRotation(snap.displayDegrees);
+      _liveInk.rotateLiveDegrees = _rotateLiveDegrees;
+      _liveInk.bump();
+      controller.updateSelectionRotation(snap.radians);
       return;
     }
     if (_selectGesture == 'lasso') {
@@ -3307,6 +3364,15 @@ class CanvasViewState extends State<CanvasView>
       _rotatePivot = null;
       _rotateStartAngle = 0;
       _rotateLiveDegrees = null;
+      _moveStartBounds = null;
+      _moveSiblingBounds = const [];
+      _snapGuides = const [];
+      _wasSnappedX = false;
+      _wasSnappedY = false;
+      _wasRotateSnapped = false;
+      _liveInk.snapGuides = const [];
+      _liveInk.rotateLiveDegrees = null;
+      _liveInk.bump();
       _textReflowHandle = -1;
       _textReflowStartBounds = null;
       _selectAdditive = false;
@@ -3457,6 +3523,8 @@ class _CanvasLiveInk extends ChangeNotifier {
   Rect? zoomWindowBox;
   List<({Offset point, int timeMs, int strokeId})> laserTrail = const [];
   int laserNowMs = 0;
+  List<SnapGuideLine> snapGuides = const [];
+  double? rotateLiveDegrees;
 
   void bump() => notifyListeners();
 }
@@ -3474,6 +3542,7 @@ class _CanvasPainter extends CustomPainter {
     this.showRotateHandle = false,
     this.showTextReflowHandles = false,
     this.rotateLiveDegrees,
+    this.snapGuides = const [],
     required this.lassoRectangle,
     required this.brushes,
     required this.textSelectionQuads,
@@ -3496,6 +3565,7 @@ class _CanvasPainter extends CustomPainter {
   final bool showRotateHandle;
   final bool showTextReflowHandles;
   final double? rotateLiveDegrees;
+  final List<SnapGuideLine> snapGuides;
   final bool lassoRectangle;
   final BrushSettings brushes;
   final List<TextQuad> textSelectionQuads;
@@ -3668,6 +3738,19 @@ class _CanvasPainter extends CustomPainter {
           ..strokeWidth = 1.2 / scale,
       );
     }
+    final activeGuides =
+        liveInk.snapGuides.isNotEmpty ? liveInk.snapGuides : snapGuides;
+    if (activeGuides.isNotEmpty) {
+      final invScale = 1.0 / math.max(scale, 0.01);
+      final guidePaint = Paint()..style = PaintingStyle.stroke;
+      for (final guide in activeGuides) {
+        final isCenter = guide.kind == SnapGuideKind.center;
+        guidePaint
+          ..color = accent.withValues(alpha: isCenter ? 0.85 : 0.62)
+          ..strokeWidth = (isCenter ? 1.15 : 0.9) * invScale;
+        canvas.drawLine(guide.start, guide.end, guidePaint);
+      }
+    }
     final bounds = selectionBounds;
     if (bounds == null) return;
     final paint = Paint()
@@ -3708,8 +3791,9 @@ class _CanvasPainter extends CustomPainter {
       final r = 5.5 * invScale;
       canvas.drawCircle(rotCenter, r, fill);
       canvas.drawCircle(rotCenter, r, paint);
-      if (rotateLiveDegrees != null) {
-        final label = '${rotateLiveDegrees!.round()}°';
+      final liveDeg = liveInk.rotateLiveDegrees ?? rotateLiveDegrees;
+      if (liveDeg != null) {
+        final label = '${liveDeg.round()}°';
         final tp = TextPainter(
           text: TextSpan(
             text: label,
@@ -3759,6 +3843,7 @@ class _CanvasPainter extends CustomPainter {
         showRotateHandle != oldDelegate.showRotateHandle ||
         showTextReflowHandles != oldDelegate.showTextReflowHandles ||
         rotateLiveDegrees != oldDelegate.rotateLiveDegrees ||
+        !listEquals(snapGuides, oldDelegate.snapGuides) ||
         lassoRectangle != oldDelegate.lassoRectangle) {
       return true;
     }
