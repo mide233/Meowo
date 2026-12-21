@@ -1,0 +1,568 @@
+#include "workspace.h"
+
+#include "common/error.h"
+#include "common/util.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace meowo {
+
+namespace {
+
+constexpr size_t kMaxFlashcardFrontBytes = 32ull * 1024ull;
+constexpr size_t kMaxFlashcardBackBytes = 64ull * 1024ull;
+constexpr size_t kMaxFlashcardDeckBytes = 64;
+constexpr size_t kMaxSourceRefTitleBytes = 256;
+constexpr size_t kMaxSourceRefLabelBytes = 64;
+constexpr size_t kMaxSourceRefExcerptBytes = 512;
+constexpr int64_t kMsPerMinute = 60LL * 1000LL;
+constexpr int64_t kMsPerDay = 86400LL * 1000LL;
+
+std::string validate_fc_utf8(const std::string& value, const char* label,
+                             size_t max_bytes, bool allow_empty) {
+  if (has_nul_byte(value) || !is_valid_utf8(value)) {
+    throw CoreError("bad_request", std::string(label) + " must be valid UTF-8");
+  }
+  if (value.size() > max_bytes) {
+    throw CoreError("bad_request", std::string(label) + " is too long");
+  }
+  if (!allow_empty && trim(value).empty()) {
+    throw CoreError("bad_request", std::string(label) + " must not be empty");
+  }
+  return value;
+}
+
+json normalize_fc_source_ref(const json& raw) {
+  if (!raw.is_object()) {
+    throw CoreError("bad_request", "sourceRef must be an object");
+  }
+  json out = json::object();
+  if (auto doc_id = optional_string_field(raw, "documentId");
+      doc_id && !doc_id->empty()) {
+    if (!safe_id(*doc_id)) {
+      throw CoreError("bad_request", "Invalid sourceRef.documentId");
+    }
+    out["documentId"] = *doc_id;
+  }
+  if (auto doc_title = optional_string_field(raw, "documentTitle");
+      doc_title && !trim(*doc_title).empty()) {
+    out["documentTitle"] = trim(validate_fc_utf8(
+        *doc_title, "sourceRef.documentTitle", kMaxSourceRefTitleBytes, false));
+  }
+  if (auto page_index = optional_int64_field(raw, "pageIndex")) {
+    if (*page_index < 0 || *page_index > 1000000) {
+      throw CoreError("bad_request", "sourceRef.pageIndex out of range");
+    }
+    out["pageIndex"] = *page_index;
+  }
+  if (auto page_label = optional_string_field(raw, "pageLabel");
+      page_label && !trim(*page_label).empty()) {
+    out["pageLabel"] = trim(validate_fc_utf8(
+        *page_label, "sourceRef.pageLabel", kMaxSourceRefLabelBytes, false));
+  }
+  if (auto excerpt = optional_string_field(raw, "excerpt");
+      excerpt && !trim(*excerpt).empty()) {
+    out["excerpt"] = trim(validate_fc_utf8(
+        *excerpt, "sourceRef.excerpt", kMaxSourceRefExcerptBytes, false));
+  }
+  if (auto memo_id = optional_string_field(raw, "memoId");
+      memo_id && !memo_id->empty()) {
+    if (!safe_id(*memo_id)) {
+      throw CoreError("bad_request", "Invalid sourceRef.memoId");
+    }
+    out["memoId"] = *memo_id;
+  }
+  if (!out.contains("documentId") && !out.contains("memoId")) {
+    throw CoreError("bad_request",
+                    "sourceRef must specify documentId or memoId");
+  }
+  return out;
+}
+
+std::string utc_day_iso_from_ms(int64_t ms) {
+  const std::time_t secs = static_cast<std::time_t>(ms / 1000LL);
+  std::tm utc_tm{};
+#if defined(_WIN32)
+  gmtime_s(&utc_tm, &secs);
+#else
+  gmtime_r(&secs, &utc_tm);
+#endif
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", utc_tm.tm_year + 1900,
+                utc_tm.tm_mon + 1, utc_tm.tm_mday);
+  return std::string(buf);
+}
+
+json flashcard_from_row(Statement& stmt) {
+  json source_ref = nullptr;
+  if (!stmt.is_null(4)) {
+    const std::string raw = stmt.column_text(4);
+    if (!raw.empty()) {
+      auto parsed = json::parse(raw, nullptr, false);
+      if (parsed.is_object()) source_ref = std::move(parsed);
+    }
+  }
+  return json{
+      {"id", stmt.column_text(0)},
+      {"frontMarkdown", stmt.column_text(1)},
+      {"backMarkdown", stmt.column_text(2)},
+      {"deck", stmt.column_text(3)},
+      {"sourceRef", std::move(source_ref)},
+      {"ease", stmt.column_double(5)},
+      {"intervalDays", stmt.column_int64(6)},
+      {"repetitions", stmt.column_int64(7)},
+      {"dueAt", stmt.column_int64(8)},
+      {"lastReviewedAt",
+       stmt.is_null(9) ? json(nullptr) : json(stmt.column_int64(9))},
+      {"createdAt", stmt.column_int64(10)},
+      {"updatedAt", stmt.column_int64(11)},
+  };
+}
+
+}  // namespace
+
+json Workspace::list_flashcards(const json& request) {
+  if (!has_flashcards_table_) {
+    return json{
+        {"flashcards", json::array()},
+        {"dueCount", 0},
+        {"totalCount", 0},
+        {"decks", json::array()},
+    };
+  }
+  const auto deck = optional_string_field(request, "deck");
+  const bool due_only = request.contains("dueOnly") &&
+                        request["dueOnly"].is_boolean() &&
+                        request["dueOnly"].get<bool>();
+  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
+  const int64_t raw_limit =
+      optional_int64_field(request, "limit").value_or(200);
+  const int64_t limit = std::clamp<int64_t>(raw_limit, 1, 1000);
+
+  std::string where;
+  std::vector<std::string> text_binds;
+  bool bind_due = false;
+  if (deck && !trim(*deck).empty()) {
+    where += " WHERE deck=?";
+    text_binds.push_back(trim(*deck));
+  }
+  if (due_only) {
+    where += where.empty() ? " WHERE due_at<=?" : " AND due_at<=?";
+    bind_due = true;
+  }
+
+  const std::string sql =
+      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
+      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+      "created_at, updated_at FROM flashcards" +
+      where + " ORDER BY due_at ASC, created_at ASC LIMIT ?;";
+  Statement stmt(db_->get(), sql.c_str());
+  int idx = 1;
+  for (const auto& t : text_binds) stmt.bind_text(idx++, t);
+  if (bind_due) stmt.bind_int64(idx++, now);
+  stmt.bind_int64(idx, limit);
+
+  json cards = json::array();
+  while (stmt.step_row()) {
+    cards.push_back(flashcard_from_row(stmt));
+  }
+
+  Statement due_stmt(db_->get(),
+                     "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
+  due_stmt.bind_int64(1, now);
+  due_stmt.step_row();
+  const int64_t due_count = due_stmt.column_int64(0);
+
+  Statement total_stmt(db_->get(), "SELECT COUNT(*) FROM flashcards;");
+  total_stmt.step_row();
+  const int64_t total_count = total_stmt.column_int64(0);
+
+  Statement decks_stmt(
+      db_->get(),
+      "SELECT deck, COUNT(*) AS cnt, "
+      "SUM(CASE WHEN due_at<=? THEN 1 ELSE 0 END) AS due_cnt "
+      "FROM flashcards WHERE deck != '' GROUP BY deck ORDER BY cnt DESC, deck ASC;");
+  decks_stmt.bind_int64(1, now);
+  json decks = json::array();
+  while (decks_stmt.step_row()) {
+    decks.push_back(json{
+        {"deck", decks_stmt.column_text(0)},
+        {"total", decks_stmt.column_int64(1)},
+        {"due", decks_stmt.column_int64(2)},
+    });
+  }
+
+  return json{
+      {"flashcards", std::move(cards)},
+      {"dueCount", due_count},
+      {"totalCount", total_count},
+      {"decks", std::move(decks)},
+  };
+}
+
+json Workspace::create_flashcard(const json& request) {
+  require_writable();
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  const std::string front = trim(validate_fc_utf8(
+      require_string_field(request, "frontMarkdown"), "frontMarkdown",
+      kMaxFlashcardFrontBytes, false));
+  const std::string back = trim(validate_fc_utf8(
+      require_string_field(request, "backMarkdown"), "backMarkdown",
+      kMaxFlashcardBackBytes, false));
+  std::string deck;
+  if (auto raw_deck = optional_string_field(request, "deck")) {
+    deck = trim(validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes,
+                                 true));
+  }
+  std::optional<std::string> source_ref_str;
+  json source_ref_json = nullptr;
+  if (request.contains("sourceRef") && !request["sourceRef"].is_null()) {
+    source_ref_json = normalize_fc_source_ref(request["sourceRef"]);
+    source_ref_str = source_ref_json.dump();
+  }
+
+  const std::string id = new_id();
+  const int64_t now = now_ms();
+
+  Transaction tx(*db_);
+  Statement stmt(
+      db_->get(),
+      "INSERT INTO flashcards(id, front_markdown, back_markdown, deck, "
+      "source_ref_json, ease, interval_days, repetitions, due_at, "
+      "last_reviewed_at, created_at, updated_at) "
+      "VALUES(?, ?, ?, ?, ?, 2.5, 0, 0, ?, NULL, ?, ?);");
+  stmt.bind_text(1, id);
+  stmt.bind_text(2, front);
+  stmt.bind_text(3, back);
+  stmt.bind_text(4, deck);
+  if (source_ref_str) {
+    stmt.bind_text(5, *source_ref_str);
+  } else {
+    stmt.bind_null(5);
+  }
+  stmt.bind_int64(6, now);
+  stmt.bind_int64(7, now);
+  stmt.bind_int64(8, now);
+  stmt.step_done();
+  tx.commit();
+
+  return json{
+      {"flashcard",
+       {{"id", id},
+        {"frontMarkdown", front},
+        {"backMarkdown", back},
+        {"deck", deck},
+        {"sourceRef", std::move(source_ref_json)},
+        {"ease", 2.5},
+        {"intervalDays", 0},
+        {"repetitions", 0},
+        {"dueAt", now},
+        {"lastReviewedAt", nullptr},
+        {"createdAt", now},
+        {"updatedAt", now}}},
+  };
+}
+
+json Workspace::update_flashcard(const json& request) {
+  require_writable();
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  const std::string id = require_string_field(request, "id");
+  if (!safe_id(id)) throw CoreError("bad_request", "Invalid flashcard id");
+
+  Statement fetch(
+      db_->get(),
+      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
+      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+      "created_at, updated_at FROM flashcards WHERE id=?;");
+  fetch.bind_text(1, id);
+  if (!fetch.step_row()) {
+    throw CoreError("document_not_found", "Flashcard not found");
+  }
+  std::string front = fetch.column_text(1);
+  std::string back = fetch.column_text(2);
+  std::string deck = fetch.column_text(3);
+
+  if (auto raw_front = optional_string_field(request, "frontMarkdown")) {
+    front = trim(validate_fc_utf8(*raw_front, "frontMarkdown",
+                                  kMaxFlashcardFrontBytes, false));
+  }
+  if (auto raw_back = optional_string_field(request, "backMarkdown")) {
+    back = trim(validate_fc_utf8(*raw_back, "backMarkdown",
+                                 kMaxFlashcardBackBytes, false));
+  }
+  if (auto raw_deck = optional_string_field(request, "deck")) {
+    deck = trim(
+        validate_fc_utf8(*raw_deck, "deck", kMaxFlashcardDeckBytes, true));
+  }
+
+  const int64_t now = now_ms();
+  Transaction tx(*db_);
+  Statement upd(
+      db_->get(),
+      "UPDATE flashcards SET front_markdown=?, back_markdown=?, deck=?, "
+      "updated_at=? WHERE id=?;");
+  upd.bind_text(1, front);
+  upd.bind_text(2, back);
+  upd.bind_text(3, deck);
+  upd.bind_int64(4, now);
+  upd.bind_text(5, id);
+  upd.step_done();
+  tx.commit();
+
+  Statement reload(
+      db_->get(),
+      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
+      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+      "created_at, updated_at FROM flashcards WHERE id=?;");
+  reload.bind_text(1, id);
+  reload.step_row();
+  return json{{"flashcard", flashcard_from_row(reload)}};
+}
+
+json Workspace::delete_flashcard(const json& request) {
+  require_writable();
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  const std::string id = require_string_field(request, "id");
+  if (!safe_id(id)) throw CoreError("bad_request", "Invalid flashcard id");
+
+  Transaction tx(*db_);
+  Statement del(db_->get(), "DELETE FROM flashcards WHERE id=?;");
+  del.bind_text(1, id);
+  del.step_done();
+  if (sqlite3_changes(db_->get()) == 0) {
+    throw CoreError("document_not_found", "Flashcard not found");
+  }
+  tx.commit();
+  return json{{"deleted", true}, {"id", id}};
+}
+
+json Workspace::review_flashcard(const json& request) {
+  require_writable();
+  if (!has_flashcards_table_) {
+    throw CoreError("workspace_format_unsupported",
+                    "Flashcards require workspace schema v3");
+  }
+  const std::string id = require_string_field(request, "id");
+  if (!safe_id(id)) throw CoreError("bad_request", "Invalid flashcard id");
+  const auto rating_opt = optional_int64_field(request, "rating");
+  if (!rating_opt || *rating_opt < 1 || *rating_opt > 4) {
+    throw CoreError("bad_request", "rating must be an integer 1..4");
+  }
+  const int rating = static_cast<int>(*rating_opt);
+  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
+
+  Statement fetch(
+      db_->get(),
+      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
+      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+      "created_at, updated_at FROM flashcards WHERE id=?;");
+  fetch.bind_text(1, id);
+  if (!fetch.step_row()) {
+    throw CoreError("document_not_found", "Flashcard not found");
+  }
+  double ease = fetch.column_double(5);
+  int64_t interval_days = fetch.column_int64(6);
+  int64_t reps = fetch.column_int64(7);
+  if (!std::isfinite(ease) || ease < 1.3) ease = 2.5;
+  if (interval_days < 0) interval_days = 0;
+  if (reps < 0) reps = 0;
+
+  // Classic SM-2 scheduling with 4 intuitive study ratings:
+  // 1 = Again (lapse: review again in 10 min)
+  // 2 = Hard  (gentle step / 1.2x interval, ease -0.15)
+  // 3 = Good  (1d -> 6d -> interval * ease)
+  // 4 = Easy  (4d -> 10d -> interval * ease * 1.3, ease +0.15)
+  int64_t next_due = now;
+  if (rating == 1) {
+    reps = 0;
+    interval_days = 0;
+    ease = std::max(1.3, ease - 0.20);
+    next_due = now + 10 * kMsPerMinute;
+  } else if (rating == 2) {
+    ease = std::max(1.3, ease - 0.15);
+    if (reps == 0) {
+      interval_days = 1;
+    } else {
+      interval_days = std::max<int64_t>(
+          1, static_cast<int64_t>(std::llround(interval_days * 1.2)));
+    }
+    reps += 1;
+    next_due = now + interval_days * kMsPerDay;
+  } else if (rating == 3) {
+    if (reps == 0) {
+      interval_days = 1;
+    } else if (reps == 1) {
+      interval_days = 6;
+    } else {
+      interval_days = std::max<int64_t>(
+          interval_days + 1,
+          static_cast<int64_t>(std::llround(interval_days * ease)));
+    }
+    reps += 1;
+    next_due = now + interval_days * kMsPerDay;
+  } else {
+    ease = std::min(3.5, ease + 0.15);
+    if (reps == 0) {
+      interval_days = 4;
+    } else if (reps == 1) {
+      interval_days = 10;
+    } else {
+      interval_days = std::max<int64_t>(
+          interval_days + 2,
+          static_cast<int64_t>(std::llround(interval_days * ease * 1.3)));
+    }
+    reps += 1;
+    next_due = now + interval_days * kMsPerDay;
+  }
+  interval_days = std::min<int64_t>(interval_days, 3650);
+  if (rating > 1) {
+    next_due = now + interval_days * kMsPerDay;
+  }
+
+  const std::string day_iso = utc_day_iso_from_ms(now);
+  Transaction tx(*db_);
+  Statement upd(
+      db_->get(),
+      "UPDATE flashcards SET ease=?, interval_days=?, repetitions=?, "
+      "due_at=?, last_reviewed_at=?, updated_at=? WHERE id=?;");
+  upd.bind_double(1, ease);
+  upd.bind_int64(2, interval_days);
+  upd.bind_int64(3, reps);
+  upd.bind_int64(4, next_due);
+  upd.bind_int64(5, now);
+  upd.bind_int64(6, now);
+  upd.bind_text(7, id);
+  upd.step_done();
+
+  if (has_study_activity_table_) {
+    Statement act(
+        db_->get(),
+        "INSERT INTO study_activity(day_iso, reviews, notes_edited, memos_created) "
+        "VALUES(?, 1, 0, 0) "
+        "ON CONFLICT(day_iso) DO UPDATE SET reviews = reviews + 1;");
+    act.bind_text(1, day_iso);
+    act.step_done();
+  }
+  tx.commit();
+
+  Statement reload(
+      db_->get(),
+      "SELECT id, front_markdown, back_markdown, deck, source_ref_json, "
+      "ease, interval_days, repetitions, due_at, last_reviewed_at, "
+      "created_at, updated_at FROM flashcards WHERE id=?;");
+  reload.bind_text(1, id);
+  reload.step_row();
+
+  Statement due_stmt(db_->get(),
+                     "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
+  due_stmt.bind_int64(1, now);
+  due_stmt.step_row();
+
+  return json{
+      {"flashcard", flashcard_from_row(reload)},
+      {"dueCount", due_stmt.column_int64(0)},
+  };
+}
+
+json Workspace::get_study_heatmap(const json& request) {
+  const int64_t raw_days = optional_int64_field(request, "days").value_or(84);
+  const int days = static_cast<int>(std::clamp<int64_t>(raw_days, 7, 365));
+  const int64_t now = optional_int64_field(request, "nowMs").value_or(now_ms());
+  const int64_t start_ms = now - static_cast<int64_t>(days - 1) * kMsPerDay;
+
+  std::unordered_map<std::string, int64_t> counts;
+  int64_t total_reviews = 0;
+
+  if (has_study_activity_table_) {
+    Statement act(db_->get(),
+                  "SELECT day_iso, reviews, notes_edited, memos_created "
+                  "FROM study_activity;");
+    while (act.step_row()) {
+      const std::string iso = act.column_text(0);
+      const int64_t rev = act.column_int64(1);
+      const int64_t edits = act.column_int64(2);
+      const int64_t memos = act.column_int64(3);
+      total_reviews += rev;
+      counts[iso] += rev + edits + memos;
+    }
+  }
+
+  // Also include organic learning activity: memos created & documents updated.
+  if (has_todo_memo_tables_) {
+    Statement memo_stmt(db_->get(),
+                        "SELECT created_at FROM memos WHERE created_at>=?;");
+    memo_stmt.bind_int64(1, start_ms);
+    while (memo_stmt.step_row()) {
+      counts[utc_day_iso_from_ms(memo_stmt.column_int64(0))] += 1;
+    }
+  }
+  {
+    Statement doc_stmt(
+        db_->get(),
+        "SELECT updated_at FROM documents WHERE deleted_at IS NULL AND updated_at>=?;");
+    doc_stmt.bind_int64(1, start_ms);
+    while (doc_stmt.step_row()) {
+      counts[utc_day_iso_from_ms(doc_stmt.column_int64(0))] += 1;
+    }
+  }
+
+  json day_entries = json::array();
+  std::vector<int64_t> ordered_counts;
+  ordered_counts.reserve(days);
+  for (int i = days - 1; i >= 0; --i) {
+    const std::string iso = utc_day_iso_from_ms(now - static_cast<int64_t>(i) * kMsPerDay);
+    const int64_t c = counts.count(iso) ? counts[iso] : 0;
+    ordered_counts.push_back(c);
+    day_entries.push_back(json{{"dayIso", iso}, {"count", c}});
+  }
+
+  // Streak: consecutive active days ending today (or yesterday if today not yet reviewed).
+  int64_t streak = 0;
+  int idx = static_cast<int>(ordered_counts.size()) - 1;
+  if (idx >= 0 && ordered_counts[idx] == 0) {
+    idx--;
+  }
+  while (idx >= 0 && ordered_counts[idx] > 0) {
+    streak++;
+    idx--;
+  }
+
+  int64_t due_cards = 0;
+  int64_t total_cards = 0;
+  if (has_flashcards_table_) {
+    Statement d1(db_->get(),
+                 "SELECT COUNT(*) FROM flashcards WHERE due_at<=?;");
+    d1.bind_int64(1, now);
+    d1.step_row();
+    due_cards = d1.column_int64(0);
+    Statement d2(db_->get(), "SELECT COUNT(*) FROM flashcards;");
+    d2.step_row();
+    total_cards = d2.column_int64(0);
+  }
+
+  return json{
+      {"days", std::move(day_entries)},
+      {"streakDays", streak},
+      {"totalReviews", total_reviews},
+      {"dueFlashcards", due_cards},
+      {"totalFlashcards", total_cards},
+  };
+}
+
+}  // namespace meowo

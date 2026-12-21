@@ -30,6 +30,7 @@ import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';
 import 'study_dialogs.dart';
+import '../study/study_review_screen.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
@@ -862,6 +863,9 @@ class EditorScreenState extends State<EditorScreen>
           onAddToTodo: controller.readOnly
               ? null
               : () => unawaited(_addSelectedTextToTodo()),
+          onMakeFlashcard: controller.readOnly
+              ? null
+              : () => unawaited(_makeFlashcardFromSelection()),
         ),
       );
 
@@ -916,6 +920,9 @@ class EditorScreenState extends State<EditorScreen>
                 if (controller.meta.book?.format == 'epub') {
                   setState(() => _epubReflowActive = true);
                 }
+              },
+              onSmartCrop: () {
+                unawaited(_smartCropReaderPage());
               },
               onScrollAnnotate: () {
                 if (!controller.readOnly && _readerScrollActive) {
@@ -1525,6 +1532,43 @@ class EditorScreenState extends State<EditorScreen>
     } catch (error) {
       if (!mounted) return;
       _showSnack(describeError(context.l10n, error));
+    }
+  }
+
+  Future<void> _makeFlashcardFromSelection() async {
+    if (controller.isDisposed || controller.readOnly) return;
+    final raw = controller.selectedText.trim();
+    if (raw.isEmpty) return;
+    final ref = _currentSelectionSourceRef(raw);
+    final deck = truncateUtf8Bytes(controller.meta.title.trim(), 56, suffix: '');
+    final created = await showCreateFlashcardDialog(
+      context,
+      workspace: widget.workspace,
+      initialFront: '',
+      initialBack: raw,
+      initialDeck: deck,
+      sourceRef: ref,
+    );
+    if (created == null || !mounted || controller.isDisposed) return;
+    controller.clearTextSelection();
+    _showSnack(
+      context.l10n.studyFlashcardAdded,
+      bottomMargin: controller.readerMode ? 118.0 : null,
+    );
+  }
+
+  Future<void> _smartCropReaderPage() async {
+    if (controller.isDisposed || !controller.meta.isBook) return;
+    if (controller.currentTextLines.isEmpty) {
+      await controller.loadCurrentPageReaderData();
+      if (!mounted || controller.isDisposed) return;
+    }
+    final ok = _canvasState?.smartCropToTextBounds() ?? false;
+    if (!ok && mounted) {
+      _showSnack(
+        context.l10n.readerSmartCropUnavailable,
+        bottomMargin: controller.readerMode ? 118.0 : null,
+      );
     }
   }
 

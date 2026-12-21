@@ -20,7 +20,9 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
+import '../editor/page_painter.dart';
 import '../editor/study_dialogs.dart';
+import '../study/study_review_screen.dart';
 import 'document_cover_cache.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -295,7 +297,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 Expanded(child: _LocationList(workspace: workspace, onChanged: _clearSelection)),
                 const Divider(height: 1),
                 Padding(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+                  child: ListTile(
+                    key: const ValueKey('library-study-sidebar-btn'),
+                    shape: MeowoSurface.superellipse(12),
+                    leading: const Icon(Icons.style_outlined),
+                    title: Text(context.l10n.studyHubTitle),
+                    dense: true,
+                    onTap: _openStudyHub,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
                   child: ListTile(
                     shape: MeowoSurface.superellipse(12),
                     leading: const Icon(Icons.settings_outlined),
@@ -826,6 +839,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
+              _studyHubButton(context),
               _sortButton(context),
               _viewToggleButton(context),
               _selectButton(context),
@@ -1587,6 +1601,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _showSettings() => showMeowoSettingsDialog(context, workspace);
+
+  Future<void> _openStudyHub() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StudyReviewScreen(workspace: workspace),
+      ),
+    );
+  }
+
+  Widget _studyHubButton(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('library-study-btn'),
+      tooltip: context.l10n.studyHubTitle,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: MeowoControl.toolbarIconConstraints,
+      onPressed: _openStudyHub,
+      icon: const Icon(Icons.style_outlined, size: MeowoIconSize.md),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Folder helpers
@@ -3431,16 +3466,17 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
               ),
               const SizedBox(height: 4),
               Text(l10n.paperBackground, style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
-                runSpacing: 6,
+                runSpacing: 8,
                 children: [
                   for (final option in PageBackground.values)
-                    ChoiceChip(
-                      label: Text(pageBackgroundLabel(l10n, option)),
+                    _PaperTemplateCard(
+                      background: option,
+                      label: pageBackgroundLabel(l10n, option),
                       selected: _background == option,
-                      onSelected: (_) => setState(() => _background = option),
+                      onTap: () => setState(() => _background = option),
                     ),
                 ],
               ),
@@ -3761,4 +3797,104 @@ class _LibraryEmptyEntranceState extends State<_LibraryEmptyEntrance>
       ),
     );
   }
+}
+
+/// Visual miniature paper template tile rendered live via [paintPaperBackground].
+class _PaperTemplateCard extends StatelessWidget {
+  const _PaperTemplateCard({
+    required this.background,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PageBackground background;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ChoiceChip(
+      key: ValueKey('paper-template-${background.name}'),
+      selected: selected,
+      showCheckmark: false,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.all(6),
+      labelPadding: EdgeInsets.zero,
+      backgroundColor: MeowoSurface.blockColor(scheme),
+      selectedColor: scheme.primaryContainer.withValues(alpha: 0.48),
+      side: BorderSide(
+        color: selected ? scheme.primary : MeowoSurface.dividerColor(scheme),
+        width: selected ? 1.8 : 0.9,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+      ),
+      onSelected: (_) => onTap(),
+      label: SizedBox(
+        width: 68,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 54,
+                height: 66,
+                child: CustomPaint(
+                  painter: _PaperTemplatePreviewPainter(background),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? scheme.primary : scheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaperTemplatePreviewPainter extends CustomPainter {
+  const _PaperTemplatePreviewPainter(this.background);
+
+  final PageBackground background;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Scale down a miniature 280x350 page so rulings/grid/Cornell lines read crisply.
+    const scale = 0.2;
+    canvas.save();
+    canvas.scale(scale);
+    paintPaperBackground(
+      canvas,
+      Rect.fromLTWH(0, 0, size.width / scale, size.height / scale),
+      background,
+      paperTone: PaperTone.paper,
+    );
+    canvas.restore();
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..color = const Color(0x22000000)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PaperTemplatePreviewPainter oldDelegate) =>
+      oldDelegate.background != background;
 }

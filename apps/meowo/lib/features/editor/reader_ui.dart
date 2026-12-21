@@ -223,6 +223,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.onToggleEpubReflow,
     this.onScrollAnnotate,
     this.onPickPageMargins,
+    this.onSmartCrop,
     this.navPanelOpen = false,
     this.leadingTabsSlot,
     this.animateTrailing = false,
@@ -236,6 +237,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback? onToggleEpubReflow;
   final VoidCallback? onScrollAnnotate;
   final VoidCallback? onPickPageMargins;
+  final VoidCallback? onSmartCrop;
   final bool navPanelOpen;
   final Widget? leadingTabsSlot;
   final bool animateTrailing;
@@ -424,6 +426,8 @@ class ReaderTopChrome extends StatelessWidget {
                       onScrollAnnotate?.call();
                     case 'margins':
                       onPickPageMargins?.call();
+                    case 'smartCrop':
+                      onSmartCrop?.call();
                     case 'markdown':
                       actions.onExportMarkdown();
                     case 'annotate':
@@ -462,6 +466,15 @@ class ReaderTopChrome extends StatelessWidget {
                           label: isScroll
                               ? l10n.readerLayoutPaged
                               : l10n.readerLayoutScroll,
+                        ),
+                      ),
+                    if (controller.meta.isBook && !isScroll && onSmartCrop != null)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-smart-crop'),
+                        value: 'smartCrop',
+                        child: _ReaderMenuRow(
+                          icon: Icons.crop_free_rounded,
+                          label: l10n.readerSmartCrop,
                         ),
                       ),
                     if (controller.meta.isBook &&

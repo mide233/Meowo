@@ -2042,4 +2042,73 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pastedFromClipboard => '已从剪贴板粘贴文本';
+
+  @override
+  String get studyHubTitle => '记忆卡片';
+
+  @override
+  String studyDueCount(int count) {
+    return '$count 待复习';
+  }
+
+  @override
+  String get studyAllCaughtUp => '当前卡片已全部复习完成！';
+
+  @override
+  String get studyNoCardsYet => '从书籍摘录、笔记或便签一键制卡，通过间隔重复高效记忆。';
+
+  @override
+  String get studyNewCard => '新建卡片';
+
+  @override
+  String get studyCardFront => '正面（问题 / 提示）';
+
+  @override
+  String get studyCardBack => '背面（答案 / 公式）';
+
+  @override
+  String get studyCardDeck => '卡组（可选）';
+
+  @override
+  String get studyShowAnswer => '显示答案';
+
+  @override
+  String get studyRateAgain => '重来';
+
+  @override
+  String get studyRateHard => '困难';
+
+  @override
+  String get studyRateGood => '良好';
+
+  @override
+  String get studyRateEasy => '简单';
+
+  @override
+  String studyStreakLabel(int days) {
+    return '连续 $days 天';
+  }
+
+  @override
+  String studyTotalReviews(int count) {
+    return '累计 $count 次复习';
+  }
+
+  @override
+  String get studyAddFlashcard => '制作为卡片';
+
+  @override
+  String get studyFlashcardAdded => '已加入记忆卡片';
+
+  @override
+  String get studyActivityHeatmap => '近 12 周学习热力图';
+
+  @override
+  String get studyAllDecks => '全部卡组';
+
+  @override
+  String get readerSmartCrop => '智能切边适配';
+
+  @override
+  String get readerSmartCropUnavailable => '当前页无可识别文本边界';
 }

@@ -238,12 +238,14 @@ void main() {
 
     testWidgets('showMemoSketchSheet draws strokes and exports a PNG PickedFile', (tester) async {
       PickedFile? exported;
+      var sheetClosed = false;
       await tester.pumpWidget(
         _wrapApp(
           Builder(
             builder: (context) => ElevatedButton(
               onPressed: () async {
                 exported = await showMemoSketchSheet(context);
+                sheetClosed = true;
               },
               child: const Text('Open Sketch'),
             ),
@@ -264,10 +266,13 @@ void main() {
       await gesture.up();
       await tester.pump();
 
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const ValueKey('memo-sketch-done')));
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-      });
+      await tester.tap(find.byKey(const ValueKey('memo-sketch-done')));
+      for (var i = 0; i < 60 && !sheetClosed; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       expect(exported, isNotNull);

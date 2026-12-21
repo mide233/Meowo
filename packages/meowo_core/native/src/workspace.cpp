@@ -96,6 +96,28 @@ CREATE TABLE memo_tags (
   PRIMARY KEY (memo_id, tag)
 );
 CREATE INDEX memo_tags_tag_idx ON memo_tags(tag, memo_id);
+CREATE TABLE flashcards (
+  id TEXT PRIMARY KEY,
+  front_markdown TEXT NOT NULL,
+  back_markdown TEXT NOT NULL,
+  deck TEXT NOT NULL DEFAULT '',
+  source_ref_json TEXT,
+  ease REAL NOT NULL DEFAULT 2.5,
+  interval_days INTEGER NOT NULL DEFAULT 0,
+  repetitions INTEGER NOT NULL DEFAULT 0,
+  due_at INTEGER NOT NULL,
+  last_reviewed_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX flashcards_due_idx ON flashcards(due_at ASC);
+CREATE INDEX flashcards_deck_idx ON flashcards(deck, due_at ASC);
+CREATE TABLE study_activity (
+  day_iso TEXT PRIMARY KEY,
+  reviews INTEGER NOT NULL DEFAULT 0,
+  notes_edited INTEGER NOT NULL DEFAULT 0,
+  memos_created INTEGER NOT NULL DEFAULT 0
+);
 )SQL";
 
 constexpr const char* kWorkspaceV2ToV3Sql = R"SQL(
@@ -146,6 +168,28 @@ CREATE TABLE IF NOT EXISTS memo_tags (
   PRIMARY KEY (memo_id, tag)
 );
 CREATE INDEX IF NOT EXISTS memo_tags_tag_idx ON memo_tags(tag, memo_id);
+CREATE TABLE IF NOT EXISTS flashcards (
+  id TEXT PRIMARY KEY,
+  front_markdown TEXT NOT NULL,
+  back_markdown TEXT NOT NULL,
+  deck TEXT NOT NULL DEFAULT '',
+  source_ref_json TEXT,
+  ease REAL NOT NULL DEFAULT 2.5,
+  interval_days INTEGER NOT NULL DEFAULT 0,
+  repetitions INTEGER NOT NULL DEFAULT 0,
+  due_at INTEGER NOT NULL,
+  last_reviewed_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);
+CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);
+CREATE TABLE IF NOT EXISTS study_activity (
+  day_iso TEXT PRIMARY KEY,
+  reviews INTEGER NOT NULL DEFAULT 0,
+  notes_edited INTEGER NOT NULL DEFAULT 0,
+  memos_created INTEGER NOT NULL DEFAULT 0
+);
 )SQL";
 
 bool valid_setting_key(const std::string& key) {
@@ -811,6 +855,8 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       has_memo_source_ref_column_ = true;
       has_recurrence_column_ = true;
       has_memo_tags_table_ = true;
+      has_flashcards_table_ = true;
+      has_study_activity_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
       // as a read-only connection. Honor that condition so the workspace uses
@@ -1169,7 +1215,7 @@ json Workspace::invoke(const json& request) {
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
-      "get_memo",
+      "get_memo", "list_flashcards", "get_study_heatmap",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
     throw CoreError("workspace_read_only",
@@ -1234,6 +1280,12 @@ json Workspace::invoke(const json& request) {
   if (op == "update_memo") return update_memo(request);
   if (op == "delete_memo") return delete_memo(request);
   if (op == "promote_memo_to_note") return promote_memo_to_note(request);
+  if (op == "list_flashcards") return list_flashcards(request);
+  if (op == "create_flashcard") return create_flashcard(request);
+  if (op == "update_flashcard") return update_flashcard(request);
+  if (op == "delete_flashcard") return delete_flashcard(request);
+  if (op == "review_flashcard") return review_flashcard(request);
+  if (op == "get_study_heatmap") return get_study_heatmap(request);
   throw CoreError("unknown_op", "Unknown operation: " + op);
 }
 

@@ -18,6 +18,7 @@ import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../study/study_review_screen.dart';
 import 'memo_controller.dart';
 import 'memo_screen.dart';
 
@@ -841,6 +842,50 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                                 }
                               }
                             }
+                          case 'flashcard':
+                            if (!_readOnly) {
+                              if (_dirty) _saveSync();
+                              final latest = _memo;
+                              if (latest != null) {
+                                final front = _basic.text.trim();
+                                final back = _detail.text.trim().isNotEmpty
+                                    ? _detail.text.trim()
+                                    : front;
+                                final deck = latest.tags.isNotEmpty
+                                    ? latest.tags.first
+                                    : '';
+                                final ref = latest.sourceRef ??
+                                    SourceRef(
+                                      memoId: latest.id,
+                                      excerpt: truncateUtf8Bytes(front, 240),
+                                    );
+                                final messenger = ScaffoldMessenger.of(context);
+                                final addedText = l10n.studyFlashcardAdded;
+                                unawaited(
+                                  showCreateFlashcardDialog(
+                                    context,
+                                    workspace: widget.workspace,
+                                    initialFront:
+                                        _detail.text.trim().isNotEmpty
+                                            ? front
+                                            : '',
+                                    initialBack: back,
+                                    initialDeck: deck,
+                                    sourceRef: ref,
+                                  ).then((created) {
+                                    if (created != null && mounted) {
+                                      messenger
+                                        ..hideCurrentSnackBar()
+                                        ..showSnackBar(
+                                          SnackBar(
+                                            content: Text(addedText),
+                                          ),
+                                        );
+                                    }
+                                  }),
+                                );
+                              }
+                            }
                           case 'promote':
                             unawaited(_promoteToNote());
                           case 'delete':
@@ -875,6 +920,13 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             child: MeowoMenuRow(
                               icon: Icons.add_task_rounded,
                               label: l10n.memoCreateTodo,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'flashcard',
+                            child: MeowoMenuRow(
+                              icon: Icons.style_outlined,
+                              label: l10n.studyAddFlashcard,
                             ),
                           ),
                           PopupMenuItem(

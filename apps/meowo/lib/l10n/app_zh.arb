@@ -678,6 +678,48 @@
   "memoSketchDone": "插入涂鸦",
   "memoSketchClear": "清空",
   "pastedFromClipboard": "已从剪贴板粘贴文本",
+  "studyHubTitle": "记忆卡片",
+  "studyDueCount": "{count} 待复习",
+  "@studyDueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "studyAllCaughtUp": "当前卡片已全部复习完成！",
+  "studyNoCardsYet": "从书籍摘录、笔记或便签一键制卡，通过间隔重复高效记忆。",
+  "studyNewCard": "新建卡片",
+  "studyCardFront": "正面（问题 / 提示）",
+  "studyCardBack": "背面（答案 / 公式）",
+  "studyCardDeck": "卡组（可选）",
+  "studyShowAnswer": "显示答案",
+  "studyRateAgain": "重来",
+  "studyRateHard": "困难",
+  "studyRateGood": "良好",
+  "studyRateEasy": "简单",
+  "studyStreakLabel": "连续 {days} 天",
+  "@studyStreakLabel": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "studyTotalReviews": "累计 {count} 次复习",
+  "@studyTotalReviews": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "studyAddFlashcard": "制作为卡片",
+  "studyFlashcardAdded": "已加入记忆卡片",
+  "studyActivityHeatmap": "近 12 周学习热力图",
+  "studyAllDecks": "全部卡组",
+  "readerSmartCrop": "智能切边适配",
+  "readerSmartCropUnavailable": "当前页无可识别文本边界",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

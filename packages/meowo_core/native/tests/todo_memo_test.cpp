@@ -400,3 +400,53 @@ TEST(TodoMemoTest, TodoReorderAndRecurringRollover) {
   ASSERT_EQ(done["nextItem"]["steps"].size(), 1u);
   EXPECT_EQ(done["nextItem"]["steps"][0]["completed"], false);
 }
+
+TEST(TodoMemoTest, FlashcardsSm2SchedulingAndHeatmap) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc = core.call({{"op", "create_document"}, {"title", "Linear Algebra"}});
+  const std::string doc_id = doc["document"]["id"];
+
+  const json created = core.call({
+      {"op", "create_flashcard"},
+      {"frontMarkdown", "State the spectral theorem"},
+      {"backMarkdown", "$$A = Q \\Lambda Q^T$$"},
+      {"deck", "Math"},
+      {"sourceRef", json{{"documentId", doc_id}, {"documentTitle", "Linear Algebra"}, {"pageIndex", 4}}},
+  });
+  const std::string fc_id = created["flashcard"]["id"];
+  EXPECT_EQ(created["flashcard"]["deck"], "Math");
+  EXPECT_EQ(created["flashcard"]["repetitions"], 0);
+  EXPECT_EQ(created["flashcard"]["sourceRef"]["pageIndex"], 4);
+
+  const int64_t t0 = 1767225600000LL;  // 2026-01-01T00:00:00Z
+  // First Good review -> 1 day interval, reps=1
+  const json r1 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 3}, {"nowMs", t0}});
+  EXPECT_EQ(r1["flashcard"]["intervalDays"], 1);
+  EXPECT_EQ(r1["flashcard"]["repetitions"], 1);
+  EXPECT_EQ(r1["dueCount"], 0);
+
+  // Second Good review -> 6 days interval, reps=2
+  const json r2 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 3}, {"nowMs", t0 + 86400000LL}});
+  EXPECT_EQ(r2["flashcard"]["intervalDays"], 6);
+  EXPECT_EQ(r2["flashcard"]["repetitions"], 2);
+
+  // Again rating resets reps to 0, interval 0, ease drops
+  const json r3 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 1}, {"nowMs", t0 + 2 * 86400000LL}});
+  EXPECT_EQ(r3["flashcard"]["intervalDays"], 0);
+  EXPECT_EQ(r3["flashcard"]["repetitions"], 0);
+  EXPECT_LT(r3["flashcard"]["ease"].get<double>(), 2.5);
+
+  // Heatmap reports 3 reviews and active streak
+  const json hm = core.call({{"op", "get_study_heatmap"}, {"days", 14}, {"nowMs", t0 + 2 * 86400000LL}});
+  EXPECT_EQ(hm["days"].size(), 14u);
+  EXPECT_EQ(hm["totalReviews"], 3);
+  EXPECT_GE(hm["streakDays"].get<int64_t>(), 3);
+
+  // Update and delete work cleanly
+  const json upd = core.call({{"op", "update_flashcard"}, {"id", fc_id}, {"deck", "Eigen"}});
+  EXPECT_EQ(upd["flashcard"]["deck"], "Eigen");
+  const json del = core.call({{"op", "delete_flashcard"}, {"id", fc_id}});
+  EXPECT_EQ(del["deleted"], true);
+}

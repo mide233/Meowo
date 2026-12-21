@@ -1235,4 +1235,92 @@ class MeowoRepository {
     final doc = asMap(result['document']);
     return (id: readString(doc['id']), title: readString(doc['title']));
   }
+
+  // ---------------------------------------------------------------------------
+  // Spaced-Repetition Flashcards & Study Activity Heatmap
+  // ---------------------------------------------------------------------------
+
+  FlashcardListResult listFlashcards({
+    String? deck,
+    bool dueOnly = false,
+    int? nowMs,
+    int limit = 200,
+  }) {
+    final result = _call('list_flashcards', {
+      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
+      'dueOnly': dueOnly,
+      'nowMs': ?nowMs,
+      'limit': limit,
+    });
+    return FlashcardListResult(
+      flashcards: [
+        for (final raw in asList(result['flashcards']))
+          FlashcardModel.fromJson(asMap(raw)),
+      ],
+      dueCount: readInt(result['dueCount']),
+      totalCount: readInt(result['totalCount']),
+      decks: [
+        for (final raw in asList(result['decks']))
+          FlashcardDeckSummary.fromJson(asMap(raw)),
+      ],
+    );
+  }
+
+  FlashcardModel createFlashcard({
+    required String frontMarkdown,
+    required String backMarkdown,
+    String deck = '',
+    SourceRef? sourceRef,
+  }) {
+    final result = _call('create_flashcard', {
+      'frontMarkdown': frontMarkdown,
+      'backMarkdown': backMarkdown,
+      if (deck.trim().isNotEmpty) 'deck': deck.trim(),
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+    });
+    return FlashcardModel.fromJson(asMap(result['flashcard']));
+  }
+
+  FlashcardModel updateFlashcard({
+    required String id,
+    String? frontMarkdown,
+    String? backMarkdown,
+    String? deck,
+  }) {
+    final result = _call('update_flashcard', {
+      'id': id,
+      'frontMarkdown': ?frontMarkdown,
+      'backMarkdown': ?backMarkdown,
+      'deck': ?deck,
+    });
+    return FlashcardModel.fromJson(asMap(result['flashcard']));
+  }
+
+  void deleteFlashcard(String id) {
+    _call('delete_flashcard', {'id': id});
+  }
+
+  ({FlashcardModel flashcard, int dueCount}) reviewFlashcard(
+    String id,
+    int rating, {
+    int? nowMs,
+  }) {
+    final result = _call('review_flashcard', {
+      'id': id,
+      'rating': rating,
+      'nowMs': ?nowMs,
+    });
+    return (
+      flashcard: FlashcardModel.fromJson(asMap(result['flashcard'])),
+      dueCount: readInt(result['dueCount']),
+    );
+  }
+
+  StudyHeatmapModel getStudyHeatmap({int days = 84, int? nowMs}) {
+    final result = _call('get_study_heatmap', {
+      'days': days,
+      'nowMs': ?nowMs,
+    });
+    return StudyHeatmapModel.fromJson(result);
+  }
 }

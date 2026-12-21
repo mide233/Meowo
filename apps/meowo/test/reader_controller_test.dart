@@ -671,6 +671,55 @@ class _FakeRepository implements MeowoRepository {
     String? title,
     String? folderId,
   }) => throw UnimplementedError();
+
+  @override
+  FlashcardListResult listFlashcards({
+    String? deck,
+    bool dueOnly = false,
+    int? nowMs,
+    int limit = 200,
+  }) => const FlashcardListResult(
+    flashcards: [],
+    dueCount: 0,
+    totalCount: 0,
+    decks: [],
+  );
+
+  @override
+  FlashcardModel createFlashcard({
+    required String frontMarkdown,
+    required String backMarkdown,
+    String deck = '',
+    SourceRef? sourceRef,
+  }) => throw UnimplementedError();
+
+  @override
+  FlashcardModel updateFlashcard({
+    required String id,
+    String? frontMarkdown,
+    String? backMarkdown,
+    String? deck,
+  }) => throw UnimplementedError();
+
+  @override
+  void deleteFlashcard(String id) => throw UnimplementedError();
+
+  @override
+  ({FlashcardModel flashcard, int dueCount}) reviewFlashcard(
+    String id,
+    int rating, {
+    int? nowMs,
+  }) => throw UnimplementedError();
+
+  @override
+  StudyHeatmapModel getStudyHeatmap({int days = 84, int? nowMs}) =>
+      const StudyHeatmapModel(
+        days: [],
+        streakDays: 0,
+        totalReviews: 0,
+        dueFlashcards: 0,
+        totalFlashcards: 0,
+      );
 }
 
 ({

@@ -678,6 +678,48 @@
   "memoSketchDone": "Attach sketch",
   "memoSketchClear": "Clear",
   "pastedFromClipboard": "Pasted text from clipboard",
+  "studyHubTitle": "Study & Flashcards",
+  "studyDueCount": "{count} due",
+  "@studyDueCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "studyAllCaughtUp": "All caught up for now!",
+  "studyNoCardsYet": "Capture flashcards from books, notes, or memos to review with spaced repetition.",
+  "studyNewCard": "New card",
+  "studyCardFront": "Front (Question / Prompt)",
+  "studyCardBack": "Back (Answer / Formula)",
+  "studyCardDeck": "Deck (optional)",
+  "studyShowAnswer": "Show answer",
+  "studyRateAgain": "Again",
+  "studyRateHard": "Hard",
+  "studyRateGood": "Good",
+  "studyRateEasy": "Easy",
+  "studyStreakLabel": "{days}d streak",
+  "@studyStreakLabel": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "studyTotalReviews": "{count} reviews",
+  "@studyTotalReviews": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "studyAddFlashcard": "Make flashcard",
+  "studyFlashcardAdded": "Added to Study flashcards",
+  "studyActivityHeatmap": "12-week activity",
+  "studyAllDecks": "All decks",
+  "readerSmartCrop": "Fit text width",
+  "readerSmartCropUnavailable": "No text bounds available on this page",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

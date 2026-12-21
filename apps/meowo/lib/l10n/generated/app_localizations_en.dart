@@ -2083,4 +2083,75 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pastedFromClipboard => 'Pasted text from clipboard';
+
+  @override
+  String get studyHubTitle => 'Study & Flashcards';
+
+  @override
+  String studyDueCount(int count) {
+    return '$count due';
+  }
+
+  @override
+  String get studyAllCaughtUp => 'All caught up for now!';
+
+  @override
+  String get studyNoCardsYet =>
+      'Capture flashcards from books, notes, or memos to review with spaced repetition.';
+
+  @override
+  String get studyNewCard => 'New card';
+
+  @override
+  String get studyCardFront => 'Front (Question / Prompt)';
+
+  @override
+  String get studyCardBack => 'Back (Answer / Formula)';
+
+  @override
+  String get studyCardDeck => 'Deck (optional)';
+
+  @override
+  String get studyShowAnswer => 'Show answer';
+
+  @override
+  String get studyRateAgain => 'Again';
+
+  @override
+  String get studyRateHard => 'Hard';
+
+  @override
+  String get studyRateGood => 'Good';
+
+  @override
+  String get studyRateEasy => 'Easy';
+
+  @override
+  String studyStreakLabel(int days) {
+    return '${days}d streak';
+  }
+
+  @override
+  String studyTotalReviews(int count) {
+    return '$count reviews';
+  }
+
+  @override
+  String get studyAddFlashcard => 'Make flashcard';
+
+  @override
+  String get studyFlashcardAdded => 'Added to Study flashcards';
+
+  @override
+  String get studyActivityHeatmap => '12-week activity';
+
+  @override
+  String get studyAllDecks => 'All decks';
+
+  @override
+  String get readerSmartCrop => 'Fit text width';
+
+  @override
+  String get readerSmartCropUnavailable =>
+      'No text bounds available on this page';
 }

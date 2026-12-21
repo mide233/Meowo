@@ -633,6 +633,8 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
     has_memo_source_ref_column_ = false;
     has_recurrence_column_ = false;
     has_memo_tags_table_ = false;
+    has_flashcards_table_ = false;
+    has_study_activity_table_ = false;
     return;
   }
   bool todo_has_ref =
@@ -643,9 +645,18 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
       table_has_column(*db_, "memos", "source_ref_json");
   bool tags_table = table_has_columns(
       *db_, "memo_tags", {"memo_id", "tag"}, {"memo_id", "tag"});
+  bool fc_table = table_has_columns(
+      *db_, "flashcards",
+      {"id", "front_markdown", "back_markdown", "deck", "ease",
+       "interval_days", "repetitions", "due_at", "created_at", "updated_at"},
+      {"id"});
+  bool act_table = table_has_columns(
+      *db_, "study_activity",
+      {"day_iso", "reviews", "notes_edited", "memos_created"}, {"day_iso"});
 
   if (allow_write &&
-      (!todo_has_ref || !todo_has_rec || !memo_has_ref || !tags_table)) {
+      (!todo_has_ref || !todo_has_rec || !memo_has_ref || !tags_table ||
+       !fc_table || !act_table)) {
     Transaction tx(*db_);
     if (!todo_has_ref) {
       db_->exec("ALTER TABLE todo_items ADD COLUMN source_ref_json TEXT;");
@@ -676,12 +687,44 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
       }
       tags_table = true;
     }
+    if (!fc_table) {
+      db_->exec(
+          "CREATE TABLE IF NOT EXISTS flashcards ("
+          "  id TEXT PRIMARY KEY,"
+          "  front_markdown TEXT NOT NULL,"
+          "  back_markdown TEXT NOT NULL,"
+          "  deck TEXT NOT NULL DEFAULT '',"
+          "  source_ref_json TEXT,"
+          "  ease REAL NOT NULL DEFAULT 2.5,"
+          "  interval_days INTEGER NOT NULL DEFAULT 0,"
+          "  repetitions INTEGER NOT NULL DEFAULT 0,"
+          "  due_at INTEGER NOT NULL,"
+          "  last_reviewed_at INTEGER,"
+          "  created_at INTEGER NOT NULL,"
+          "  updated_at INTEGER NOT NULL"
+          ");"
+          "CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);"
+          "CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);");
+      fc_table = true;
+    }
+    if (!act_table) {
+      db_->exec(
+          "CREATE TABLE IF NOT EXISTS study_activity ("
+          "  day_iso TEXT PRIMARY KEY,"
+          "  reviews INTEGER NOT NULL DEFAULT 0,"
+          "  notes_edited INTEGER NOT NULL DEFAULT 0,"
+          "  memos_created INTEGER NOT NULL DEFAULT 0"
+          ");");
+      act_table = true;
+    }
     tx.commit();
   }
   has_todo_source_ref_column_ = todo_has_ref;
   has_memo_source_ref_column_ = memo_has_ref;
   has_recurrence_column_ = todo_has_rec;
   has_memo_tags_table_ = tags_table;
+  has_flashcards_table_ = fc_table;
+  has_study_activity_table_ = act_table;
 }
 
 void Workspace::sync_memo_tags_in_tx(const std::string& memo_id,

@@ -408,6 +408,68 @@ class CanvasViewState extends State<CanvasView>
     _zoomAnimController.forward(from: 0);
   }
 
+  /// Non-destructively zooms & centers onto the printed PDF/book text bounding
+  /// box (stripping wide academic margins without touching document data).
+  /// Calling again when already cropped smoothly resets to fit-page.
+  bool smartCropToTextBounds() {
+    if (_isInfinite || _viewportSize.isEmpty || controller.page == null) {
+      return false;
+    }
+    if (_zoom > 1.08) {
+      animateResetToFit();
+      return true;
+    }
+    final lines = controller.currentTextLines;
+    if (lines.isEmpty) return false;
+    Rect? union;
+    for (final line in lines) {
+      if (line.text.trim().isEmpty) continue;
+      final b = line.bbox;
+      if (b.isEmpty || !b.left.isFinite || !b.top.isFinite) continue;
+      union = union == null ? b : union.expandToInclude(b);
+    }
+    if (union == null || union.width < 20 || union.height < 10) return false;
+    final page = controller.page!;
+    final padded = Rect.fromLTRB(
+      math.max(0.0, union.left - 14.0),
+      math.max(0.0, union.top - 18.0),
+      math.min(page.width, union.right + 14.0),
+      math.min(page.height, union.bottom + 18.0),
+    );
+    if (padded.width <= 1 || _fitScale <= 0) return false;
+    final targetScale = (_viewportSize.width - 16.0) / padded.width;
+    final targetZoom = (targetScale / _fitScale).clamp(1.05, 4.5).toDouble();
+    final finalScale = _fitScale * targetZoom;
+    final desiredOffset = Offset(
+      _viewportSize.width * 0.5 - padded.center.dx * finalScale,
+      16.0 - padded.top * finalScale,
+    );
+    final clamped = _clampPagedOffset(
+      desiredOffset,
+      _viewportSize,
+      _pageSize,
+      finalScale,
+    );
+    if (MeowoMotion.reduce(context)) {
+      setState(() {
+        _zoom = targetZoom;
+        _lastScale = finalScale;
+        _offset = clamped;
+        _needsFit = false;
+        _fittedPageId = page.id;
+      });
+      _scheduleZoomPublish();
+    } else {
+      _animStartZoom = _zoom;
+      _animEndZoom = targetZoom;
+      _animStartOffset = _offset;
+      _animEndOffset = clamped;
+      _fittedPageId = page.id;
+      _zoomAnimController.forward(from: 0);
+    }
+    return true;
+  }
+
   void _onBrushStateChanged() {
     if (!mounted) return;
     _notifyLiveInk();

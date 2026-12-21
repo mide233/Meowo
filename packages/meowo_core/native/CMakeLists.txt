@@ -23,6 +23,7 @@ set(MEOWO_CORE_SOURCES
   src/core.cpp
   src/workspace.cpp
   src/todo_memo_ops.cpp
+  src/flashcard_ops.cpp
   src/book_ops.cpp
   src/book_session_cache.cpp
   src/markdown_export.cpp

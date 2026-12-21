@@ -1,0 +1,166 @@
+import 'dart:math' as math;
+
+import 'models.dart';
+
+/// Spaced-repetition flashcard scheduled via SM-2 with optional [SourceRef]
+/// deep-linking back to the exact PDF/EPUB page or Memo it came from.
+class FlashcardModel {
+  const FlashcardModel({
+    required this.id,
+    required this.frontMarkdown,
+    required this.backMarkdown,
+    this.deck = '',
+    this.sourceRef,
+    this.ease = 2.5,
+    this.intervalDays = 0,
+    this.repetitions = 0,
+    required this.dueAt,
+    this.lastReviewedAt,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String frontMarkdown;
+  final String backMarkdown;
+  final String deck;
+  final SourceRef? sourceRef;
+  final double ease;
+  final int intervalDays;
+  final int repetitions;
+  final int dueAt;
+  final int? lastReviewedAt;
+  final int createdAt;
+  final int updatedAt;
+
+  bool isDueAt(int nowMs) => dueAt <= nowMs;
+
+  /// Pure preview of the next SM-2 interval shown on the 4 rating buttons.
+  String previewIntervalLabel(int rating) {
+    if (rating == 1) return '10m';
+    final int days;
+    if (rating == 2) {
+      days = repetitions == 0
+          ? 1
+          : math.max(1, (intervalDays * 1.2).round());
+    } else if (rating == 3) {
+      if (repetitions == 0) {
+        days = 1;
+      } else if (repetitions == 1) {
+        days = 6;
+      } else {
+        days = math.max(intervalDays + 1, (intervalDays * ease).round());
+      }
+    } else {
+      if (repetitions == 0) {
+        days = 4;
+      } else if (repetitions == 1) {
+        days = 10;
+      } else {
+        final nextEase = math.min(3.5, ease + 0.15);
+        days = math.max(
+          intervalDays + 2,
+          (intervalDays * nextEase * 1.3).round(),
+        );
+      }
+    }
+    if (days >= 365) {
+      final y = (days / 365.0).toStringAsFixed(1);
+      return '${y}y';
+    }
+    if (days >= 30) {
+      final mo = (days / 30.0).round();
+      return '${mo}mo';
+    }
+    return '${days}d';
+  }
+
+  factory FlashcardModel.fromJson(Map<String, dynamic> json) => FlashcardModel(
+    id: readString(json['id']),
+    frontMarkdown: readString(json['frontMarkdown']),
+    backMarkdown: readString(json['backMarkdown']),
+    deck: readString(json['deck']),
+    sourceRef: SourceRef.fromNullableJson(json['sourceRef']),
+    ease: readDouble(json['ease'], 2.5),
+    intervalDays: readInt(json['intervalDays']),
+    repetitions: readInt(json['repetitions']),
+    dueAt: readInt(json['dueAt']),
+    lastReviewedAt: readNullableInt(json['lastReviewedAt']),
+    createdAt: readInt(json['createdAt']),
+    updatedAt: readInt(json['updatedAt']),
+  );
+}
+
+class FlashcardDeckSummary {
+  const FlashcardDeckSummary({
+    required this.deck,
+    required this.total,
+    required this.due,
+  });
+
+  final String deck;
+  final int total;
+  final int due;
+
+  factory FlashcardDeckSummary.fromJson(Map<String, dynamic> json) =>
+      FlashcardDeckSummary(
+        deck: readString(json['deck']),
+        total: readInt(json['total']),
+        due: readInt(json['due']),
+      );
+}
+
+class FlashcardListResult {
+  const FlashcardListResult({
+    required this.flashcards,
+    required this.dueCount,
+    required this.totalCount,
+    required this.decks,
+  });
+
+  final List<FlashcardModel> flashcards;
+  final int dueCount;
+  final int totalCount;
+  final List<FlashcardDeckSummary> decks;
+}
+
+class StudyDayActivity {
+  const StudyDayActivity({required this.dayIso, required this.count});
+
+  final String dayIso;
+  final int count;
+
+  factory StudyDayActivity.fromJson(Map<String, dynamic> json) =>
+      StudyDayActivity(
+        dayIso: readString(json['dayIso']),
+        count: readInt(json['count']),
+      );
+}
+
+class StudyHeatmapModel {
+  const StudyHeatmapModel({
+    required this.days,
+    required this.streakDays,
+    required this.totalReviews,
+    required this.dueFlashcards,
+    required this.totalFlashcards,
+  });
+
+  final List<StudyDayActivity> days;
+  final int streakDays;
+  final int totalReviews;
+  final int dueFlashcards;
+  final int totalFlashcards;
+
+  factory StudyHeatmapModel.fromJson(Map<String, dynamic> json) =>
+      StudyHeatmapModel(
+        days: [
+          for (final raw in asList(json['days']))
+            StudyDayActivity.fromJson(asMap(raw)),
+        ],
+        streakDays: readInt(json['streakDays']),
+        totalReviews: readInt(json['totalReviews']),
+        dueFlashcards: readInt(json['dueFlashcards']),
+        totalFlashcards: readInt(json['totalFlashcards']),
+      );
+}

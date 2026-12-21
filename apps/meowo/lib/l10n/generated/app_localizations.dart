@@ -3943,6 +3943,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pasted text from clipboard'**
   String get pastedFromClipboard;
+
+  /// No description provided for @studyHubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Study & Flashcards'**
+  String get studyHubTitle;
+
+  /// No description provided for @studyDueCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} due'**
+  String studyDueCount(int count);
+
+  /// No description provided for @studyAllCaughtUp.
+  ///
+  /// In en, this message translates to:
+  /// **'All caught up for now!'**
+  String get studyAllCaughtUp;
+
+  /// No description provided for @studyNoCardsYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture flashcards from books, notes, or memos to review with spaced repetition.'**
+  String get studyNoCardsYet;
+
+  /// No description provided for @studyNewCard.
+  ///
+  /// In en, this message translates to:
+  /// **'New card'**
+  String get studyNewCard;
+
+  /// No description provided for @studyCardFront.
+  ///
+  /// In en, this message translates to:
+  /// **'Front (Question / Prompt)'**
+  String get studyCardFront;
+
+  /// No description provided for @studyCardBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back (Answer / Formula)'**
+  String get studyCardBack;
+
+  /// No description provided for @studyCardDeck.
+  ///
+  /// In en, this message translates to:
+  /// **'Deck (optional)'**
+  String get studyCardDeck;
+
+  /// No description provided for @studyShowAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Show answer'**
+  String get studyShowAnswer;
+
+  /// No description provided for @studyRateAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Again'**
+  String get studyRateAgain;
+
+  /// No description provided for @studyRateHard.
+  ///
+  /// In en, this message translates to:
+  /// **'Hard'**
+  String get studyRateHard;
+
+  /// No description provided for @studyRateGood.
+  ///
+  /// In en, this message translates to:
+  /// **'Good'**
+  String get studyRateGood;
+
+  /// No description provided for @studyRateEasy.
+  ///
+  /// In en, this message translates to:
+  /// **'Easy'**
+  String get studyRateEasy;
+
+  /// No description provided for @studyStreakLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{days}d streak'**
+  String studyStreakLabel(int days);
+
+  /// No description provided for @studyTotalReviews.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} reviews'**
+  String studyTotalReviews(int count);
+
+  /// No description provided for @studyAddFlashcard.
+  ///
+  /// In en, this message translates to:
+  /// **'Make flashcard'**
+  String get studyAddFlashcard;
+
+  /// No description provided for @studyFlashcardAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to Study flashcards'**
+  String get studyFlashcardAdded;
+
+  /// No description provided for @studyActivityHeatmap.
+  ///
+  /// In en, this message translates to:
+  /// **'12-week activity'**
+  String get studyActivityHeatmap;
+
+  /// No description provided for @studyAllDecks.
+  ///
+  /// In en, this message translates to:
+  /// **'All decks'**
+  String get studyAllDecks;
+
+  /// No description provided for @readerSmartCrop.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit text width'**
+  String get readerSmartCrop;
+
+  /// No description provided for @readerSmartCropUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No text bounds available on this page'**
+  String get readerSmartCropUnavailable;
 }
 
 class _AppLocalizationsDelegate
