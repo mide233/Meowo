@@ -1917,31 +1917,13 @@ class EditorScreenState extends State<EditorScreen>
                                 child: Center(child: textSelectionReveal),
                               ),
                             MeowoReveal(
-                              visible: isReader,
-                              animateSize: false,
-                              slideOffset: const Offset(0, 0.45),
+                              visible: isReader && readerVisible,
+                              animateSize: true,
+                              slideOffset: const Offset(0, 0.35),
                               alignment: Alignment.bottomCenter,
-                              enterDuration: const Duration(milliseconds: 220),
+                              enterDuration: const Duration(milliseconds: 210),
                               exitDuration: const Duration(milliseconds: 150),
-                              child: ClipRect(
-                                child: AnimatedAlign(
-                                  alignment: Alignment.topCenter,
-                                  heightFactor: readerVisible ? 1.0 : 0.0,
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : (readerVisible
-                                            ? MeowoMotion.enterMedium
-                                            : MeowoMotion.exitFast),
-                                  curve: readerVisible
-                                      ? MeowoMotion.standard
-                                      : MeowoMotion.exit,
-                                  child: _chromeVisibility(
-                                    visible: readerVisible,
-                                    hiddenOffset: const Offset(0, 0.35),
-                                    child: readerBottomWidgets,
-                                  ),
-                                ),
-                              ),
+                              child: readerBottomWidgets,
                             ),
                           ],
                         ),

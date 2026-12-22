@@ -1279,11 +1279,15 @@ class EditorController extends ChangeNotifier {
   /// during Flutter's build or `LayoutBuilder` layout phases never re-enter
   /// `markNeedsBuild()` (which corrupts `BuildOwner` in release mode and can
   /// freeze `EditorScreen`).
-  void _scheduleDeferredNotify() {
+  void _scheduleDeferredNotify({bool canvasOnly = false}) {
     if (_disposed || _deferredNotifyTimer != null) return;
     _deferredNotifyTimer = Timer(Duration.zero, () {
       _deferredNotifyTimer = null;
-      _notify();
+      if (canvasOnly) {
+        _notifyCanvasOnly();
+      } else {
+        _notify();
+      }
     });
   }
 
@@ -1479,11 +1483,28 @@ class EditorController extends ChangeNotifier {
     return (1800.0 / longest).clamp(0.5, 2.5).toDouble();
   }
 
+  final List<({BookRasterTile tile, Timer timer})> _retiredZoomTiles = [];
+
+  void _retireZoomTile(BookRasterTile? tile) {
+    if (tile == null || tile.isDisposed) return;
+    if (_disposed) {
+      tile.dispose();
+      return;
+    }
+    late final ({BookRasterTile tile, Timer timer}) entry;
+    final timer = Timer(const Duration(milliseconds: 260), () {
+      _retiredZoomTiles.remove(entry);
+      tile.dispose();
+    });
+    entry = (tile: tile, timer: timer);
+    _retiredZoomTiles.add(entry);
+  }
+
   void _clearZoomTile() {
     _zoomTileGeneration++;
     _zoomTileTimer?.cancel();
     _zoomTileTimer = null;
-    _zoomTile?.dispose();
+    _retireZoomTile(_zoomTile);
     _zoomTile = null;
   }
 
@@ -1493,10 +1514,10 @@ class EditorController extends ChangeNotifier {
     _scrollZoomTileTimer = null;
     if (_scrollZoomTiles.isEmpty) return;
     for (final tile in _scrollZoomTiles.values) {
-      tile.dispose();
+      _retireZoomTile(tile);
     }
     _scrollZoomTiles.clear();
-    if (notify && !_disposed) _notify();
+    if (notify && !_disposed) _notifyCanvasOnly();
   }
 
   BookRasterTile? readerZoomTileForPage(String pageId) {
@@ -1692,14 +1713,14 @@ class EditorController extends ChangeNotifier {
           image.dispose();
           return;
         }
-        _scrollZoomTiles[item.pageId]?.dispose();
+        _retireZoomTile(_scrollZoomTiles[item.pageId]);
         _scrollZoomTiles[item.pageId] = BookRasterTile(
           pageId: item.pageId,
           image: image,
           pageRect: item.pageRect,
           scale: item.scale,
         );
-        _notify();
+        _notifyCanvasOnly();
       } catch (_) {
         // Base scroll raster stays crisp and visible if tile render fails.
       }
@@ -1730,7 +1751,7 @@ class EditorController extends ChangeNotifier {
     if (effectiveScale <= baseScale * 1.15) {
       if (_zoomTile != null && _zoomTile!.pageId == page.id) {
         _clearZoomTile();
-        _scheduleDeferredNotify();
+        _scheduleDeferredNotify(canvasOnly: true);
       }
       return;
     }
@@ -1759,7 +1780,7 @@ class EditorController extends ChangeNotifier {
     if (targetScale <= baseScale * 1.1) {
       if (_zoomTile != null && _zoomTile!.pageId == page.id) {
         _clearZoomTile();
-        _scheduleDeferredNotify();
+        _scheduleDeferredNotify(canvasOnly: true);
       }
       return;
     }
@@ -1844,14 +1865,14 @@ class EditorController extends ChangeNotifier {
         image.dispose();
         return;
       }
-      _zoomTile?.dispose();
+      _retireZoomTile(_zoomTile);
       _zoomTile = BookRasterTile(
         pageId: pageId,
         image: image,
         pageRect: pageRect,
         scale: scale,
       );
-      _notify();
+      _notifyCanvasOnly();
     } catch (_) {
       // Base raster remains crisp and visible if tile render fails.
     }
@@ -1876,7 +1897,7 @@ class EditorController extends ChangeNotifier {
       final generation = ++_vectorGeneration;
       _rasters.retain({key});
       if (_rasters[key] != null) {
-        _notify();
+        _notifyCanvasOnly();
         return;
       }
       final scale = _baseRasterScaleFor(page.width, page.height);
@@ -1900,7 +1921,7 @@ class EditorController extends ChangeNotifier {
       });
       if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
       if (loaded != null) {
-        _notify();
+        _notifyCanvasOnly();
       }
     } else {
       _vectorGeneration++;
@@ -3500,7 +3521,7 @@ class EditorController extends ChangeNotifier {
         index != _textFocusIndex || pagePoint != _textFocusPoint;
     _textFocusIndex = index;
     _textFocusPoint = pagePoint;
-    if (changed) _notify();
+    if (changed) _notifyCanvasOnly();
     return true;
   }
 
@@ -8021,6 +8042,11 @@ class EditorController extends ChangeNotifier {
     _scrollRasters.dispose();
     _clearZoomTile();
     _clearScrollZoomTiles();
+    for (final entry in _retiredZoomTiles) {
+      entry.timer.cancel();
+      entry.tile.dispose();
+    }
+    _retiredZoomTiles.clear();
     _deferredNotifyTimer?.cancel();
     _deferredNotifyTimer = null;
     _regionFocusTimer?.cancel();

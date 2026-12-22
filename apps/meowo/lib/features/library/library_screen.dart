@@ -60,6 +60,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _lastLoadedDestOrdinal = 0;
   int _destDirection = 1;
   bool _lastListView = false;
+  DateTime? _destEntranceCutoff;
 
   WorkspaceController get workspace => widget.workspace;
 
@@ -92,6 +93,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _lastLoadedDestOrdinal = ordinal;
       _destDirection = 1;
       _lastListView = _listView;
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
       return;
     }
     if (key != _lastLoadedDestKey) {
@@ -99,10 +101,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _lastLoadedDestKey = key;
       _lastLoadedDestOrdinal = ordinal;
       _lastListView = _listView;
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
     } else if (_listView != _lastListView) {
       // Neutral fade-through for Grid <-> List layout swaps on the same page.
       _destDirection = 0;
       _lastListView = _listView;
+      _destEntranceCutoff = DateTime.now().add(const Duration(milliseconds: 280));
     }
   }
 
@@ -243,6 +247,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           _lastWorkspaceEpoch = workspace.workspaceEpoch;
           _coverCache.reset();
           _customCovers.clear();
+          _selecting = false;
+          _selected.clear();
         }
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
@@ -1153,7 +1159,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _wrapCardEntrance({required int index, required Widget child}) {
+    // Only animate initial cards during the destination entrance window; once
+    // settled, scrolling back up past row 4 never replays fade/slide FBOs.
     if (index >= 8) return child;
+    final cutoff = _destEntranceCutoff;
+    if (cutoff != null && DateTime.now().isAfter(cutoff)) return child;
     return _LibraryCardEntrance(
       index: index,
       direction: _destDirection,

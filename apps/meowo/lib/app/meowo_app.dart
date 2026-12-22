@@ -2470,10 +2470,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     parent: _switchCtrl,
     curve: MeowoMotion.standard,
   );
-  late final Animation<double> _switchOpacity = Tween<double>(
-    begin: 0.50,
-    end: 1.0,
-  ).animate(_switchCurve);
+  bool _hasSearchText = false;
 
   @override
   void initState() {
@@ -2511,6 +2508,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
   void _syncSharedSearchFromSection(HomeSection section) {
     final target = _queryForSection(section);
+    _hasSearchText = target.trim().isNotEmpty;
     if (_sharedSearch.text != target) {
       _sharedSearch.value = TextEditingValue(
         text: target,
@@ -2521,13 +2519,15 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
 
   void _onSharedSearchChanged(HomeSection section, String value) {
     final trimmed = value.trim();
-    if (trimmed.isEmpty && _globalSearchScope) {
+    final hasText = trimmed.isNotEmpty;
+    if (!hasText && _globalSearchScope) {
+      _hasSearchText = false;
       setState(() {
         _globalSearchScope = false;
         _globalQuery = '';
       });
-    } else {
-      setState(() {});
+    } else if (hasText != _hasSearchText) {
+      setState(() => _hasSearchText = hasText);
     }
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
@@ -2630,21 +2630,38 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       ],
     );
 
-    // Keep widget tree topology 100% constant across t = 0..1 so switching
-    // Library <-> To Do <-> Memos NEVER unmounts/remounts IndexedStack or
-    // resets DocumentCoverCache / entrance animations. At rest (t == 1.0),
-    // FadeTransition short-circuits compositing (0 FBO) and Offset.zero is
-    // an identity transform.
-    final Widget body = FadeTransition(
-      opacity: _switchOpacity,
-      child: AnimatedBuilder(
-        animation: _switchCurve,
-        child: stacked,
-        builder: (context, child) {
-          final dx = (1.0 - _switchCurve.value) * 10.0 * _switchDir;
-          return Transform.translate(offset: Offset(dx, 0), child: child);
-        },
-      ),
+    // Zero-FBO Home section switch: slides IndexedStack with a lightweight
+    // surface veil instead of wrapping the entire viewport in a full-screen
+    // FadeTransition (OpacityLayer FBO). Constant tree topology preserves
+    // DocumentCoverCache and scroll positions across section switches.
+    final pageColor = MeowoSurface.pageColor(scheme);
+    final Widget body = Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedBuilder(
+          animation: _switchCurve,
+          child: stacked,
+          builder: (context, child) {
+            final dx = (1.0 - _switchCurve.value) * 10.0 * _switchDir;
+            return Transform.translate(offset: Offset(dx, 0), child: child);
+          },
+        ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _switchCurve,
+              builder: (context, _) {
+                final alpha = ((1.0 - _switchCurve.value) * 0.36).clamp(
+                  0.0,
+                  0.36,
+                );
+                if (alpha <= 0.002) return const SizedBox.shrink();
+                return ColoredBox(color: pageColor.withValues(alpha: alpha));
+              },
+            ),
+          ),
+        ),
+      ],
     );
 
     if (widget.wide) {

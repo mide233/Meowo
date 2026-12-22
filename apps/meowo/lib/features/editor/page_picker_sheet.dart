@@ -215,8 +215,19 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     }
   }
 
-  GlobalKey _tileKeyFor(String pageId, {required bool listMode}) =>
-      _tileKeys.putIfAbsent('${listMode ? 'list' : 'grid'}:$pageId', GlobalKey.new);
+  GlobalKey _tileKeyFor(String pageId, {required bool listMode}) {
+    if (_tileKeys.length > 64) {
+      final liveIds = {for (final p in controller.pages) p.id};
+      _tileKeys.removeWhere((k, _) {
+        final sep = k.indexOf(':');
+        return sep > 0 && !liveIds.contains(k.substring(sep + 1));
+      });
+    }
+    return _tileKeys.putIfAbsent(
+      '${listMode ? 'list' : 'grid'}:$pageId',
+      GlobalKey.new,
+    );
+  }
 
   bool _matchesFilter(PageSummary page) {
     return switch (_filter) {

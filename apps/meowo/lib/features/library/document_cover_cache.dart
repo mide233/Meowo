@@ -41,9 +41,10 @@ class DocumentCoverCache extends ChangeNotifier {
   final List<ui.Image> _retired = [];
   final List<Timer> _retireTimers = [];
   final Set<String> _inFlight = {};
-  final Set<String> _failed = {};
+  final LinkedHashSet<String> _failed = LinkedHashSet();
   final Queue<DocumentSummary> _queue = Queue();
   int _active = 0;
+  int _epoch = 0;
   bool _disposed = false;
 
   void _retireImage(ui.Image? img) {
@@ -128,10 +129,14 @@ class DocumentCoverCache extends ChangeNotifier {
   }
 
   Future<T> _scheduleIdle<T>(T Function() task) {
-    return Future<T>.microtask(task);
+    // Yield to the macrotask event loop so cover decoding runs AFTER the
+    // current frame finishes painting (never synchronously in microtasks
+    // between scroll frames), while still completing cleanly in widget tests.
+    return Future<T>.delayed(Duration.zero, task);
   }
 
   Future<void> _loadOne(DocumentSummary doc, String key) async {
+    final epoch = _epoch;
     ui.Image? image;
     try {
       if (doc.kind == DocumentKind.book) {
@@ -144,7 +149,7 @@ class DocumentCoverCache extends ChangeNotifier {
                 scale: 0.45,
               ),
             );
-            if (rendered != null && !_disposed) {
+            if (rendered != null && !_disposed && epoch == _epoch) {
               image = await decodeRgbaImage(
                 rendered.pixels,
                 rendered.width,
@@ -155,20 +160,24 @@ class DocumentCoverCache extends ChangeNotifier {
             // Fall through to stored Page 0 snapshot for password-encrypted books.
           }
         }
-        if (image == null && !_disposed) {
+        if (image == null && !_disposed && epoch == _epoch) {
           image = await _loadBookSnapshotCover(doc);
         }
       } else {
         final page = await _scheduleIdle(
-          () => _disposed ? null : repository.getPage(doc.id, pageIndex: 0),
+          () => (_disposed || epoch != _epoch)
+              ? null
+              : repository.getPage(doc.id, pageIndex: 0),
         );
-        if (page != null && !_disposed) {
+        if (page != null && !_disposed && epoch == _epoch) {
           final picture = await _scheduleIdle(
-            () => _disposed ? null : _recordNoteCoverPicture(doc, page),
+            () => (_disposed || epoch != _epoch)
+                ? null
+                : _recordNoteCoverPicture(doc, page),
           );
           if (picture != null) {
             try {
-              if (!_disposed) {
+              if (!_disposed && epoch == _epoch) {
                 image = await picture.picture.toImage(
                   picture.width,
                   picture.height,
@@ -183,33 +192,38 @@ class DocumentCoverCache extends ChangeNotifier {
     } catch (_) {
       image = null;
     } finally {
-      _active--;
-      _inFlight.remove(key);
-      if (_disposed) {
+      _active = math.max(0, _active - 1);
+      if (_disposed || epoch != _epoch) {
         image?.dispose();
-      } else if (image != null) {
-        // Evict stale keys for the same document id first.
-        final staleKeys = [
-          for (final existing in _cache.keys)
-            if (existing.startsWith('${doc.id}:') && existing != key) existing,
-        ];
-        for (final stale in staleKeys) {
-          _retireImage(_cache.remove(stale));
-        }
-        _cache[key] = image;
-        _activeKeyByDocId[doc.id] = key;
-        while (_cache.length > maxEntries) {
-          final oldestKey = _cache.keys.first;
-          final evicted = _cache.remove(oldestKey);
-          _pruneEvictedNotifier(oldestKey);
-          _retireImage(evicted);
-        }
-        _notifiers[doc.id]?.value = image;
-        notifyListeners();
       } else {
-        _failed.add(key);
+        _inFlight.remove(key);
+        if (image != null) {
+          final staleKeys = [
+            for (final existing in _cache.keys)
+              if (existing.startsWith('${doc.id}:') && existing != key) existing,
+          ];
+          for (final stale in staleKeys) {
+            _retireImage(_cache.remove(stale));
+          }
+          _retireImage(_cache.remove(key));
+          _cache[key] = image;
+          _activeKeyByDocId[doc.id] = key;
+          while (_cache.length > maxEntries) {
+            final oldestKey = _cache.keys.first;
+            final evicted = _cache.remove(oldestKey);
+            _pruneEvictedNotifier(oldestKey);
+            _retireImage(evicted);
+          }
+          _notifiers[doc.id]?.value = image;
+          notifyListeners();
+        } else {
+          _failed.add(key);
+          while (_failed.length > 128) {
+            _failed.remove(_failed.first);
+          }
+        }
+        _pump();
       }
-      _pump();
     }
   }
 
@@ -334,6 +348,7 @@ class DocumentCoverCache extends ChangeNotifier {
   /// resetting live per-document notifiers without disposing them mid-frame.
   void reset() {
     if (_disposed) return;
+    _epoch++;
     _queue.clear();
     _failed.clear();
     _inFlight.clear();
@@ -353,6 +368,7 @@ class DocumentCoverCache extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _epoch++;
     _queue.clear();
     for (final timer in _retireTimers) {
       timer.cancel();

@@ -572,6 +572,9 @@ class WorkspaceController extends ChangeNotifier {
         ..clear()
         ..addAll(parsedFolders);
       _catalogQuery = query.trim();
+      if (boot.containsKey('trashCount')) {
+        _trashDocumentCount = readInt(boot['trashCount']);
+      }
       _updateCatalogCounts(
         isFullActiveQuery:
             filter == LibraryFilter.all &&

@@ -1825,7 +1825,12 @@ class CanvasViewState extends State<CanvasView>
           raster,
           rasterTile,
         );
-        if (!_isInfinite && _zoom <= 1.35 && _staticKey != null) {
+        if (!_isInfinite &&
+            _zoom <= 1.35 &&
+            _staticKey != null &&
+            !_zoomAnimController.isAnimating &&
+            !_panning &&
+            !_viewGesture) {
           final hasComplexStaticContent =
               page.background != PageBackground.blank ||
               (page.body?.markdown.trim().isNotEmpty ?? false) ||

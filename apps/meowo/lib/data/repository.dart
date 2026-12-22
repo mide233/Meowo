@@ -300,6 +300,7 @@ class MeowoRepository {
   bool? _readOnly;
   NativeRenderWorker? _renderWorker;
   NativeDbWorker? _dbWorker;
+  NativeDbWorker? _bgDbWorker;
 
   /// Whether the workspace handle was opened read-only because another
   /// instance holds the library lock.
@@ -315,6 +316,9 @@ class MeowoRepository {
   NativeDbWorker _ensureDbWorker() =>
       _dbWorker ??= NativeDbWorker(libraryRoot: libraryRoot);
 
+  NativeDbWorker _ensureBgDbWorker() =>
+      _bgDbWorker ??= NativeDbWorker(libraryRoot: libraryRoot);
+
   /// Releases the persistent native render and DB worker isolates and their
   /// cached handles. Safe to call multiple times.
   void dispose() {
@@ -322,6 +326,8 @@ class MeowoRepository {
     _renderWorker = null;
     _dbWorker?.dispose();
     _dbWorker = null;
+    _bgDbWorker?.dispose();
+    _bgDbWorker = null;
   }
 
   /// Shuts down any persistent background workers and awaits clean native
@@ -332,11 +338,34 @@ class MeowoRepository {
     _renderWorker = null;
     final dw = _dbWorker;
     _dbWorker = null;
+    final bgw = _bgDbWorker;
+    _bgDbWorker = null;
     await Future.wait([
       if (rw != null) rw.disposeAndWait(),
       if (dw != null) dw.disposeAndWait(),
+      if (bgw != null) bgw.disposeAndWait(),
     ]);
   }
+
+  /// Long-running / heavy jobs isolated onto [_bgDbWorker] so background book
+  /// indexing, imports, exports, and GC never head-of-line block interactive
+  /// catalog, search, reader, or asset extraction queries on [_dbWorker].
+  static const Set<String> _backgroundWorkerOps = {
+    'index_book_pages_step',
+    'import_book',
+    'import_document',
+    'import_markdown',
+    'export_document',
+    'export_markdown',
+    'export_original_book',
+    'export_pdf',
+    'bake_epub_to_pdf',
+    'gc_blobs',
+    'evict_blobs_lru',
+    'optimize_workspace',
+    'export_workspace_backup',
+    'inspect_workspace_backup',
+  };
 
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
@@ -373,7 +402,10 @@ class MeowoRepository {
         'The library is open read-only in another instance',
       );
     }
-    return _ensureDbWorker().invoke(op, args);
+    final target = _backgroundWorkerOps.contains(op)
+        ? _ensureBgDbWorker()
+        : _ensureDbWorker();
+    return target.invoke(op, args);
   }
 
   WorkspaceInfo workspaceInfo() => WorkspaceInfo.fromJson(_call('workspace_info'));

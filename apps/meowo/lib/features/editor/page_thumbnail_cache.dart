@@ -111,5 +111,6 @@ class PageThumbnailCache {
     _epoch++;
     _items.clear();
     _pending.clear();
+    _keyVersions.clear();
   }
 }
