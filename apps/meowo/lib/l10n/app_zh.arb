@@ -1200,6 +1200,15 @@
     }
   },
   "companionPeekSave": "固定到伴随白板",
+  "digestStudioTitle": "知识回响与 #标签",
+  "digestDailyEchoes": "今日回响",
+  "digestShuffle": "换一批回响",
+  "digestSearchHint": "筛选摘录、卡片或 #标签…",
+  "digestEmpty": "暂无匹配的摘录、学习卡片或 #标签 笔记。",
+  "digestCockpitTitle": "今日回响",
+  "digestCockpitSubtitle": "跨库摘录与 #标签",
+  "digestFlashcardPrompt": "回忆这条笔记要点",
+  "digestFlashcardCreated": "已加入 FSRS-5 复习卡组",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -394,8 +394,21 @@ class CanvasViewState extends State<CanvasView>
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
     _observedViewportFitGeneration = controller.viewportFitGeneration;
-    _observedCanvasFocusGeneration = controller.canvasFocusGeneration;
+    _observedCanvasFocusGeneration = controller.pendingCanvasFocusPoint != null
+        ? 0
+        : controller.canvasFocusGeneration;
     _scheduleRegionFocusIfNeeded();
+    if (controller.pendingCanvasFocusPoint != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || controller.isDisposed) return;
+        final pt = controller.pendingCanvasFocusPoint;
+        if (pt != null &&
+            controller.canvasFocusGeneration != _observedCanvasFocusGeneration) {
+          _observedCanvasFocusGeneration = controller.canvasFocusGeneration;
+          centerOnWorldPoint(pt, minZoom: _isInfinite ? 0.9 : 1.4);
+        }
+      });
+    }
   }
 
   void _stopZoomAnimation() {
@@ -569,7 +582,10 @@ class CanvasViewState extends State<CanvasView>
       _observedSearchNavigationGeneration =
           widget.controller.searchNavigationGeneration;
       _observedViewportFitGeneration = widget.controller.viewportFitGeneration;
-      _observedCanvasFocusGeneration = widget.controller.canvasFocusGeneration;
+      _observedCanvasFocusGeneration =
+          widget.controller.pendingCanvasFocusPoint != null
+          ? 0
+          : widget.controller.canvasFocusGeneration;
       _tintPickerExpanded = false;
       _strokeStylePickerExpanded = false;
       _cachedInfiniteCullWorld = null;
@@ -586,6 +602,21 @@ class CanvasViewState extends State<CanvasView>
       _pageTurnAnimController.value = 1.0;
       _observedRegionFocusGeneration = 0;
       _scheduleRegionFocusIfNeeded();
+      if (widget.controller.pendingCanvasFocusPoint != null) {
+        final targetCtrl = widget.controller;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || targetCtrl.isDisposed || targetCtrl != controller) {
+            return;
+          }
+          final pt = targetCtrl.pendingCanvasFocusPoint;
+          if (pt != null &&
+              targetCtrl.canvasFocusGeneration !=
+                  _observedCanvasFocusGeneration) {
+            _observedCanvasFocusGeneration = targetCtrl.canvasFocusGeneration;
+            centerOnWorldPoint(pt, minZoom: _isInfinite ? 0.9 : 1.4);
+          }
+        });
+      }
       return;
     }
     if (oldWidget.presentation == null && widget.presentation != null) {

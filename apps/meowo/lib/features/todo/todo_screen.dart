@@ -15,6 +15,7 @@ import '../../ui/motion.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../study/knowledge_digest_screen.dart';
 import '../study/study_review_screen.dart';
 import 'embedded_task_harvester.dart';
 import 'study_cockpit_strip.dart';
@@ -191,6 +192,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+      ),
+    );
+    if (mounted) _refreshCockpitAndEmbedded();
+  }
+
+  Future<void> _openKnowledgeDigest() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => KnowledgeDigestScreen(workspace: widget.workspace),
       ),
     );
     if (mounted) _refreshCockpitAndEmbedded();
@@ -1906,6 +1916,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                                 widget.workspace.openDocument(_recentBook!.id),
                               )
                             : null,
+                        onOpenDigest: () => unawaited(_openKnowledgeDigest()),
                       ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -1963,6 +1974,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                                 widget.workspace.openDocument(_recentBook!.id),
                               )
                             : null,
+                        onOpenDigest: () => unawaited(_openKnowledgeDigest()),
                       ),
                     if (!todo.readOnly &&
                         todo.query.isEmpty &&

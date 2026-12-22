@@ -5599,6 +5599,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pin to companion board'**
   String get companionPeekSave;
+
+  /// No description provided for @digestStudioTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Knowledge Digest & #Tags'**
+  String get digestStudioTitle;
+
+  /// No description provided for @digestDailyEchoes.
+  ///
+  /// In en, this message translates to:
+  /// **'Today\'s Echoes'**
+  String get digestDailyEchoes;
+
+  /// No description provided for @digestShuffle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle echoes'**
+  String get digestShuffle;
+
+  /// No description provided for @digestSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter highlights, notes, or #tags…'**
+  String get digestSearchHint;
+
+  /// No description provided for @digestEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No highlights, cards, or #tagged notes match yet.'**
+  String get digestEmpty;
+
+  /// No description provided for @digestCockpitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily Echoes'**
+  String get digestCockpitTitle;
+
+  /// No description provided for @digestCockpitSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlights & #tags'**
+  String get digestCockpitSubtitle;
+
+  /// No description provided for @digestFlashcardPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Recall this note'**
+  String get digestFlashcardPrompt;
+
+  /// No description provided for @digestFlashcardCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to FSRS-5 review deck'**
+  String get digestFlashcardCreated;
 }
 
 class _AppLocalizationsDelegate

@@ -15,6 +15,7 @@ import '../features/editor/book_mindmap_synthesizer.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
 import '../features/study/focus_timer.dart';
+import '../features/study/knowledge_digest_harvester.dart';
 import '../features/todo/embedded_task_harvester.dart';
 import '../features/todo/todo_controller.dart';
 
@@ -114,6 +115,7 @@ class WorkspaceController extends ChangeNotifier {
   MemoController? _memoController;
   final FocusTimerController focusTimer = FocusTimerController();
   final EmbeddedTaskHarvestCache embeddedTaskCache = EmbeddedTaskHarvestCache();
+  final KnowledgeDigestCache knowledgeDigestCache = KnowledgeDigestCache();
 
   TodoController get todoController {
     final existing = _todoController;

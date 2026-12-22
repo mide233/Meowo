@@ -3032,4 +3032,31 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get companionPeekSave => 'Pin to companion board';
+
+  @override
+  String get digestStudioTitle => 'Knowledge Digest & #Tags';
+
+  @override
+  String get digestDailyEchoes => 'Today\'s Echoes';
+
+  @override
+  String get digestShuffle => 'Shuffle echoes';
+
+  @override
+  String get digestSearchHint => 'Filter highlights, notes, or #tags…';
+
+  @override
+  String get digestEmpty => 'No highlights, cards, or #tagged notes match yet.';
+
+  @override
+  String get digestCockpitTitle => 'Daily Echoes';
+
+  @override
+  String get digestCockpitSubtitle => 'Highlights & #tags';
+
+  @override
+  String get digestFlashcardPrompt => 'Recall this note';
+
+  @override
+  String get digestFlashcardCreated => 'Added to FSRS-5 review deck';
 }

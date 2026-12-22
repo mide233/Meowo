@@ -8,6 +8,7 @@ import '../core/errors.dart';
 import '../core/models.dart';
 import '../features/editor/citation_sheet.dart';
 import '../features/editor/editor_controller.dart';
+import '../features/study/knowledge_digest_screen.dart';
 import '../features/study/knowledge_graph_screen.dart';
 import '../features/study/study_review_screen.dart';
 import '../features/todo/embedded_task_harvester.dart';
@@ -747,6 +748,22 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
             await Navigator.of(ctx).push<void>(
               MaterialPageRoute<void>(
                 builder: (_) => KnowledgeGraphScreen(workspace: ws),
+              ),
+            );
+          },
+        ),
+        _PaletteAction(
+          id: 'cmd-knowledge-digest',
+          title: l10n.digestStudioTitle,
+          subtitle: l10n.digestDailyEchoes,
+          keywords: 'digest highlights echoes tags readwise resurface #tag',
+          icon: Icons.auto_awesome_outlined,
+          category: PaletteFilterMode.commands,
+          priorityBoost: 111,
+          onRun: (ctx) async {
+            await Navigator.of(ctx).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => KnowledgeDigestScreen(workspace: ws),
               ),
             );
           },

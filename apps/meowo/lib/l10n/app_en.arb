@@ -1200,6 +1200,15 @@
     }
   },
   "companionPeekSave": "Pin to companion board",
+  "digestStudioTitle": "Knowledge Digest & #Tags",
+  "digestDailyEchoes": "Today's Echoes",
+  "digestShuffle": "Shuffle echoes",
+  "digestSearchHint": "Filter highlights, notes, or #tags…",
+  "digestEmpty": "No highlights, cards, or #tagged notes match yet.",
+  "digestCockpitTitle": "Daily Echoes",
+  "digestCockpitSubtitle": "Highlights & #tags",
+  "digestFlashcardPrompt": "Recall this note",
+  "digestFlashcardCreated": "Added to FSRS-5 review deck",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -2962,4 +2962,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get companionPeekSave => '固定到伴随白板';
+
+  @override
+  String get digestStudioTitle => '知识回响与 #标签';
+
+  @override
+  String get digestDailyEchoes => '今日回响';
+
+  @override
+  String get digestShuffle => '换一批回响';
+
+  @override
+  String get digestSearchHint => '筛选摘录、卡片或 #标签…';
+
+  @override
+  String get digestEmpty => '暂无匹配的摘录、学习卡片或 #标签 笔记。';
+
+  @override
+  String get digestCockpitTitle => '今日回响';
+
+  @override
+  String get digestCockpitSubtitle => '跨库摘录与 #标签';
+
+  @override
+  String get digestFlashcardPrompt => '回忆这条笔记要点';
+
+  @override
+  String get digestFlashcardCreated => '已加入 FSRS-5 复习卡组';
 }
