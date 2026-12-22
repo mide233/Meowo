@@ -152,3 +152,65 @@ abstract final class MeowoSurface {
     );
   }
 }
+
+/// Zero-FBO edge fade overlay for horizontal scroll strips so clipped chips
+/// or buttons never terminate abruptly against a container or screen edge.
+class MeowoHorizontalFade extends StatelessWidget {
+  const MeowoHorizontalFade({
+    super.key,
+    required this.fadeColor,
+    required this.child,
+    this.leadingWidth = 0,
+    this.trailingWidth = 24,
+  });
+
+  final Color fadeColor;
+  final Widget child;
+  final double leadingWidth;
+  final double trailingWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        child,
+        if (leadingWidth > 0)
+          PositionedDirectional(
+            start: 0,
+            top: 0,
+            bottom: 0,
+            width: leadingWidth,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: [fadeColor, fadeColor.withValues(alpha: 0)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (trailingWidth > 0)
+          PositionedDirectional(
+            end: 0,
+            top: 0,
+            bottom: 0,
+            width: trailingWidth,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: [fadeColor.withValues(alpha: 0), fadeColor],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

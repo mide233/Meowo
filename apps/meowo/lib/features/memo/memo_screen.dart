@@ -693,11 +693,19 @@ class MemoScreenState extends State<MemoScreen> {
     ).scale(36.0).clamp(36.0, 64.0);
     return SizedBox(
       height: tagStripHeight,
-      child: ListView(
-        key: const ValueKey('memo-tag-filter-strip'),
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 14),
-        children: [
+      child: MeowoHorizontalFade(
+        fadeColor: MeowoSurface.pageColor(scheme),
+        trailingWidth: 26,
+        child: ListView(
+          key: const ValueKey('memo-tag-filter-strip'),
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsetsDirectional.fromSTEB(
+            wide ? 28 : 14,
+            0,
+            wide ? 28 : 26,
+            0,
+          ),
+          children: [
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 6),
             child: ChoiceChip(
@@ -728,7 +736,8 @@ class MemoScreenState extends State<MemoScreen> {
                 },
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

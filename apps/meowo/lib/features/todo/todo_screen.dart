@@ -1069,10 +1069,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     ).scale(36.0).clamp(36.0, 64.0);
     return SizedBox(
       height: chipStripHeight,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-        children: [
+      child: MeowoHorizontalFade(
+        fadeColor: MeowoSurface.pageColor(scheme),
+        trailingWidth: 26,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 2, 26, 2),
+          children: [
           chip(
             icon: Icons.wb_sunny_outlined,
             label: l10n.todoMyDay,
@@ -1153,7 +1156,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 todo.selectList(list.id);
               },
             ),
-        ],
+          ],
+        ),
       ),
     );
   }
