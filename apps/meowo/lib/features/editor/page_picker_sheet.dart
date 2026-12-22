@@ -1728,7 +1728,7 @@ class _PageTileState extends State<_PageTile> {
                           Container(
                             clipBehavior: Clip.antiAlias,
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainerLowest,
+                              color: MeowoSurface.cardColor(scheme),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             padding: const EdgeInsets.all(3),
@@ -1939,7 +1939,7 @@ class _PageTileState extends State<_PageTile> {
                   children: [
                     Positioned.fill(
                       child: Container(
-                        color: scheme.surfaceContainerLowest,
+                        color: MeowoSurface.cardColor(scheme),
                         padding: const EdgeInsets.all(8),
                         child: buildThumbnail(placeholderSize: 30),
                       ),

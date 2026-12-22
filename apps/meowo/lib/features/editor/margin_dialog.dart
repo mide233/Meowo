@@ -122,12 +122,16 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
             customBorder: shape,
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Text(
-                label,
-                style: MeowoType.labelStyle(
-                  selected ? scheme.onPrimaryContainer : scheme.onSurface,
-                  weight: selected ? FontWeight.w600 : FontWeight.w500,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Center(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: MeowoType.labelStyle(
+                    selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                    weight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
                 ),
               ),
             ),
@@ -216,8 +220,8 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
           );
     final sourcePageColor = isLight
         ? const Color(0xFFFFFFFF)
-        : scheme.surfaceContainerLowest;
-    final lineColor = scheme.onSurface.withValues(alpha: 0.14);
+        : MeowoSurface.cardColor(scheme);
+    final lineColor = scheme.onSurface.withValues(alpha: isLight ? 0.14 : 0.22);
 
     return Container(
       height: 132,
@@ -318,6 +322,7 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
 
     return AlertDialog(
       key: kPageMarginsDialogKey,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
       contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
@@ -342,54 +347,75 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
                     _buildPreview(context, animMargins, scheme),
               ),
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _presetPill(
-                    key: const ValueKey('margin-preset-none'),
-                    label: l10n.marginsPresetNone,
-                    selected: m.isZero,
-                    onTap: () => _applyPreset(PageMargins.zero),
-                    scheme: scheme,
-                    reduced: reduced,
-                  ),
-                  _presetPill(
-                    key: const ValueKey('margin-preset-right'),
-                    label: l10n.marginsPresetRight,
-                    selected: m == const PageMargins(right: 220),
-                    onTap: () => _applyPreset(const PageMargins(right: 220)),
-                    scheme: scheme,
-                    reduced: reduced,
-                  ),
-                  _presetPill(
-                    key: const ValueKey('margin-preset-bottom'),
-                    label: l10n.marginsPresetBottom,
-                    selected: m == const PageMargins(bottom: 160),
-                    onTap: () => _applyPreset(const PageMargins(bottom: 160)),
-                    scheme: scheme,
-                    reduced: reduced,
-                  ),
-                  _presetPill(
-                    key: const ValueKey('margin-preset-wide'),
-                    label: l10n.marginsPresetWide,
-                    selected: m ==
-                        const PageMargins(
-                          top: 80,
-                          right: 160,
-                          bottom: 120,
-                          left: 80,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _presetPill(
+                          key: const ValueKey('margin-preset-none'),
+                          label: l10n.marginsPresetNone,
+                          selected: m.isZero,
+                          onTap: () => _applyPreset(PageMargins.zero),
+                          scheme: scheme,
+                          reduced: reduced,
                         ),
-                    onTap: () => _applyPreset(
-                      const PageMargins(
-                        top: 80,
-                        right: 160,
-                        bottom: 120,
-                        left: 80,
                       ),
-                    ),
-                    scheme: scheme,
-                    reduced: reduced,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _presetPill(
+                          key: const ValueKey('margin-preset-right'),
+                          label: l10n.marginsPresetRight,
+                          selected: m == const PageMargins(right: 220),
+                          onTap: () =>
+                              _applyPreset(const PageMargins(right: 220)),
+                          scheme: scheme,
+                          reduced: reduced,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _presetPill(
+                          key: const ValueKey('margin-preset-bottom'),
+                          label: l10n.marginsPresetBottom,
+                          selected: m == const PageMargins(bottom: 160),
+                          onTap: () =>
+                              _applyPreset(const PageMargins(bottom: 160)),
+                          scheme: scheme,
+                          reduced: reduced,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _presetPill(
+                          key: const ValueKey('margin-preset-wide'),
+                          label: l10n.marginsPresetWide,
+                          selected:
+                              m ==
+                              const PageMargins(
+                                top: 80,
+                                right: 160,
+                                bottom: 120,
+                                left: 80,
+                              ),
+                          onTap: () => _applyPreset(
+                            const PageMargins(
+                              top: 80,
+                              right: 160,
+                              bottom: 120,
+                              left: 80,
+                            ),
+                          ),
+                          scheme: scheme,
+                          reduced: reduced,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

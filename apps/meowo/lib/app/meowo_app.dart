@@ -2391,7 +2391,7 @@ class _ClosingTabPhantomState extends State<_ClosingTabPhantom>
                   end: 12,
                 ),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLowest,
+                  color: MeowoSurface.cardColor(scheme),
                   borderRadius: BorderRadius.circular(12),
                   border: MeowoSurface.hairlineBorder(context),
                 ),
