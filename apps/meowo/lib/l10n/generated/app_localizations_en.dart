@@ -2890,4 +2890,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noFavoritesBody => 'Star any book or note to keep it pinned here.';
+
+  @override
+  String get searchInNote => 'Search in note';
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/surfaces.dart';
 import 'ink_geometry.dart';
 
 /// Live interactive Spatial Minimap for Infinite Study Boards & Mindmaps.
@@ -230,7 +231,7 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
       label: l10n.spatialMinimap,
       child: Material(
         key: const ValueKey('spatial-minimap'),
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.92),
+        color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.94),
         elevation: 4,
         shadowColor: scheme.shadow.withValues(alpha: 0.2),
         clipBehavior: Clip.antiAlias,
@@ -278,9 +279,7 @@ class _SpatialMinimapState extends State<SpatialMinimap> {
                       height: 28,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest.withValues(
-                          alpha: 0.88,
-                        ),
+                        color: MeowoSurface.floatingTileColor(scheme),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(

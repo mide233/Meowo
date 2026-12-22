@@ -85,6 +85,7 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
     return AlertDialog(
       key: const ValueKey('page-background-dialog'),
       scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
       contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
       actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
@@ -161,8 +162,8 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
               const SizedBox(height: 14),
             ],
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 for (final background
                     in widget.isInfinite
@@ -170,6 +171,8 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
                         : PageBackground.values)
                   ChoiceChip(
                     key: ValueKey('page-bg-${background.name}'),
+                    visualDensity: VisualDensity.compact,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 6),
                     label: Text(pageBackgroundLabel(l10n, background)),
                     selected: _background == background,
                     onSelected: (_) => setState(() => _background = background),

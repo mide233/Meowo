@@ -348,7 +348,9 @@ class EditorTopBar extends StatelessWidget {
                           : const ValueKey('editor-menu-note-search'),
                       value: 'search',
                       icon: Icons.search,
-                      label: l10n.readerSearch,
+                      label: controller.meta.isBook
+                          ? l10n.readerSearch
+                          : l10n.searchInNote,
                     ),
                     if (actions.onToggleAudioNotes != null)
                       _QuickMenuAction(

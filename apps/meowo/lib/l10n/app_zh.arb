@@ -1172,6 +1172,7 @@
   },
   "noFavorites": "暂无收藏文档",
   "noFavoritesBody": "点击文档卡片上的星标，即可收藏到这里。",
+  "searchInNote": "文内搜索",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -5353,6 +5353,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Star any book or note to keep it pinned here.'**
   String get noFavoritesBody;
+
+  /// No description provided for @searchInNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Search in note'**
+  String get searchInNote;
 }
 
 class _AppLocalizationsDelegate

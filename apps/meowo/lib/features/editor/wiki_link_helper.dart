@@ -338,7 +338,10 @@ Future<void> showWikiLinkPeekSheet(
         final PageModel? page =
             (openTab != null && openTab.pageIndex == targetIndex && openTab.page != null)
                 ? openTab.page
-                : workspace.repository.getPage(match.id, pageIndex: targetIndex);
+                : await workspace.repository.getPageAsync(
+                    match.id,
+                    pageIndex: targetIndex,
+                  );
         if (page != null) {
           final snippet = _extractWikiLinkPagePreview(page);
           if (snippet.isNotEmpty) previewText = snippet;
@@ -462,7 +465,7 @@ Future<void> showWikiLinkPeekSheet(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
+                    color: MeowoSurface.floatingTileColor(scheme),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: scheme.outlineVariant.withValues(alpha: 0.65),

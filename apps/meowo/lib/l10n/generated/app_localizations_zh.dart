@@ -2819,4 +2819,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noFavoritesBody => '点击文档卡片上的星标，即可收藏到这里。';
+
+  @override
+  String get searchInNote => '文内搜索';
 }
