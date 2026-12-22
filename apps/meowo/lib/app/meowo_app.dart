@@ -247,6 +247,7 @@ class _MeowoShellState extends State<MeowoShell>
   _ShellTransitionKind _shellTransition = _ShellTransitionKind.enterDocument;
   bool _pendingCloseToLibrary = false;
   bool _pendingEnterForward = false;
+  bool _pendingReturnReverse = false;
   bool _legacyNoticeScheduled = false;
   Timer? _openTempCleanupTimer;
   bool _openTempCleanupInFlight = false;
@@ -806,6 +807,7 @@ class _MeowoShellState extends State<MeowoShell>
 
             if (reducedNow) {
               _pendingEnterForward = false;
+              _pendingReturnReverse = false;
               _shellTransitionController.value = enteringDoc ? 1.0 : 0.0;
               if (!enteringDoc) {
                 _renderedEditorTab = null;
@@ -814,13 +816,14 @@ class _MeowoShellState extends State<MeowoShell>
                 workspace.releaseBackgroundTabResources();
               }
             } else if (enteringDoc) {
+              _pendingReturnReverse = false;
               _shellTransitionController.duration = Duration(
-                milliseconds: viewportWidth < 760 ? 220 : 200,
+                milliseconds: viewportWidth < 760 ? 220 : 210,
               );
               if (_shellTransitionController.isDismissed) {
-                // Let Frame 0 mount & lay out EditorScreen offscreen so its
-                // initial widget tree build never eats the first 80ms of the
-                // animation clock, then kick the GPU transition cleanly.
+                // Let Frame 0 mount, lay out, and paint EditorScreen offscreen
+                // so its initial widget build never eats the animation clock,
+                // then kick the GPU transition cleanly on the next vsync.
                 _pendingEnterForward = true;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted || !_pendingEnterForward) return;
@@ -837,6 +840,7 @@ class _MeowoShellState extends State<MeowoShell>
             } else {
               _pendingEnterForward = false;
               if (_shellTransitionController.isDismissed) {
+                _pendingReturnReverse = false;
                 _tabsFlightActive = false;
                 _tabsSlotVisibility.visible = true;
                 _renderedEditorTab = null;
@@ -847,10 +851,25 @@ class _MeowoShellState extends State<MeowoShell>
                 _shellTransitionController.reverseDuration = Duration(
                   milliseconds:
                       _shellTransition == _ShellTransitionKind.closeDocument
-                          ? 170
-                          : (viewportWidth < 760 ? 200 : 180),
+                          ? 175
+                          : (viewportWidth < 760 ? 200 : 190),
                 );
-                _shellTransitionController.reverse();
+                if (_shellTransitionController.isCompleted) {
+                  // Let Frame 0 wake Offstage LibraryScreen invisibly behind
+                  // EditorScreen so its relayout finishes BEFORE reverse() ticks.
+                  _pendingReturnReverse = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || !_pendingReturnReverse) return;
+                    _pendingReturnReverse = false;
+                    if (workspace.activeTab == null &&
+                        !MeowoMotion.reduce(context)) {
+                      _shellTransitionController.reverse();
+                    }
+                  });
+                } else {
+                  _pendingReturnReverse = false;
+                  _shellTransitionController.reverse();
+                }
               }
             }
           }
@@ -1302,31 +1321,38 @@ class _MeowoShellState extends State<MeowoShell>
                   animation: _shellTransitionController,
                   child: libraryContent,
                   builder: (context, child) {
+                    // Keep constant widget tree topology (_PaintGate ->
+                    // Transform -> RepaintBoundary) across every single frame
+                    // so LibraryScreen is NEVER reparented or relaid out mid-
+                    // transition.
                     final t = _shellTransitionController.value;
-                    if (_shellTransitionController.isDismissed) {
-                      return child!;
-                    }
+                    final atRestLib = _shellTransitionController.isDismissed;
                     final entering =
                         _shellTransition == _ShellTransitionKind.enterDocument;
-                    final showLib = entering ? (t < 0.30) : (t < 0.70);
-                    if (!showLib) {
-                      return Offstage(offstage: true, child: child);
-                    }
+                    final showLib =
+                        atRestLib || (entering ? (t < 0.30) : (t < 0.70));
                     final double scale;
-                    if (entering) {
+                    if (atRestLib || !showLib) {
+                      scale = 1.0;
+                    } else if (entering) {
                       final e = Curves.easeInCubic.transform(
                         (t / 0.30).clamp(0.0, 1.0),
                       );
-                      scale = 1.0 - 0.015 * e;
+                      scale = 1.0 - 0.014 * e;
                     } else {
                       final inP = (((1.0 - t) - 0.30) / 0.70).clamp(0.0, 1.0);
                       final e = Curves.easeOutCubic.transform(inP);
-                      scale = 0.984 + 0.016 * e;
+                      scale = 0.986 + 0.014 * e;
                     }
-                    return Transform.scale(
-                      scale: scale,
-                      alignment: Alignment.center,
-                      child: child,
+                    return _PaintGate(
+                      visible: showLib,
+                      child: Transform(
+                        transform: scale == 1.0
+                            ? Matrix4.identity()
+                            : Matrix4.diagonal3Values(scale, scale, 1.0),
+                        alignment: Alignment.center,
+                        child: child,
+                      ),
                     );
                   },
                 )
@@ -1399,42 +1425,43 @@ class _MeowoShellState extends State<MeowoShell>
                                                   child: editorSurface,
                                                 ),
                                           builder: (context, child) {
+                                            // Keep constant widget tree
+                                            // topology (_PaintGate -> Transform
+                                            // -> RepaintBoundary) across every
+                                            // frame so EditorScreen is NEVER
+                                            // reparented or relaid out mid-
+                                            // animation.
                                             final t =
                                                 _shellTransitionController.value;
-                                            if (_shellTransitionController
-                                                .isCompleted) {
-                                              return child!;
-                                            }
-                                            // Frame 0 warm-up: let EditorScreen
-                                            // lay out cleanly offscreen without
-                                            // flashing over Library before
-                                            // forward() begins on the next frame.
-                                            if (_pendingEnterForward &&
-                                                t <= 0.0001) {
-                                              return Transform.translate(
-                                                offset: Offset(
-                                                  viewportWidth + 64.0,
-                                                  0,
-                                                ),
-                                                child: child,
-                                              );
-                                            }
+                                            final atRestEd =
+                                                _shellTransitionController
+                                                    .isCompleted;
                                             final entering =
                                                 _shellTransition ==
                                                     _ShellTransitionKind
                                                         .enterDocument;
-                                            final showEd = entering
-                                                ? (t >= 0.30)
-                                                : (t >= 0.70);
-                                            if (!showEd) {
-                                              return Offstage(
-                                                offstage: true,
-                                                child: child,
-                                              );
-                                            }
-                                            final double scale;
-                                            final double dy;
-                                            if (entering) {
+                                            final warmFrame0 =
+                                                _pendingEnterForward &&
+                                                t <= 0.0001;
+                                            final showEd =
+                                                atRestEd ||
+                                                warmFrame0 ||
+                                                (entering
+                                                    ? (t >= 0.30)
+                                                    : (t >= 0.70));
+                                            final Matrix4 matrix;
+                                            if (atRestEd) {
+                                              matrix = Matrix4.identity();
+                                            } else if (warmFrame0) {
+                                              matrix =
+                                                  Matrix4.translationValues(
+                                                    viewportWidth + 64.0,
+                                                    0.0,
+                                                    0.0,
+                                                  );
+                                            } else if (!showEd) {
+                                              matrix = Matrix4.identity();
+                                            } else if (entering) {
                                               final inP =
                                                   ((t - 0.30) / 0.70).clamp(
                                                     0.0,
@@ -1442,8 +1469,20 @@ class _MeowoShellState extends State<MeowoShell>
                                                   );
                                               final e = Curves.easeOutCubic
                                                   .transform(inP);
-                                              scale = 0.974 + 0.026 * e;
-                                              dy = (1.0 - e) * 14.0;
+                                              final s = 0.976 + 0.024 * e;
+                                              final dy = (1.0 - e) * 12.0;
+                                              matrix =
+                                                  Matrix4.translationValues(
+                                                    0.0,
+                                                    dy,
+                                                    0.0,
+                                                  )..multiply(
+                                                    Matrix4.diagonal3Values(
+                                                      s,
+                                                      s,
+                                                      1.0,
+                                                    ),
+                                                  );
                                             } else {
                                               final outP =
                                                   ((1.0 - t) / 0.30).clamp(
@@ -1452,13 +1491,25 @@ class _MeowoShellState extends State<MeowoShell>
                                                   );
                                               final e = Curves.easeInCubic
                                                   .transform(outP);
-                                              scale = 1.0 - 0.022 * e;
-                                              dy = e * 12.0;
+                                              final s = 1.0 - 0.020 * e;
+                                              final dy = e * 10.0;
+                                              matrix =
+                                                  Matrix4.translationValues(
+                                                    0.0,
+                                                    dy,
+                                                    0.0,
+                                                  )..multiply(
+                                                    Matrix4.diagonal3Values(
+                                                      s,
+                                                      s,
+                                                      1.0,
+                                                    ),
+                                                  );
                                             }
-                                            return Transform.translate(
-                                              offset: Offset(0, dy),
-                                              child: Transform.scale(
-                                                scale: scale,
+                                            return _PaintGate(
+                                              visible: showEd,
+                                              child: Transform(
+                                                transform: matrix,
                                                 alignment: Alignment.center,
                                                 child: child,
                                               ),
@@ -1622,6 +1673,54 @@ class _MeowoShellState extends State<MeowoShell>
       },
       ),
     );
+  }
+}
+
+/// Zero-layout, zero-FBO visibility gate for shell transitions.
+///
+/// Unlike [Offstage], flipping [visible] never triggers relayout or reparents
+/// the child [RepaintBoundary]; unlike [Opacity], it never allocates an
+/// offscreen saveLayer FBO.
+class _PaintGate extends SingleChildRenderObjectWidget {
+  const _PaintGate({
+    required this.visible,
+    super.child,
+  });
+
+  final bool visible;
+
+  @override
+  _RenderPaintGate createRenderObject(BuildContext context) =>
+      _RenderPaintGate(visible);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPaintGate renderObject) {
+    renderObject.visible = visible;
+  }
+}
+
+class _RenderPaintGate extends RenderProxyBox {
+  _RenderPaintGate(this._visible);
+
+  bool _visible;
+
+  bool get visible => _visible;
+  set visible(bool value) {
+    if (_visible == value) return;
+    _visible = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_visible) return;
+    super.paint(context, offset);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!_visible) return false;
+    return super.hitTest(result, position: position);
   }
 }
 
