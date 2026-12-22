@@ -344,7 +344,7 @@ class _MeowoShellState extends State<MeowoShell>
       if (!mounted) return;
       _runOpenTempCleanup();
     });
-    workspace.focusTimer.onCompleted = _onFocusTimerCompleted;
+    workspace.focusTimer.addCompletedListener(_onFocusTimerCompleted);
     if (workspace.legacyBackupPath != null && !_legacyNoticeScheduled) {
       _legacyNoticeScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -381,9 +381,7 @@ class _MeowoShellState extends State<MeowoShell>
 
   @override
   void dispose() {
-    if (workspace.focusTimer.onCompleted == _onFocusTimerCompleted) {
-      workspace.focusTimer.onCompleted = null;
-    }
+    workspace.focusTimer.removeCompletedListener(_onFocusTimerCompleted);
     WidgetsBinding.instance.removeObserver(this);
     _observedReaderModeTab?.removeListener(_onActiveTabChanged);
     _observedReaderModeTab = null;

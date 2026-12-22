@@ -5725,6 +5725,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete this recording?'**
   String get audioDeleteConfirm;
+
+  /// No description provided for @insightsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Study & Reading Insights'**
+  String get insightsTitle;
+
+  /// No description provided for @insightsCockpitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Insights'**
+  String get insightsCockpitTitle;
+
+  /// No description provided for @insightsCockpitSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Heatmap & goals'**
+  String get insightsCockpitSubtitle;
+
+  /// No description provided for @insightsStreakDays.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Start today} =1{1 day streak} other{{count} day streak}}'**
+  String insightsStreakDays(int count);
+
+  /// No description provided for @insightsBestStreak.
+  ///
+  /// In en, this message translates to:
+  /// **'Best {count}d'**
+  String insightsBestStreak(int count);
+
+  /// No description provided for @insightsTodayRings.
+  ///
+  /// In en, this message translates to:
+  /// **'Today\'s Goals'**
+  String get insightsTodayRings;
+
+  /// No description provided for @insightsFocusMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Focus'**
+  String get insightsFocusMinutes;
+
+  /// No description provided for @insightsReviewsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Reviews'**
+  String get insightsReviewsCount;
+
+  /// No description provided for @insightsPagesRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Pages'**
+  String get insightsPagesRead;
+
+  /// No description provided for @insightsAudioMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get insightsAudioMinutes;
+
+  /// No description provided for @insightsHeatmapTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'12-Week Activity'**
+  String get insightsHeatmapTitle;
+
+  /// No description provided for @insightsHeatmapHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap any day to inspect activity'**
+  String get insightsHeatmapHint;
+
+  /// No description provided for @insightsActiveBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading Progress & ETA'**
+  String get insightsActiveBooks;
+
+  /// No description provided for @insightsNoBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'Import a PDF or EPUB to track reading progress and finish ETA.'**
+  String get insightsNoBooks;
+
+  /// No description provided for @insightsPagesLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} pages left · ~{minutes} min'**
+  String insightsPagesLeft(int count, int minutes);
+
+  /// No description provided for @insightsKnowledgeAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Retention & Audio Studio'**
+  String get insightsKnowledgeAudio;
+
+  /// No description provided for @insightsAudioSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{sessions} voice notes · {minutes} min recorded'**
+  String insightsAudioSummary(int sessions, int minutes);
+
+  /// No description provided for @insightsCopyWeeklyReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy weekly report'**
+  String get insightsCopyWeeklyReport;
+
+  /// No description provided for @insightsWeeklyReportCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekly Markdown report copied'**
+  String get insightsWeeklyReportCopied;
+
+  /// No description provided for @insightsDailyGoalPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily goal'**
+  String get insightsDailyGoalPreset;
 }
 
 class _AppLocalizationsDelegate

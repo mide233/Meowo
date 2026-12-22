@@ -3108,4 +3108,80 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get audioDeleteConfirm => 'Delete this recording?';
+
+  @override
+  String get insightsTitle => 'Study & Reading Insights';
+
+  @override
+  String get insightsCockpitTitle => 'Insights';
+
+  @override
+  String get insightsCockpitSubtitle => 'Heatmap & goals';
+
+  @override
+  String insightsStreakDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count day streak',
+      one: '1 day streak',
+      zero: 'Start today',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String insightsBestStreak(int count) {
+    return 'Best ${count}d';
+  }
+
+  @override
+  String get insightsTodayRings => 'Today\'s Goals';
+
+  @override
+  String get insightsFocusMinutes => 'Focus';
+
+  @override
+  String get insightsReviewsCount => 'Reviews';
+
+  @override
+  String get insightsPagesRead => 'Pages';
+
+  @override
+  String get insightsAudioMinutes => 'Audio';
+
+  @override
+  String get insightsHeatmapTitle => '12-Week Activity';
+
+  @override
+  String get insightsHeatmapHint => 'Tap any day to inspect activity';
+
+  @override
+  String get insightsActiveBooks => 'Reading Progress & ETA';
+
+  @override
+  String get insightsNoBooks =>
+      'Import a PDF or EPUB to track reading progress and finish ETA.';
+
+  @override
+  String insightsPagesLeft(int count, int minutes) {
+    return '$count pages left · ~$minutes min';
+  }
+
+  @override
+  String get insightsKnowledgeAudio => 'Retention & Audio Studio';
+
+  @override
+  String insightsAudioSummary(int sessions, int minutes) {
+    return '$sessions voice notes · $minutes min recorded';
+  }
+
+  @override
+  String get insightsCopyWeeklyReport => 'Copy weekly report';
+
+  @override
+  String get insightsWeeklyReportCopied => 'Weekly Markdown report copied';
+
+  @override
+  String get insightsDailyGoalPreset => 'Daily goal';
 }

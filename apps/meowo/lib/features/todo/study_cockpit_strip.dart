@@ -20,6 +20,7 @@ class TodayStudyCockpit extends StatelessWidget {
     required this.onOpenEmbeddedTasks,
     this.onOpenRecentBook,
     this.onOpenDigest,
+    this.onOpenInsights,
   });
 
   final int dueFlashcards;
@@ -31,6 +32,7 @@ class TodayStudyCockpit extends StatelessWidget {
   final VoidCallback onOpenEmbeddedTasks;
   final VoidCallback? onOpenRecentBook;
   final VoidCallback? onOpenDigest;
+  final VoidCallback? onOpenInsights;
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +182,18 @@ class TodayStudyCockpit extends StatelessWidget {
                 title: l10n.digestCockpitTitle,
                 subtitle: l10n.digestCockpitSubtitle,
                 onTap: onOpenDigest!,
+              ),
+            ],
+            if (onOpenInsights != null) ...[
+              const SizedBox(width: 8),
+              cockpitCard(
+                key: const ValueKey('study-cockpit-insights'),
+                icon: Icons.insights_rounded,
+                accent: const Color(0xFFD97706),
+                title: l10n.insightsCockpitTitle,
+                subtitle: l10n.insightsCockpitSubtitle,
+                badge: streakDays > 0 ? '${streakDays}d' : null,
+                onTap: onOpenInsights!,
               ),
             ],
             if (recentBook != null && onOpenRecentBook != null) ...[

@@ -23,6 +23,7 @@ import 'cloze_card.dart';
 import 'flashcard_io.dart';
 import 'focus_timer.dart';
 import 'knowledge_graph_screen.dart';
+import 'study_activity_ledger.dart';
 import 'study_diagnostics.dart';
 import 'study_scratchpad.dart';
 
@@ -940,6 +941,10 @@ class _StudyReviewScreenState extends State<StudyReviewScreen> {
         rating,
         scheduler: _scheduler,
         desiredRetention: _desiredRetention,
+      );
+      StudyActivityLedger.recordReview(
+        widget.workspace.repository,
+        readOnly: _readOnly,
       );
       unawaited(HapticFeedback.selectionClick());
       setState(() {

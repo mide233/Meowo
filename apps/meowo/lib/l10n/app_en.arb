@@ -1231,6 +1231,48 @@
     }
   },
   "audioDeleteConfirm": "Delete this recording?",
+  "insightsTitle": "Study & Reading Insights",
+  "insightsCockpitTitle": "Insights",
+  "insightsCockpitSubtitle": "Heatmap & goals",
+  "insightsStreakDays": "{count, plural, =0{Start today} =1{1 day streak} other{{count} day streak}}",
+  "@insightsStreakDays": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "insightsBestStreak": "Best {count}d",
+  "@insightsBestStreak": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "insightsTodayRings": "Today's Goals",
+  "insightsFocusMinutes": "Focus",
+  "insightsReviewsCount": "Reviews",
+  "insightsPagesRead": "Pages",
+  "insightsAudioMinutes": "Audio",
+  "insightsHeatmapTitle": "12-Week Activity",
+  "insightsHeatmapHint": "Tap any day to inspect activity",
+  "insightsActiveBooks": "Reading Progress & ETA",
+  "insightsNoBooks": "Import a PDF or EPUB to track reading progress and finish ETA.",
+  "insightsPagesLeft": "{count} pages left · ~{minutes} min",
+  "@insightsPagesLeft": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "insightsKnowledgeAudio": "Retention & Audio Studio",
+  "insightsAudioSummary": "{sessions} voice notes · {minutes} min recorded",
+  "@insightsAudioSummary": {
+    "placeholders": {
+      "sessions": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "insightsCopyWeeklyReport": "Copy weekly report",
+  "insightsWeeklyReportCopied": "Weekly Markdown report copied",
+  "insightsDailyGoalPreset": "Daily goal",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -10,6 +10,7 @@ import '../features/editor/citation_sheet.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/study/knowledge_digest_screen.dart';
 import '../features/study/knowledge_graph_screen.dart';
+import '../features/study/study_insights_screen.dart';
 import '../features/study/study_review_screen.dart';
 import '../features/todo/embedded_task_harvester.dart';
 import '../l10n/error_text.dart';
@@ -764,6 +765,23 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
             await Navigator.of(ctx).push<void>(
               MaterialPageRoute<void>(
                 builder: (_) => KnowledgeDigestScreen(workspace: ws),
+              ),
+            );
+          },
+        ),
+        _PaletteAction(
+          id: 'cmd-study-insights',
+          title: l10n.insightsTitle,
+          subtitle: l10n.insightsHeatmapTitle,
+          keywords:
+              'insights heatmap streak rings analytics stats pace eta report 洞察 热力图 连胜 目标 周报 统计 阅读进度',
+          icon: Icons.insights_rounded,
+          category: PaletteFilterMode.commands,
+          priorityBoost: 110,
+          onRun: (ctx) async {
+            await Navigator.of(ctx).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => StudyInsightsScreen(workspace: ws),
               ),
             );
           },

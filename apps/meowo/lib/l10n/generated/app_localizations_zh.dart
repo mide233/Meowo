@@ -3029,4 +3029,78 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get audioDeleteConfirm => '确定删除这段录音？';
+
+  @override
+  String get insightsTitle => '学习与阅读洞察';
+
+  @override
+  String get insightsCockpitTitle => '学习洞察';
+
+  @override
+  String get insightsCockpitSubtitle => '热力图与目标环';
+
+  @override
+  String insightsStreakDays(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已连续学习 $count 天',
+      zero: '今日开启连胜',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String insightsBestStreak(int count) {
+    return '最长 $count 天';
+  }
+
+  @override
+  String get insightsTodayRings => '今日目标圆环';
+
+  @override
+  String get insightsFocusMinutes => '专注';
+
+  @override
+  String get insightsReviewsCount => '复习';
+
+  @override
+  String get insightsPagesRead => '阅读';
+
+  @override
+  String get insightsAudioMinutes => '录音';
+
+  @override
+  String get insightsHeatmapTitle => '12 周学习热力图';
+
+  @override
+  String get insightsHeatmapHint => '点按任意日期查看当日明细';
+
+  @override
+  String get insightsActiveBooks => '在读书籍进度与预计完读';
+
+  @override
+  String get insightsNoBooks => '导入 PDF 或 EPUB 书籍后，这里将自动追踪阅读进度与预计剩余时长。';
+
+  @override
+  String insightsPagesLeft(int count, int minutes) {
+    return '剩余 $count 页 · 约 $minutes 分钟';
+  }
+
+  @override
+  String get insightsKnowledgeAudio => '记忆留存与语音笔记';
+
+  @override
+  String insightsAudioSummary(int sessions, int minutes) {
+    return '$sessions 条语音笔记 · 累计 $minutes 分钟';
+  }
+
+  @override
+  String get insightsCopyWeeklyReport => '复制周报 Markdown';
+
+  @override
+  String get insightsWeeklyReportCopied => '已复制本周学习洞察 Markdown 报告';
+
+  @override
+  String get insightsDailyGoalPreset => '每日目标';
 }

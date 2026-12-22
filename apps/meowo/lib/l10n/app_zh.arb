@@ -1231,6 +1231,48 @@
     }
   },
   "audioDeleteConfirm": "确定删除这段录音？",
+  "insightsTitle": "学习与阅读洞察",
+  "insightsCockpitTitle": "学习洞察",
+  "insightsCockpitSubtitle": "热力图与目标环",
+  "insightsStreakDays": "{count, plural, =0{今日开启连胜} other{已连续学习 {count} 天}}",
+  "@insightsStreakDays": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "insightsBestStreak": "最长 {count} 天",
+  "@insightsBestStreak": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "insightsTodayRings": "今日目标圆环",
+  "insightsFocusMinutes": "专注",
+  "insightsReviewsCount": "复习",
+  "insightsPagesRead": "阅读",
+  "insightsAudioMinutes": "录音",
+  "insightsHeatmapTitle": "12 周学习热力图",
+  "insightsHeatmapHint": "点按任意日期查看当日明细",
+  "insightsActiveBooks": "在读书籍进度与预计完读",
+  "insightsNoBooks": "导入 PDF 或 EPUB 书籍后，这里将自动追踪阅读进度与预计剩余时长。",
+  "insightsPagesLeft": "剩余 {count} 页 · 约 {minutes} 分钟",
+  "@insightsPagesLeft": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "insightsKnowledgeAudio": "记忆留存与语音笔记",
+  "insightsAudioSummary": "{sessions} 条语音笔记 · 累计 {minutes} 分钟",
+  "@insightsAudioSummary": {
+    "placeholders": {
+      "sessions": { "type": "int" },
+      "minutes": { "type": "int" }
+    }
+  },
+  "insightsCopyWeeklyReport": "复制周报 Markdown",
+  "insightsWeeklyReportCopied": "已复制本周学习洞察 Markdown 报告",
+  "insightsDailyGoalPreset": "每日目标",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -23,6 +23,16 @@ class FocusTimerController extends ChangeNotifier {
   bool _completed = false;
   bool _disposed = false;
   VoidCallback? onCompleted;
+  final List<VoidCallback> _completedListeners = <VoidCallback>[];
+
+  void addCompletedListener(VoidCallback listener) {
+    if (_disposed || _completedListeners.contains(listener)) return;
+    _completedListeners.add(listener);
+  }
+
+  void removeCompletedListener(VoidCallback listener) {
+    _completedListeners.remove(listener);
+  }
 
   int get totalSeconds => _totalSeconds;
   int get remainingSeconds => _remainingSeconds;
@@ -71,6 +81,9 @@ class FocusTimerController extends ChangeNotifier {
       _ticker = null;
       unawaited(HapticFeedback.heavyImpact());
       onCompleted?.call();
+      for (final listener in List<VoidCallback>.of(_completedListeners)) {
+        listener();
+      }
       notifyListeners();
     } else if (nextSec != _remainingSeconds) {
       _remainingSeconds = nextSec;
@@ -122,6 +135,7 @@ class FocusTimerController extends ChangeNotifier {
     _disposed = true;
     _ticker?.cancel();
     _ticker = null;
+    _completedListeners.clear();
     super.dispose();
   }
 }

@@ -281,3 +281,17 @@
   - Android `arm64-v8a` Release APK **36.8 MB**（`< 50 MB`）；
   - **Pixel 3 XL（Android 15）真机实测**：冷启动 **582–643 ms**，完整实拍验证 Sprints 28–31 全套特性，Logcat 零异常。
 - 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-28-31.md`。
+
+## D-062 · Flagship Evolution（Sprints 32–35：学术引用与伴随速览 / 知识回响与 #标签 / 离线语音笔迹同步 / 学习与阅读洞察工作室）
+
+- 状态：`Delivered / Real-Device Verified（2026-12-22；分支 feat/flagship-evolution，文档与工作区 Schema v3；本地提交，未 push、未发布）`
+- 决策与实现：
+  1. **Academic Citation Studio & 移动端伴随速览（Sprint 32）**：支持 APA 7 / MLA 9 / IEEE / Chicago / BibTeX（单遍安全转义 + 首页 DOI/出版年自动提取）、80 页 Obsidian YAML+Callout 笔记包、以及手机端单屏伴随白板速览抽屉（零草稿丢失）。
+  2. **离线知识回响与全局 `#标签` 工作室（Sprint 33）**：离线收割全库高亮、底色卡片与中英文 `#标签`（过滤代码/色值/公式/锚点），提供 Readwise 风格今日回响、色块/标签筛选、精准坐标回跳与字节安全 FSRS-5 建卡。
+  3. **离线语音笔记与笔迹时间轴同步（Sprint 34）**：零第三方依赖 Android 原生 `AudioNoteBridge.kt`（AAC-LC `.m4a` + `prepareAsync` + `AudioFocus` + 防暂停自播倍速），1 MiB 流式 `addAssetFromFile`/`extractAssetAsync` 存储与附件误删保护，支持笔迹/卡片时间戳同步、回放 22% 非破坏性渐进点亮与点笔秒跳。
+  4. **学习与阅读洞察工作室（Sprint 35）**：365 天离线活动账本（融合多监听专注番茄、FSRS-5 复习、真实翻页去重、语音时长与 SQLite 历史热力图），纯 Flutter `CustomPainter` 三环目标、12 周交互热力图、在读书籍 ETA 续读、7 天预测柱图与 1 键 Markdown 周报。
+- 验证结果：
+  - `scripts/verify.sh --bench` **exit 0**：`check_android_bridge.py`（含 `AudioNoteBridge.kt`）PASS，C++23 零警告，GTest **159/159 PASS**，`flutter analyze` **0 issues**，Flutter **737/737 PASS**；`open_500_page_doc_ms` **3.94 ms**，`load_20k_strokes_packed_ms` **76.10 ms**，`rss_after_500_pages_mib` **12.37 MiB**；
+  - Android `arm64-v8a` Release APK **37.1 MB**（`< 50 MB`）；
+  - **Pixel 3 XL（Android 15）真机实测**：冷启动 **497–697 ms**，Sprints 32–35 全套核心路径含真实麦克风录音与笔迹渐进点亮均实机验证，Logcat 零异常。
+- 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-32-35.md`。

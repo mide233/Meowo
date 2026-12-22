@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/ids.dart';
 import '../../data/repository.dart';
 import '../../platform/open_temp_cleanup.dart';
+import '../study/study_activity_ledger.dart';
 
 /// Workspace setting key storing a document's lightweight audio-note cue index.
 String audioNotesSettingKey(String documentId) => 'audioNotes.$documentId';
@@ -587,6 +588,14 @@ class AudioNoteController extends ChangeNotifier {
       _saveSessionsOrThrow(nextSessions);
       _liveCues.clear();
       _sessions = nextSessions;
+      if (session.durationMs >= 5000) {
+        final mins = (session.durationMs / 60000.0).ceil();
+        StudyActivityLedger.recordAudioMinutes(
+          repository,
+          mins,
+          readOnly: readOnly,
+        );
+      }
       return session;
     } catch (_) {
       // Roll back orphan asset if setting persistence failed.

@@ -16,6 +16,8 @@ import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import '../study/knowledge_digest_screen.dart';
+import '../study/study_activity_ledger.dart';
+import '../study/study_insights_screen.dart';
 import '../study/study_review_screen.dart';
 import 'embedded_task_harvester.dart';
 import 'study_cockpit_strip.dart';
@@ -133,6 +135,12 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       due = hm.dueFlashcards;
       streak = hm.streakDays;
     } catch (_) {}
+    try {
+      final ledgerStreak = StudyActivityLedger.loadFrom(
+        ws.repository,
+      ).currentStreakDays();
+      if (ledgerStreak > streak) streak = ledgerStreak;
+    } catch (_) {}
 
     DocumentSummary? recentBook;
     double? recentProgress;
@@ -201,6 +209,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => KnowledgeDigestScreen(workspace: widget.workspace),
+      ),
+    );
+    if (mounted) _refreshCockpitAndEmbedded();
+  }
+
+  Future<void> _openStudyInsights() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StudyInsightsScreen(workspace: widget.workspace),
       ),
     );
     if (mounted) _refreshCockpitAndEmbedded();
@@ -1917,6 +1934,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                               )
                             : null,
                         onOpenDigest: () => unawaited(_openKnowledgeDigest()),
+                        onOpenInsights: () => unawaited(_openStudyInsights()),
                       ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -1975,6 +1993,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                               )
                             : null,
                         onOpenDigest: () => unawaited(_openKnowledgeDigest()),
+                        onOpenInsights: () => unawaited(_openStudyInsights()),
                       ),
                     if (!todo.readOnly &&
                         todo.query.isEmpty &&

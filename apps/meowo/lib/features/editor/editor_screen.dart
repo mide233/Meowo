@@ -14,6 +14,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
+import '../study/study_activity_ledger.dart';
 import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
 import 'book_mindmap_synthesizer.dart';
@@ -209,11 +210,32 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   VoidCallback? _audioPageListener;
+  int? _lastObservedPageIndex;
+  String? _lastObservedPageId;
 
   void _syncAudioObservedPage(EditorController target) {
     final audio = _audioNotes;
     if (audio == null || target.isDisposed) return;
-    audio.setObservedPageIndex(target.pageIndex, pageId: target.page?.id);
+    final nextIdx = target.pageIndex;
+    final nextId = target.page?.id;
+    if (nextIdx == _lastObservedPageIndex && nextId == _lastObservedPageId) {
+      return;
+    }
+    final prevIdx = _lastObservedPageIndex;
+    _lastObservedPageIndex = nextIdx;
+    _lastObservedPageId = nextId;
+    audio.setObservedPageIndex(nextIdx, pageId: nextId);
+    if (prevIdx != null &&
+        nextIdx != prevIdx &&
+        target.meta.isBook &&
+        !target.readOnly) {
+      StudyActivityLedger.recordPageRead(
+        target.repository,
+        target.documentId,
+        nextIdx,
+        readOnly: target.readOnly,
+      );
+    }
   }
 
   void _attachAudioController(EditorController target) {
@@ -243,6 +265,8 @@ class EditorScreenState extends State<EditorScreen>
         if (!target.isDisposed) target.setAudioDimmedElementIds(dimmed);
       },
     );
+    _lastObservedPageIndex = target.pageIndex;
+    _lastObservedPageId = target.page?.id;
     audio.setObservedPageIndex(target.pageIndex, pageId: target.page?.id);
     target.onElementCommitted = (pageIdx, elementId) {
       audio.recordElementCue(
