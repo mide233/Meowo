@@ -801,9 +801,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                 );
                               }
 
+                              final showEndDropTarget =
+                                  !controller.readOnly &&
+                                  pages.length > 1 &&
+                                  entries.any(
+                                    (e) => controller.canReorderPage(e.index),
+                                  );
                               final itemCount =
-                                  entries.length +
-                                  (controller.readOnly ? 0 : 1);
+                                  entries.length + (showEndDropTarget ? 1 : 0);
                               final Widget content;
                               if (_listView) {
                                 content = ListView.separated(
@@ -1040,27 +1045,29 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Tooltip(
-                  message: controller.meta.isInfinite
-                      ? l10n.infiniteAddSheet
-                      : l10n.addNotePage,
-                  child: OutlinedButton(
-                    key: const ValueKey('page-picker-add-note'),
-                    onPressed: controller.readOnly ? null : _insertNotePage,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(
-                        MeowoControl.compactHeight,
-                        MeowoControl.compactHeight,
+                MergeSemantics(
+                  child: Tooltip(
+                    message: controller.meta.isInfinite
+                        ? l10n.infiniteAddSheet
+                        : l10n.addNotePage,
+                    child: OutlinedButton(
+                      key: const ValueKey('page-picker-add-note'),
+                      onPressed: controller.readOnly ? null : _insertNotePage,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(
+                          MeowoControl.compactHeight,
+                          MeowoControl.compactHeight,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: MeowoSurface.blockColor(scheme),
+                        side: BorderSide.none,
+                        shape: MeowoSurface.superellipse(MeowoRadius.sm),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      backgroundColor: MeowoSurface.blockColor(scheme),
-                      side: BorderSide.none,
-                      shape: MeowoSurface.superellipse(MeowoRadius.sm),
-                    ),
-                    child: const Icon(
-                      Icons.note_add_outlined,
-                      size: MeowoIconSize.sm,
+                      child: const Icon(
+                        Icons.note_add_outlined,
+                        size: MeowoIconSize.sm,
+                      ),
                     ),
                   ),
                 ),
@@ -1364,8 +1371,12 @@ String _pageTileSemanticLabel(
   String pageToken,
   int displayIndex,
   int totalPages,
-  String annotations,
-) {
+  String annotations, {
+  bool isNamedSheet = false,
+}) {
+  if (isNamedSheet) {
+    return '$pageToken (${displayIndex + 1}/$totalPages), $annotations';
+  }
   final numericLabel = l10n.pageTileSemantic(
     displayIndex + 1,
     totalPages,
@@ -1554,6 +1565,7 @@ class _PageTileState extends State<_PageTile> {
         widget.displayIndex,
         widget.totalPages,
         annotations,
+        isNamedSheet: isInfinite || summary.title.isNotEmpty,
       ),
       if (widget.bookmarked) l10n.bookmarkMarker,
     ].join(' · ');

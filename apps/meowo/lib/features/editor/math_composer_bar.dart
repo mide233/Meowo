@@ -92,11 +92,23 @@ class _MathComposerBarState extends State<MathComposerBar> {
                       padding: const EdgeInsets.only(right: 4),
                       child: ChoiceChip(
                         key: ValueKey('math-cat-${cat.name}'),
+                        showCheckmark: false,
+                        side: BorderSide.none,
+                        backgroundColor: MeowoSurface.cardColor(scheme),
+                        selectedColor: scheme.primaryContainer,
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         label: Text(
                           _categoryLabel(l10n, cat),
-                          style: const TextStyle(fontSize: 11.5),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: _category == cat
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurfaceVariant,
+                            fontWeight: _category == cat
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
                         ),
                         selected: _category == cat,
                         onSelected: (_) => setState(() => _category = cat),

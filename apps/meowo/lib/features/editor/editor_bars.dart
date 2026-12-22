@@ -2512,66 +2512,46 @@ class EditorBottomBar extends StatelessWidget {
                         PopupMenuItem(
                           value: 'text',
                           enabled: !controller.readOnly,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(Icons.title, size: 20),
-                            title: Text(l10n.insertText),
+                          child: MeowoMenuRow(
+                            icon: Icons.title,
+                            label: l10n.insertText,
                           ),
                         ),
                         PopupMenuItem(
                           value: 'image',
                           enabled: !controller.readOnly,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(Icons.image_outlined, size: 20),
-                            title: Text(l10n.insertImage),
+                          child: MeowoMenuRow(
+                            icon: Icons.image_outlined,
+                            label: l10n.insertImage,
                           ),
                         ),
                         PopupMenuItem(
                           value: 'attachment',
                           enabled: !controller.readOnly,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(Icons.attach_file, size: 20),
-                            title: Text(l10n.insertAttachment),
+                          child: MeowoMenuRow(
+                            icon: Icons.attach_file,
+                            label: l10n.insertAttachment,
                           ),
                         ),
                         PopupMenuItem(
                           key: const ValueKey('insert-stamps'),
                           value: 'stamps',
                           enabled: !controller.readOnly,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(
-                              Icons.auto_awesome_outlined,
-                              size: 20,
-                            ),
-                            title: Text(l10n.stampsTitle),
+                          child: MeowoMenuRow(
+                            icon: Icons.auto_awesome_outlined,
+                            label: l10n.stampsTitle,
                           ),
                         ),
                         PopupMenuItem(
                           key: const ValueKey('insert-ruler'),
                           value: 'ruler',
                           enabled: !controller.readOnly,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: Icon(
-                              Icons.straighten_rounded,
-                              size: 20,
-                              color: controller.brushState.rulerOpen
-                                  ? scheme.primary
-                                  : null,
-                            ),
-                            title: Text(
-                              controller.brushState.rulerOpen
-                                  ? l10n.rulerHide
-                                  : l10n.toolRuler,
-                            ),
+                          child: MeowoMenuRow(
+                            icon: Icons.straighten_rounded,
+                            label: controller.brushState.rulerOpen
+                                ? l10n.rulerHide
+                                : l10n.toolRuler,
+                            selected: controller.brushState.rulerOpen,
                           ),
                         ),
                         PopupMenuItem(
@@ -2580,11 +2560,9 @@ class EditorBottomBar extends StatelessWidget {
                               !controller.readOnly &&
                               !infinite &&
                               !controller.isBookSourcePage,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(Icons.notes, size: 20),
-                            title: Text(l10n.insertBody),
+                          child: MeowoMenuRow(
+                            icon: Icons.notes,
+                            label: l10n.insertBody,
                           ),
                         ),
                         PopupMenuItem(
@@ -2595,11 +2573,9 @@ class EditorBottomBar extends StatelessWidget {
                               !infinite &&
                               !controller.isBookSourcePage &&
                               controller.page?.body != null,
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(Icons.format_size, size: 20),
-                            title: Text(l10n.bodyTextStyle),
+                          child: MeowoMenuRow(
+                            icon: Icons.format_size,
+                            label: l10n.bodyTextStyle,
                           ),
                         ),
                       ],
@@ -2822,7 +2798,7 @@ class EditorBottomBar extends StatelessWidget {
                       top: 0,
                       bottom: 0,
                       end: 0,
-                      width: 24,
+                      width: 28,
                       child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(

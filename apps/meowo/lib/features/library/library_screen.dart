@@ -1584,47 +1584,30 @@ class LibraryScreenState extends State<LibraryScreen> {
       itemBuilder: (context) => [
         PopupMenuItem(
           value: ImportKind.pdf,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(
-              Icons.picture_as_pdf_outlined,
-              size: MeowoIconSize.sm,
-            ),
-            title: Text(l10n.importPdf),
+          child: MeowoMenuRow(
+            icon: Icons.picture_as_pdf_outlined,
+            label: l10n.importPdf,
           ),
         ),
         PopupMenuItem(
           value: ImportKind.epub,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(
-              Icons.menu_book_outlined,
-              size: MeowoIconSize.sm,
-            ),
-            title: Text(l10n.importEpub),
+          child: MeowoMenuRow(
+            icon: Icons.menu_book_outlined,
+            label: l10n.importEpub,
           ),
         ),
         PopupMenuItem(
           value: ImportKind.markdown,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.code, size: MeowoIconSize.sm),
-            title: Text(l10n.importMarkdown),
+          child: MeowoMenuRow(
+            icon: Icons.code,
+            label: l10n.importMarkdown,
           ),
         ),
         PopupMenuItem(
           value: ImportKind.meowo,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(
-              Icons.inventory_2_outlined,
-              size: MeowoIconSize.sm,
-            ),
-            title: Text(l10n.importMeowo),
+          child: MeowoMenuRow(
+            icon: Icons.inventory_2_outlined,
+            label: l10n.importMeowo,
           ),
         ),
       ],

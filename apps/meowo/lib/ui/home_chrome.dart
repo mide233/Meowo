@@ -172,24 +172,27 @@ class MeowoMenuRow extends StatelessWidget {
     required this.icon,
     required this.label,
     this.destructive = false,
+    this.selected = false,
   });
 
   final IconData icon;
   final String label;
   final bool destructive;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = destructive ? scheme.error : scheme.onSurface;
+    final color = destructive
+        ? scheme.error
+        : (selected ? scheme.primary : scheme.onSurface);
+    final iconColor = destructive
+        ? scheme.error
+        : (selected ? scheme.primary : scheme.onSurfaceVariant);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          icon,
-          size: MeowoIconSize.sm,
-          color: destructive ? scheme.error : scheme.onSurfaceVariant,
-        ),
+        Icon(icon, size: MeowoIconSize.sm, color: iconColor),
         const SizedBox(width: 10),
         Flexible(
           child: Text(
