@@ -2582,6 +2582,10 @@ class _FolderTile extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.cancel)),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(l10n.delete),
           ),

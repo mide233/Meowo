@@ -340,7 +340,7 @@ class _BookSearchSheetState extends State<BookSearchSheet> {
         Container(
           key: ValueKey('search-group-$sourceIndex'),
           width: double.infinity,
-          color: scheme.surfaceContainerHigh,
+          color: MeowoSurface.floatingTileColor(scheme),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Text(
             '${l10n.readingProgressFormat(pageToken, controller.pages.length)} · $label',

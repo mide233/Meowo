@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'ink_geometry.dart';
 import 'page_painter.dart';
@@ -99,7 +100,7 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
                 height: 220,
                 width: double.infinity,
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLowest,
+                  color: MeowoSurface.cardColor(scheme),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: scheme.outlineVariant),
                 ),
@@ -132,11 +133,19 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
                   ),
                   IconButton(
                     tooltip: l10n.flipHorizontal,
+                    isSelected: _flipH,
+                    style: IconButton.styleFrom(
+                      backgroundColor: _flipH ? scheme.secondaryContainer : null,
+                    ),
                     onPressed: () => setState(() => _flipH = !_flipH),
                     icon: const Icon(Icons.flip),
                   ),
                   IconButton(
                     tooltip: l10n.flipVertical,
+                    isSelected: _flipV,
+                    style: IconButton.styleFrom(
+                      backgroundColor: _flipV ? scheme.secondaryContainer : null,
+                    ),
                     onPressed: () => setState(() => _flipV = !_flipV),
                     icon: const Icon(Icons.flip_camera_android),
                   ),

@@ -157,7 +157,13 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
           ),
         ),
         const SizedBox(width: 8),
-        Text(value, maxLines: 1, style: Theme.of(context).textTheme.bodySmall),
+        Text(
+          value,
+          maxLines: 1,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
       ],
     );
   }
@@ -207,24 +213,32 @@ class _TextStyleDialogState extends State<_TextStyleDialog> {
       button: true,
       selected: selected,
       label: name,
-      child: InkWell(
-        key: ValueKey('text-style-color-${colorToHex(color)}'),
-        customBorder: const CircleBorder(),
-        onTap: () => setState(() => _color = color),
-        child: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected ? scheme.primary : scheme.outlineVariant,
-              width: selected ? 3 : 1,
+      child: Tooltip(
+        message: name,
+        excludeFromSemantics: true,
+        child: InkWell(
+          key: ValueKey('text-style-color-${colorToHex(color)}'),
+          customBorder: const CircleBorder(),
+          onTap: () => setState(() => _color = color),
+          child: AnimatedContainer(
+            duration: MeowoMotion.reduce(context)
+                ? Duration.zero
+                : MeowoMotion.exitFast,
+            curve: Curves.easeOutCubic,
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? scheme.primary : scheme.outlineVariant,
+                width: selected ? 3 : 1,
+              ),
             ),
+            child: selected
+                ? Icon(Icons.check, size: 18, color: checkColor)
+                : null,
           ),
-          child: selected
-              ? Icon(Icons.check, size: 18, color: checkColor)
-              : null,
         ),
       ),
     );

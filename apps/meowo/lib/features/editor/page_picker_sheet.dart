@@ -403,6 +403,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           ),
           FilledButton(
             key: const ValueKey('page-delete-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(l10n.delete),
           ),
