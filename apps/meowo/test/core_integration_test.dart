@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, Offset;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/errors.dart';
@@ -11,6 +11,7 @@ import 'package:meowo/data/db_worker.dart';
 import 'package:meowo/data/export_models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/platform/open_temp_cleanup.dart';
 
 import 'test_helpers.dart';
@@ -1226,5 +1227,65 @@ void main() {
       expect(freshReport.deletedLeaves, 0);
       expect(freshExport.existsSync(), isTrue);
     });
+  });
+
+  test('infinite canvas multi-sheet create, draw, reorder, delete saves through native core', () async {
+    final harness = await createHarness();
+    addTearDown(harness.dispose);
+    final repo = harness.repository;
+
+    final created = repo.createDocument(
+      title: 'OneNote Multi-Sheet Canvas',
+      kind: DocumentKind.infinite,
+      background: PageBackground.dotted,
+    );
+    final docId = created.document.id;
+    final controller = EditorController(
+      repository: repo,
+      opened: created,
+      readOnly: false,
+    );
+    await controller.initialize();
+
+    // Draw a 4th-quadrant stroke on Sheet 1, then add Sheet 2 and draw on it.
+    controller.addStroke(
+      const [Offset(120, 140), Offset(1400, 920)],
+      const [0.5, 0.7],
+      false,
+    );
+    expect(controller.addPageAfterCurrent(background: PageBackground.grid), isTrue);
+    expect(controller.pages.length, 2);
+    expect(controller.pageIndex, 1);
+
+    controller.addStroke(
+      const [Offset(40, 60), Offset(640, 480)],
+      const [0.6, 0.6],
+      false,
+    );
+    expect(await controller.flush(), isTrue);
+    expect(controller.saveStatus, SaveStatus.saved);
+
+    // Duplicate Sheet 2 -> 3 sheets, reorder, then delete Sheet 2 -> 2 sheets.
+    expect(controller.duplicateCurrentPage(), isTrue);
+    expect(controller.pages.length, 3);
+    expect(controller.reorderPage(2, 0), isTrue);
+    expect(await controller.flush(), isTrue);
+    expect(controller.saveStatus, SaveStatus.saved);
+
+    expect(await controller.goToPage(0), isTrue);
+    expect(controller.deleteCurrentPage(), isTrue);
+    expect(controller.pages.length, 2);
+    expect(await controller.flush(), isTrue);
+    expect(controller.saveStatus, SaveStatus.saved);
+    controller.dispose();
+
+    // Reopen from SQLite and confirm both sheets & strokes survived round-trip.
+    final reopened = repo.openDocument(docId);
+    expect(reopened.document.kind, DocumentKind.infinite);
+    expect(reopened.pages.length, 2);
+    final sheet1 = repo.getPage(docId, pageId: reopened.pages[0].id);
+    final sheet2 = repo.getPage(docId, pageId: reopened.pages[1].id);
+    expect(sheet1.layers.first.elements, hasLength(1));
+    expect(sheet2.layers.first.elements, hasLength(1));
   });
 }

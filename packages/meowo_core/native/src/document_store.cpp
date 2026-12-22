@@ -2182,17 +2182,18 @@ SaveDocumentResult save_document_in_db(
     }
     const auto active_pages = active_doc_page_ids(db, document_id);
     page_count = static_cast<int64_t>(active_pages.size());
-    if (kind == "infinite" && page_count != 1) {
-      throw CoreError("invalid_structure",
-                      "Infinite documents must have exactly one page");
-    }
-    if (kind == "paged") {
+    if (kind == "paged" || kind == "infinite") {
       if (page_count == 0) {
         throw CoreError("invalid_structure",
-                        "Paged documents need at least one page");
+                        kind == "infinite"
+                            ? "Infinite documents need at least one sheet"
+                            : "Paged documents need at least one page");
       }
       if (page_count > kMaxPagedPages) {
-        throw CoreError("page_limit", "Paged documents cannot exceed 500 pages");
+        throw CoreError("page_limit",
+                        kind == "infinite"
+                            ? "Infinite documents cannot exceed 500 sheets"
+                            : "Paged documents cannot exceed 500 pages");
       }
     }
     if (page_count == 0) {

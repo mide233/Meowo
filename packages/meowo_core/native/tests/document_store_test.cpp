@@ -159,15 +159,43 @@ TEST(DocumentStore, EnforcesPagedAndInfinitePageRules) {
                                    {"kind", "infinite"}});
   const std::string infinite_id = infinite["document"]["id"];
   const std::string infinite_page = infinite["pages"][0]["id"];
+  // Deleting the only sheet is still rejected atomically.
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", infinite_id},
                                {"deletePages", json::array({infinite_page})}}),
                     "invalid_structure");
+
+  // OneNote-style multi-sheet infinite canvas: adding, reordering, and deleting
+  // sheets persists cleanly up to kMaxPagedPages (500).
+  core.call({{"op", "save_document"}, {"documentId", infinite_id},
+             {"upsertPages", json::array({json{
+                  {"id", "second"}, {"index", 1}, {"width", 595.0},
+                  {"height", 842.0}, {"background", "grid"},
+                  {"isNotePage", false}, {"body", nullptr}}})},
+             {"upsertLayers", json::array({json{
+                  {"id", "second-layer"}, {"pageId", "second"}, {"index", 0},
+                  {"name", ""}, {"visible", true}, {"locked", false},
+                  {"opacity", 1.0}}})},
+             {"pageOrder", json::array({infinite_page, "second"})}});
+  const json reopened_inf = core.call({{"op", "open_document"}, {"id", infinite_id}});
+  ASSERT_EQ(reopened_inf["pages"].size(), 2u);
+  EXPECT_EQ(reopened_inf["pages"][1]["id"], "second");
+  EXPECT_EQ(reopened_inf["pages"][1]["background"], "grid");
+
+  // Reordering sheets and deleting the extra sheet back down to 1 succeeds.
+  core.call({{"op", "save_document"}, {"documentId", infinite_id},
+             {"pageOrder", json::array({"second", infinite_page})}});
+  EXPECT_EQ(core.call({{"op", "open_document"}, {"id", infinite_id}})["pages"][0]["id"],
+            "second");
+  core.call({{"op", "save_document"}, {"documentId", infinite_id},
+             {"deletePages", json::array({"second"})},
+             {"pageOrder", json::array({infinite_page})}});
+  EXPECT_EQ(core.call({{"op", "open_document"}, {"id", infinite_id}})["pages"].size(), 1u);
+
+  // Exceeding 500 sheets on an infinite canvas is rejected atomically.
   EXPECT_CORE_ERROR(core.call({{"op", "save_document"}, {"documentId", infinite_id},
-                               {"upsertPages", json::array({json{
-                                    {"id", "second"}, {"index", 1}, {"width", 300.0},
-                                    {"height", 400.0}, {"background", "blank"},
-                                    {"isNotePage", false}, {"body", nullptr}}})}}),
-                    "invalid_structure");
+                               {"upsertPages", extra}}),
+                    "page_limit");
+  EXPECT_EQ(core.call({{"op", "open_document"}, {"id", infinite_id}})["pages"].size(), 1u);
 }
 
 TEST(DocumentStore, RejectsMalformedRequestsAndUnknownDocuments) {

@@ -227,6 +227,21 @@ class _MeowoShellState extends State<MeowoShell>
   EditorController? _renderedEditorTab;
   EditorController? _renderedSecondaryTab;
   ui.Image? _closingEditorSnapshot;
+  final List<ui.Image> _retiredClosingSnapshots = [];
+
+  void _retireClosingEditorSnapshot([ui.Image? snapshot]) {
+    final target = snapshot ?? _closingEditorSnapshot;
+    if (snapshot == null) {
+      _closingEditorSnapshot = null;
+    }
+    if (target == null) return;
+    _retiredClosingSnapshots.add(target);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredClosingSnapshots.remove(target)) {
+        target.dispose();
+      }
+    });
+  }
   String _lastShellKey = 'shell-library';
   String? _lastActiveDocId;
   _ShellTransitionKind _shellTransition = _ShellTransitionKind.enterDocument;
@@ -290,8 +305,7 @@ class _MeowoShellState extends State<MeowoShell>
                   workspace.activeTab == null) {
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
-                _closingEditorSnapshot?.dispose();
-                _closingEditorSnapshot = null;
+                _retireClosingEditorSnapshot();
               }
             });
             if (status == AnimationStatus.dismissed &&
@@ -382,6 +396,10 @@ class _MeowoShellState extends State<MeowoShell>
     _observedReaderModeTab = null;
     _closingEditorSnapshot?.dispose();
     _closingEditorSnapshot = null;
+    for (final snapshot in _retiredClosingSnapshots) {
+      snapshot.dispose();
+    }
+    _retiredClosingSnapshots.clear();
     _editorFadeClose.dispose();
     _editorFadeEnter.dispose();
     _shellCurve.dispose();
@@ -404,8 +422,9 @@ class _MeowoShellState extends State<MeowoShell>
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final ratio = dpr >= 2.5 ? 0.75 : 1.0;
       final image = renderObject.toImageSync(pixelRatio: ratio);
-      _closingEditorSnapshot?.dispose();
+      final previous = _closingEditorSnapshot;
       _closingEditorSnapshot = image;
+      _retireClosingEditorSnapshot(previous);
     } catch (_) {
       // Safe fallback in headless tests.
     }
@@ -632,8 +651,7 @@ class _MeowoShellState extends State<MeowoShell>
               } finally {
                 if (workspace.activeTab != null) {
                   _pendingCloseToLibrary = false;
-                  _closingEditorSnapshot?.dispose();
-                  _closingEditorSnapshot = null;
+                  _retireClosingEditorSnapshot();
                 }
                 if (workspace.activeTab == null ||
                     workspace.activeTab?.documentId == previousDocId) {
@@ -665,8 +683,7 @@ class _MeowoShellState extends State<MeowoShell>
             _renderedEditorTab = currentTab;
             _renderedSecondaryTab = companionTab;
             if (_closingEditorSnapshot != null) {
-              _closingEditorSnapshot?.dispose();
-              _closingEditorSnapshot = null;
+              _retireClosingEditorSnapshot();
             }
           } else {
             if (_renderedEditorTab != null && _renderedEditorTab!.isDisposed) {
@@ -785,8 +802,7 @@ class _MeowoShellState extends State<MeowoShell>
               if (!enteringDoc) {
                 _renderedEditorTab = null;
                 _renderedSecondaryTab = null;
-                _closingEditorSnapshot?.dispose();
-                _closingEditorSnapshot = null;
+                _retireClosingEditorSnapshot();
                 workspace.releaseBackgroundTabResources();
               }
             } else if (enteringDoc) {

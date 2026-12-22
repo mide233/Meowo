@@ -354,8 +354,9 @@ class EditorScreenState extends State<EditorScreen>
           _lastTransitionDocId != widget.controller.documentId) {
         _lastTransitionDocId = widget.controller.documentId;
         if (MeowoMotion.reduce(context)) {
-          _outgoingSnapshot?.dispose();
+          final previous = _outgoingSnapshot;
           _outgoingSnapshot = null;
+          _retireOutgoingSnapshot(previous);
           _tabTransitionController.value = 1.0;
         } else {
           _tabTransitionController.duration =
