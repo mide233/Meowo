@@ -76,7 +76,7 @@ void main() {
       expect(find.byKey(const ValueKey('memo-rediscover-card')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('memo-rediscover-close')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('memo-rediscover-card')), findsNothing);
     });
   });

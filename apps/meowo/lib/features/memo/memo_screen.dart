@@ -688,8 +688,11 @@ class MemoScreenState extends State<MemoScreen> {
     if (tags.isEmpty && activeTag == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final tagStripHeight = MediaQuery.textScalerOf(
+      context,
+    ).scale(36.0).clamp(36.0, 64.0);
     return SizedBox(
-      height: 36,
+      height: tagStripHeight,
       child: ListView(
         key: const ValueKey('memo-tag-filter-strip'),
         scrollDirection: Axis.horizontal,
@@ -1355,23 +1358,26 @@ class MemoScreenState extends State<MemoScreen> {
               if (memoController.tags.isNotEmpty ||
                   memoController.selectedTag != null)
                 const SizedBox(height: 4),
-              if (!_rediscoverDismissed &&
-                  MediaQuery.viewInsetsOf(context).bottom == 0 &&
-                  memos.length >= 3 &&
-                  memoController.query.isEmpty &&
-                  memoController.selectedTag == null &&
-                  !memoController.pinnedOnly)
-                Builder(
-                  builder: (context) {
-                    // Prefer memos with readable text so sketch-only memos don't
-                    // render an empty card; pin selection by stable memo.id.
-                    final textMemos = [
-                      for (final item in memos)
-                        if (item.basicMarkdown.trim().isNotEmpty ||
-                            item.detailMarkdown.trim().isNotEmpty)
-                          item,
-                    ];
-                    if (textMemos.isEmpty) return const SizedBox.shrink();
+              Builder(
+                builder: (context) {
+                  final showRediscover =
+                      !_rediscoverDismissed &&
+                      MediaQuery.viewInsetsOf(context).bottom == 0 &&
+                      memos.length >= 3 &&
+                      memoController.query.isEmpty &&
+                      memoController.selectedTag == null &&
+                      !memoController.pinnedOnly;
+                  final textMemos = showRediscover
+                      ? [
+                          for (final item in memos)
+                            if (item.basicMarkdown.trim().isNotEmpty ||
+                                item.detailMarkdown.trim().isNotEmpty)
+                              item,
+                        ]
+                      : const <MemoItemModel>[];
+                  final visible = showRediscover && textMemos.isNotEmpty;
+                  Widget card = const SizedBox.shrink();
+                  if (visible) {
                     final current = textMemos
                         .where((item) => item.id == _rediscoverMemoId)
                         .firstOrNull;
@@ -1386,7 +1392,7 @@ class MemoScreenState extends State<MemoScreen> {
                         .replaceAll(_kRediscoverPunctRe, ' ')
                         .replaceAll(_kRediscoverSpaceRe, ' ')
                         .trim();
-                    return Padding(
+                    card = Padding(
                       padding: EdgeInsets.fromLTRB(
                         wide ? 28 : 14,
                         2,
@@ -1493,8 +1499,15 @@ class MemoScreenState extends State<MemoScreen> {
                         ),
                       ),
                     );
-                  },
-                ),
+                  }
+                  return MeowoReveal(
+                    visible: visible,
+                    slideOffset: const Offset(0, -0.18),
+                    alignment: Alignment.topCenter,
+                    child: card,
+                  );
+                },
+              ),
               Expanded(
                 child: memos.isEmpty
                     ? Center(
@@ -1504,24 +1517,30 @@ class MemoScreenState extends State<MemoScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.chat_bubble_outline_rounded,
+                                memoController.query.trim().isNotEmpty
+                                    ? Icons.search_off_rounded
+                                    : Icons.chat_bubble_outline_rounded,
                                 size: 56,
                                 color: scheme.outline,
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                l10n.memoEmptyTitle,
+                                memoController.query.trim().isNotEmpty
+                                    ? l10n.searchNoResults
+                                    : l10n.memoEmptyTitle,
                                 style: Theme.of(context).textTheme.titleMedium,
                                 textAlign: TextAlign.center,
                               ),
-                              const SizedBox(height: 6),
-                              Text(
-                                l10n.memoEmptyBody,
-                                textAlign: TextAlign.center,
-                                style: MeowoType.bodyStyle(
-                                  scheme.onSurfaceVariant,
+                              if (memoController.query.trim().isEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  l10n.memoEmptyBody,
+                                  textAlign: TextAlign.center,
+                                  style: MeowoType.bodyStyle(
+                                    scheme.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),

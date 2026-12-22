@@ -2683,25 +2683,85 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> bulkFavorite(Iterable<String> ids, bool favorite) async {
-    repository.bulkDocumentAction(ids, favorite ? 'favorite' : 'unfavorite');
+    final list = ids.toList();
+    repository.bulkDocumentAction(list, favorite ? 'favorite' : 'unfavorite');
+    var updated = false;
+    for (final id in list) {
+      final cached = _knownActiveDocs[id];
+      if (cached != null && cached.favorite != favorite) {
+        _knownActiveDocs[id] = DocumentSummary(
+          id: cached.id,
+          title: cached.title,
+          kind: cached.kind,
+          folderId: cached.folderId,
+          favorite: favorite,
+          createdAt: cached.createdAt,
+          updatedAt: cached.updatedAt,
+          lastOpened: cached.lastOpened,
+          deletedAt: cached.deletedAt,
+          pageCount: cached.pageCount,
+          bookFormat: cached.bookFormat,
+          author: cached.author,
+          snippets: cached.snippets,
+        );
+        updated = true;
+      }
+    }
+    if (updated) _recomputeActiveCountsFromCache();
     await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkTrash(Iterable<String> ids) async {
     final list = ids.toList();
     await _flushTabs(list);
-    repository.bulkDocumentAction(list, 'trash');
+    final updatedCount = repository.bulkDocumentAction(list, 'trash');
     _dropTabs(list);
+    var removedKnown = 0;
+    for (final id in list) {
+      if (_knownActiveDocs.remove(id) != null) removedKnown++;
+    }
+    _trashDocumentCount += updatedCount > 0 ? updatedCount : removedKnown;
+    if (removedKnown > 0) _recomputeActiveCountsFromCache();
     await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkRestore(Iterable<String> ids) async {
-    repository.bulkDocumentAction(ids, 'restore');
+    final list = ids.toList();
+    final updatedCount = repository.bulkDocumentAction(list, 'restore');
+    if (updatedCount > 0) {
+      _trashDocumentCount = math.max(0, _trashDocumentCount - updatedCount);
+    }
     await refresh(reloadReadingProgress: false);
   }
 
   Future<void> bulkMove(Iterable<String> ids, String? folderId) async {
-    repository.bulkDocumentAction(ids, 'move', folderId: folderId ?? '');
+    final list = ids.toList();
+    repository.bulkDocumentAction(list, 'move', folderId: folderId ?? '');
+    final normalizedFolder =
+        (folderId != null && folderId.isNotEmpty) ? folderId : null;
+    var updated = false;
+    for (final id in list) {
+      final cached = _knownActiveDocs[id];
+      if (cached != null && cached.folderId != normalizedFolder) {
+        _knownActiveDocs[id] = DocumentSummary(
+          id: cached.id,
+          title: cached.title,
+          kind: cached.kind,
+          folderId: normalizedFolder,
+          favorite: cached.favorite,
+          createdAt: cached.createdAt,
+          updatedAt: cached.updatedAt,
+          lastOpened: cached.lastOpened,
+          deletedAt: cached.deletedAt,
+          pageCount: cached.pageCount,
+          bookFormat: cached.bookFormat,
+          author: cached.author,
+          snippets: cached.snippets,
+        );
+        updated = true;
+      }
+    }
+    if (updated) _recomputeActiveCountsFromCache();
     await refresh(reloadReadingProgress: false);
   }
 
@@ -2711,6 +2771,15 @@ class WorkspaceController extends ChangeNotifier {
     final purged = repository.bulkPurgeDocuments(list);
     _cleanupPurgedDocumentSettings(purged);
     _dropTabs(purged);
+    var removedKnown = 0;
+    for (final id in purged) {
+      if (_knownActiveDocs.remove(id) != null) removedKnown++;
+    }
+    final purgedFromTrash = purged.length - removedKnown;
+    if (purgedFromTrash > 0) {
+      _trashDocumentCount = math.max(0, _trashDocumentCount - purgedFromTrash);
+    }
+    if (removedKnown > 0) _recomputeActiveCountsFromCache();
     await refresh(reloadReadingProgress: false);
   }
 
@@ -2718,6 +2787,7 @@ class WorkspaceController extends ChangeNotifier {
     final ids = repository.emptyTrash();
     _cleanupPurgedDocumentSettings(ids);
     _dropTabs(ids);
+    _trashDocumentCount = 0;
     await refresh(reloadReadingProgress: false);
   }
 

@@ -1038,8 +1038,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       );
     }
 
+    final chipStripHeight = MediaQuery.textScalerOf(
+      context,
+    ).scale(36.0).clamp(36.0, 64.0);
     return SizedBox(
-      height: 36,
+      height: chipStripHeight,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
@@ -2232,22 +2235,30 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            _currentHeadingIcon(),
+                            todo.query.trim().isNotEmpty
+                                ? Icons.search_off_rounded
+                                : _currentHeadingIcon(),
                             size: 56,
                             color: scheme.outline,
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            l10n.todoEmptyTitle,
+                            todo.query.trim().isNotEmpty
+                                ? l10n.searchNoResults
+                                : l10n.todoEmptyTitle,
                             style: Theme.of(context).textTheme.titleMedium,
                             textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            l10n.todoEmptyBody,
-                            textAlign: TextAlign.center,
-                            style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                          ),
+                          if (todo.query.trim().isEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              l10n.todoEmptyBody,
+                              textAlign: TextAlign.center,
+                              style: MeowoType.bodyStyle(
+                                scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

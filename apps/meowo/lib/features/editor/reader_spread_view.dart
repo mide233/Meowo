@@ -507,12 +507,8 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     _loadingIds.add(summary.id);
     final pageId = summary.id;
     unawaited(
-      Future<PageModel>(
-            () => controller.repository.getPage(
-              controller.documentId,
-              pageId: pageId,
-            ),
-          )
+      controller.repository
+          .getPageAsync(controller.documentId, pageId: pageId)
           .then((model) {
             _loadingIds.remove(pageId);
             if (!mounted || controller.isDisposed) return;

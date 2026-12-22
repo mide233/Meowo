@@ -641,13 +641,15 @@ class _FloatingNavItem extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: MeowoType.labelStyle(
-                        color,
-                        weight: selected ? FontWeight.w600 : FontWeight.w500,
+                    child: ExcludeSemantics(
+                      child: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MeowoType.labelStyle(
+                          color,
+                          weight: selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
                       ),
                     ),
                   ),

@@ -2455,7 +2455,7 @@ class EditorController extends ChangeNotifier {
     _debugReaderPageLoads++;
     PageModel? result;
     try {
-      final loaded = repository.getPage(documentId, pageId: pageId);
+      final loaded = await repository.getPageAsync(documentId, pageId: pageId);
       if (_disposed) {
         _finishReaderPageLoad(task, pageId, null);
         return;

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
@@ -135,10 +136,13 @@ Future<ExcerptCaptureResult?> showExcerptCaptureSheet(
   if (cleanExcerpt.isEmpty) return null;
 
   final wide = MediaQuery.sizeOf(context).width >= 680;
+  final resolvedTitle = sourceTitle.trim().isNotEmpty
+      ? sourceTitle.trim()
+      : context.l10n.untitled;
   final widget = _ExcerptCaptureDialogBody(
     workspace: workspace,
     sourceDocId: sourceDocId,
-    sourceTitle: sourceTitle,
+    sourceTitle: resolvedTitle,
     sourcePageIndex: sourcePageIndex,
     isInfiniteSource: isInfiniteSource,
     excerpt: cleanExcerpt,
@@ -507,38 +511,27 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
           Row(
             children: [
               Expanded(
-                child: SegmentedButton<ExcerptCaptureTab>(
+                child: MeowoSegmentedControl<ExcerptCaptureTab>(
                   key: const ValueKey('capture-tab-switcher'),
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                  value: _tab,
+                  onChanged: (tab) => setState(() => _tab = tab),
                   segments: [
-                    ButtonSegment(
+                    MeowoSegment(
                       value: ExcerptCaptureTab.memo,
-                      icon: const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 16,
-                      ),
-                      label: Text(l10n.captureTabMemo),
+                      icon: Icons.chat_bubble_outline_rounded,
+                      label: l10n.captureTabMemo,
                     ),
-                    ButtonSegment(
+                    MeowoSegment(
                       value: ExcerptCaptureTab.todo,
-                      icon: const Icon(Icons.add_task_rounded, size: 16),
-                      label: Text(l10n.captureTabTodo),
+                      icon: Icons.add_task_rounded,
+                      label: l10n.captureTabTodo,
                     ),
-                    ButtonSegment(
+                    MeowoSegment(
                       value: ExcerptCaptureTab.note,
-                      icon: const Icon(Icons.note_add_outlined, size: 16),
-                      label: Text(l10n.captureTabNote),
+                      icon: Icons.note_add_outlined,
+                      label: l10n.captureTabNote,
                     ),
                   ],
-                  selected: {_tab},
-                  onSelectionChanged: (sel) {
-                    if (sel.isEmpty) return;
-                    setState(() => _tab = sel.first);
-                  },
                 ),
               ),
               if (widget.isDialog) ...[

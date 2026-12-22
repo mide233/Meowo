@@ -661,6 +661,27 @@ class MeowoRepository {
     return _parseResponse('get_page', () => decodePageMpk1(packed));
   }
 
+  /// Loads a page off the UI isolate via the persistent DB worker when running
+  /// on a real [MeowoRepository], preventing SQLite stalls during continuous
+  /// scroll and spread page turns. Subclasses (test fakes/overrides) fall back
+  /// to [getPage] so custom test doubles continue to work transparently.
+  Future<PageModel> getPageAsync(
+    String documentId, {
+    String? pageId,
+    int? pageIndex,
+  }) async {
+    if (runtimeType != MeowoRepository) {
+      return getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+    }
+    final args = <String, dynamic>{
+      'documentId': documentId,
+      'pageId': ?pageId,
+      if (pageId == null) 'pageIndex': ?pageIndex,
+    };
+    final packed = await _ensureDbWorker().getPagePacked(args);
+    return _parseResponse('get_page', () => decodePageMpk1(packed));
+  }
+
   Future<AssetInfo> addAssetFromFile(
     String documentId,
     String sourcePath, {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import '../core/errors.dart';
 import '../core/meowo_core.dart';
@@ -115,6 +116,37 @@ class NativeDbWorker {
     final data = response['data'];
     if (data is Map) return data.cast<String, dynamic>();
     return <String, dynamic>{};
+  }
+
+  /// Fetches a binary `MPK1` packed page off the UI isolate with zero-copy
+  /// [TransferableTypedData] handoff.
+  Future<Uint8List> getPagePacked(Map<String, dynamic> args) async {
+    await _ensureStarted();
+    final port = _sendPort;
+    if (_disposed || port == null) {
+      throw MeowoException('invalid_handle', 'DB worker has been closed.');
+    }
+    final id = _nextId++;
+    final completer = Completer<Map<String, dynamic>>();
+    _inflight[id] = completer;
+    port.send(<String, dynamic>{
+      'cmd': 'get_page_packed',
+      'id': id,
+      'args': args,
+    });
+    final response = await completer.future;
+    if (response['ok'] != true) {
+      throw MeowoException(
+        response['code'] as String? ?? 'internal_error',
+        response['message'] as String? ?? 'DB worker operation failed.',
+      );
+    }
+    final transfer = response['bytes'];
+    if (transfer is TransferableTypedData) {
+      return transfer.materialize().asUint8List();
+    }
+    if (transfer is Uint8List) return transfer;
+    throw MeowoException('bad_core', 'Invalid get_page_packed worker payload.');
   }
 
   /// Drops and restarts the underlying SQLite handle (e.g. after vault restore).
@@ -242,6 +274,14 @@ Future<void> _dbWorkerMain(
         final args = (raw['args'] as Map?)?.cast<String, dynamic>() ?? const {};
         final data = core!.call(op, args);
         config.responsePort.send({'id': id, 'ok': true, 'data': data});
+      } else if (cmd == 'get_page_packed') {
+        final args = (raw['args'] as Map?)?.cast<String, dynamic>() ?? const {};
+        final bytes = core!.getPagePacked(args);
+        config.responsePort.send({
+          'id': id,
+          'ok': true,
+          'bytes': TransferableTypedData.fromList([bytes]),
+        });
       }
     } on MeowoException catch (e) {
       config.responsePort.send({

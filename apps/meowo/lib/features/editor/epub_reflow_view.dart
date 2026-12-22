@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
+import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
@@ -41,7 +42,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   ui.Image? _pageImage;
   final List<ui.Image> _pendingDisposeImages = <ui.Image>[];
   bool _loading = true;
-  String? _error;
+  Object? _error;
   Size _lastLayoutSize = Size.zero;
   int _requestGeneration = 0;
   Timer? _debounce;
@@ -196,7 +197,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       if (!mounted || gen != _requestGeneration) return;
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _error = error;
       });
     }
   }
@@ -565,7 +566,8 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                l10n.errorPageLoadFailed,
+                                describeError(l10n, _error!),
+                                textAlign: TextAlign.center,
                                 style: TextStyle(color: _fgColor),
                               ),
                               const SizedBox(height: 8),

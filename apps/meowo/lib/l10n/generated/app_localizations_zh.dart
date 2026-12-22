@@ -109,7 +109,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noDocuments => '这里还没有文档';
 
   @override
-  String get noDocumentsBody => '创建一篇笔记，或导入 PDF、EPUB、Markdown 文件开始使用。';
+  String get noDocumentsBody => '创建一篇笔记，或导入 PDF、EPUB 与 Markdown 开始记录。';
 
   @override
   String get noSearchResults => '没有匹配的文档';

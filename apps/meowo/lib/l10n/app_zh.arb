@@ -33,7 +33,7 @@
   "deleteFolderBody": "该文件夹中的文档会移到“未分类”，子文件夹会提升到上一级。",
   "folderDepthLimit": "文件夹最多嵌套三级。",
   "noDocuments": "这里还没有文档",
-  "noDocumentsBody": "创建一篇笔记，或导入 PDF、EPUB、Markdown 文件开始使用。",
+  "noDocumentsBody": "创建一篇笔记，或导入 PDF、EPUB 与 Markdown 开始记录。",
   "noSearchResults": "没有匹配的文档",
   "noSearchResultsBody": "试试其他标题或关键词。",
   "noTrash": "回收站是空的",

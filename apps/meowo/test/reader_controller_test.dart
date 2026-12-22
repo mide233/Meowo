@@ -354,6 +354,14 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  Future<PageModel> getPageAsync(
+    String documentId, {
+    String? pageId,
+    int? pageIndex,
+  }) async =>
+      getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+
+  @override
   PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
     getPageCalls++;
     if (failGetPage) {
