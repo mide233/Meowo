@@ -1154,6 +1154,21 @@
   },
   "mindmapQuizUpToDate": "All Mindmap quiz cards are already in your deck",
   "mindmapQuizStudyNow": "Study Now",
+  "shapeDoubleArrow": "Double arrow",
+  "shapeRoundedRect": "Rounded rectangle",
+  "shapeDiamond": "Diamond",
+  "shapeTriangle": "Triangle",
+  "scribbleToErase": "Scribble to erase",
+  "scribbleToEraseSubtitle": "Scratch back-and-forth over ink to erase without switching tools",
+  "scribbleErased": "{count, plural, =1{Erased 1 stroke} other{Erased {count} strokes}}",
+  "@scribbleErased": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "smartStraightHighlighter": "Straighten highlighter",
+  "smartStraightHighlighterSubtitle": "Snap horizontal & vertical highlight lines cleanly on lift",
+  "strokeStyleAction": "Ink color & width",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

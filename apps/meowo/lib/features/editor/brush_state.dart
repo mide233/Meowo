@@ -14,6 +14,8 @@ import 'canvas_ruler.dart';
 class BrushState extends ChangeNotifier {
   BrushKind _penBrush = BrushKind.ballpoint;
   double _inkSmoothing = 0.35;
+  bool _scribbleToErase = true;
+  bool _smartStraightHighlighter = true;
 
   bool _zoomWindowOpen = false;
   Rect _zoomWindowBox = const Rect.fromLTWH(48, 120, 260, 110);
@@ -30,6 +32,8 @@ class BrushState extends ChangeNotifier {
 
   BrushKind get penBrush => _penBrush;
   double get inkSmoothing => _inkSmoothing;
+  bool get scribbleToErase => _scribbleToErase;
+  bool get smartStraightHighlighter => _smartStraightHighlighter;
   bool get zoomWindowOpen => _zoomWindowOpen;
   Rect get zoomWindowBox => _zoomWindowBox;
   double get zoomWindowScale => _zoomWindowScale;
@@ -68,6 +72,31 @@ class BrushState extends ChangeNotifier {
     final clamped = value.clamp(0.0, 1.0).toDouble();
     if ((clamped - _inkSmoothing).abs() < 1e-4) return;
     _inkSmoothing = clamped;
+    notifyListeners();
+  }
+
+  void setScribbleToErase(bool enabled) {
+    if (_scribbleToErase == enabled) return;
+    _scribbleToErase = enabled;
+    notifyListeners();
+  }
+
+  void setSmartStraightHighlighter(bool enabled) {
+    if (_smartStraightHighlighter == enabled) return;
+    _smartStraightHighlighter = enabled;
+    notifyListeners();
+  }
+
+  void hydrateInkGesturePrefs({
+    required bool scribbleToErase,
+    required bool smartStraightHighlighter,
+  }) {
+    if (_scribbleToErase == scribbleToErase &&
+        _smartStraightHighlighter == smartStraightHighlighter) {
+      return;
+    }
+    _scribbleToErase = scribbleToErase;
+    _smartStraightHighlighter = smartStraightHighlighter;
     notifyListeners();
   }
 

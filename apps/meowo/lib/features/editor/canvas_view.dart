@@ -11,12 +11,14 @@ import 'package:flutter/services.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
+import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'canvas_ruler.dart';
 import 'editor_controller.dart';
 import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
+import 'ink_gestures.dart';
 import 'ink_smoother.dart';
 import 'mindmap_presentation.dart';
 import 'mindmap_presentation_overlay.dart';
@@ -26,6 +28,7 @@ import 'reader_scroll_view.dart';
 import 'snap_guides.dart';
 import 'spatial_minimap.dart';
 import 'study_board_logic.dart';
+import 'text_style_dialog.dart';
 
 const double kInfiniteMinZoom = 0.1;
 const double kInfiniteMaxZoom = 8.0;
@@ -276,6 +279,7 @@ class CanvasViewState extends State<CanvasView>
   int _observedViewportFitGeneration = 0;
   int _observedCanvasFocusGeneration = 0;
   bool _tintPickerExpanded = false;
+  bool _strokeStylePickerExpanded = false;
   bool _minimapVisible = false;
   Rect? _cachedInfiniteCullWorld;
   bool _searchRevealScheduled = false;
@@ -567,6 +571,7 @@ class CanvasViewState extends State<CanvasView>
       _observedViewportFitGeneration = widget.controller.viewportFitGeneration;
       _observedCanvasFocusGeneration = widget.controller.canvasFocusGeneration;
       _tintPickerExpanded = false;
+      _strokeStylePickerExpanded = false;
       _cachedInfiniteCullWorld = null;
       _clearPendingSearchReveal();
       // Switching tabs/controllers is a different reading session: never leak
@@ -587,6 +592,7 @@ class CanvasViewState extends State<CanvasView>
       _cancelActiveGesture();
       _hoverCursor = null;
       _tintPickerExpanded = false;
+      _strokeStylePickerExpanded = false;
       _notifyLiveInk();
     }
     _scheduleRegionFocusIfNeeded();
@@ -656,8 +662,10 @@ class CanvasViewState extends State<CanvasView>
 
   void _onControllerChanged() {
     if (!mounted) return;
-    if (_tintPickerExpanded && !controller.hasSelection) {
+    if ((_tintPickerExpanded || _strokeStylePickerExpanded) &&
+        !controller.hasSelection) {
       _tintPickerExpanded = false;
+      _strokeStylePickerExpanded = false;
     }
     _scheduleRegionFocusIfNeeded();
     final fitGen = controller.viewportFitGeneration;
@@ -835,6 +843,7 @@ class CanvasViewState extends State<CanvasView>
     _needsFit = true;
     _fittedPageId = null;
     _tintPickerExpanded = false;
+    _strokeStylePickerExpanded = false;
     _cachedInfiniteCullWorld = null;
     _panning = false;
     _middlePan = false;
@@ -1171,7 +1180,14 @@ class CanvasViewState extends State<CanvasView>
         keyboard.isMetaPressed;
   }
 
-  bool get _isPresenting => widget.presentation != null;
+  CanvasInteractionPolicy get _interactionPolicy {
+    if (widget.presentation != null) return CanvasInteractionPolicy.presentation;
+    if (controller.readerMode) return CanvasInteractionPolicy.reader;
+    return CanvasInteractionPolicy.annotate;
+  }
+
+  bool get _isPresenting =>
+      _interactionPolicy == CanvasInteractionPolicy.presentation;
 
   bool get minimapVisible => _minimapVisible;
 
@@ -1400,14 +1416,12 @@ class CanvasViewState extends State<CanvasView>
               : controller.penColor.withValues(alpha: 0.85));
     _liveInk.zoomWindowBox =
         (!_isInfinite &&
-                !_isPresenting &&
-                !controller.readerMode &&
+                _interactionPolicy.allowsInkMutation &&
                 controller.brushState.zoomWindowOpen)
             ? controller.brushState.zoomWindowBox
             : null;
     _liveInk.rulerState =
-        (!_isPresenting &&
-                !controller.readerMode &&
+        (_interactionPolicy.allowsInkMutation &&
                 !controller.readOnly &&
                 controller.brushState.rulerOpen)
             ? controller.brushState.rulerState
@@ -1835,8 +1849,7 @@ class CanvasViewState extends State<CanvasView>
                       ),
                     ),
                   ),
-                if (widget.presentation == null &&
-                    !controller.readerMode &&
+                if (_interactionPolicy.allowsInkMutation &&
                     !controller.isInlineEditing &&
                     _isInfinite &&
                     controller.pageHasMindmapConnectors &&
@@ -1848,9 +1861,8 @@ class CanvasViewState extends State<CanvasView>
                     page: page,
                     viewport: viewport,
                   ),
-                if (widget.presentation == null &&
+                if (_interactionPolicy.allowsInkMutation &&
                     !controller.readOnly &&
-                    !controller.readerMode &&
                     !controller.isInlineEditing &&
                     controller.hasSelection &&
                     controller.selectionBounds != null &&
@@ -1862,9 +1874,8 @@ class CanvasViewState extends State<CanvasView>
                     bounds: controller.selectionBounds!,
                     viewport: viewport,
                   ),
-                if (widget.presentation == null &&
+                if (_interactionPolicy.allowsInkMutation &&
                     !controller.readOnly &&
-                    !controller.readerMode &&
                     controller.inlineEditingElementId != null &&
                     page.elementById(controller.inlineEditingElementId!)
                         is TextElement)
@@ -1877,7 +1888,7 @@ class CanvasViewState extends State<CanvasView>
                     scale: _lastScale,
                     viewport: viewport,
                   ),
-                if (widget.presentation == null &&
+                if (_interactionPolicy.allowsCanvasOverlays &&
                     (controller.pageHasTapeStrokes ||
                         (_isInfinite && controller.hasFoldedMindmapBranches)) &&
                     !controller.isInlineEditing)
@@ -1952,7 +1963,7 @@ class CanvasViewState extends State<CanvasView>
                       ),
                     ),
                   ),
-                if (widget.presentation == null &&
+                if (_interactionPolicy.allowsCanvasOverlays &&
                     _isInfinite &&
                     _minimapVisible &&
                     !controller.isInlineEditing &&
@@ -2337,6 +2348,7 @@ class CanvasViewState extends State<CanvasView>
         controller.hasMindmapDescendants(singleCardId);
     final canConnect = controller.selectedConnectableCount >= 2;
     final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
+    final hasSelectedStrokes = controller.selectionHasStrokes;
     final hasOcclusionImages = controller.hasSelectedOcclusionImage;
     final showOutline =
         hasSelectedTextCards && widget.onCopySelectionOutline != null;
@@ -2348,6 +2360,7 @@ class CanvasViewState extends State<CanvasView>
         3 + // duplicate + bringToFront + delete
         (hasTextEdit ? 1 : 0) +
         (hasSelectedTextCards ? 1 : 0) + // semantic card tint picker
+        (hasSelectedStrokes ? 1 : 0) + // 1-tap stroke color & width
         (showMindmapBranchActions ? 2 : 0) + // +child +sibling
         (showSelectBranch ? 1 : 0) +
         (canConnect ? 2 : 0) + // connect + auto-arrange
@@ -2356,11 +2369,16 @@ class CanvasViewState extends State<CanvasView>
     if (!hasSelectedTextCards && _tintPickerExpanded) {
       _tintPickerExpanded = false;
     }
+    if (!hasSelectedStrokes && _strokeStylePickerExpanded) {
+      _strokeStylePickerExpanded = false;
+    }
     final maxPillWidth = math.max(144.0, viewport.width - 24.0);
     final pillEstWidth = math.min(maxPillWidth, actionCount * 44.0 + 12.0);
     const pillHeight = 44.0;
-    final totalOverlayHeight =
-        (_tintPickerExpanded && hasSelectedTextCards) ? pillHeight + 48.0 : pillHeight;
+    final hasExpandedBar =
+        (_tintPickerExpanded && hasSelectedTextCards) ||
+        (_strokeStylePickerExpanded && hasSelectedStrokes);
+    final totalOverlayHeight = hasExpandedBar ? pillHeight + 58.0 : pillHeight;
     final clampedLeft = (centerX - pillEstWidth * 0.5)
         .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
         .toDouble();
@@ -2450,9 +2468,33 @@ class CanvasViewState extends State<CanvasView>
                           color: _tintPickerExpanded ? scheme.primary : null,
                           onTap: () {
                             unawaited(HapticFeedback.selectionClick());
-                            setState(
-                              () => _tintPickerExpanded = !_tintPickerExpanded,
-                            );
+                            setState(() {
+                              _tintPickerExpanded = !_tintPickerExpanded;
+                              if (_tintPickerExpanded) {
+                                _strokeStylePickerExpanded = false;
+                              }
+                            });
+                          },
+                        ),
+                      if (hasSelectedStrokes)
+                        pillAction(
+                          key: const ValueKey('selection-pill-stroke-style'),
+                          semanticLabel: l10n.strokeStyleAction,
+                          icon: _strokeStylePickerExpanded
+                              ? Icons.brush
+                              : Icons.brush_outlined,
+                          color: _strokeStylePickerExpanded
+                              ? scheme.primary
+                              : null,
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            setState(() {
+                              _strokeStylePickerExpanded =
+                                  !_strokeStylePickerExpanded;
+                              if (_strokeStylePickerExpanded) {
+                                _tintPickerExpanded = false;
+                              }
+                            });
                           },
                         ),
                   if (showMindmapBranchActions) ...[
@@ -2657,6 +2699,164 @@ class CanvasViewState extends State<CanvasView>
           ),
         ),
       ],
+      if (_strokeStylePickerExpanded && hasSelectedStrokes) ...[
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxPillWidth),
+          child: Material(
+            key: const ValueKey('selection-stroke-style-bar'),
+            color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+            elevation: 6,
+            shadowColor: scheme.shadow.withValues(alpha: 0.22),
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.6),
+                width: 0.8,
+              ),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Builder(
+                builder: (context) {
+                  final sample = controller.firstSelectedStroke;
+                  final isHl = sample?.highlighter ?? false;
+                  final palette = isHl
+                      ? AppColors.highlighterPalette
+                      : AppColors.penPalette.take(6).toList(growable: false);
+                  final widths = isHl
+                      ? const [12.0, 18.0, 26.0]
+                      : const [1.5, 3.0, 5.5];
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < palette.length; i++)
+                        Builder(
+                          builder: (context) {
+                            final color = palette[i];
+                            final colorLabel = localizedColorName(l10n, color);
+                            final selected =
+                                sample != null &&
+                                sample.color.toARGB32() == color.toARGB32();
+                            return Tooltip(
+                              message: colorLabel,
+                              excludeFromSemantics: true,
+                              child: Semantics(
+                                button: true,
+                                selected: selected,
+                                label: colorLabel,
+                                child: InkWell(
+                                  key: ValueKey('stroke-recolor-$i'),
+                                  customBorder: const CircleBorder(),
+                                  onTap: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    controller.recolorSelectedStrokes(
+                                      color,
+                                      highlighterOnly: isHl,
+                                    );
+                                  },
+                                  child: SizedBox(
+                                    width: 40,
+                                    height: 40,
+                                    child: Center(
+                                      child: Container(
+                                        width: 26,
+                                        height: 26,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: color,
+                                          border: Border.all(
+                                            color: selected
+                                                ? scheme.primary
+                                                : scheme.outline
+                                                      .withValues(alpha: 0.4),
+                                            width: selected ? 2.2 : 1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Container(
+                          width: 1,
+                          height: 20,
+                          color: scheme.outlineVariant,
+                        ),
+                      ),
+                      for (final w in widths)
+                        Builder(
+                          builder: (context) {
+                            final selected =
+                                sample != null && (sample.width - w).abs() < 0.35;
+                            final label =
+                                '${w == w.roundToDouble() ? w.round() : w}pt';
+                            return Tooltip(
+                              message: label,
+                              excludeFromSemantics: true,
+                              child: Semantics(
+                                button: true,
+                                selected: selected,
+                                label: label,
+                                child: InkWell(
+                                  key: ValueKey(
+                                    'stroke-width-${w.toStringAsFixed(1)}',
+                                  ),
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () {
+                                    unawaited(HapticFeedback.selectionClick());
+                                    controller.setSelectedStrokesWidth(
+                                      w,
+                                      highlighterOnly: isHl,
+                                    );
+                                  },
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minWidth: 44,
+                                      minHeight: 36,
+                                    ),
+                                    child: Container(
+                                      alignment: Alignment.center,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(18),
+                                        color: selected
+                                            ? scheme.primaryContainer
+                                            : Colors.transparent,
+                                      ),
+                                      child: Text(
+                                        label,
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: selected
+                                              ? scheme.onPrimaryContainer
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
     ],
   ),
     );
@@ -2667,10 +2867,9 @@ class CanvasViewState extends State<CanvasView>
   // ---------------------------------------------------------------------------
 
   void _onPointerHover(PointerHoverEvent event) {
-    if (_isPresenting ||
+    if (!_interactionPolicy.allowsStylusHover ||
         controller.isDisposed ||
-        controller.readOnly ||
-        controller.readerMode) {
+        controller.readOnly) {
       if (_hoverCursor != null) {
         _hoverCursor = null;
         _notifyLiveInk();
@@ -3103,7 +3302,7 @@ class CanvasViewState extends State<CanvasView>
     // Inverted stylus end acts as a temporary eraser without changing tool.
     if (event.kind == PointerDeviceKind.invertedStylus &&
         controller.tool != EditorTool.eraser &&
-        !controller.readerMode) {
+        _interactionPolicy.allowsInkMutation) {
       if (!controller.requestDrawingAllowed()) return;
       final point = _toPage(event.localPosition);
       _toolPointer = event.pointer;
@@ -3124,7 +3323,7 @@ class CanvasViewState extends State<CanvasView>
       }
       // Allow dragging the Zoom Window target box directly on the main canvas.
       if (!_isInfinite &&
-          !controller.readerMode &&
+          _interactionPolicy.allowsInkMutation &&
           controller.brushState.zoomWindowOpen) {
         if (controller.brushState.zoomWindowBox.inflate(10 / math.max(_lastScale, 0.25)).contains(handPagePt)) {
           _draggingZoomBox = true;
@@ -3621,14 +3820,16 @@ class CanvasViewState extends State<CanvasView>
         _touchStrokeStartTime = null;
         if (!_drawing) return;
         final snapped = _snappedShapePoints;
-        final points = snapped != null
+        final wasRulerSnapped = _rulerStrokeEdgeSign != 0;
+        var points = snapped != null
             ? List<Offset>.from(snapped)
             : List<Offset>.from(_points);
-        final pressures = snapped != null
+        var pressures = snapped != null
             ? List<double>.filled(snapped.length, 1.0)
             : List<double>.from(_pressures);
         final highlighter = _drawingHighlighter;
         final brush = _drawingBrush;
+        final strokeWidth = _drawingWidth;
         _snappedShapePoints = null;
         _quickShapeMatch = null;
         _quickShapeLastLocal = null;
@@ -3642,7 +3843,36 @@ class CanvasViewState extends State<CanvasView>
           _pressures.clear();
         });
         if (points.isNotEmpty) {
-          controller.addStroke(points, pressures, highlighter, brush: brush);
+          final processed = postProcessCompletedStroke(
+            points: points,
+            pressures: pressures,
+            highlighter: highlighter,
+            brush: brush,
+            strokeWidth: strokeWidth,
+            wasQuickShapeSnapped: snapped != null,
+            wasRulerSnapped: wasRulerSnapped,
+            scribbleToEraseEnabled: controller.brushState.scribbleToErase,
+            smartStraightHighlighterEnabled:
+                controller.brushState.smartStraightHighlighter,
+            tryScribbleErase: (scribblePts, radius) =>
+                controller.scribbleEraseIntersectingStrokes(
+                  scribblePts,
+                  extraRadius: radius,
+                ),
+          );
+          if (processed.erasedCount > 0) {
+            unawaited(HapticFeedback.mediumImpact());
+            _showFeedbackBadge(
+              context.l10n.scribbleErased(processed.erasedCount),
+            );
+            break;
+          }
+          controller.addStroke(
+            processed.points,
+            processed.pressures,
+            highlighter,
+            brush: brush,
+          );
         }
       case EditorTool.shape:
         if (event.pointer != _toolPointer) return;
@@ -3686,10 +3916,9 @@ class CanvasViewState extends State<CanvasView>
     _touchTapMoved = false;
     _touchTapStarts.clear();
     if (moved || downAt == null || maxCount < 2 || maxCount > 3) return;
-    if (_isPresenting ||
+    if (!_interactionPolicy.allowsMultiFingerUndo ||
         controller.isDisposed ||
-        controller.readOnly ||
-        controller.readerMode) {
+        controller.readOnly) {
       return;
     }
     if (DateTime.now().difference(downAt) > const Duration(milliseconds: 260)) {

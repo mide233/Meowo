@@ -1824,10 +1824,18 @@ class EditorBottomBar extends StatelessWidget {
                               controller.setShapeKind(ShapeKind.line);
                             case 'arrow':
                               controller.setShapeKind(ShapeKind.arrow);
+                            case 'doubleArrow':
+                              controller.setShapeKind(ShapeKind.doubleArrow);
                             case 'rectangle':
                               controller.setShapeKind(ShapeKind.rectangle);
+                            case 'roundedRect':
+                              controller.setShapeKind(ShapeKind.roundedRect);
                             case 'ellipse':
                               controller.setShapeKind(ShapeKind.ellipse);
+                            case 'diamond':
+                              controller.setShapeKind(ShapeKind.diamond);
+                            case 'triangle':
+                              controller.setShapeKind(ShapeKind.triangle);
                           }
                         },
                         itemBuilder: (context) => [
@@ -1844,16 +1852,42 @@ class EditorBottomBar extends StatelessWidget {
                             child: Text(l10n.shapeArrow),
                           ),
                           CheckedPopupMenuItem<String>(
+                            key: const ValueKey('shape-kind-doubleArrow'),
+                            value: 'doubleArrow',
+                            checked:
+                                controller.shapeKind == ShapeKind.doubleArrow,
+                            child: Text(l10n.shapeDoubleArrow),
+                          ),
+                          CheckedPopupMenuItem<String>(
                             key: const ValueKey('shape-kind-rectangle'),
                             value: 'rectangle',
                             checked: controller.shapeKind == ShapeKind.rectangle,
                             child: Text(l10n.shapeRectangle),
                           ),
                           CheckedPopupMenuItem<String>(
+                            key: const ValueKey('shape-kind-roundedRect'),
+                            value: 'roundedRect',
+                            checked:
+                                controller.shapeKind == ShapeKind.roundedRect,
+                            child: Text(l10n.shapeRoundedRect),
+                          ),
+                          CheckedPopupMenuItem<String>(
                             key: const ValueKey('shape-kind-ellipse'),
                             value: 'ellipse',
                             checked: controller.shapeKind == ShapeKind.ellipse,
                             child: Text(l10n.shapeEllipse),
+                          ),
+                          CheckedPopupMenuItem<String>(
+                            key: const ValueKey('shape-kind-diamond'),
+                            value: 'diamond',
+                            checked: controller.shapeKind == ShapeKind.diamond,
+                            child: Text(l10n.shapeDiamond),
+                          ),
+                          CheckedPopupMenuItem<String>(
+                            key: const ValueKey('shape-kind-triangle'),
+                            value: 'triangle',
+                            checked: controller.shapeKind == ShapeKind.triangle,
+                            child: Text(l10n.shapeTriangle),
                           ),
                         ],
                       ),
@@ -2817,6 +2851,11 @@ IconData _brushKindIcon(BrushKind kind) {
   };
 }
 
+Future<void> showQuickBrushSheet(
+  BuildContext context,
+  EditorController controller,
+) => _showQuickBrushSheet(context, controller);
+
 Future<void> _showQuickBrushSheet(
   BuildContext context,
   EditorController controller,
@@ -2830,7 +2869,11 @@ Future<void> _showQuickBrushSheet(
     context: context,
     showDragHandle: true,
     useSafeArea: true,
-    constraints: wide ? const BoxConstraints(maxWidth: 460) : null,
+    isScrollControlled: true,
+    constraints: BoxConstraints(
+      maxWidth: wide ? 460 : double.infinity,
+      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+    ),
     builder: (sheetContext) => ListenableBuilder(
       listenable: Listenable.merge([controller, controller.brushState]),
       builder: (context, _) {
@@ -3005,6 +3048,37 @@ Future<void> _showQuickBrushSheet(
                   semanticLabel: l10n.inkSmoothing,
                   onChanged: controller.brushState.setInkSmoothing,
                 ),
+                const Divider(height: 16),
+                SwitchListTile.adaptive(
+                  key: const ValueKey('scribble-to-erase-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    l10n.scribbleToErase,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  subtitle: Text(
+                    l10n.scribbleToEraseSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: controller.brushState.scribbleToErase,
+                  onChanged: controller.setScribbleToErase,
+                ),
+                SwitchListTile.adaptive(
+                  key: const ValueKey('smart-highlighter-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    l10n.smartStraightHighlighter,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  subtitle: Text(
+                    l10n.smartStraightHighlighterSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: controller.brushState.smartStraightHighlighter,
+                  onChanged: controller.setSmartStraightHighlighter,
+                ),
               ],
             ),
           ),
@@ -3018,8 +3092,12 @@ IconData _shapeKindIcon(ShapeKind kind) {
   return switch (kind) {
     ShapeKind.line => Icons.show_chart,
     ShapeKind.arrow => Icons.arrow_forward,
+    ShapeKind.doubleArrow => Icons.sync_alt_rounded,
     ShapeKind.rectangle => Icons.crop_square,
+    ShapeKind.roundedRect => Icons.rounded_corner_rounded,
     ShapeKind.ellipse => Icons.circle_outlined,
+    ShapeKind.diamond => Icons.diamond_outlined,
+    ShapeKind.triangle => Icons.change_history_rounded,
   };
 }
 

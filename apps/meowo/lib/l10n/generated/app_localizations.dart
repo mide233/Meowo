@@ -5389,6 +5389,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Study Now'**
   String get mindmapQuizStudyNow;
+
+  /// No description provided for @shapeDoubleArrow.
+  ///
+  /// In en, this message translates to:
+  /// **'Double arrow'**
+  String get shapeDoubleArrow;
+
+  /// No description provided for @shapeRoundedRect.
+  ///
+  /// In en, this message translates to:
+  /// **'Rounded rectangle'**
+  String get shapeRoundedRect;
+
+  /// No description provided for @shapeDiamond.
+  ///
+  /// In en, this message translates to:
+  /// **'Diamond'**
+  String get shapeDiamond;
+
+  /// No description provided for @shapeTriangle.
+  ///
+  /// In en, this message translates to:
+  /// **'Triangle'**
+  String get shapeTriangle;
+
+  /// No description provided for @scribbleToErase.
+  ///
+  /// In en, this message translates to:
+  /// **'Scribble to erase'**
+  String get scribbleToErase;
+
+  /// No description provided for @scribbleToEraseSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scratch back-and-forth over ink to erase without switching tools'**
+  String get scribbleToEraseSubtitle;
+
+  /// No description provided for @scribbleErased.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Erased 1 stroke} other{Erased {count} strokes}}'**
+  String scribbleErased(int count);
+
+  /// No description provided for @smartStraightHighlighter.
+  ///
+  /// In en, this message translates to:
+  /// **'Straighten highlighter'**
+  String get smartStraightHighlighter;
+
+  /// No description provided for @smartStraightHighlighterSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Snap horizontal & vertical highlight lines cleanly on lift'**
+  String get smartStraightHighlighterSubtitle;
+
+  /// No description provided for @strokeStyleAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Ink color & width'**
+  String get strokeStyleAction;
 }
 
 class _AppLocalizationsDelegate

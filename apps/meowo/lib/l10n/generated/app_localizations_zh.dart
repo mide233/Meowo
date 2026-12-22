@@ -2853,4 +2853,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mindmapQuizStudyNow => '立即复习';
+
+  @override
+  String get shapeDoubleArrow => '双向箭头';
+
+  @override
+  String get shapeRoundedRect => '圆角矩形';
+
+  @override
+  String get shapeDiamond => '菱形';
+
+  @override
+  String get shapeTriangle => '三角形';
+
+  @override
+  String get scribbleToErase => '涂抹擦除';
+
+  @override
+  String get scribbleToEraseSubtitle => '无需切换橡皮，在笔迹上来回涂划即可一键擦除';
+
+  @override
+  String scribbleErased(int count) {
+    return '已擦除 $count 笔';
+  }
+
+  @override
+  String get smartStraightHighlighter => '荧光笔自动拉直';
+
+  @override
+  String get smartStraightHighlighterSubtitle => '抬笔时自动将接近水平或垂直的荧光笔拉成笔直高光条';
+
+  @override
+  String get strokeStyleAction => '笔迹颜色与粗细';
 }

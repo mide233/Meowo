@@ -494,6 +494,90 @@ class EditorController extends ChangeNotifier {
     return hits.length > 200 ? hits.sublist(0, 200) : hits;
   }
 
+  /// True when the active selection includes at least one [StrokeElement]
+  /// (for the 1-tap stroke recolor & thickness pill action).
+  bool get selectionHasStrokes => firstSelectedStroke != null;
+
+  /// First selected [StrokeElement] on a visible unlocked layer, or `null`.
+  StrokeElement? get firstSelectedStroke {
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return null;
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final el in layer.elements) {
+        if (_selectedIds.contains(el.id) && el is StrokeElement) {
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Atomically erases all visible, unlocked, non-hidden, non-connector ink
+  /// strokes intersected by a Scribble-to-Erase gesture in 1 undoable step.
+  ///
+  /// Returns the number of strokes erased (`0` if nothing was intersected, in
+  /// which case the caller commits the stroke normally so blank-paper shading
+  /// is never lost).
+  int scribbleEraseIntersectingStrokes(
+    List<ui.Offset> scribblePoints, {
+    double extraRadius = 4.0,
+  }) {
+    if (scribblePoints.length < 2 || !_requireWritable()) return 0;
+    final page = _page;
+    if (page == null) return 0;
+    final hidden = hiddenMindmapElementIds;
+    final scribbleBounds = boundsOfPoints(scribblePoints).inflate(
+      extraRadius + 16.0,
+    );
+    final toRemove = <String>{};
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final el in layer.elements) {
+        if (el is! StrokeElement) continue;
+        // Never break Mindmap connector edges or Study Tape occlusion strips
+        // by scribbling near cards or masked answers.
+        if (el.fromElementId != null || el.toElementId != null) continue;
+        if (!el.highlighter && el.brush == BrushKind.tape) continue;
+        if (hidden.contains(el.id)) continue;
+        if (!el.visualBounds.overlaps(scribbleBounds)) continue;
+        final hitRadius = extraRadius + el.width * 0.5;
+        var hit = false;
+        for (var i = 1; i < scribblePoints.length; i++) {
+          if (strokeTouchesSegment(
+            el,
+            scribblePoints[i - 1],
+            scribblePoints[i],
+            hitRadius,
+          )) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) toRemove.add(el.id);
+      }
+    }
+    if (toRemove.isEmpty) return 0;
+    final nextLayers = [
+      for (final layer in page.layers)
+        if (!layer.visible || layer.locked)
+          layer
+        else
+          layer.copyWith(
+            elements: [
+              for (final el in layer.elements)
+                if (!toRemove.contains(el.id)) el,
+            ],
+          ),
+    ];
+    _selectedIds.removeAll(toRemove);
+    _applyPageChange(
+      page.copyWith(layers: nextLayers),
+      label: 'scribble_erase',
+    );
+    return toRemove.length;
+  }
+
   /// Applies a semantic [CardTint] to all selected [TextElement]s in 1 atomic
   /// Undoable step.
   int setSelectedCardTint(CardTint tint) {
@@ -1069,14 +1153,7 @@ class EditorController extends ChangeNotifier {
     ];
   }
 
-  bool get hasSelectedStroke {
-    final page = _page;
-    if (page == null || _selectedIds.isEmpty) return false;
-    for (final id in _selectedIds) {
-      if (page.elementById(id) is StrokeElement) return true;
-    }
-    return false;
-  }
+  bool get hasSelectedStroke => selectionHasStrokes;
 
   CanvasElement? get singleSelectedElement {
     if (_selectedIds.length != 1 || _page == null) return null;
@@ -1130,6 +1207,7 @@ class EditorController extends ChangeNotifier {
     _loadPaperToneFromStorage();
     _loadBookmarksFromStorage();
     _loadRecentColorsFromStorage();
+    _loadInkGesturePrefsFromStorage();
     _loadCustomStampsFromStorage();
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
@@ -4433,6 +4511,46 @@ class EditorController extends ChangeNotifier {
     }
   }
 
+  void _loadInkGesturePrefsFromStorage() {
+    var scribble = true;
+    var straightHl = true;
+    try {
+      scribble = decodeBoolSetting(
+        repository.getSetting(editorScribbleToEraseKey),
+        fallback: true,
+      );
+      straightHl = decodeBoolSetting(
+        repository.getSetting(editorSmartStraightHighlighterKey),
+        fallback: true,
+      );
+    } catch (_) {}
+    brushState.hydrateInkGesturePrefs(
+      scribbleToErase: scribble,
+      smartStraightHighlighter: straightHl,
+    );
+  }
+
+  void setScribbleToErase(bool enabled) {
+    if (_disposed) return;
+    brushState.setScribbleToErase(enabled);
+    if (readOnly) return;
+    try {
+      repository.setSetting(editorScribbleToEraseKey, encodeBoolSetting(enabled));
+    } catch (_) {}
+  }
+
+  void setSmartStraightHighlighter(bool enabled) {
+    if (_disposed) return;
+    brushState.setSmartStraightHighlighter(enabled);
+    if (readOnly) return;
+    try {
+      repository.setSetting(
+        editorSmartStraightHighlighterKey,
+        encodeBoolSetting(enabled),
+      );
+    } catch (_) {}
+  }
+
   void _loadCustomStampsFromStorage() {
     _customStamps.clear();
     try {
@@ -4681,6 +4799,20 @@ class EditorController extends ChangeNotifier {
     if (!_ensureScrollEditPage(pageIndex)) return false;
     addStroke(points, pressures, highlighter, brush: brush);
     return true;
+  }
+
+  /// Atomically erases ink strokes on page [pageIndex] intersected by a
+  /// Scribble-to-Erase gesture in continuous scroll mode.
+  int scribbleEraseScrollStrokes(
+    int pageIndex,
+    List<ui.Offset> scribblePoints, {
+    double extraRadius = 4.0,
+  }) {
+    if (!_ensureScrollEditPage(pageIndex)) return 0;
+    return scribbleEraseIntersectingStrokes(
+      scribblePoints,
+      extraRadius: extraRadius,
+    );
   }
 
   /// Erases strokes along a segment on page [pageIndex] in continuous scroll.
@@ -5257,7 +5389,7 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
-  bool recolorSelectedStrokes(ui.Color color) {
+  bool recolorSelectedStrokes(ui.Color color, {bool? highlighterOnly}) {
     if (!_requireWritable()) return false;
     _commitLiveGestures();
     final page = _page;
@@ -5265,7 +5397,9 @@ class EditorController extends ChangeNotifier {
     final replacements = <String, CanvasElement>{};
     for (final entry in _selectedVisibleEntries(page)) {
       final el = entry.element;
-      if (el is StrokeElement && el.color.toARGB32() != color.toARGB32()) {
+      if (el is StrokeElement &&
+          (highlighterOnly == null || el.highlighter == highlighterOnly) &&
+          el.color.toARGB32() != color.toARGB32()) {
         replacements[el.id] = el.copyWith(color: color);
       }
     }
@@ -5275,8 +5409,8 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
-  bool setSelectedStrokesWidth(double width) {
-    if (!_requireWritable()) return false;
+  bool setSelectedStrokesWidth(double width, {bool? highlighterOnly}) {
+    if (!_requireWritable() || !width.isFinite) return false;
     _commitLiveGestures();
     final page = _page;
     if (page == null || _selectedIds.isEmpty) return false;
@@ -5284,7 +5418,9 @@ class EditorController extends ChangeNotifier {
     final replacements = <String, CanvasElement>{};
     for (final entry in _selectedVisibleEntries(page)) {
       final el = entry.element;
-      if (el is StrokeElement && (el.width - clamped).abs() > 1e-4) {
+      if (el is StrokeElement &&
+          (highlighterOnly == null || el.highlighter == highlighterOnly) &&
+          (el.width - clamped).abs() > 1e-4) {
         replacements[el.id] = el.copyWith(width: clamped);
       }
     }

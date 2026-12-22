@@ -2,8 +2,22 @@ import 'dart:convert';
 import 'dart:ui' show Color;
 
 const String editorRecentColorsKey = 'editor.recentColors';
+const String editorScribbleToEraseKey = 'editor.scribbleToErase';
+const String editorSmartStraightHighlighterKey = 'editor.smartStraightHighlighter';
 const int maxRecentColors = 8;
 const int maxRecentColorsValueBytes = 256;
+
+/// Decodes a compact `'1'`/`'0'` or `'true'`/`'false'` workspace boolean
+/// setting defensively, falling back to [fallback] when missing or malformed.
+bool decodeBoolSetting(String? raw, {bool fallback = true}) {
+  if (raw == null) return fallback;
+  final trimmed = raw.trim().toLowerCase();
+  if (trimmed == '1' || trimmed == 'true') return true;
+  if (trimmed == '0' || trimmed == 'false') return false;
+  return fallback;
+}
+
+String encodeBoolSetting(bool value) => value ? '1' : '0';
 
 /// Parses the recent editor colors setting defensively.
 ///

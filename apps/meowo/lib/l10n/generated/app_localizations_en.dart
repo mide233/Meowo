@@ -2914,4 +2914,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mindmapQuizStudyNow => 'Study Now';
+
+  @override
+  String get shapeDoubleArrow => 'Double arrow';
+
+  @override
+  String get shapeRoundedRect => 'Rounded rectangle';
+
+  @override
+  String get shapeDiamond => 'Diamond';
+
+  @override
+  String get shapeTriangle => 'Triangle';
+
+  @override
+  String get scribbleToErase => 'Scribble to erase';
+
+  @override
+  String get scribbleToEraseSubtitle =>
+      'Scratch back-and-forth over ink to erase without switching tools';
+
+  @override
+  String scribbleErased(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Erased $count strokes',
+      one: 'Erased 1 stroke',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get smartStraightHighlighter => 'Straighten highlighter';
+
+  @override
+  String get smartStraightHighlighterSubtitle =>
+      'Snap horizontal & vertical highlight lines cleanly on lift';
+
+  @override
+  String get strokeStyleAction => 'Ink color & width';
 }

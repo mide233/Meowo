@@ -9,7 +9,16 @@ const Rect kInfiniteEmptyExportBounds = Rect.fromLTWH(0, 0, 1000, 700);
 
 /// Geometric shape tools stored as ordinary polyline strokes (schema v2
 /// unchanged).
-enum ShapeKind { line, arrow, rectangle, ellipse }
+enum ShapeKind {
+  line,
+  arrow,
+  doubleArrow,
+  rectangle,
+  roundedRect,
+  ellipse,
+  diamond,
+  triangle,
+}
 
 /// Builds the polyline points for a shape dragged from [start] to [end].
 ///
@@ -42,7 +51,9 @@ List<Offset>? shapePolyline(
   if (constrain) {
     final dx = end.dx - start.dx;
     final dy = end.dy - start.dy;
-    if (kind == ShapeKind.line || kind == ShapeKind.arrow) {
+    if (kind == ShapeKind.line ||
+        kind == ShapeKind.arrow ||
+        kind == ShapeKind.doubleArrow) {
       final dist = math.sqrt(dx * dx + dy * dy);
       if (dist > 1e-6) {
         const step = math.pi / 12.0; // 15° increments
@@ -52,6 +63,14 @@ List<Offset>? shapePolyline(
           start.dy + dist * math.sin(snapped),
         );
       }
+    } else if (kind == ShapeKind.triangle) {
+      // Shift-constrain on triangle creates a true equilateral triangle.
+      final side = math.max(dx.abs(), dy.abs());
+      final eqHeight = side * math.sqrt(3) * 0.5;
+      effectiveEnd = Offset(
+        start.dx + (dx < 0 ? -side : side),
+        start.dy + (dy < 0 ? -eqHeight : eqHeight),
+      );
     } else {
       final side = math.max(dx.abs(), dy.abs());
       effectiveEnd = Offset(
@@ -93,6 +112,39 @@ List<Offset>? shapePolyline(
         effectiveEnd.dy - dirY * alongBack - perpY * side,
       );
       return [start, effectiveEnd, wingA, effectiveEnd, wingB];
+    case ShapeKind.doubleArrow:
+      final delta = effectiveEnd - start;
+      final distance = delta.distance;
+      if (!distance.isFinite || distance <= 0) return null;
+      final headLength = math.min(
+        math.max(arrowHeadLength, distance * 0.20),
+        distance * 0.38,
+      );
+      if (!headLength.isFinite || headLength <= 0) return null;
+      final dirX = delta.dx / distance;
+      final dirY = delta.dy / distance;
+      final perpX = -dirY;
+      final perpY = dirX;
+      const wingAngle = 28 * math.pi / 180;
+      final along = headLength * math.cos(wingAngle);
+      final side = headLength * math.sin(wingAngle);
+      final sWingA = Offset(
+        start.dx + dirX * along + perpX * side,
+        start.dy + dirY * along + perpY * side,
+      );
+      final sWingB = Offset(
+        start.dx + dirX * along - perpX * side,
+        start.dy + dirY * along - perpY * side,
+      );
+      final eWingA = Offset(
+        effectiveEnd.dx - dirX * along + perpX * side,
+        effectiveEnd.dy - dirY * along + perpY * side,
+      );
+      final eWingB = Offset(
+        effectiveEnd.dx - dirX * along - perpX * side,
+        effectiveEnd.dy - dirY * along - perpY * side,
+      );
+      return [sWingA, start, sWingB, start, effectiveEnd, eWingA, effectiveEnd, eWingB];
     case ShapeKind.rectangle:
       final left = math.min(start.dx, effectiveEnd.dx);
       final top = math.min(start.dy, effectiveEnd.dy);
@@ -105,6 +157,59 @@ List<Offset>? shapePolyline(
         Offset(right, bottom),
         Offset(left, bottom),
         topLeft,
+      ];
+    case ShapeKind.roundedRect:
+      final left = math.min(start.dx, effectiveEnd.dx);
+      final top = math.min(start.dy, effectiveEnd.dy);
+      final right = math.max(start.dx, effectiveEnd.dx);
+      final bottom = math.max(start.dy, effectiveEnd.dy);
+      final w = right - left;
+      final h = bottom - top;
+      final r = math.min(math.min(w, h) * 0.22, 24.0);
+      if (r < 1.0) {
+        final tl = Offset(left, top);
+        return [tl, Offset(right, top), Offset(right, bottom), Offset(left, bottom), tl];
+      }
+      const segs = 6;
+      final pts = <Offset>[];
+      void addArc(double cx, double cy, double startRad, double endRad) {
+        for (var i = 0; i <= segs; i++) {
+          final a = startRad + (endRad - startRad) * (i / segs);
+          pts.add(Offset(cx + r * math.cos(a), cy + r * math.sin(a)));
+        }
+      }
+      addArc(right - r, top + r, -math.pi / 2, 0);
+      addArc(right - r, bottom - r, 0, math.pi / 2);
+      addArc(left + r, bottom - r, math.pi / 2, math.pi);
+      addArc(left + r, top + r, math.pi, 3 * math.pi / 2);
+      pts.add(pts.first);
+      return pts;
+    case ShapeKind.diamond:
+      final left = math.min(start.dx, effectiveEnd.dx);
+      final top = math.min(start.dy, effectiveEnd.dy);
+      final right = math.max(start.dx, effectiveEnd.dx);
+      final bottom = math.max(start.dy, effectiveEnd.dy);
+      final cx = (left + right) * 0.5;
+      final cy = (top + bottom) * 0.5;
+      final topPt = Offset(cx, top);
+      return [
+        topPt,
+        Offset(right, cy),
+        Offset(cx, bottom),
+        Offset(left, cy),
+        topPt,
+      ];
+    case ShapeKind.triangle:
+      final left = math.min(start.dx, effectiveEnd.dx);
+      final top = math.min(start.dy, effectiveEnd.dy);
+      final right = math.max(start.dx, effectiveEnd.dx);
+      final bottom = math.max(start.dy, effectiveEnd.dy);
+      final apex = Offset((left + right) * 0.5, top);
+      return [
+        apex,
+        Offset(right, bottom),
+        Offset(left, bottom),
+        apex,
       ];
     case ShapeKind.ellipse:
       if (ellipseSegments < 3) return null;

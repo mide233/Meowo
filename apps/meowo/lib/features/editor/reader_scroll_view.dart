@@ -17,6 +17,7 @@ import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
 import 'editor_controller.dart';
+import 'ink_gestures.dart';
 import 'ink_smoother.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
@@ -661,10 +662,35 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     if (_disposed || controller.isDisposed || controller.readOnly) return;
     _syncingFromScroll = true;
     try {
+      final processed = postProcessCompletedStroke(
+        points: points,
+        pressures: pressures,
+        highlighter: highlighter,
+        brush: brush,
+        strokeWidth:
+            highlighter ? controller.highlighterWidth : controller.penWidth,
+        wasQuickShapeSnapped: false,
+        wasRulerSnapped: false,
+        scribbleToEraseEnabled: controller.brushState.scribbleToErase,
+        smartStraightHighlighterEnabled:
+            controller.brushState.smartStraightHighlighter,
+        tryScribbleErase: (scribblePts, radius) =>
+            controller.scribbleEraseScrollStrokes(
+              pageIndex,
+              scribblePts,
+              extraRadius: radius,
+            ),
+      );
+      if (processed.erasedCount > 0) {
+        unawaited(HapticFeedback.mediumImpact());
+        _observedControllerPageIndex = controller.pageIndex;
+        _lastSyncedAnchorIndex = controller.pageIndex;
+        return;
+      }
       final ok = controller.addScrollStroke(
         pageIndex,
-        points,
-        pressures,
+        processed.points,
+        processed.pressures,
         highlighter,
         brush: brush,
       );

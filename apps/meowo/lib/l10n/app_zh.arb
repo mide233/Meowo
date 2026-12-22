@@ -1154,6 +1154,21 @@
   },
   "mindmapQuizUpToDate": "该导图的测验记忆卡均已在卡组中",
   "mindmapQuizStudyNow": "立即复习",
+  "shapeDoubleArrow": "双向箭头",
+  "shapeRoundedRect": "圆角矩形",
+  "shapeDiamond": "菱形",
+  "shapeTriangle": "三角形",
+  "scribbleToErase": "涂抹擦除",
+  "scribbleToEraseSubtitle": "无需切换橡皮，在笔迹上来回涂划即可一键擦除",
+  "scribbleErased": "已擦除 {count} 笔",
+  "@scribbleErased": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "smartStraightHighlighter": "荧光笔自动拉直",
+  "smartStraightHighlighterSubtitle": "抬笔时自动将接近水平或垂直的荧光笔拉成笔直高光条",
+  "strokeStyleAction": "笔迹颜色与粗细",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

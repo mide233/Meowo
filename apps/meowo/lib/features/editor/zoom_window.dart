@@ -11,6 +11,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/theme.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
+import 'ink_gestures.dart';
 import 'ink_smoother.dart';
 import 'page_painter.dart';
 
@@ -342,15 +343,36 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _syncLiveInk();
 
     if (committedPoints.isNotEmpty) {
+      final processed = postProcessCompletedStroke(
+        points: committedPoints,
+        pressures: committedPressures,
+        highlighter: highlighter,
+        brush: brush,
+        strokeWidth: _drawingWidth,
+        wasQuickShapeSnapped: snapped != null,
+        wasRulerSnapped: false,
+        scribbleToEraseEnabled: controller.brushState.scribbleToErase,
+        smartStraightHighlighterEnabled:
+            controller.brushState.smartStraightHighlighter,
+        tryScribbleErase: (scribblePts, radius) =>
+            controller.scribbleEraseIntersectingStrokes(
+              scribblePts,
+              extraRadius: radius,
+            ),
+      );
+      if (processed.erasedCount > 0) {
+        unawaited(HapticFeedback.mediumImpact());
+        return;
+      }
       controller.addStroke(
-        committedPoints,
-        committedPressures,
+        processed.points,
+        processed.pressures,
         highlighter,
         brush: brush,
       );
       // Auto-advance if the stroke finished inside the rightmost 22% zone.
       final advanceThresholdX = box.left + box.width * 0.78;
-      if (committedPoints.last.dx >= advanceThresholdX) {
+      if (processed.points.last.dx >= advanceThresholdX) {
         _autoAdvanceTimer?.cancel();
         _autoAdvanceTimer = Timer(const Duration(milliseconds: 650), () {
           if (!mounted || controller.isDisposed) return;
