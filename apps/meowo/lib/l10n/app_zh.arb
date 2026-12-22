@@ -1308,6 +1308,22 @@
     }
   },
   "captureNoNotesYet": "暂无笔记或画板，可点击下方按钮新建。",
+  "captureSelection": "收集到便签 / 待办 / 笔记",
+  "clipRegionToClipboard": "框选截图到剪贴板",
+  "clippedToClipboardNotice": "已复制截图到剪贴板",
+  "readerSpreadRequiresWide": "横屏或宽屏状态下可使用对页双开",
+  "readerLayoutPagedShort": "分页",
+  "readerLayoutScrollShort": "滚动",
+  "readerLayoutSpreadShort": "双页",
+  "infiniteSheetLabel": "画纸 {current} / {total}",
+  "@infiniteSheetLabel": {
+    "placeholders": {
+      "current": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "infiniteAddSheet": "新建画纸",
+  "infiniteResetOrigin": "回到左上角原点",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

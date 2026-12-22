@@ -187,9 +187,7 @@ class EditorScreenState extends State<EditorScreen>
     if (_navPanelUserToggled) return _navPanelOpen;
     final width = availableWidth ??
         (_lastLayoutWidth > 0 ? _lastLayoutWidth : 0.0);
-    return width >= 1040 &&
-        !controller.readerMode &&
-        !controller.meta.isInfinite;
+    return width >= 1040 && !controller.readerMode;
   }
   bool _exportBusy = false;
   bool _readerChromeVisible = true;
@@ -1351,15 +1349,9 @@ class EditorScreenState extends State<EditorScreen>
           onHighlightColor: controller.readOnly
               ? null
               : _highlightSelectedTextWithColor,
-          onSaveToMemo: controller.readOnly
+          onCapture: controller.readOnly
               ? null
               : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.memo)),
-          onAddToTodo: controller.readOnly
-              ? null
-              : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.todo)),
-          onPinToStudyBoard: controller.readOnly
-              ? null
-              : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.note)),
         ),
       );
 
@@ -1399,9 +1391,7 @@ class EditorScreenState extends State<EditorScreen>
               controller: controller,
               actions: actions,
               navPanelOpen: _effectiveNavPanelOpen(),
-              onToggleNavPanel: controller.meta.isInfinite
-                  ? null
-                  : () => unawaited(_toggleNavPanel()),
+              onToggleNavPanel: () => unawaited(_toggleNavPanel()),
               leadingTabsSlot: widget.leadingTabsSlot,
               animateTrailing: _hasToggledReaderMode,
               onExitReadingMode: () {
@@ -1410,11 +1400,8 @@ class EditorScreenState extends State<EditorScreen>
               onSelectText: () {
                 unawaited(_selectReaderText());
               },
-              onToggleReaderLayout: () {
-                unawaited(_toggleReaderLayout());
-              },
-              onSelectSpreadLayout: () {
-                unawaited(_selectSpreadLayout());
+              onSelectReaderLayout: (layout) {
+                unawaited(_setReaderLayout(layout));
               },
               onToggleEpubReflow: () {
                 if (controller.meta.book?.format == 'epub') {
@@ -1441,9 +1428,7 @@ class EditorScreenState extends State<EditorScreen>
               onToggleFocus: () => setState(() => _focusMode = !_focusMode),
               navPanelOpen: _effectiveNavPanelOpen(),
               layersPanelOpen: _layersPanelOpen,
-              onToggleNavPanel: controller.meta.isInfinite
-                  ? null
-                  : () => unawaited(_toggleNavPanel()),
+              onToggleNavPanel: () => unawaited(_toggleNavPanel()),
             ),
           MeowoReveal(
             visible: !isReader && controller.readOnly && !hideEditorChrome,
@@ -2151,40 +2136,30 @@ class EditorScreenState extends State<EditorScreen>
     return state.commitCurrentPage();
   }
 
-  Future<void> _toggleReaderLayout() async {
+  Future<void> _setReaderLayout(ReaderLayout target) async {
     if (controller.isDisposed || !controller.meta.isBook) return;
-    if (controller.readerLayout != ReaderLayout.scroll) {
-      final saved = await controller.flush();
-      if (!mounted || controller.isDisposed) return;
-      if (!saved) {
-        _notifySaveFailure();
-        return;
-      }
-      if (controller.hasUnsavedChanges) {
-        _notifySaveFailure();
-        return;
-      }
-      controller.setReaderLayout(ReaderLayout.scroll);
-    } else {
-      final committed = await _commitReaderScrollAnchor();
-      if (!mounted || controller.isDisposed) return;
-      if (!committed && controller.saveStatus == SaveStatus.failed) {
-        _notifySaveFailure();
-        return;
-      }
-      controller.setReaderLayout(ReaderLayout.paged);
-    }
-    _requestReaderSurfaceFocus();
-  }
-
-  Future<void> _selectSpreadLayout() async {
-    if (controller.isDisposed || !controller.meta.isBook) return;
-    if (controller.readerLayout == ReaderLayout.spread) {
-      controller.setReaderLayout(ReaderLayout.paged);
+    if (controller.readerLayout == target) {
       _requestReaderSurfaceFocus();
       return;
     }
-    if (_readerScrollActive) {
+    if (target == ReaderLayout.spread &&
+        MediaQuery.sizeOf(context).width < kReaderSpreadMinWidth) {
+      _showSnack(
+        context.l10n.readerSpreadRequiresWide,
+        bottomMargin: _readerSearchNoticeBottomMargin(
+          searchBarWillBeVisible: _readerSearchBarVisible,
+        ),
+      );
+      return;
+    }
+    if (target == ReaderLayout.scroll) {
+      final saved = await controller.flush();
+      if (!mounted || controller.isDisposed) return;
+      if (!saved || controller.hasUnsavedChanges) {
+        _notifySaveFailure();
+        return;
+      }
+    } else if (_readerScrollActive) {
       final committed = await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;
       if (!committed && controller.saveStatus == SaveStatus.failed) {
@@ -2192,7 +2167,7 @@ class EditorScreenState extends State<EditorScreen>
         return;
       }
     }
-    controller.setReaderLayout(ReaderLayout.spread);
+    controller.setReaderLayout(target);
     _requestReaderSurfaceFocus();
   }
 
@@ -2426,7 +2401,6 @@ class EditorScreenState extends State<EditorScreen>
     final activeController = controller;
     if (_clippingRegion ||
         activeController.isDisposed ||
-        activeController.readOnly ||
         !activeController.meta.isBook ||
         (activeController.meta.book?.encrypted ?? false) ||
         !widget.workspace.repository.supportsNativeRgbaRender) {
@@ -2444,10 +2418,8 @@ class EditorScreenState extends State<EditorScreen>
     }
 
     final sourceDocId = activeController.documentId;
-    final sourceTitle = activeController.meta.title;
     final pageLabel = activeController.pageLabelOrNumber(liveIndex);
     final l10n = context.l10n;
-    final viewportWidth = MediaQuery.sizeOf(context).width;
     // Cap preview long edge <= 1600px so oversized A0/poster PDFs never breach
     // native MuPDF kMaxTileDimension (4096px).
     final maxDim = math.max(1.0, math.max(summary.width, summary.height));
@@ -2496,44 +2468,29 @@ class EditorScreenState extends State<EditorScreen>
         return;
       }
 
-      final pinned = await widget.workspace.pinBookRegionToStudyBoard(
+      final pngBytes = await widget.workspace.renderBookRegionPng(
         sourceDocId: sourceDocId,
-        sourceTitle: sourceTitle,
-        sourceDocumentPageIndex: liveIndex,
         bookSourceIndex: bookSourceIndex,
         normalizedCrop: crop,
         pageWidth: exactPageWidth,
         pageHeight: exactPageHeight,
-        viewportWidth: viewportWidth,
-        boardSuffix: l10n.studyBoardSuffix,
       );
-      if (pinned == null ||
+      if (pngBytes == null ||
           !mounted ||
           activeController.isDisposed ||
           !identical(controller, activeController)) {
         return;
       }
+      await copyPngImageToClipboard(pngBytes);
+      if (!mounted) return;
       final bottomMargin = activeController.readerMode
           ? _readerSearchNoticeBottomMargin(
               searchBarWillBeVisible: _readerSearchBarVisible,
             )
           : null;
-      final action = pinned.openedInSplit
-          ? null
-          : SnackBarAction(
-              label: l10n.knowledgeGraphOpenNode,
-              onPressed: () {
-                unawaited(
-                  _runGuarded(() async {
-                    await widget.workspace.openDocument(pinned.board.documentId);
-                  }),
-                );
-              },
-            );
       _showSnack(
-        l10n.pinnedToStudyBoard,
-        action: action,
-        duration: const Duration(seconds: 3),
+        l10n.clippedToClipboardNotice,
+        duration: const Duration(seconds: 2),
         bottomMargin: bottomMargin,
       );
     } catch (error) {

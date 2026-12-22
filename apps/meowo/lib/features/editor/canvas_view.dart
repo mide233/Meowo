@@ -37,8 +37,8 @@ const double kPagedMaxZoom = 8.0;
 const double kPagedSearchRevealMinZoom = 2.0;
 const double kPagedPageMargin = 36.0;
 const double kPagedCenterPullStartZoom = 1.5;
-const Offset kInfiniteOriginScreen = Offset(64, 64);
-const Rect kInfiniteCanvasBounds = Rect.fromLTRB(-100000, -100000, 100000, 100000);
+const Offset kInfiniteOriginScreen = Offset(32, 32);
+const Rect kInfiniteCanvasBounds = Rect.fromLTRB(0, 0, 100000, 100000);
 const Rect kInfiniteEmptyExportBounds = Rect.fromLTWH(0, 0, 1000, 700);
 
 double pagedPageMargin(Size viewport) {
@@ -253,6 +253,38 @@ class CanvasViewState extends State<CanvasView>
 
   double _zoom = 1.0;
   double _lastScale = 1.0;
+  PageModel? _cachedMetaPage;
+  int _cachedElementCount = 0;
+  Rect _cachedEffectiveInfiniteBounds = kInfiniteCanvasBounds;
+  List<StrokeElement> _infiniteDeltaStrokes = const [];
+
+  void _syncCachedPageMetrics(PageModel page) {
+    if (identical(_cachedMetaPage, page)) return;
+    _cachedMetaPage = page;
+    var count = 0;
+    var minX = 0.0;
+    var minY = 0.0;
+    for (final layer in page.layers) {
+      if (!layer.visible) continue;
+      count += layer.elements.length;
+      if (_isInfinite) {
+        for (final el in layer.elements) {
+          final b = visualElementBounds(el);
+          if (b.left.isFinite && b.left < minX) minX = b.left;
+          if (b.top.isFinite && b.top < minY) minY = b.top;
+        }
+      }
+    }
+    _cachedElementCount = count;
+    // Default OneNote 4th quadrant [0, 100000] x [0, 100000], smoothly
+    // expanding negatively only when legacy elements sit at negative coords.
+    _cachedEffectiveInfiniteBounds = Rect.fromLTRB(
+      minX < 0 ? math.max(-100000.0, minX - 48.0) : 0.0,
+      minY < 0 ? math.max(-100000.0, minY - 48.0) : 0.0,
+      kInfiniteCanvasBounds.right,
+      kInfiniteCanvasBounds.bottom,
+    );
+  }
   double _fitScale = 1.0;
   Offset _offset = Offset.zero;
   bool _needsFit = true;
@@ -940,6 +972,8 @@ class CanvasViewState extends State<CanvasView>
     _staticPicture?.dispose();
     _staticPicture = null;
     _staticKey = null;
+    _infiniteDeltaStrokes = const [];
+    _cachedMetaPage = null;
     _clearStaticBacking();
   }
 
@@ -1397,18 +1431,27 @@ class CanvasViewState extends State<CanvasView>
 
   Offset _clampInfiniteOffset(Offset candidate, double scale) {
     if (!_isInfinite || scale <= 0 || _viewportSize.isEmpty) return candidate;
+    final page = controller.page;
+    if (page != null) _syncCachedPageMetrics(page);
+    final bounds = _cachedEffectiveInfiniteBounds;
     final viewWidth = _viewportSize.width / scale;
     final viewHeight = _viewportSize.height / scale;
+    // Keep a gentle 32px top-left workbench breathing margin so the OneNote
+    // sheet origin corner (0, 0) stays clearly visible without drifting into
+    // unbounded negative void.
+    final marginWorld = kInfiniteOriginScreen.dx / scale;
+    final minLeft = bounds.left - marginWorld;
+    final minTop = bounds.top - marginWorld;
     final left = _clampInfiniteAxis(
       -candidate.dx / scale,
-      kInfiniteCanvasBounds.left,
-      kInfiniteCanvasBounds.right,
+      minLeft,
+      bounds.right,
       viewWidth,
     );
     final top = _clampInfiniteAxis(
       -candidate.dy / scale,
-      kInfiniteCanvasBounds.top,
-      kInfiniteCanvasBounds.bottom,
+      minTop,
+      bounds.bottom,
       viewHeight,
     );
     return Offset(-left * scale, -top * scale);
@@ -1846,9 +1889,14 @@ class CanvasViewState extends State<CanvasView>
             }
           }
         }
-        final revealedTapeSnapshot = backingDeltaStrokes.isEmpty
+        final activeDeltaStrokes = _isInfinite
+            ? _infiniteDeltaStrokes
+            : backingDeltaStrokes;
+        final revealedTapeSnapshot = activeDeltaStrokes.isEmpty
             ? const <String>{}
             : Set<String>.of(controller.revealedTapeIds);
+        if (_isInfinite) _syncCachedPageMetrics(page);
+        final infiniteBounds = _cachedEffectiveInfiniteBounds;
         return SizedBox(
           width: viewport.width,
           height: viewport.height,
@@ -1905,10 +1953,12 @@ class CanvasViewState extends State<CanvasView>
                                   staticPicture: picture,
                                   paperTone: controller.paperTone,
                                   staticBackingImage: usableBacking,
-                                  staticBackingDeltaStrokes: backingDeltaStrokes,
+                                  staticBackingDeltaStrokes: activeDeltaStrokes,
                                   brushes: document.brushes,
                                   darkSurface: isDarkSurface,
                                   revealedTapeIds: revealedTapeSnapshot,
+                                  originMinX: infiniteBounds.left,
+                                  originMinY: infiniteBounds.top,
                                 ),
                               ),
                             ),
@@ -2297,14 +2347,11 @@ class CanvasViewState extends State<CanvasView>
     // pop-in while skipping offscreen strokes and cards.
     Rect? infiniteCullWorld;
     Rect? pagedCullWorld;
+    _syncCachedPageMetrics(page);
     if (_isInfinite && _lastScale > 0 && !_viewportSize.isEmpty) {
       _cachedPagedCullWorld = null;
       _cachedPagedCullPageId = null;
-      var elementCount = 0;
-      for (final layer in page.layers) {
-        if (layer.visible) elementCount += layer.elements.length;
-      }
-      if (elementCount > 48) {
+      if (_cachedElementCount > 16) {
         final liveWorld = Rect.fromLTWH(
           -_offset.dx / _lastScale,
           -_offset.dy / _lastScale,
@@ -2331,11 +2378,7 @@ class CanvasViewState extends State<CanvasView>
         _lastScale > 0 &&
         !_viewportSize.isEmpty) {
       _cachedInfiniteCullWorld = null;
-      var elementCount = 0;
-      for (final layer in page.layers) {
-        if (layer.visible) elementCount += layer.elements.length;
-      }
-      if (elementCount > 48) {
+      if (_cachedElementCount > 48) {
         final liveWorld = Rect.fromLTWH(
           -_offset.dx / _lastScale,
           -_offset.dy / _lastScale,
@@ -2382,7 +2425,27 @@ class CanvasViewState extends State<CanvasView>
       infiniteCullRect: infiniteCullWorld,
       pagedCullRect: pagedCullWorld,
     );
-    if (_staticPicture != null && _staticKey == key) return _staticPicture!;
+    if (_staticPicture != null && _staticKey == key) {
+      _infiniteDeltaStrokes = const [];
+      return _staticPicture!;
+    }
+    // O(1) incremental handwriting hot path on Infinite Canvas: when only
+    // 1..24 strokes were appended to the topmost visible layer and the cull
+    // window did not move, keep the recorded base ui.Picture intact and draw
+    // only the delta strokes on top instead of re-recording O(N) strokes.
+    if (_isInfinite && _staticPicture != null && _staticKey != null) {
+      final delta = _appendedTopStrokes(
+        prevKey: _staticKey,
+        nextKey: key,
+        prevScale: 1.0,
+        nextScale: 1.0,
+      );
+      if (delta != null && delta.isNotEmpty && delta.length <= 24) {
+        _infiniteDeltaStrokes = delta;
+        return _staticPicture!;
+      }
+    }
+    _infiniteDeltaStrokes = const [];
     _staticPicture?.dispose();
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -2402,7 +2465,9 @@ class CanvasViewState extends State<CanvasView>
     if (_isInfinite) {
       _paintOneNotePageHeader(
         canvas,
-        title: controller.meta.title,
+        title: controller.pages.length > 1
+            ? '${controller.meta.title} · #${controller.pageIndex + 1}'
+            : controller.meta.title,
         createdAtMs: controller.meta.createdAt,
         page: page,
         darkSurface: controller.paperTone.isDark,
@@ -5391,6 +5456,8 @@ class _CanvasStaticPainter extends CustomPainter {
     this.brushes,
     this.darkSurface = false,
     this.revealedTapeIds = const {},
+    this.originMinX = 0.0,
+    this.originMinY = 0.0,
   });
 
   final PageModel page;
@@ -5404,6 +5471,8 @@ class _CanvasStaticPainter extends CustomPainter {
   final BrushSettings? brushes;
   final bool darkSurface;
   final Set<String> revealedTapeIds;
+  final double originMinX;
+  final double originMinY;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -5415,12 +5484,29 @@ class _CanvasStaticPainter extends CustomPainter {
         offset,
         scale,
         paperTone: paperTone,
+        originMinX: originMinX,
+        originMinY: originMinY,
       );
       canvas.save();
       canvas.clipRect(Offset.zero & size);
       canvas.translate(offset.dx, offset.dy);
       canvas.scale(scale);
       canvas.drawPicture(staticPicture);
+      if (staticBackingDeltaStrokes.isNotEmpty) {
+        final activeBrushes = brushes ?? BrushSettings.defaults();
+        for (final stroke in staticBackingDeltaStrokes) {
+          paintStroke(
+            canvas,
+            stroke,
+            1.0,
+            activeBrushes,
+            darkSurface: darkSurface,
+            tapeRevealed:
+                stroke.brush == BrushKind.tape &&
+                revealedTapeIds.contains(stroke.id),
+          );
+        }
+      }
       canvas.restore();
       return;
     }
@@ -5495,6 +5581,8 @@ class _CanvasStaticPainter extends CustomPainter {
       offset != oldDelegate.offset ||
       scale != oldDelegate.scale ||
       darkSurface != oldDelegate.darkSurface ||
+      originMinX != oldDelegate.originMinX ||
+      originMinY != oldDelegate.originMinY ||
       !identical(page, oldDelegate.page) ||
       !identical(staticPicture, oldDelegate.staticPicture) ||
       !identical(staticBackingImage, oldDelegate.staticBackingImage) ||
@@ -5520,7 +5608,8 @@ void _paintOneNotePageHeader(
 }) {
   final displayTitle = title.trim();
   if (displayTitle.isEmpty) return;
-  const headerRect = Rect.fromLTWH(-12, -12, 460, 84);
+  const origin = Offset(28, 22);
+  const headerRect = Rect.fromLTWH(16, 10, 460, 84);
   for (final layer in page.layers) {
     if (!layer.visible) continue;
     for (final el in layer.elements) {
@@ -5552,12 +5641,12 @@ void _paintOneNotePageHeader(
     maxLines: 1,
     ellipsis: '…',
   )..layout(maxWidth: 440);
-  titlePainter.paint(canvas, const Offset(0, 0));
+  titlePainter.paint(canvas, origin);
 
-  final lineY = titlePainter.height + 8;
+  final lineY = origin.dy + titlePainter.height + 8;
   canvas.drawLine(
-    Offset(0, lineY),
-    Offset(math.max(240.0, titlePainter.width + 24.0), lineY),
+    Offset(origin.dx, lineY),
+    Offset(origin.dx + math.max(240.0, titlePainter.width + 24.0), lineY),
     Paint()
       ..color = ruleColor
       ..strokeWidth = 1.0,
@@ -5581,7 +5670,7 @@ void _paintOneNotePageHeader(
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout(maxWidth: 320);
-    datePainter.paint(canvas, Offset(0, lineY + 6));
+    datePainter.paint(canvas, Offset(origin.dx, lineY + 6));
     datePainter.dispose();
   }
 }

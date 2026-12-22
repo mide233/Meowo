@@ -1023,7 +1023,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     ),
                   ),
                 ),
-                if (!controller.readOnly && !controller.meta.isInfinite)
+                if (!controller.readOnly)
                   IconButton(
                     key: const ValueKey('page-picker-multiselect'),
                     tooltip: l10n.pageMultiSelect,

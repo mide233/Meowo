@@ -3182,4 +3182,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get captureNoNotesYet => '暂无笔记或画板，可点击下方按钮新建。';
+
+  @override
+  String get captureSelection => '收集到便签 / 待办 / 笔记';
+
+  @override
+  String get clipRegionToClipboard => '框选截图到剪贴板';
+
+  @override
+  String get clippedToClipboardNotice => '已复制截图到剪贴板';
+
+  @override
+  String get readerSpreadRequiresWide => '横屏或宽屏状态下可使用对页双开';
+
+  @override
+  String get readerLayoutPagedShort => '分页';
+
+  @override
+  String get readerLayoutScrollShort => '滚动';
+
+  @override
+  String get readerLayoutSpreadShort => '双页';
+
+  @override
+  String infiniteSheetLabel(int current, int total) {
+    return '画纸 $current / $total';
+  }
+
+  @override
+  String get infiniteAddSheet => '新建画纸';
+
+  @override
+  String get infiniteResetOrigin => '回到左上角原点';
 }

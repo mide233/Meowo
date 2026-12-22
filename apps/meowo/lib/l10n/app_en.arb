@@ -1308,6 +1308,22 @@
     }
   },
   "captureNoNotesYet": "No notes or canvases yet — create one below.",
+  "captureSelection": "Collect to Memo / To Do / Note",
+  "clipRegionToClipboard": "Clip region to clipboard",
+  "clippedToClipboardNotice": "Screenshot copied to clipboard",
+  "readerSpreadRequiresWide": "Two-page spread requires landscape or a wider screen",
+  "readerLayoutPagedShort": "Paged",
+  "readerLayoutScrollShort": "Scroll",
+  "readerLayoutSpreadShort": "Spread",
+  "infiniteSheetLabel": "Sheet {current} / {total}",
+  "@infiniteSheetLabel": {
+    "placeholders": {
+      "current": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "infiniteAddSheet": "New sheet",
+  "infiniteResetOrigin": "Back to top-left origin",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

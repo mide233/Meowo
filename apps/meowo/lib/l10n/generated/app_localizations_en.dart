@@ -3268,4 +3268,37 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get captureNoNotesYet =>
       'No notes or canvases yet — create one below.';
+
+  @override
+  String get captureSelection => 'Collect to Memo / To Do / Note';
+
+  @override
+  String get clipRegionToClipboard => 'Clip region to clipboard';
+
+  @override
+  String get clippedToClipboardNotice => 'Screenshot copied to clipboard';
+
+  @override
+  String get readerSpreadRequiresWide =>
+      'Two-page spread requires landscape or a wider screen';
+
+  @override
+  String get readerLayoutPagedShort => 'Paged';
+
+  @override
+  String get readerLayoutScrollShort => 'Scroll';
+
+  @override
+  String get readerLayoutSpreadShort => 'Spread';
+
+  @override
+  String infiniteSheetLabel(int current, int total) {
+    return 'Sheet $current / $total';
+  }
+
+  @override
+  String get infiniteAddSheet => 'New sheet';
+
+  @override
+  String get infiniteResetOrigin => 'Back to top-left origin';
 }

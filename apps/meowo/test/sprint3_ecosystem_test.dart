@@ -83,10 +83,11 @@ void main() {
         expect(controller.selectWordAt(quad.bounds.center), isTrue);
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('text-selection-memo')), findsOneWidget);
-        expect(find.byKey(const ValueKey('text-selection-todo')), findsOneWidget);
+        expect(find.byKey(const ValueKey('text-selection-capture')), findsOneWidget);
+        expect(find.byKey(const ValueKey('text-selection-memo')), findsNothing);
+        expect(find.byKey(const ValueKey('text-selection-todo')), findsNothing);
 
-        await tester.tap(find.byKey(const ValueKey('text-selection-memo')));
+        await tester.tap(find.byKey(const ValueKey('text-selection-capture')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('excerpt-capture-submit')));
         await tester.pumpAndSettle();
@@ -98,10 +99,12 @@ void main() {
         expect(memos.first.sourceRef!.pageIndex, 1);
         expect(memos.first.basicMarkdown, contains('[['));
 
-        // Select again and tap "Add to To Do".
+        // Select again, open capture sheet, switch to To Do tab, and submit.
         expect(controller.selectWordAt(quad.bounds.center), isTrue);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('text-selection-todo')));
+        await tester.tap(find.byKey(const ValueKey('text-selection-capture')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('To Do'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('excerpt-capture-submit')));
         await tester.pumpAndSettle();

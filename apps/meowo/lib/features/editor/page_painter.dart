@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -163,7 +164,26 @@ void paintPaperBackground(
   }
 }
 
-/// Paints the infinite canvas backdrop in viewport coordinates.
+Float32List _infiniteBackdropBuf = Float32List(2048);
+
+Float32List _ensureBackdropBuf(int floatsNeeded) {
+  if (_infiniteBackdropBuf.length < floatsNeeded) {
+    var next = _infiniteBackdropBuf.length * 2;
+    while (next < floatsNeeded) {
+      next *= 2;
+    }
+    _infiniteBackdropBuf = Float32List(next);
+  }
+  return _infiniteBackdropBuf;
+}
+
+/// Paints the OneNote-style infinite canvas backdrop in viewport coordinates:
+/// - Origin `(originMinX, originMinY)` (default `(0, 0)`) forms a clean top-left
+///   sheet corner extending infinitely into the positive 4th quadrant (right &
+///   down), with a calm workbench margin outside the top/left edge.
+/// - All dot/grid/ruled/isometric patterns render in a single GPU-batched
+///   `drawRawPoints` call (reusing a scratch [Float32List] for zero per-frame
+///   GC pressure and 120Hz smooth panning/zooming).
 void paintInfiniteBackdrop(
   Canvas canvas,
   Size size,
@@ -171,62 +191,202 @@ void paintInfiniteBackdrop(
   Offset viewOffset,
   double scale, {
   PaperTone paperTone = PaperTone.paper,
+  double originMinX = 0.0,
+  double originMinY = 0.0,
 }) {
-  canvas.drawRect(Offset.zero & size, Paint()..color = paperTone.fillColor);
-  if (background == PageBackground.blank) return;
-  final spacing = background == PageBackground.ruled ? 28.0 : 24.0;
-  final step = spacing * scale;
-  if (step < 6) return;
-  final fade = ((step - 6) / 10).clamp(0.0, 1.0);
-  final linePaint = Paint()
-    ..color = paperTone.lineColor.withValues(
-      alpha: (paperTone.isDark ? 0.36 : 0.42) * fade,
-    )
-    ..strokeWidth = 0.7;
-  final startX = _positiveModulo(viewOffset.dx, step);
-  final startY = _positiveModulo(viewOffset.dy, step);
-  if (background == PageBackground.ruled) {
-    for (double y = startY; y <= size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
-    }
-    return;
-  }
-  if (background == PageBackground.grid) {
-    for (double y = startY; y <= size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
-    }
-    for (double x = startX; x <= size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
-    }
-    return;
-  }
-  if (background == PageBackground.isometric) {
-    const tan30 = 0.5773502691896257;
-    final isoPaint = Paint()
-      ..color = AppColors.ruledLine.withValues(alpha: 0.36 * fade)
-      ..strokeWidth = 0.65;
-    for (double x = startX; x <= size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), isoPaint);
-    }
-    final spanY = size.width * tan30;
-    for (double y = startY - spanY; y <= size.height + spanY; y += step) {
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y + spanY),
-        isoPaint,
+  final screenOriginX = viewOffset.dx + originMinX * scale;
+  final screenOriginY = viewOffset.dy + originMinY * scale;
+  final sheetLeft = screenOriginX.clamp(0.0, size.width);
+  final sheetTop = screenOriginY.clamp(0.0, size.height);
+  final hasOuterMargin = sheetLeft > 0.5 || sheetTop > 0.5;
+
+  if (hasOuterMargin) {
+    final outerColor = paperTone.isDark
+        ? Color.alphaBlend(
+            const Color(0x2E000000),
+            paperTone.fillColor,
+          )
+        : Color.alphaBlend(
+            const Color(0x0E000000),
+            paperTone.fillColor,
+          );
+    canvas.drawRect(Offset.zero & size, Paint()..color = outerColor);
+    if (sheetLeft < size.width && sheetTop < size.height) {
+      final sheetRect = Rect.fromLTRB(
+        sheetLeft,
+        sheetTop,
+        size.width,
+        size.height,
       );
+      canvas.drawRect(sheetRect, Paint()..color = paperTone.fillColor);
+    }
+  } else {
+    canvas.drawRect(Offset.zero & size, Paint()..color = paperTone.fillColor);
+  }
+
+  if (background != PageBackground.blank &&
+      sheetLeft < size.width &&
+      sheetTop < size.height) {
+    final spacing = background == PageBackground.ruled ? 28.0 : 24.0;
+    final step = spacing * scale;
+    if (step >= 6.0) {
+      final fade = ((step - 6.0) / 10.0).clamp(0.0, 1.0);
+      final sheetRect = Rect.fromLTRB(
+        sheetLeft,
+        sheetTop,
+        size.width,
+        size.height,
+      );
+      canvas.save();
+      canvas.clipRect(sheetRect);
+
+      final firstX =
+          sheetLeft + _positiveModulo(viewOffset.dx - sheetLeft, step);
+      final firstY =
+          sheetTop + _positiveModulo(viewOffset.dy - sheetTop, step);
+
+      if (background == PageBackground.ruled) {
+        final countY = ((size.height - firstY) / step).floor() + 1;
+        if (countY > 0) {
+          final buf = _ensureBackdropBuf(countY * 4);
+          var ptr = 0;
+          for (double y = firstY; y <= size.height; y += step) {
+            buf[ptr++] = sheetLeft;
+            buf[ptr++] = y;
+            buf[ptr++] = size.width;
+            buf[ptr++] = y;
+          }
+          final linePaint = Paint()
+            ..color = paperTone.lineColor.withValues(
+              alpha: (paperTone.isDark ? 0.36 : 0.42) * fade,
+            )
+            ..strokeWidth = 0.7;
+          canvas.drawRawPoints(
+            ui.PointMode.lines,
+            Float32List.sublistView(buf, 0, ptr),
+            linePaint,
+          );
+        }
+      } else if (background == PageBackground.grid) {
+        final countY = ((size.height - firstY) / step).floor() + 1;
+        final countX = ((size.width - firstX) / step).floor() + 1;
+        final totalLines =
+            (math.max(0, countY) + math.max(0, countX)).toInt();
+        if (totalLines > 0) {
+          final buf = _ensureBackdropBuf(totalLines * 4);
+          var ptr = 0;
+          for (double y = firstY; y <= size.height; y += step) {
+            buf[ptr++] = sheetLeft;
+            buf[ptr++] = y;
+            buf[ptr++] = size.width;
+            buf[ptr++] = y;
+          }
+          for (double x = firstX; x <= size.width; x += step) {
+            buf[ptr++] = x;
+            buf[ptr++] = sheetTop;
+            buf[ptr++] = x;
+            buf[ptr++] = size.height;
+          }
+          final linePaint = Paint()
+            ..color = paperTone.lineColor.withValues(
+              alpha: (paperTone.isDark ? 0.36 : 0.42) * fade,
+            )
+            ..strokeWidth = 0.7;
+          canvas.drawRawPoints(
+            ui.PointMode.lines,
+            Float32List.sublistView(buf, 0, ptr),
+            linePaint,
+          );
+        }
+      } else if (background == PageBackground.isometric) {
+        const tan30 = 0.5773502691896257;
+        final sheetW = size.width - sheetLeft;
+        final spanY = sheetW * tan30;
+        final countX = ((size.width - firstX) / step).floor() + 1;
+        final diagStart = firstY - spanY;
+        final diagEnd = size.height + spanY;
+        final countDiag = ((diagEnd - diagStart) / step).floor() + 1;
+        final totalLines =
+            (math.max(0, countX) + math.max(0, countDiag) * 2).toInt();
+        if (totalLines > 0) {
+          final buf = _ensureBackdropBuf(totalLines * 4);
+          var ptr = 0;
+          for (double x = firstX; x <= size.width; x += step) {
+            buf[ptr++] = x;
+            buf[ptr++] = sheetTop;
+            buf[ptr++] = x;
+            buf[ptr++] = size.height;
+          }
+          for (double y = diagStart; y <= diagEnd; y += step) {
+            buf[ptr++] = sheetLeft;
+            buf[ptr++] = y;
+            buf[ptr++] = size.width;
+            buf[ptr++] = y + spanY;
+            buf[ptr++] = sheetLeft;
+            buf[ptr++] = y;
+            buf[ptr++] = size.width;
+            buf[ptr++] = y - spanY;
+          }
+          final isoPaint = Paint()
+            ..color = paperTone.lineColor.withValues(alpha: 0.36 * fade)
+            ..strokeWidth = 0.65;
+          canvas.drawRawPoints(
+            ui.PointMode.lines,
+            Float32List.sublistView(buf, 0, ptr),
+            isoPaint,
+          );
+        }
+      } else {
+        // PageBackground.dotted — 1 GPU batched drawRawPoints call instead of
+        // thousands of individual drawCircle calls.
+        final countY = ((size.height - firstY) / step).floor() + 1;
+        final countX = ((size.width - firstX) / step).floor() + 1;
+        if (countX > 0 && countY > 0) {
+          final buf = _ensureBackdropBuf(countX * countY * 2);
+          var ptr = 0;
+          for (double y = firstY; y <= size.height; y += step) {
+            for (double x = firstX; x <= size.width; x += step) {
+              buf[ptr++] = x;
+              buf[ptr++] = y;
+            }
+          }
+          final dotPaint = Paint()
+            ..color = paperTone.lineColor.withValues(
+              alpha: (paperTone.isDark ? 0.48 : 0.58) * fade,
+            )
+            ..strokeWidth = (1.8 * math.min(scale, 1.35)).clamp(1.2, 2.4)
+            ..strokeCap = StrokeCap.round;
+          canvas.drawRawPoints(
+            ui.PointMode.points,
+            Float32List.sublistView(buf, 0, ptr),
+            dotPaint,
+          );
+        }
+      }
+      canvas.restore();
+    }
+  }
+
+  // Crisp subtle hairline along the OneNote top & left paper origin edges.
+  if (hasOuterMargin && sheetLeft < size.width && sheetTop < size.height) {
+    final edgePaint = Paint()
+      ..color = paperTone.lineColor.withValues(
+        alpha: paperTone.isDark ? 0.45 : 0.55,
+      )
+      ..strokeWidth = 1.0;
+    if (sheetTop > 0.5) {
       canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y - spanY),
-        isoPaint,
+        Offset(sheetLeft, sheetTop),
+        Offset(size.width, sheetTop),
+        edgePaint,
       );
     }
-    return;
-  }
-  final dot = Paint()..color = AppColors.ruledLine.withValues(alpha: 0.55 * fade);
-  for (double y = startY; y <= size.height; y += step) {
-    for (double x = startX; x <= size.width; x += step) {
-      canvas.drawCircle(Offset(x, y), 0.9, dot);
+    if (sheetLeft > 0.5) {
+      canvas.drawLine(
+        Offset(sheetLeft, sheetTop),
+        Offset(sheetLeft, size.height),
+        edgePaint,
+      );
     }
   }
 }

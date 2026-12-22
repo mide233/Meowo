@@ -3,6 +3,7 @@ package app.meowo
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -101,6 +102,10 @@ class MainActivity : FlutterActivity() {
                     )
                     "openUrl" -> openUrl(
                         call.argument<String>("url"),
+                        result,
+                    )
+                    "copyImageToClipboard" -> copyImageToClipboard(
+                        call.argument<String>("path"),
                         result,
                     )
                     "getDynamicPalette" -> getDynamicPalette(result)
@@ -635,6 +640,45 @@ class MainActivity : FlutterActivity() {
             result.error("no_handler", error.message ?: "No browser installed.", null)
         } catch (error: Exception) {
             result.error("open_failed", error.message ?: "Unable to open URL.", null)
+        }
+    }
+
+    private fun copyImageToClipboard(path: String?, result: MethodChannel.Result) {
+        if (path.isNullOrEmpty()) {
+            result.error("invalid_argument", "Missing image path.", null)
+            return
+        }
+        val source = File(path)
+        if (!source.isFile) {
+            result.error("file_not_found", "Screenshot file not found.", null)
+            return
+        }
+        try {
+            val clipDir = File(File(cacheDir, OPEN_DIR_NAME), "clipboard")
+            if (!clipDir.exists() && !clipDir.mkdirs()) {
+                result.error("io_failed", "Unable to prepare clipboard cache.", null)
+                return
+            }
+            // Rotate filename slightly so Android/IM apps never serve stale cached URI content.
+            clipDir.listFiles()?.forEach { existing ->
+                if (existing.isFile && existing.name.startsWith("clip-")) {
+                    existing.delete()
+                }
+            }
+            val staged = File(clipDir, "clip-${System.currentTimeMillis()}.png")
+            source.copyTo(staged, overwrite = true)
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                staged,
+            )
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newUri(contentResolver, "Meowo Screenshot", uri),
+            )
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("clipboard_failed", error.message ?: "Unable to copy image.", null)
         }
     }
 

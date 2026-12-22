@@ -559,8 +559,25 @@ Future<EditorController> _openBookWithRepository(
 Future<void> _enableScrollLayout(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('reader-more')));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+  await tester.tap(find.byKey(const ValueKey('reader-layout-scroll')));
   await tester.pumpAndSettle();
+}
+
+Future<void> _openReaderBookmarks(WidgetTester tester) async {
+  final tabFinder = find.byKey(const ValueKey('nav-tab-bookmarks'));
+  if (tabFinder.evaluate().isEmpty) {
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(tabFinder);
+  await tester.pumpAndSettle();
+}
+
+Finder _bookmarksPanelFinder() {
+  final embedded = find.byKey(const ValueKey('bookmarks-sheet-embedded'));
+  return embedded.evaluate().isNotEmpty
+      ? embedded
+      : find.byKey(const ValueKey('bookmarks-sheet'));
 }
 
 ReaderScrollViewState _scrollState(WidgetTester tester) =>
@@ -1345,11 +1362,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.isPageBookmarked(source1), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    await _openReaderBookmarks(tester);
+    expect(_bookmarksPanelFinder(), findsOneWidget);
     expect(find.byKey(ValueKey('bookmark-item-$source0')), findsOneWidget);
     expect(find.byKey(ValueKey('bookmark-item-$source1')), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('bookmark-edit-$source0')));
@@ -2828,9 +2842,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('reader-more')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('reader-layout-toggle')), findsOneWidget);
-    expect(find.text(l10n.readerLayoutScroll), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+    expect(find.byKey(const ValueKey('reader-layout-paged')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-layout-scroll')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-layout-spread')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-layout-scroll')));
     await tester.pumpAndSettle();
 
     expect(controller.readerLayout, ReaderLayout.scroll);
@@ -2855,11 +2870,11 @@ void main() {
     await tester.pump();
     expect(state.debugScrollOffset, greaterThan(beforeFocusScroll));
 
-    // The menu now offers returning to paged view.
+    // The menu now offers returning to paged view directly.
     await tester.tap(find.byKey(const ValueKey('reader-more')));
     await tester.pumpAndSettle();
-    expect(find.text(l10n.readerLayoutPaged), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('reader-layout-toggle')));
+    expect(find.byKey(const ValueKey('reader-layout-paged')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reader-layout-paged')));
     await tester.pumpAndSettle();
     expect(controller.readerLayout, ReaderLayout.paged);
     expect(find.byType(CanvasView), findsOneWidget);
@@ -3357,10 +3372,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.isPageBookmarked(controller.pages[1].id), isTrue);
     controller.toggleBookmark(controller.pages[0].id);
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
+    await _openReaderBookmarks(tester);
     await tester.tap(
       find.byKey(ValueKey('bookmark-item-${controller.pages[0].id}')),
     );
@@ -3644,7 +3656,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('reader-more')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerLayoutPaged));
+    await tester.tap(find.byKey(const ValueKey('reader-layout-paged')));
     await tester.pumpAndSettle();
     expect(controller.readerLayout, ReaderLayout.paged);
     expect(find.byType(CanvasView), findsOneWidget);
@@ -6601,11 +6613,8 @@ void main() {
       expect(controller.toggleBookmark(page.id), isNull);
     }
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
-    final bookmarksSheet = find.byKey(const ValueKey('bookmarks-sheet'));
+    await _openReaderBookmarks(tester);
+    final bookmarksSheet = _bookmarksPanelFinder();
     expect(bookmarksSheet, findsOneWidget);
     for (final token in ['iv', '2', '12']) {
       expect(
@@ -6617,9 +6626,7 @@ void main() {
         reason: token,
       );
     }
-    await tester.tap(
-      find.descendant(of: bookmarksSheet, matching: find.byTooltip(l10n.close)),
-    );
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
     await tester.pumpAndSettle();
 
     // Search group headers use the mapped document page label.
@@ -7131,11 +7138,8 @@ void main() {
 
     expect(controller.toggleBookmark(controller.pages.first.id), isNull);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
-    final bookmarks = find.byKey(const ValueKey('bookmarks-sheet'));
+    await _openReaderBookmarks(tester);
+    final bookmarks = _bookmarksPanelFinder();
     final bookmarkTitle = find.descendant(
       of: bookmarks,
       matching: find.text(l10n.readingProgressFormat(longLabel, 2)),
@@ -7144,9 +7148,7 @@ void main() {
     expect(tester.widget<Text>(bookmarkTitle).maxLines, 2);
     expect(tester.widget<Text>(bookmarkTitle).overflow, TextOverflow.ellipsis);
     expect(tester.takeException(), isNull);
-    await tester.tap(
-      find.descendant(of: bookmarks, matching: find.byTooltip(l10n.close)),
-    );
+    await tester.tap(find.byTooltip(l10n.close).first);
     await tester.pumpAndSettle();
 
     await tester.runAsync(() => controller.searchInBook('Alpha'));
@@ -8077,11 +8079,8 @@ void main() {
     expect(expected, contains(' — Intro'));
     expect(expected, contains('· ${l10n.sourcePageLabel}'));
 
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    await _openReaderBookmarks(tester);
+    expect(_bookmarksPanelFinder(), findsOneWidget);
     final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
     expect(copyButton, findsOneWidget);
     expect(
@@ -8135,10 +8134,7 @@ void main() {
     final pageId = controller.pages[0].id;
     expect(controller.toggleBookmark(pageId), isNull);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
+    await _openReaderBookmarks(tester);
     final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
     expect(copyButton, findsOneWidget);
     await tester.tap(copyButton);
@@ -8187,10 +8183,7 @@ void main() {
     expect(roController.bookmarks, isNotEmpty);
     final expected = _bookmarksMarkdownFor(roController, l10n);
     final clipboard = _mockClipboard(tester);
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
+    await _openReaderBookmarks(tester);
     final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
     expect(copyButton, findsOneWidget);
     final bookmarksBefore = List<BookmarkEntry>.of(roController.bookmarks);
@@ -8218,11 +8211,8 @@ void main() {
     final controller = await _openTestBook(tester, harness);
     final l10n = l10nOf(tester);
     expect(controller.bookmarks, isEmpty);
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    await _openReaderBookmarks(tester);
+    expect(_bookmarksPanelFinder(), findsOneWidget);
     expect(find.text(l10n.bookmarksEmpty), findsOneWidget);
     expect(
       find.byKey(const ValueKey('bookmarks-copy-markdown')),
@@ -8508,10 +8498,7 @@ void main() {
     expect(controller.toggleBookmark(page1), isNull);
     await tester.pumpAndSettle();
     final clipboard = _mockClipboard(tester);
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
+    await _openReaderBookmarks(tester);
     final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
     expect(copyButton, findsOneWidget);
 
@@ -8606,15 +8593,11 @@ void main() {
     final harness = (await tester.runAsync(createHarness))!;
     addTearDown(() async => harness.dispose());
     final controller = await _openTestBook(tester, harness);
-    final l10n = l10nOf(tester);
     final pageId = controller.pages[0].id;
     expect(controller.toggleBookmark(pageId), isNull);
     await tester.pumpAndSettle();
     _mockClipboard(tester, fail: true);
-    await tester.tap(find.byKey(const ValueKey('reader-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readerBookmarks));
-    await tester.pumpAndSettle();
+    await _openReaderBookmarks(tester);
     final copyButton = find.byKey(const ValueKey('bookmarks-copy-markdown'));
     expect(copyButton, findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -8635,7 +8618,7 @@ void main() {
 
     _setSurface(tester, const Size(640, 360));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('bookmarks-sheet')), findsOneWidget);
+    expect(_bookmarksPanelFinder(), findsOneWidget);
     expect(copyButton, findsOneWidget);
     expect(error, findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -18,6 +18,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
+import 'reader_spread_view.dart';
 
 /// Requests reader info (and therefore PDF page labels) once for a reading
 /// book when no request is cached, loading or failed. Safe to call from a
@@ -220,8 +221,7 @@ class ReaderTopChrome extends StatelessWidget {
     required this.actions,
     required this.onExitReadingMode,
     this.onSelectText,
-    this.onToggleReaderLayout,
-    this.onSelectSpreadLayout,
+    this.onSelectReaderLayout,
     this.onToggleEpubReflow,
     this.onScrollAnnotate,
     this.onPickPageMargins,
@@ -236,8 +236,7 @@ class ReaderTopChrome extends StatelessWidget {
   final EditorScreenActions actions;
   final VoidCallback onExitReadingMode;
   final VoidCallback? onSelectText;
-  final VoidCallback? onToggleReaderLayout;
-  final VoidCallback? onSelectSpreadLayout;
+  final ValueChanged<ReaderLayout>? onSelectReaderLayout;
   final VoidCallback? onToggleEpubReflow;
   final VoidCallback? onScrollAnnotate;
   final VoidCallback? onPickPageMargins;
@@ -423,10 +422,6 @@ class ReaderTopChrome extends StatelessWidget {
                       controller.setReadingTheme(ReadingTheme.mint);
                     case 'themeDark':
                       controller.setReadingTheme(ReadingTheme.dark);
-                    case 'toggleLayout':
-                      onToggleReaderLayout?.call();
-                    case 'spreadLayout':
-                      onSelectSpreadLayout?.call();
                     case 'epubReflow':
                       onToggleEpubReflow?.call();
                     case 'scrollAnnotate':
@@ -467,31 +462,26 @@ class ReaderTopChrome extends StatelessWidget {
                           },
                         ),
                       ),
+                    if (controller.meta.isBook &&
+                        onSelectReaderLayout != null) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem<String>(
+                        enabled: false,
+                        height: 48,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: _ReaderLayoutSelectorRow(
+                          current: controller.readerLayout,
+                          spreadSupported:
+                              MediaQuery.sizeOf(context).width >=
+                              kReaderSpreadMinWidth,
+                          onSelect: (layout) {
+                            Navigator.of(context).pop();
+                            onSelectReaderLayout?.call(layout);
+                          },
+                        ),
+                      ),
+                    ],
                     if (controller.meta.isBook) const PopupMenuDivider(),
-                    if (controller.meta.isBook)
-                      PopupMenuItem(
-                        key: const ValueKey('reader-layout-toggle'),
-                        value: 'toggleLayout',
-                        child: _ReaderMenuRow(
-                          icon: isScroll
-                              ? Icons.auto_stories_outlined
-                              : Icons.view_day_outlined,
-                          label: isScroll
-                              ? l10n.readerLayoutPaged
-                              : l10n.readerLayoutScroll,
-                        ),
-                      ),
-                    if (controller.meta.isBook && onSelectSpreadLayout != null)
-                      PopupMenuItem(
-                        key: const ValueKey('reader-layout-spread'),
-                        value: 'spreadLayout',
-                        child: _ReaderMenuRow(
-                          icon: Icons.menu_book_outlined,
-                          label: l10n.readerLayoutSpread,
-                          selected:
-                              controller.readerLayout == ReaderLayout.spread,
-                        ),
-                      ),
                     if (controller.meta.isBook &&
                         controller.readerLayout == ReaderLayout.paged &&
                         onSmartCrop != null)
@@ -550,20 +540,6 @@ class ReaderTopChrome extends StatelessWidget {
                       ),
                     ),
                     PopupMenuItem(
-                      value: 'overview',
-                      child: _ReaderMenuRow(
-                        icon: Icons.grid_view_outlined,
-                        label: l10n.pageOverview,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'bookmarks',
-                      child: _ReaderMenuRow(
-                        icon: Icons.bookmarks_outlined,
-                        label: l10n.readerBookmarks,
-                      ),
-                    ),
-                    PopupMenuItem(
                       value: 'pageText',
                       child: _ReaderMenuRow(
                         icon: Icons.article_outlined,
@@ -575,14 +551,13 @@ class ReaderTopChrome extends StatelessWidget {
                         controller.meta.isBook &&
                         !(controller.meta.book?.encrypted ?? false) &&
                         controller.repository.supportsNativeRgbaRender &&
-                        !controller.readOnly &&
                         !(controller.page?.isNotePage ?? true))
                       PopupMenuItem(
                         key: const ValueKey('reader-clip-region'),
                         value: 'clipRegion',
                         child: _ReaderMenuRow(
-                          icon: Icons.crop_free_rounded,
-                          label: l10n.clipRegionToStudyBoard,
+                          icon: Icons.screenshot_outlined,
+                          label: l10n.clipRegionToClipboard,
                         ),
                       ),
                     if (actions.onCopyPageLink != null)
@@ -1668,6 +1643,121 @@ class _ReaderThemeSwatchRow extends StatelessWidget {
                 : null,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Clean, mutually-exclusive 3-way reading layout selector (Paged / Scroll /
+/// Two-page spread) embedded directly in the reader overflow menu.
+class _ReaderLayoutSelectorRow extends StatelessWidget {
+  const _ReaderLayoutSelectorRow({
+    required this.current,
+    required this.spreadSupported,
+    required this.onSelect,
+  });
+
+  final ReaderLayout current;
+  final bool spreadSupported;
+  final ValueChanged<ReaderLayout> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final items = [
+      (
+        layout: ReaderLayout.paged,
+        key: const ValueKey('reader-layout-paged'),
+        icon: Icons.auto_stories_outlined,
+        label: l10n.readerLayoutPagedShort,
+        dimmed: false,
+      ),
+      (
+        layout: ReaderLayout.scroll,
+        key: const ValueKey('reader-layout-scroll'),
+        icon: Icons.view_day_outlined,
+        label: l10n.readerLayoutScrollShort,
+        dimmed: false,
+      ),
+      (
+        layout: ReaderLayout.spread,
+        key: const ValueKey('reader-layout-spread'),
+        icon: Icons.menu_book_outlined,
+        label: l10n.readerLayoutSpreadShort,
+        dimmed: !spreadSupported,
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+      ),
+      child: Row(
+        children: [
+          for (final item in items)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: current == item.layout,
+                label: item.label,
+                child: Material(
+                  key: item.key,
+                  color: current == item.layout
+                      ? scheme.primaryContainer
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(MeowoRadius.md - 2),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      onSelect(item.layout);
+                    },
+                    child: Opacity(
+                      opacity: item.dimmed ? 0.55 : 1.0,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              item.icon,
+                              size: 15,
+                              color: current == item.layout
+                                  ? scheme.onPrimaryContainer
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: MeowoType.captionStyle(
+                                  current == item.layout
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurface,
+                                  weight: current == item.layout
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

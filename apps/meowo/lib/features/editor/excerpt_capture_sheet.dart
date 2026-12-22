@@ -562,18 +562,30 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
               children: [
                 FilterChip(
                   key: const ValueKey('capture-link-toggle'),
+                  showCheckmark: false,
                   visualDensity: VisualDensity.compact,
+                  selectedColor: scheme.primaryContainer,
+                  side: BorderSide(
+                    color: _includeLink
+                        ? scheme.primary.withValues(alpha: 0.55)
+                        : MeowoSurface.dividerColor(scheme),
+                  ),
                   avatar: Icon(
                     Icons.link_rounded,
                     size: 15,
                     color: _includeLink
-                        ? scheme.onSecondaryContainer
+                        ? scheme.onPrimaryContainer
                         : scheme.onSurfaceVariant,
                   ),
                   label: Text(
                     l10n.captureIncludeLink(_wikiLink),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _includeLink
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurface,
+                    ),
                   ),
                   selected: _includeLink,
                   onSelected: _toggleIncludeLink,
@@ -581,9 +593,29 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
                 if (_tab == ExcerptCaptureTab.memo)
                   FilterChip(
                     key: const ValueKey('capture-quote-toggle'),
+                    showCheckmark: false,
                     visualDensity: VisualDensity.compact,
-                    avatar: const Icon(Icons.format_quote_rounded, size: 15),
-                    label: Text(l10n.captureQuoteFormat),
+                    selectedColor: scheme.primaryContainer,
+                    side: BorderSide(
+                      color: _memoQuoteFormat
+                          ? scheme.primary.withValues(alpha: 0.55)
+                          : MeowoSurface.dividerColor(scheme),
+                    ),
+                    avatar: Icon(
+                      Icons.format_quote_rounded,
+                      size: 15,
+                      color: _memoQuoteFormat
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurfaceVariant,
+                    ),
+                    label: Text(
+                      l10n.captureQuoteFormat,
+                      style: TextStyle(
+                        color: _memoQuoteFormat
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                      ),
+                    ),
                     selected: _memoQuoteFormat,
                     onSelected: _toggleMemoQuoteFormat,
                   ),
@@ -763,36 +795,65 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
           runSpacing: 6,
           children: [
             FilterChip(
+              showCheckmark: false,
               visualDensity: VisualDensity.compact,
-              avatar: const Icon(Icons.wb_sunny_outlined, size: 15),
+              selectedColor: scheme.primaryContainer,
+              side: BorderSide(
+                color: _todoMyDay
+                    ? scheme.primary.withValues(alpha: 0.55)
+                    : MeowoSurface.dividerColor(scheme),
+              ),
+              avatar: Icon(
+                Icons.wb_sunny_outlined,
+                size: 15,
+                color: _todoMyDay
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
               label: Text(l10n.todoMyDay),
               selected: _todoMyDay,
               onSelected: (v) => setState(() => _todoMyDay = v),
             ),
             FilterChip(
+              showCheckmark: false,
               visualDensity: VisualDensity.compact,
+              selectedColor: scheme.primaryContainer,
+              side: BorderSide(
+                color: _todoImportant
+                    ? scheme.primary.withValues(alpha: 0.55)
+                    : MeowoSurface.dividerColor(scheme),
+              ),
               avatar: Icon(
                 _todoImportant ? Icons.star : Icons.star_border,
                 size: 15,
+                color: _todoImportant
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
               ),
               label: Text(l10n.todoImportant),
               selected: _todoImportant,
               onSelected: (v) => setState(() => _todoImportant = v),
             ),
             ChoiceChip(
+              showCheckmark: false,
               visualDensity: VisualDensity.compact,
+              selectedColor: scheme.primaryContainer,
               label: Text(l10n.captureDueNone),
               selected: _todoDueDate == null,
               onSelected: (_) => setState(() => _todoDueDate = null),
             ),
             ChoiceChip(
+              showCheckmark: false,
               visualDensity: VisualDensity.compact,
+              selectedColor: scheme.primaryContainer,
               label: Text(l10n.todoDueToday),
               selected: _todoDueDate == today,
               onSelected: (_) => setState(() => _todoDueDate = today),
             ),
             ChoiceChip(
+              showCheckmark: false,
               visualDensity: VisualDensity.compact,
+              selectedColor: scheme.primaryContainer,
               label: Text(l10n.captureDueTomorrow),
               selected: _todoDueDate == tomorrow,
               onSelected: (_) => setState(() => _todoDueDate = tomorrow),
@@ -814,14 +875,18 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
             runSpacing: 6,
             children: [
               ChoiceChip(
+                showCheckmark: false,
                 visualDensity: VisualDensity.compact,
+                selectedColor: scheme.primaryContainer,
                 label: Text(l10n.todoTasks),
                 selected: _todoListId == null,
                 onSelected: (_) => setState(() => _todoListId = null),
               ),
               for (final list in lists)
                 ChoiceChip(
+                  showCheckmark: false,
                   visualDensity: VisualDensity.compact,
+                  selectedColor: scheme.primaryContainer,
                   label: Text(list.name),
                   selected: _todoListId == list.id,
                   onSelected: (_) => setState(() => _todoListId = list.id),
@@ -880,12 +945,15 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: InputChip(
+                showCheckmark: false,
+                selectedColor: scheme.primaryContainer,
                 selected: _selectedNoteDocId == null,
                 avatar: Icon(
                   _pendingNewNoteKind == DocumentKind.infinite
                       ? Icons.dashboard_outlined
                       : Icons.description_outlined,
                   size: 16,
+                  color: scheme.onPrimaryContainer,
                 ),
                 label: Text(_pendingNewNoteTitle!),
                 onDeleted: () => setState(() {
@@ -926,12 +994,22 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
                     : l10n.untitled;
                 return ChoiceChip(
                   key: ValueKey('capture-target-doc-${doc.id}'),
+                  showCheckmark: false,
                   visualDensity: VisualDensity.compact,
+                  selectedColor: scheme.primaryContainer,
+                  side: BorderSide(
+                    color: selected
+                        ? scheme.primary.withValues(alpha: 0.55)
+                        : MeowoSurface.dividerColor(scheme),
+                  ),
                   avatar: Icon(
                     doc.kind == DocumentKind.infinite
                         ? Icons.dashboard_outlined
                         : Icons.description_outlined,
                     size: 15,
+                    color: selected
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
                   ),
                   label: Text(
                     isSplit
@@ -939,6 +1017,11 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
                         : title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected
+                          ? scheme.onPrimaryContainer
+                          : scheme.onSurface,
+                    ),
                   ),
                   selected: selected,
                   onSelected: (_) => setState(() {

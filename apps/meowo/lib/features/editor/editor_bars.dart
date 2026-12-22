@@ -205,7 +205,7 @@ class EditorTopBar extends StatelessWidget {
                 onPressed: actions.onBack,
                 icon: const Icon(Icons.arrow_back, size: MeowoIconSize.md),
               ),
-              if (onToggleNavPanel != null && !controller.meta.isInfinite)
+              if (onToggleNavPanel != null)
                 IconButton(
                   key: const ValueKey('editor-nav-toggle'),
                   tooltip: controller.meta.isBook
@@ -415,15 +415,14 @@ class EditorTopBar extends StatelessWidget {
                       if (actions.onClipRegionToStudyBoard != null &&
                           !(controller.meta.book?.encrypted ?? false) &&
                           controller.repository.supportsNativeRgbaRender &&
-                          !controller.readOnly &&
                           !(controller.page?.isNotePage ?? true))
                         PopupMenuItem(
                           height: 40,
                           key: const ValueKey('editor-clip-region'),
                           value: 'clipRegion',
                           child: _EditorMenuRow(
-                            icon: Icons.crop_free_rounded,
-                            label: l10n.clipRegionToStudyBoard,
+                            icon: Icons.screenshot_outlined,
+                            label: l10n.clipRegionToClipboard,
                           ),
                         ),
                       if (actions.onPeekCompanionNote != null)
@@ -1428,9 +1427,7 @@ class TextSelectionBar extends StatelessWidget {
     required this.onClear,
     this.onHighlight,
     this.onHighlightColor,
-    this.onSaveToMemo,
-    this.onAddToTodo,
-    this.onPinToStudyBoard,
+    this.onCapture,
   });
 
   final EditorController controller;
@@ -1438,9 +1435,7 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback onClear;
   final VoidCallback? onHighlight;
   final ValueChanged<Color>? onHighlightColor;
-  final VoidCallback? onSaveToMemo;
-  final VoidCallback? onAddToTodo;
-  final VoidCallback? onPinToStudyBoard;
+  final VoidCallback? onCapture;
 
   @override
   Widget build(BuildContext context) {
@@ -1545,10 +1540,7 @@ class TextSelectionBar extends StatelessWidget {
                               size: 19,
                             ),
                           ),
-                        if (!controller.readOnly &&
-                            (onSaveToMemo != null ||
-                                onAddToTodo != null ||
-                                onPinToStudyBoard != null)) ...[
+                        if (!controller.readOnly && onCapture != null) ...[
                           SizedBox(
                             height: 20,
                             child: VerticalDivider(
@@ -1557,40 +1549,17 @@ class TextSelectionBar extends StatelessWidget {
                               color: MeowoSurface.dividerColor(scheme),
                             ),
                           ),
+                          IconButton(
+                            key: const ValueKey('text-selection-capture'),
+                            tooltip: l10n.captureSelection,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: hasText ? onCapture : null,
+                            icon: const Icon(
+                              Icons.library_add_outlined,
+                              size: 19,
+                            ),
+                          ),
                         ],
-                        if (!controller.readOnly && onSaveToMemo != null)
-                          IconButton(
-                            key: const ValueKey('text-selection-memo'),
-                            tooltip: l10n.saveToMemo,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: hasText ? onSaveToMemo : null,
-                            icon: const Icon(
-                              Icons.chat_bubble_outline_rounded,
-                              size: 18,
-                            ),
-                          ),
-                        if (!controller.readOnly && onAddToTodo != null)
-                          IconButton(
-                            key: const ValueKey('text-selection-todo'),
-                            tooltip: l10n.addToTodo,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: hasText ? onAddToTodo : null,
-                            icon: const Icon(
-                              Icons.add_task_rounded,
-                              size: 19,
-                            ),
-                          ),
-                        if (!controller.readOnly && onPinToStudyBoard != null)
-                          IconButton(
-                            key: const ValueKey('text-selection-pin-board'),
-                            tooltip: l10n.captureSendToNote,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: hasText ? onPinToStudyBoard : null,
-                            icon: const Icon(
-                              Icons.note_add_outlined,
-                              size: 19,
-                            ),
-                          ),
                         IconButton(
                           key: const ValueKey('text-selection-copy'),
                           tooltip: l10n.copy,
@@ -2686,62 +2655,123 @@ class EditorBottomBar extends StatelessWidget {
                     children: [
                       const SizedBox(width: 4),
                       if (infinite) ...[
-                        const Icon(Icons.open_with, size: 16),
-                        const SizedBox(width: 6),
                         Expanded(
-                          child: Text(
-                            l10n.infiniteCanvasLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                compactIcon(
+                                  tooltip: l10n.previousPage,
+                                  icon: Icons.chevron_left,
+                                  onPressed: controller.previousSummary != null
+                                      ? () => controller.turnPage(-1)
+                                      : null,
+                                ),
+                                Tooltip(
+                                  message: l10n.pageOverview,
+                                  child: TextButton(
+                                    key: const ValueKey('page-count-button'),
+                                    onPressed: actions.onOpenPagePicker,
+                                    style: TextButton.styleFrom(
+                                      minimumSize: Size.zero,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 4,
+                                      ),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: Text(
+                                      l10n.infiniteSheetLabel(
+                                        controller.pageIndex + 1,
+                                        controller.pages.length,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                compactIcon(
+                                  tooltip: l10n.nextPage,
+                                  icon: Icons.chevron_right,
+                                  onPressed: controller.nextSummary != null
+                                      ? () => controller.turnPage(1)
+                                      : null,
+                                ),
+                                if (!controller.readOnly)
+                                  compactIcon(
+                                    key: const ValueKey(
+                                      'infinite-add-sheet-button',
+                                    ),
+                                    tooltip: l10n.infiniteAddSheet,
+                                    icon: Icons.note_add_outlined,
+                                    onPressed: controller.addPageAfterCurrent,
+                                  ),
+                                compactIcon(
+                                  tooltip: l10n.infiniteResetOrigin,
+                                  icon: Icons.my_location_outlined,
+                                  onPressed: actions.onResetInfiniteOrigin,
+                                ),
+                                compactIcon(
+                                  tooltip: l10n.fitContent,
+                                  icon: Icons.fit_screen_outlined,
+                                  onPressed: actions.onFitInfiniteContent,
+                                ),
+                                if (controller.pageHasMindmapConnectors &&
+                                    !controller.readOnly &&
+                                    actions.onRelayoutMindmap != null)
+                                  compactIcon(
+                                    key: const ValueKey(
+                                      'infinite-relayout-mindmap',
+                                    ),
+                                    tooltip: l10n.mindmapRelayoutTree,
+                                    icon: Icons.account_tree_outlined,
+                                    onPressed: actions.onRelayoutMindmap,
+                                  ),
+                                if (controller.pageHasMindmapConnectors &&
+                                    actions.onStartMindmapPresentation != null)
+                                  compactIcon(
+                                    key: const ValueKey(
+                                      'infinite-present-mindmap',
+                                    ),
+                                    tooltip: l10n.mindmapPresent,
+                                    icon: Icons.slideshow_outlined,
+                                    onPressed:
+                                        actions.onStartMindmapPresentation,
+                                  ),
+                                if (actions.onToggleMinimap != null)
+                                  compactIcon(
+                                    key: const ValueKey(
+                                      'infinite-toggle-minimap',
+                                    ),
+                                    tooltip: l10n.spatialMinimap,
+                                    icon: actions.minimapVisible
+                                        ? Icons.map
+                                        : Icons.map_outlined,
+                                    color: actions.minimapVisible
+                                        ? scheme.primary
+                                        : null,
+                                    onPressed: actions.onToggleMinimap,
+                                  ),
+                                compactIcon(
+                                  key: const ValueKey('page-background-button'),
+                                  tooltip: l10n.pageBackground,
+                                  icon: Icons.wallpaper_outlined,
+                                  onPressed: controller.readOnly
+                                      ? null
+                                      : actions.onPickPageBackground,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        compactIcon(
-                          tooltip: l10n.resetOrigin,
-                          icon: Icons.my_location_outlined,
-                          onPressed: actions.onResetInfiniteOrigin,
-                        ),
-                        compactIcon(
-                          tooltip: l10n.fitContent,
-                          icon: Icons.fit_screen_outlined,
-                          onPressed: actions.onFitInfiniteContent,
-                        ),
-                        if (controller.pageHasMindmapConnectors &&
-                            !controller.readOnly &&
-                            actions.onRelayoutMindmap != null)
-                          compactIcon(
-                            key: const ValueKey('infinite-relayout-mindmap'),
-                            tooltip: l10n.mindmapRelayoutTree,
-                            icon: Icons.account_tree_outlined,
-                            onPressed: actions.onRelayoutMindmap,
-                          ),
-                        if (controller.pageHasMindmapConnectors &&
-                            actions.onStartMindmapPresentation != null)
-                          compactIcon(
-                            key: const ValueKey('infinite-present-mindmap'),
-                            tooltip: l10n.mindmapPresent,
-                            icon: Icons.slideshow_outlined,
-                            onPressed: actions.onStartMindmapPresentation,
-                          ),
-                        if (actions.onToggleMinimap != null)
-                          compactIcon(
-                            key: const ValueKey('infinite-toggle-minimap'),
-                            tooltip: l10n.spatialMinimap,
-                            icon: actions.minimapVisible
-                                ? Icons.map
-                                : Icons.map_outlined,
-                            color: actions.minimapVisible
-                                ? scheme.primary
-                                : null,
-                            onPressed: actions.onToggleMinimap,
-                          ),
-                        compactIcon(
-                          key: const ValueKey('page-background-button'),
-                          tooltip: l10n.pageBackground,
-                          icon: Icons.wallpaper_outlined,
-                          onPressed: controller.readOnly
-                              ? null
-                              : actions.onPickPageBackground,
                         ),
                       ] else ...[
                         const SizedBox(width: 4),
@@ -3543,11 +3573,68 @@ class EditorFloatingCornerPills extends StatelessWidget {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(width: 4),
-                Icon(Icons.open_with, size: 15, color: scheme.primary),
-                const SizedBox(width: 4),
                 compactIcon(
-                  tooltip: l10n.resetOrigin,
+                  tooltip: l10n.previousPage,
+                  icon: Icons.chevron_left,
+                  onPressed: controller.previousSummary != null
+                      ? () => controller.turnPage(-1)
+                      : null,
+                ),
+                Tooltip(
+                  message: l10n.pageOverview,
+                  child: TextButton(
+                    key: const ValueKey('page-count-button'),
+                    onPressed: actions.onOpenPagePicker,
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: MeowoDirectionalTicker(
+                      valueKey:
+                          '${controller.pageIndex}-${controller.pages.length}',
+                      numericOrder: controller.pageIndex,
+                      child: Text(
+                        l10n.infiniteSheetLabel(
+                          controller.pageIndex + 1,
+                          controller.pages.length,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                compactIcon(
+                  tooltip: l10n.nextPage,
+                  icon: Icons.chevron_right,
+                  onPressed: controller.nextSummary != null
+                      ? () => controller.turnPage(1)
+                      : null,
+                ),
+                if (!controller.readOnly)
+                  compactIcon(
+                    key: const ValueKey('infinite-add-sheet-button'),
+                    tooltip: l10n.infiniteAddSheet,
+                    icon: Icons.note_add_outlined,
+                    onPressed: controller.addPageAfterCurrent,
+                  ),
+                SizedBox(
+                  height: 16,
+                  child: VerticalDivider(
+                    width: 8,
+                    thickness: 0.8,
+                    color: MeowoSurface.dividerColor(scheme),
+                  ),
+                ),
+                compactIcon(
+                  tooltip: l10n.infiniteResetOrigin,
                   icon: Icons.my_location_outlined,
                   onPressed: actions.onResetInfiniteOrigin,
                 ),

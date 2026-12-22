@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/models.dart';
+import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/editor_panels.dart';
@@ -305,6 +306,33 @@ void main() {
       expect(noteRes.targetDocId, targetDocId);
       expect(noteRes.markdown, isNot(contains('[[')));
       expect(noteRes.markdown, contains('Interrupt priority register overview.'));
+    });
+
+    test('OneNote infinite canvas supports multiple sheets & 4th-quadrant origin', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      await harness.workspace.createDocument(
+        title: 'OneNote Notebook',
+        kind: DocumentKind.infinite,
+      );
+      final tab = harness.workspace.activeTab!;
+      expect(tab.meta.isInfinite, isTrue);
+      expect(kInfiniteCanvasBounds.left, 0.0);
+      expect(kInfiniteCanvasBounds.top, 0.0);
+      expect(tab.pages.length, 1);
+
+      // Adding, duplicating, reordering, and deleting sheets all work seamlessly.
+      expect(tab.addPageAfterCurrent(), isTrue);
+      expect(tab.pages.length, 2);
+      expect(tab.pageIndex, 1);
+
+      expect(tab.duplicateCurrentPage(), isTrue);
+      expect(tab.pages.length, 3);
+      expect(tab.canReorderPage(2), isTrue);
+      expect(tab.reorderPage(2, 0), isTrue);
+      expect(tab.deleteCurrentPage(), isTrue);
+      expect(tab.pages.length, 2);
+      await tab.flush();
     });
   });
 }

@@ -5995,6 +5995,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No notes or canvases yet — create one below.'**
   String get captureNoNotesYet;
+
+  /// No description provided for @captureSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Collect to Memo / To Do / Note'**
+  String get captureSelection;
+
+  /// No description provided for @clipRegionToClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Clip region to clipboard'**
+  String get clipRegionToClipboard;
+
+  /// No description provided for @clippedToClipboardNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Screenshot copied to clipboard'**
+  String get clippedToClipboardNotice;
+
+  /// No description provided for @readerSpreadRequiresWide.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-page spread requires landscape or a wider screen'**
+  String get readerSpreadRequiresWide;
+
+  /// No description provided for @readerLayoutPagedShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Paged'**
+  String get readerLayoutPagedShort;
+
+  /// No description provided for @readerLayoutScrollShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll'**
+  String get readerLayoutScrollShort;
+
+  /// No description provided for @readerLayoutSpreadShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Spread'**
+  String get readerLayoutSpreadShort;
+
+  /// No description provided for @infiniteSheetLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sheet {current} / {total}'**
+  String infiniteSheetLabel(int current, int total);
+
+  /// No description provided for @infiniteAddSheet.
+  ///
+  /// In en, this message translates to:
+  /// **'New sheet'**
+  String get infiniteAddSheet;
+
+  /// No description provided for @infiniteResetOrigin.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to top-left origin'**
+  String get infiniteResetOrigin;
 }
 
 class _AppLocalizationsDelegate

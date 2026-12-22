@@ -479,3 +479,87 @@ Future<void> openExternalUrl(String raw) async {
     'Opening external URLs is not supported on this platform yet.',
   );
 }
+
+/// Copies PNG image bytes to the system clipboard.
+///
+/// On Android, stages the PNG under `cacheDir/meowo-open/clipboard/` and
+/// publishes a `FileProvider` `content://` URI via `ClipboardManager`. On
+/// Linux, uses `wl-copy` (Wayland) or `xclip` (X11); on Windows, uses
+/// PowerShell `Windows.Forms.Clipboard.SetImage`.
+Future<void> copyPngImageToClipboard(Uint8List pngBytes) async {
+  if (pngBytes.isEmpty) {
+    throw MeowoException('clipboard_failed', 'Empty PNG screenshot.');
+  }
+  final tempFile = File(
+    '${Directory.systemTemp.path}${Platform.pathSeparator}meowo-clip-${DateTime.now().microsecondsSinceEpoch}.png',
+  );
+  try {
+    await tempFile.writeAsBytes(pngBytes, flush: true);
+    if (Platform.isAndroid) {
+      try {
+        await _filesChannel.invokeMethod<bool>('copyImageToClipboard', {
+          'path': tempFile.path,
+        });
+      } on PlatformException catch (error) {
+        throw MeowoException(
+          'clipboard_failed',
+          error.message ?? error.code,
+        );
+      } on MissingPluginException catch (error) {
+        throw MeowoException('clipboard_failed', error.toString());
+      }
+      return;
+    }
+    if (Platform.isLinux) {
+      final hasWayland =
+          (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
+      if (hasWayland) {
+        try {
+          final proc = await Process.start('wl-copy', ['--type', 'image/png']);
+          proc.stdin.add(pngBytes);
+          await proc.stdin.close();
+          if (await proc.exitCode == 0) return;
+        } catch (_) {}
+      }
+      try {
+        final res = await Process.run('xclip', [
+          '-selection',
+          'clipboard',
+          '-t',
+          'image/png',
+          '-i',
+          tempFile.path,
+        ]);
+        if (res.exitCode == 0) return;
+      } catch (_) {}
+      throw MeowoException(
+        'clipboard_failed',
+        'Neither wl-copy nor xclip is available to copy images.',
+      );
+    }
+    if (Platform.isWindows) {
+      final escaped = tempFile.path.replaceAll("'", "''");
+      final res = await Process.run('powershell', [
+        '-NoProfile',
+        '-STA',
+        '-Command',
+        "Add-Type -AssemblyName System.Windows.Forms; "
+            "\$img = [System.Drawing.Image]::FromFile('$escaped'); "
+            "[System.Windows.Forms.Clipboard]::SetImage(\$img); "
+            "\$img.Dispose();",
+      ]);
+      if (res.exitCode != 0) {
+        throw MeowoException('clipboard_failed', '${res.stderr}');
+      }
+      return;
+    }
+    throw MeowoException(
+      'clipboard_unsupported',
+      'Image clipboard is not supported on this platform.',
+    );
+  } finally {
+    try {
+      if (await tempFile.exists()) await tempFile.delete();
+    } catch (_) {}
+  }
+}

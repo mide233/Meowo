@@ -342,6 +342,8 @@ void main() {
       // Tap Present button on narrow bottom bar!
       final presentBtn = find.byKey(const ValueKey('infinite-present-mindmap'));
       expect(presentBtn, findsOneWidget);
+      await tester.ensureVisible(presentBtn);
+      await tester.pumpAndSettle();
       await tester.tap(presentBtn);
       await tester.pumpAndSettle();
 
@@ -362,6 +364,8 @@ void main() {
       expect(find.byKey(const ValueKey('mindmap-presentation-hud')), findsNothing);
 
       // Re-enter presentation and verify Android handleBack() exits on FIRST call!
+      await tester.ensureVisible(presentBtn);
+      await tester.pumpAndSettle();
       await tester.tap(presentBtn);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('mindmap-presentation-hud')), findsOneWidget);

@@ -2200,7 +2200,7 @@ class EditorController extends ChangeNotifier {
 
   /// Bulk duplicates all selected non-source pages in ascending order.
   Future<int> bulkDuplicatePages(Set<String> pageIds) async {
-    if (_disposed || readOnly || _meta.isInfinite || pageIds.isEmpty) return 0;
+    if (_disposed || readOnly || pageIds.isEmpty) return 0;
     final targets = [
       for (final p in _pages)
         if (pageIds.contains(p.id) && (!_meta.isBook || p.isNotePage)) p.id,
@@ -2220,7 +2220,7 @@ class EditorController extends ChangeNotifier {
   /// Bulk deletes selected removable pages while guaranteeing at least 1 page
   /// remains and never touching immutable book source pages.
   Future<int> bulkDeletePages(Set<String> pageIds) async {
-    if (_disposed || readOnly || _meta.isInfinite || pageIds.isEmpty) return 0;
+    if (_disposed || readOnly || pageIds.isEmpty) return 0;
     final removable = [
       for (final p in _pages)
         if (pageIds.contains(p.id) && (!_meta.isBook || p.isNotePage)) p.id,
@@ -7562,7 +7562,7 @@ class EditorController extends ChangeNotifier {
   }
 
   bool canReorderPage(int index) {
-    if (_disposed || readOnly || _meta.isInfinite) return false;
+    if (_disposed || readOnly) return false;
     if (_pages.length < 2) return false;
     if (index < 0 || index >= _pages.length) return false;
     if (_meta.isBook && !_pages[index].isNotePage) return false;
@@ -7599,7 +7599,6 @@ class EditorController extends ChangeNotifier {
 
   bool reorderPage(int from, int to) {
     if (!_requireWritable()) return false;
-    if (_meta.isInfinite) return false;
     if (_pages.length < 2) return false;
     if (from < 0 ||
         from >= _pages.length ||
@@ -7685,7 +7684,7 @@ class EditorController extends ChangeNotifier {
 
   bool addPageAfterCurrent({PageBackground? background}) {
     if (!_requireWritable()) return false;
-    if (_page == null || _meta.isInfinite) return false;
+    if (_page == null) return false;
     if (!_meta.isBook && _pages.length >= 500) {
       _notice('page_limit');
       return false;
@@ -7753,7 +7752,7 @@ class EditorController extends ChangeNotifier {
   bool duplicateCurrentPage() {
     if (!_requireWritable()) return false;
     final current = _page;
-    if (current == null || _meta.isInfinite) return false;
+    if (current == null) return false;
     if (_meta.isBook && !current.isNotePage) {
       _notice('book_source_immutable');
       return false;
@@ -7838,7 +7837,7 @@ class EditorController extends ChangeNotifier {
   bool deleteCurrentPage() {
     if (!_requireWritable()) return false;
     final current = _page;
-    if (current == null || _meta.isInfinite) return false;
+    if (current == null) return false;
     if (_pages.length <= 1) {
       _notice('page_minimum');
       return false;
