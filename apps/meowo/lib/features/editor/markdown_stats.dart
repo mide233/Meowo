@@ -15,7 +15,7 @@ class MarkdownHeadingEntry {
 }
 
 /// Live CJK-aware word, character, reading-time, and heading statistics for
-/// Markdown notes, memos, and flashcards.
+/// Markdown notes and memos.
 class MarkdownStats {
   const MarkdownStats({
     required this.words,

@@ -2282,12 +2282,25 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   Future<void> closeTab(EditorController tab) async {
-    if (!_tabs.contains(tab)) return;
-    final saved = await tab.flush();
-    if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
+    if (!_tabs.contains(tab)) {
+      _notifyShell();
+      return;
+    }
+    if (!tab.isDisposed) {
+      final saved = await tab.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save the current document.',
+        );
+      }
+    }
     if (_disposed) return;
     final index = _tabs.indexOf(tab);
-    if (index < 0) return;
+    if (index < 0) {
+      _notifyShell();
+      return;
+    }
     final syncIds = <String>{for (final other in _tabs) other.documentId, tab.documentId};
     _tabs.removeAt(index);
     if (identical(secondaryTab, tab)) {
@@ -2303,7 +2316,9 @@ class WorkspaceController extends ChangeNotifier {
             : _tabs[(index - 1).clamp(0, _tabs.length - 1).toInt()];
       }
     }
-    tab.dispose();
+    if (!tab.isDisposed) {
+      tab.dispose();
+    }
     _syncReadingPositions(syncIds);
     _notifyShell();
     if (activeTab == null) {
@@ -2402,9 +2417,12 @@ class WorkspaceController extends ChangeNotifier {
   void _dropTabs(Iterable<String> ids) {
     final idSet = ids.toSet();
     final matching = _tabs.where((tab) => idSet.contains(tab.documentId)).toList();
+    if (matching.isEmpty) return;
     for (final tab in matching) {
       _tabs.remove(tab);
-      tab.dispose();
+      if (!tab.isDisposed) {
+        tab.dispose();
+      }
     }
     if (secondaryTab != null && !_tabs.contains(secondaryTab)) {
       secondaryTab = null;
@@ -2412,6 +2430,10 @@ class WorkspaceController extends ChangeNotifier {
     if (activeTab != null && !_tabs.contains(activeTab)) {
       activeTab = secondaryTab ?? (_tabs.isEmpty ? null : _tabs.last);
       if (identical(activeTab, secondaryTab)) secondaryTab = null;
+    }
+    _notifyShell();
+    if (activeTab == null) {
+      _flushDeferredCatalogNotify();
     }
   }
 

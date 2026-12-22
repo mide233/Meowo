@@ -16,11 +16,10 @@ import 'surfaces.dart';
 import 'tokens.dart';
 
 /// Serene, uncluttered wide-screen workspace sidebar (Quiet MD3):
-/// - Top: Brand mark (Focus timer only appears when actively running!)
+/// - Top: Brand mark
 /// - Primary switcher: Animated sliding pill `[ Library | To Do | Memos ]`
 /// - Middle: Generously spaced contextual navigation for the active section
-/// - Bottom: Just 2 monochrome utility rows (`Study Center` + `Settings`)
-///   separated by breathing space rather than noisy colorful tiles or lines.
+/// - Bottom: Monochrome utility row (`Settings`)
 class HomeUnifiedSidebar extends StatelessWidget {
   const HomeUnifiedSidebar({
     super.key,

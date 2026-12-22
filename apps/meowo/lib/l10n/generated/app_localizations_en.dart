@@ -2085,70 +2085,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pastedFromClipboard => 'Pasted text from clipboard';
 
   @override
-  String get studyHubTitle => 'Study';
-
-  @override
-  String studyDueCount(int count) {
-    return '$count due';
-  }
-
-  @override
-  String get studyAllCaughtUp => 'All caught up for now!';
-
-  @override
-  String get studyNoCardsYet =>
-      'Capture flashcards from books, notes, or memos to review with spaced repetition.';
-
-  @override
-  String get studyNewCard => 'New card';
-
-  @override
-  String get studyCardFront => 'Front (Question / Prompt)';
-
-  @override
-  String get studyCardBack => 'Back (Answer / Formula)';
-
-  @override
-  String get studyCardDeck => 'Deck (optional)';
-
-  @override
-  String get studyShowAnswer => 'Show answer';
-
-  @override
-  String get studyRateAgain => 'Again';
-
-  @override
-  String get studyRateHard => 'Hard';
-
-  @override
-  String get studyRateGood => 'Good';
-
-  @override
-  String get studyRateEasy => 'Easy';
-
-  @override
-  String studyStreakLabel(int days) {
-    return '${days}d streak';
-  }
-
-  @override
-  String studyTotalReviews(int count) {
-    return '$count reviews';
-  }
-
-  @override
-  String get studyAddFlashcard => 'Make flashcard';
-
-  @override
-  String get studyFlashcardAdded => 'Added to Study flashcards';
-
-  @override
-  String get studyActivityHeatmap => '12-week activity';
-
-  @override
-  String get studyAllDecks => 'All decks';
-
-  @override
   String get readerSmartCrop => 'Fit text width';
 
   @override
@@ -2168,53 +2104,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolLaser => 'Laser pointer';
 
   @override
-  String get focusTimerTitle => 'Focus timer';
-
-  @override
-  String get focusTimerStart => 'Start';
-
-  @override
-  String get focusTimerPause => 'Pause';
-
-  @override
-  String get focusTimerResume => 'Resume';
-
-  @override
-  String get focusTimerReset => 'Reset';
-
-  @override
-  String get focusTimerDone => 'Focus session complete!';
-
-  @override
   String get memoRediscoverTitle => 'Rediscover';
 
   @override
   String get memoRediscoverShuffle => 'Another memo';
-
-  @override
-  String get commandPaletteTitle => 'Quick Jump & Commands';
-
-  @override
-  String get commandPaletteHint =>
-      'Type a command or search documents, memos, tasks…';
-
-  @override
-  String get commandPaletteEmpty => 'No matching commands or items';
-
-  @override
-  String get studyExportTsv => 'Copy as Anki TSV';
-
-  @override
-  String get studyImportTsv => 'Import Anki TSV';
-
-  @override
-  String get studyImportTsvHint =>
-      'Paste tab-separated lines: Front<TAB>Back<TAB>Deck';
-
-  @override
-  String studyImportedCount(int count) {
-    return 'Imported $count flashcards';
-  }
 
   @override
   String get exportPdfTapeMode => 'Study tape';
@@ -2316,50 +2209,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backlinksEmpty =>
-      'Select text in Reader to create linked Memos, Flashcards, or Tasks — they will appear here automatically.';
-
-  @override
-  String get backlinksFlashcards => 'Flashcards';
+      'Select text in Reader to create linked Memos or Tasks — they will appear here automatically.';
 
   @override
   String get backlinksMemos => 'Memos';
 
   @override
   String get backlinksTodos => 'Tasks';
-
-  @override
-  String backlinksReviewCards(int count) {
-    return 'Review $count cards';
-  }
-
-  @override
-  String get harvestDigestCopy => 'Copy highlights Markdown';
-
-  @override
-  String get harvestFlashcards => 'Harvest flashcards';
-
-  @override
-  String get harvestDialogTitle => 'Harvest flashcards from annotations';
-
-  @override
-  String get harvestEmpty =>
-      'Highlight PDF text or draw Study Tape over key terms to auto-generate flashcards.';
-
-  @override
-  String harvestCreateSelected(int count) {
-    return 'Create $count cards';
-  }
-
-  @override
-  String harvestCreatedCount(int count) {
-    return 'Created $count linked flashcards';
-  }
-
-  @override
-  String get harvestBadgeTape => 'Study tape';
-
-  @override
-  String get harvestBadgeHighlight => 'Highlight';
 
   @override
   String get toolRuler => 'Ruler';
@@ -2476,39 +2332,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vaultBackupInvalid => 'Invalid or corrupted backup file';
 
   @override
-  String get knowledgeGraphTitle => 'Knowledge graph';
-
-  @override
-  String get knowledgeGraphEmpty =>
-      'Link notes with [[Title]], memos, or #tags to grow your graph';
-
-  @override
-  String get knowledgeGraphFilterAll => 'All';
-
-  @override
-  String get knowledgeGraphFilterTags => 'Tags';
-
-  @override
-  String get knowledgeGraphFilterDecks => 'Decks';
-
-  @override
-  String knowledgeGraphConnections(int count) {
-    return '$count links';
-  }
-
-  @override
-  String get knowledgeGraphOpenNode => 'Open';
-
-  @override
-  String get knowledgeGraphRecenter => 'Recenter view';
-
-  @override
-  String get knowledgeGraphSearchHint => 'Filter graph nodes…';
-
-  @override
-  String get knowledgeGraphLocalOnly => '1-hop local';
-
-  @override
   String get wikiLinkCreateTitle => 'Create linked note?';
 
   @override
@@ -2571,14 +2394,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get selectionOutlineCopied => 'Synthesis outline copied';
 
   @override
-  String get flashcardsFromSelection => 'Make flashcards';
-
-  @override
-  String flashcardsCreatedFromCards(int count) {
-    return 'Created $count flashcard(s)';
-  }
-
-  @override
   String get clipRegionToStudyBoard => 'Clip region to Study Board';
 
   @override
@@ -2595,141 +2410,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String autoArrangedNotice(int count) {
     return 'Arranged $count card(s)';
   }
-
-  @override
-  String get studyScratchpad => 'Scratchpad';
-
-  @override
-  String get studyScratchpadClear => 'Clear';
-
-  @override
-  String get studyScratchpadHint => 'Write your answer here…';
-
-  @override
-  String get studyCramMode => 'Exam cram';
-
-  @override
-  String get studyCramExit => 'Exit cram';
-
-  @override
-  String get studyCramAgain => 'Practice again';
-
-  @override
-  String get studyCramGotIt => 'Got it';
-
-  @override
-  String studyCramProgress(int done, int total) {
-    return '$done / $total practiced';
-  }
-
-  @override
-  String get studyBrowseCards => 'Browse cards';
-
-  @override
-  String get studyBrowseSearchHint => 'Search flashcards…';
-
-  @override
-  String get studyEditCard => 'Edit flashcard';
-
-  @override
-  String get studyCardUpdated => 'Flashcard updated';
-
-  @override
-  String get studyOcclusionCaptionHint => 'Caption / notes (diagram preserved)';
-
-  @override
-  String get studyClozeButton => 'Cloze';
-
-  @override
-  String studyClozeCountBadge(int count) {
-    return 'Generates $count cloze card(s)';
-  }
-
-  @override
-  String get studyClozeExtraBackHint => 'Extra notes (optional for Cloze)';
-
-  @override
-  String studyMasteredLabel(int count) {
-    return 'Mastered $count';
-  }
-
-  @override
-  String studyLearningLabel(int count) {
-    return 'Learning $count';
-  }
-
-  @override
-  String studyNewLabel(int count) {
-    return 'New $count';
-  }
-
-  @override
-  String get studyForecast7d => '7-day due forecast';
-
-  @override
-  String get studyCramFilterAll => 'All shuffled';
-
-  @override
-  String get studyCramFilterWeakest => 'Weakest first';
-
-  @override
-  String get studyCramFilterDueSoon => 'Due ≤ 7d';
-
-  @override
-  String get studyCramFilterEmpty => 'No cards match this cram filter';
-
-  @override
-  String studyClozeBlankHint(String hint) {
-    return 'Blank: $hint';
-  }
-
-  @override
-  String get studyClozeHiddenBlank => 'Hidden blank';
-
-  @override
-  String get studySwapFrontBack => 'Swap front & back';
-
-  @override
-  String get studySchedulerSettings => 'Memory scheduler';
-
-  @override
-  String get studySchedulerFsrs => 'FSRS-5 (Recommended)';
-
-  @override
-  String get studySchedulerSm2 => 'SM-2 (Classic)';
-
-  @override
-  String studyDesiredRetention(int percent) {
-    return 'Target retention: $percent%';
-  }
-
-  @override
-  String get studyFsrsDescription =>
-      'FSRS-5 models each card\'s memory stability and difficulty to cut reviews by ~25% at the same retention.';
-
-  @override
-  String get studyImportApkg => 'Import Anki deck (.apkg)';
-
-  @override
-  String get studyExportApkg => 'Export Anki deck (.apkg)';
-
-  @override
-  String studyExportApkgSuccess(int count) {
-    return 'Exported $count card(s) to Anki .apkg';
-  }
-
-  @override
-  String studyAvgRetention(int percent) {
-    return 'Recall $percent%';
-  }
-
-  @override
-  String get errorUnsupportedApkgFormat =>
-      'This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.';
-
-  @override
-  String get studySchedulerReadOnlyHint =>
-      'Workspace is read-only — changes apply to this session only.';
 
   @override
   String get synthesizeMindmap => 'Synthesize Mindmap';
@@ -2855,28 +2535,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get todoJumpToSource => 'Open source';
 
   @override
-  String cockpitDueCards(int count) {
-    return '$count due';
-  }
-
-  @override
-  String get cockpitAllCaughtUp => 'All caught up';
-
-  @override
-  String get cockpitReviewTitle => 'FSRS-5 Review';
-
-  @override
-  String get cockpitNoteTasksTitle => 'Note & Memo Tasks';
-
-  @override
-  String cockpitOpenCount(int count) {
-    return '$count open';
-  }
-
-  @override
-  String get cockpitContinueReading => 'Continue Reading';
-
-  @override
   String get mindmapPresent => 'Present & Active Recall';
 
   @override
@@ -2893,27 +2551,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mindmapNextStep => 'Next';
-
-  @override
-  String get mindmapGenerateQuiz => 'Generate FSRS-5 Quiz';
-
-  @override
-  String mindmapQuizCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Created $count FSRS-5 flashcards from Mindmap',
-      one: 'Created 1 FSRS-5 flashcard from Mindmap',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String get mindmapQuizUpToDate =>
-      'All Mindmap quiz cards are already in your deck';
-
-  @override
-  String get mindmapQuizStudyNow => 'Study Now';
 
   @override
   String get shapeDoubleArrow => 'Double arrow';
@@ -2956,48 +2593,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get strokeStyleAction => 'Ink color & width';
 
   @override
-  String get paletteModeAll => 'All';
-
-  @override
-  String get paletteModeActions => '> Actions';
-
-  @override
-  String get paletteModeOutline => '# Outline';
-
-  @override
-  String get paletteModeCards => '? Cards';
-
-  @override
-  String get paletteModeTasks => '@ Tasks';
-
-  @override
-  String get paletteSectionRecent => 'Recent';
-
-  @override
-  String get paletteSectionActiveDoc => 'Current document';
-
-  @override
-  String get paletteSectionBookmarks => 'Bookmark';
-
-  @override
-  String get paletteSectionFlashcards => 'Flashcard';
-
-  @override
-  String get paletteNoMatches => 'No matching commands, notes, or tasks';
-
-  @override
-  String get paletteCycleTheme => 'Cycle reading theme';
-
-  @override
-  String get paletteToggleReaderLayout => 'Switch reading layout';
-
-  @override
-  String get paletteFitContent => 'Fit canvas to content';
-
-  @override
-  String get paletteImageOcclusionCard => 'Image occlusion card';
-
-  @override
   String get companionPeekTitle => 'Companion Notes';
 
   @override
@@ -3014,33 +2609,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get companionPeekSave => 'Pin to companion board';
-
-  @override
-  String get digestStudioTitle => 'Knowledge Digest & #Tags';
-
-  @override
-  String get digestDailyEchoes => 'Today\'s Echoes';
-
-  @override
-  String get digestShuffle => 'Shuffle echoes';
-
-  @override
-  String get digestSearchHint => 'Filter highlights, notes, or #tags…';
-
-  @override
-  String get digestEmpty => 'No highlights, cards, or #tagged notes match yet.';
-
-  @override
-  String get digestCockpitTitle => 'Daily Echoes';
-
-  @override
-  String get digestCockpitSubtitle => 'Highlights & #tags';
-
-  @override
-  String get digestFlashcardPrompt => 'Recall this note';
-
-  @override
-  String get digestFlashcardCreated => 'Added to FSRS-5 review deck';
 
   @override
   String get audioNotesTitle => 'Audio Notes';
@@ -3090,82 +2658,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get audioDeleteConfirm => 'Delete this recording?';
-
-  @override
-  String get insightsTitle => 'Study & Reading Insights';
-
-  @override
-  String get insightsCockpitTitle => 'Insights';
-
-  @override
-  String get insightsCockpitSubtitle => 'Heatmap & goals';
-
-  @override
-  String insightsStreakDays(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count day streak',
-      one: '1 day streak',
-      zero: 'Start today',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String insightsBestStreak(int count) {
-    return 'Best ${count}d';
-  }
-
-  @override
-  String get insightsTodayRings => 'Today\'s Goals';
-
-  @override
-  String get insightsFocusMinutes => 'Focus';
-
-  @override
-  String get insightsReviewsCount => 'Reviews';
-
-  @override
-  String get insightsPagesRead => 'Pages';
-
-  @override
-  String get insightsAudioMinutes => 'Audio';
-
-  @override
-  String get insightsHeatmapTitle => '12-Week Activity';
-
-  @override
-  String get insightsHeatmapHint => 'Tap any day to inspect activity';
-
-  @override
-  String get insightsActiveBooks => 'Reading Progress & ETA';
-
-  @override
-  String get insightsNoBooks =>
-      'Import a PDF or EPUB to track reading progress and finish ETA.';
-
-  @override
-  String insightsPagesLeft(int count, int minutes) {
-    return '$count pages left · ~$minutes min';
-  }
-
-  @override
-  String get insightsKnowledgeAudio => 'Retention & Audio Studio';
-
-  @override
-  String insightsAudioSummary(int sessions, int minutes) {
-    return '$sessions voice notes · $minutes min recorded';
-  }
-
-  @override
-  String get insightsCopyWeeklyReport => 'Copy weekly report';
-
-  @override
-  String get insightsWeeklyReportCopied => 'Weekly Markdown report copied';
-
-  @override
-  String get insightsDailyGoalPreset => 'Daily goal';
 
   @override
   String get splitEmptyPickerTitle => 'Open in split view';

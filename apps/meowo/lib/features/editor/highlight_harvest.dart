@@ -226,24 +226,3 @@ List<HarvestedHighlight> harvestHighlightedPassages({
   flush();
   return passages;
 }
-
-/// Formats harvested highlights into a clean Readwise-style Markdown digest.
-String formatHighlightDigestMarkdown({
-  required String documentTitle,
-  required List<HarvestedHighlight> highlights,
-}) {
-  if (highlights.isEmpty) return '';
-  final buf = StringBuffer()..writeln('# $documentTitle — Highlights');
-  int? lastPage;
-  for (final h in highlights) {
-    if (lastPage != h.pageIndex) {
-      lastPage = h.pageIndex;
-      buf
-        ..writeln()
-        ..writeln('## Page ${h.pageLabel}');
-    }
-    buf.writeln('> ${h.text}');
-    buf.writeln();
-  }
-  return buf.toString().trimRight();
-}

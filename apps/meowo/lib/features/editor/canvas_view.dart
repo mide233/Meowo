@@ -277,10 +277,12 @@ class CanvasViewState extends State<CanvasView>
     }
     _cachedElementCount = count;
     // Default OneNote 4th quadrant [0, 100000] x [0, 100000], smoothly
-    // expanding negatively only when legacy elements sit at negative coords.
+    // expanding negatively only when genuine legacy centered-board elements
+    // sit well into negative coordinates (never due to stroke-width padding or
+    // slight touches near the (0, 0) top-left paper corner).
     _cachedEffectiveInfiniteBounds = Rect.fromLTRB(
-      minX < 0 ? math.max(-100000.0, minX - 48.0) : 0.0,
-      minY < 0 ? math.max(-100000.0, minY - 48.0) : 0.0,
+      minX < -48.0 ? math.max(-100000.0, minX - 48.0) : 0.0,
+      minY < -48.0 ? math.max(-100000.0, minY - 48.0) : 0.0,
       kInfiniteCanvasBounds.right,
       kInfiniteCanvasBounds.bottom,
     );
@@ -5607,10 +5609,9 @@ class _CanvasStaticPainter extends CustomPainter {
               !setEquals(revealedTapeIds, oldDelegate.revealedTapeIds)));
 }
 
-/// Paints a clean OneNote-style page title + subtle hairline + date anchor at
-/// world origin `(0, 0)` on Infinite Canvas documents. Automatically yields if
-/// existing user content (such as a synthesized Mindmap) already occupies that
-/// region so it never overlaps user work.
+/// Paints a clean OneNote-style sheet title + subtle hairline + date anchor at
+/// world origin `(0, 0)` on Infinite Canvas documents. Painted underneath user
+/// ink and elements so it never vanishes unexpectedly while writing.
 void _paintOneNotePageHeader(
   Canvas canvas, {
   required String title,
@@ -5621,13 +5622,6 @@ void _paintOneNotePageHeader(
   final displayTitle = title.trim();
   if (displayTitle.isEmpty) return;
   const origin = Offset(28, 22);
-  const headerRect = Rect.fromLTWH(16, 10, 460, 84);
-  for (final layer in page.layers) {
-    if (!layer.visible) continue;
-    for (final el in layer.elements) {
-      if (visualElementBounds(el).overlaps(headerRect)) return;
-    }
-  }
   final primaryInk = darkSurface
       ? const Color(0xFFEAE4DC)
       : const Color(0xFF2B241E);

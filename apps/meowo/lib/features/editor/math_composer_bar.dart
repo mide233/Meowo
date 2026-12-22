@@ -6,7 +6,7 @@ import '../../ui/tokens.dart';
 import 'markdown_stats.dart';
 
 /// Collapsible 1-tap STEM LaTeX formula composer bar shared across the
-/// Markdown Note Editor, Memo Detail Editor, and Flashcard Creator.
+/// Markdown Note Editor and Memo Detail Editor.
 class MathComposerBar extends StatefulWidget {
   const MathComposerBar({
     super.key,

@@ -2044,69 +2044,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pastedFromClipboard => '已从剪贴板粘贴文本';
 
   @override
-  String get studyHubTitle => '学习';
-
-  @override
-  String studyDueCount(int count) {
-    return '$count 待复习';
-  }
-
-  @override
-  String get studyAllCaughtUp => '当前卡片已全部复习完成！';
-
-  @override
-  String get studyNoCardsYet => '从书籍摘录、笔记或便签一键制卡，通过间隔重复高效记忆。';
-
-  @override
-  String get studyNewCard => '新建卡片';
-
-  @override
-  String get studyCardFront => '正面（问题 / 提示）';
-
-  @override
-  String get studyCardBack => '背面（答案 / 公式）';
-
-  @override
-  String get studyCardDeck => '卡组（可选）';
-
-  @override
-  String get studyShowAnswer => '显示答案';
-
-  @override
-  String get studyRateAgain => '重来';
-
-  @override
-  String get studyRateHard => '困难';
-
-  @override
-  String get studyRateGood => '良好';
-
-  @override
-  String get studyRateEasy => '简单';
-
-  @override
-  String studyStreakLabel(int days) {
-    return '连续 $days 天';
-  }
-
-  @override
-  String studyTotalReviews(int count) {
-    return '累计 $count 次复习';
-  }
-
-  @override
-  String get studyAddFlashcard => '制作为卡片';
-
-  @override
-  String get studyFlashcardAdded => '已加入记忆卡片';
-
-  @override
-  String get studyActivityHeatmap => '近 12 周学习热力图';
-
-  @override
-  String get studyAllDecks => '全部卡组';
-
-  @override
   String get readerSmartCrop => '智能切边适配';
 
   @override
@@ -2125,51 +2062,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolLaser => '激光笔';
 
   @override
-  String get focusTimerTitle => '专注计时';
-
-  @override
-  String get focusTimerStart => '开始';
-
-  @override
-  String get focusTimerPause => '暂停';
-
-  @override
-  String get focusTimerResume => '继续';
-
-  @override
-  String get focusTimerReset => '重置';
-
-  @override
-  String get focusTimerDone => '本轮专注已完成！';
-
-  @override
   String get memoRediscoverTitle => '每日回顾';
 
   @override
   String get memoRediscoverShuffle => '换一条';
-
-  @override
-  String get commandPaletteTitle => '闪电跳转与命令面板';
-
-  @override
-  String get commandPaletteHint => '输入命令或搜索文档、便签、待办…';
-
-  @override
-  String get commandPaletteEmpty => '未找到匹配的命令或内容';
-
-  @override
-  String get studyExportTsv => '复制为 Anki TSV';
-
-  @override
-  String get studyImportTsv => '导入 Anki TSV';
-
-  @override
-  String get studyImportTsvHint => '粘贴制表符分隔文本：正面<TAB>背面<TAB>卡组';
-
-  @override
-  String studyImportedCount(int count) {
-    return '已导入 $count 张卡片';
-  }
 
   @override
   String get exportPdfTapeMode => '记忆遮挡胶带';
@@ -2269,49 +2165,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get backlinksEmpty => '在阅读中选中文字创建便签、记忆卡片或待办后，关联知识会自动汇聚于此。';
-
-  @override
-  String get backlinksFlashcards => '记忆卡片';
+  String get backlinksEmpty => '在阅读中选中文字创建便签或待办后，关联知识会自动汇聚于此。';
 
   @override
   String get backlinksMemos => '便签';
 
   @override
   String get backlinksTodos => '待办';
-
-  @override
-  String backlinksReviewCards(int count) {
-    return '复习 $count 张卡片';
-  }
-
-  @override
-  String get harvestDigestCopy => '复制高亮摘录 (MD)';
-
-  @override
-  String get harvestFlashcards => '提取记忆卡片';
-
-  @override
-  String get harvestDialogTitle => '从高亮与遮挡胶带提取卡片';
-
-  @override
-  String get harvestEmpty => '在书籍文字上使用荧光笔或记忆遮挡胶带，即可一键提取填空与摘录卡片。';
-
-  @override
-  String harvestCreateSelected(int count) {
-    return '创建 $count 张卡片';
-  }
-
-  @override
-  String harvestCreatedCount(int count) {
-    return '已创建 $count 张关联卡片';
-  }
-
-  @override
-  String get harvestBadgeTape => '遮挡胶带';
-
-  @override
-  String get harvestBadgeHighlight => '高亮摘录';
 
   @override
   String get toolRuler => '直尺';
@@ -2428,38 +2288,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get vaultBackupInvalid => '备份文件无效或已损坏';
 
   @override
-  String get knowledgeGraphTitle => '知识图谱';
-
-  @override
-  String get knowledgeGraphEmpty => '在笔记或便签中使用 [[标题]]、摘录或 #标签，即可生成知识图谱';
-
-  @override
-  String get knowledgeGraphFilterAll => '全部';
-
-  @override
-  String get knowledgeGraphFilterTags => '标签';
-
-  @override
-  String get knowledgeGraphFilterDecks => '卡组';
-
-  @override
-  String knowledgeGraphConnections(int count) {
-    return '$count 条关联';
-  }
-
-  @override
-  String get knowledgeGraphOpenNode => '打开';
-
-  @override
-  String get knowledgeGraphRecenter => '重置视角';
-
-  @override
-  String get knowledgeGraphSearchHint => '筛选图谱节点…';
-
-  @override
-  String get knowledgeGraphLocalOnly => '局部 1 跳';
-
-  @override
   String get wikiLinkCreateTitle => '创建关联笔记？';
 
   @override
@@ -2522,14 +2350,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectionOutlineCopied => '已复制整合大纲';
 
   @override
-  String get flashcardsFromSelection => '生成闪卡';
-
-  @override
-  String flashcardsCreatedFromCards(int count) {
-    return '已生成 $count 张闪卡';
-  }
-
-  @override
   String get clipRegionToStudyBoard => '框选截图到学习白板';
 
   @override
@@ -2545,140 +2365,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String autoArrangedNotice(int count) {
     return '已自动排布 $count 张卡片';
   }
-
-  @override
-  String get studyScratchpad => '草稿板';
-
-  @override
-  String get studyScratchpadClear => '清空';
-
-  @override
-  String get studyScratchpadHint => '在此手写演算或默写…';
-
-  @override
-  String get studyCramMode => '考前速刷';
-
-  @override
-  String get studyCramExit => '退出速刷';
-
-  @override
-  String get studyCramAgain => '再练一次';
-
-  @override
-  String get studyCramGotIt => '掌握了';
-
-  @override
-  String studyCramProgress(int done, int total) {
-    return '已刷 $done / $total 张';
-  }
-
-  @override
-  String get studyBrowseCards => '浏览卡片';
-
-  @override
-  String get studyBrowseSearchHint => '搜索记忆卡片…';
-
-  @override
-  String get studyEditCard => '编辑记忆卡片';
-
-  @override
-  String get studyCardUpdated => '记忆卡片已更新';
-
-  @override
-  String get studyOcclusionCaptionHint => '图注 / 笔记（保留遮罩原图）';
-
-  @override
-  String get studyClozeButton => '挖空';
-
-  @override
-  String studyClozeCountBadge(int count) {
-    return '将生成 $count 张挖空卡片';
-  }
-
-  @override
-  String get studyClozeExtraBackHint => '补充解析（挖空卡可留空）';
-
-  @override
-  String studyMasteredLabel(int count) {
-    return '已掌握 $count';
-  }
-
-  @override
-  String studyLearningLabel(int count) {
-    return '学习中 $count';
-  }
-
-  @override
-  String studyNewLabel(int count) {
-    return '新卡片 $count';
-  }
-
-  @override
-  String get studyForecast7d => '未来 7 天待复习预测';
-
-  @override
-  String get studyCramFilterAll => '全部随机';
-
-  @override
-  String get studyCramFilterWeakest => '薄弱优先';
-
-  @override
-  String get studyCramFilterDueSoon => '7 天内到期';
-
-  @override
-  String get studyCramFilterEmpty => '当前筛选条件下没有可练习的卡片';
-
-  @override
-  String studyClozeBlankHint(String hint) {
-    return '挖空提示：$hint';
-  }
-
-  @override
-  String get studyClozeHiddenBlank => '隐藏挖空';
-
-  @override
-  String get studySwapFrontBack => '互换正反面';
-
-  @override
-  String get studySchedulerSettings => '记忆调度算法';
-
-  @override
-  String get studySchedulerFsrs => 'FSRS-5（推荐）';
-
-  @override
-  String get studySchedulerSm2 => 'SM-2（经典）';
-
-  @override
-  String studyDesiredRetention(int percent) {
-    return '目标记忆保留率：$percent%';
-  }
-
-  @override
-  String get studyFsrsDescription =>
-      'FSRS-5 为每张卡片独立建模记忆稳定性与难度，同等保留率下可减少约 25% 复习负担。';
-
-  @override
-  String get studyImportApkg => '导入 Anki 卡包 (.apkg)';
-
-  @override
-  String get studyExportApkg => '导出 Anki 卡包 (.apkg)';
-
-  @override
-  String studyExportApkgSuccess(int count) {
-    return '已导出 $count 张卡片至 Anki .apkg';
-  }
-
-  @override
-  String studyAvgRetention(int percent) {
-    return '记忆率 $percent%';
-  }
-
-  @override
-  String get errorUnsupportedApkgFormat =>
-      '该 Anki 卡包使用了新版 .anki21b 格式，请在 Anki 导出时勾选“支持旧版 Anki”后重试。';
-
-  @override
-  String get studySchedulerReadOnlyHint => '当前资料库为只读模式，更改仅对本次会话生效。';
 
   @override
   String get synthesizeMindmap => '一键生成思维导图';
@@ -2801,28 +2487,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoJumpToSource => '定位出处';
 
   @override
-  String cockpitDueCards(int count) {
-    return '$count 张待复习';
-  }
-
-  @override
-  String get cockpitAllCaughtUp => '今日已清零';
-
-  @override
-  String get cockpitReviewTitle => 'FSRS-5 复习';
-
-  @override
-  String get cockpitNoteTasksTitle => '笔记/便签待办';
-
-  @override
-  String cockpitOpenCount(int count) {
-    return '$count 项未完成';
-  }
-
-  @override
-  String get cockpitContinueReading => '继续阅读';
-
-  @override
   String get mindmapPresent => '导图演示与主动回忆';
 
   @override
@@ -2839,20 +2503,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mindmapNextStep => '下一步';
-
-  @override
-  String get mindmapGenerateQuiz => '生成 FSRS-5 测验卡片';
-
-  @override
-  String mindmapQuizCreated(int count) {
-    return '已从导图生成 $count 张 FSRS-5 记忆卡';
-  }
-
-  @override
-  String get mindmapQuizUpToDate => '该导图的测验记忆卡均已在卡组中';
-
-  @override
-  String get mindmapQuizStudyNow => '立即复习';
 
   @override
   String get shapeDoubleArrow => '双向箭头';
@@ -2887,48 +2537,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get strokeStyleAction => '笔迹颜色与粗细';
 
   @override
-  String get paletteModeAll => '全部';
-
-  @override
-  String get paletteModeActions => '> 命令';
-
-  @override
-  String get paletteModeOutline => '# 目录';
-
-  @override
-  String get paletteModeCards => '? 卡片';
-
-  @override
-  String get paletteModeTasks => '@ 待办';
-
-  @override
-  String get paletteSectionRecent => '最近打开';
-
-  @override
-  String get paletteSectionActiveDoc => '当前文档';
-
-  @override
-  String get paletteSectionBookmarks => '书签';
-
-  @override
-  String get paletteSectionFlashcards => '记忆卡';
-
-  @override
-  String get paletteNoMatches => '未找到匹配的命令、文档或待办';
-
-  @override
-  String get paletteCycleTheme => '切换阅读主题';
-
-  @override
-  String get paletteToggleReaderLayout => '切换阅读排版';
-
-  @override
-  String get paletteFitContent => '画布适应全部内容';
-
-  @override
-  String get paletteImageOcclusionCard => '图像遮挡记忆卡';
-
-  @override
   String get companionPeekTitle => '伴读笔记速览';
 
   @override
@@ -2944,33 +2552,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get companionPeekSave => '固定到伴随白板';
-
-  @override
-  String get digestStudioTitle => '知识回响与 #标签';
-
-  @override
-  String get digestDailyEchoes => '今日回响';
-
-  @override
-  String get digestShuffle => '换一批回响';
-
-  @override
-  String get digestSearchHint => '筛选摘录、卡片或 #标签…';
-
-  @override
-  String get digestEmpty => '暂无匹配的摘录、学习卡片或 #标签 笔记。';
-
-  @override
-  String get digestCockpitTitle => '今日回响';
-
-  @override
-  String get digestCockpitSubtitle => '跨库摘录与 #标签';
-
-  @override
-  String get digestFlashcardPrompt => '回忆这条笔记要点';
-
-  @override
-  String get digestFlashcardCreated => '已加入 FSRS-5 复习卡组';
 
   @override
   String get audioNotesTitle => '语音笔记';
@@ -3011,80 +2592,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get audioDeleteConfirm => '确定删除这段录音？';
-
-  @override
-  String get insightsTitle => '学习与阅读洞察';
-
-  @override
-  String get insightsCockpitTitle => '学习洞察';
-
-  @override
-  String get insightsCockpitSubtitle => '热力图与目标环';
-
-  @override
-  String insightsStreakDays(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '已连续学习 $count 天',
-      zero: '今日开启连胜',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String insightsBestStreak(int count) {
-    return '最长 $count 天';
-  }
-
-  @override
-  String get insightsTodayRings => '今日目标圆环';
-
-  @override
-  String get insightsFocusMinutes => '专注';
-
-  @override
-  String get insightsReviewsCount => '复习';
-
-  @override
-  String get insightsPagesRead => '阅读';
-
-  @override
-  String get insightsAudioMinutes => '录音';
-
-  @override
-  String get insightsHeatmapTitle => '12 周学习热力图';
-
-  @override
-  String get insightsHeatmapHint => '点按任意日期查看当日明细';
-
-  @override
-  String get insightsActiveBooks => '在读书籍进度与预计完读';
-
-  @override
-  String get insightsNoBooks => '导入 PDF 或 EPUB 书籍后，这里将自动追踪阅读进度与预计剩余时长。';
-
-  @override
-  String insightsPagesLeft(int count, int minutes) {
-    return '剩余 $count 页 · 约 $minutes 分钟';
-  }
-
-  @override
-  String get insightsKnowledgeAudio => '记忆留存与语音笔记';
-
-  @override
-  String insightsAudioSummary(int sessions, int minutes) {
-    return '$sessions 条语音笔记 · 累计 $minutes 分钟';
-  }
-
-  @override
-  String get insightsCopyWeeklyReport => '复制周报 Markdown';
-
-  @override
-  String get insightsWeeklyReportCopied => '已复制本周学习洞察 Markdown 报告';
-
-  @override
-  String get insightsDailyGoalPreset => '每日目标';
 
   @override
   String get splitEmptyPickerTitle => '选择分屏文档';

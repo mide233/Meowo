@@ -381,6 +381,23 @@ void main() {
           l10n.infiniteSheetDefaultName(1),
         );
 
+        // Infinite canvas left sidebar must NOT show the Annotations tab.
+        expect(find.byKey(const ValueKey('nav-tab-pages')), findsOneWidget);
+        expect(find.byKey(const ValueKey('nav-tab-links')), findsOneWidget);
+        expect(find.byKey(const ValueKey('nav-tab-annotations')), findsNothing);
+
+        // Drawing near top-left (0, 0) must keep sheet origin & header intact.
+        tab.addStroke(
+          const [Offset(1, 2), Offset(180, 40)],
+          const [0.6, 0.6],
+          false,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          canvasState.debugInfiniteHeaderTitle,
+          l10n.infiniteSheetDefaultName(1),
+        );
+
         // Add a second sheet from the docked left sheet list.
         expect(find.byKey(const ValueKey('page-picker-list')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('page-picker-add-note')));
@@ -432,6 +449,44 @@ void main() {
 
         // Flush pending edits cleanly before teardown.
         await tester.runAsync(tab.flush);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'trashing or purging an open-tab document immediately removes its tab from the UI',
+      (tester) async {
+        setTestSurface(tester, const Size(1280, 900));
+        final harness = await tester.runAsync(createHarness);
+        addTearDown(() async => harness!.dispose());
+        final workspace = harness!.workspace;
+        await tester.runAsync(
+          () => workspace.createDocument(
+            title: 'Trashable Note',
+            kind: DocumentKind.paged,
+          ),
+        );
+        final docId = workspace.activeTab!.documentId;
+        await tester.pumpWidget(MeowoApp(workspace: workspace));
+        await tester.pumpAndSettle();
+
+        // Return to library keeping the tab open in the top tab bar.
+        workspace.showLibrary();
+        await tester.pumpAndSettle();
+        expect(workspace.tabs.length, 1);
+        expect(find.text('Trashable Note'), findsWidgets);
+
+        var shellTicks = 0;
+        void onShell() => shellTicks++;
+        workspace.shellListenable.addListener(onShell);
+        addTearDown(() => workspace.shellListenable.removeListener(onShell));
+
+        // Move document to trash -> open tab drops and shell immediately rebuilds.
+        await tester.runAsync(() => workspace.deleteDocument(docId));
+        await tester.pumpAndSettle();
+        expect(workspace.tabs, isEmpty);
+        expect(shellTicks, greaterThan(0));
+        expect(find.text('Trashable Note'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

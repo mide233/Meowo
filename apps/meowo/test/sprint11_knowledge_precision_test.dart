@@ -93,7 +93,7 @@ void main() {
       expect(shift15.displayDegrees, closeTo(15.0, 1e-6));
     });
 
-    test('harvestHighlightedPassages & harvestStudyTapeClozes extract exact text & cloze cards', () {
+    test('harvestHighlightedPassages extracts exact highlighted text', () {
       final line = _makeLine('Energy equals mass times speed squared', y: 100, x0: 40);
       // "Energy equals" spans roughly x=40..150
       final hlStroke = StrokeElement(
@@ -106,19 +106,6 @@ void main() {
         points: const [
           StrokePoint(Offset(44, 107), 1),
           StrokePoint(Offset(145, 107), 1),
-        ],
-      );
-      // "mass" starts at index 14 -> x = 40 + 13*9 + 5 = ~162..198
-      final tapeStroke = StrokeElement(
-        id: 't1',
-        color: const Color(0xFFE6A100),
-        width: 8,
-        highlighter: false,
-        opacity: 1,
-        brush: BrushKind.tape,
-        points: const [
-          StrokePoint(Offset(162, 107), 1),
-          StrokePoint(Offset(195, 107), 1),
         ],
       );
       final page = PageModel(
@@ -139,7 +126,7 @@ void main() {
             visible: true,
             locked: false,
             opacity: 1,
-            elements: [hlStroke, tapeStroke],
+            elements: [hlStroke],
           ),
         ],
       );
@@ -154,12 +141,6 @@ void main() {
       );
       expect(highlights, isNotEmpty);
       expect(highlights.first.text, contains('Energy'));
-      final md = formatHighlightDigestMarkdown(
-        documentTitle: 'Relativity',
-        highlights: highlights,
-      );
-      expect(md, contains('# Relativity — Highlights'));
-      expect(md, contains('> '));
     });
 
     testWidgets('BacklinksInspectorTab aggregates linked Memos & Todos and filters by page', (tester) async {

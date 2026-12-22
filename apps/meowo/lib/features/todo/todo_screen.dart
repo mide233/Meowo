@@ -67,7 +67,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   EmbeddedTaskHarvestCache get _harvestCache =>
       widget.workspace.embeddedTaskCache;
   int _harvestGeneration = 0;
-  bool _cockpitDirty = false;
   bool _togglingEmbedded = false;
 
   TodoController get todo => widget.workspace.todoController;
@@ -90,7 +89,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     widget.openListsSignal?.addListener(_onExternalOpenLists);
     widget.workspace.addListener(_onWorkspaceChanged);
     widget.workspace.memoController.addListener(_onMemoChanged);
-    _refreshCockpitAndEmbedded();
+    _refreshEmbeddedTasks();
   }
 
   void _onWorkspaceChanged() {
@@ -98,28 +97,20 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     // Never run SQLite harvesting while TodoScreen is hidden inside the root
     // IndexedStack (e.g. while user is drawing in Editor or browsing Library)!
     if (!_isTodoSurfaceVisible) {
-      _cockpitDirty = true;
       return;
     }
-    if (_cockpitDirty || _allEmbeddedTasks.isEmpty) {
-      _cockpitDirty = false;
-      _refreshCockpitAndEmbedded();
-    } else {
-      _refreshCockpitAndEmbedded();
-    }
+    _refreshEmbeddedTasks();
   }
 
   void _onMemoChanged() {
     if (!mounted) return;
     if (!_isTodoSurfaceVisible) {
-      _cockpitDirty = true;
       return;
     }
-    _cockpitDirty = false;
-    _refreshCockpitAndEmbedded();
+    _refreshEmbeddedTasks();
   }
 
-  void _refreshCockpitAndEmbedded() {
+  void _refreshEmbeddedTasks() {
     final ws = widget.workspace;
     final gen = ++_harvestGeneration;
     unawaited(() async {
@@ -169,7 +160,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           unawaited(HapticFeedback.selectionClick());
         }
         // Always refresh even on stale-index mismatch so UI snaps to latest!
-        _refreshCockpitAndEmbedded();
+        _refreshEmbeddedTasks();
       });
     } finally {
       _togglingEmbedded = false;
@@ -210,7 +201,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         _lastObservedDay = nowDay;
         todo.refresh();
       }
-      _refreshCockpitAndEmbedded();
+      _refreshEmbeddedTasks();
     }
   }
 
@@ -231,7 +222,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       _search.text = todo.query;
       _selectedTaskId = null;
       _showEmbeddedView = false;
-      _refreshCockpitAndEmbedded();
+      _refreshEmbeddedTasks();
     }
   }
 
@@ -761,7 +752,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   onTap: () {
                     unawaited(HapticFeedback.selectionClick());
                     setState(() => _showEmbeddedView = true);
-                    _refreshCockpitAndEmbedded();
+                    _refreshEmbeddedTasks();
                     onAfterSelect?.call();
                   },
                 ),
@@ -1055,7 +1046,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             selected: _showEmbeddedView,
             onTap: () {
               setState(() => _showEmbeddedView = true);
-              _refreshCockpitAndEmbedded();
+              _refreshEmbeddedTasks();
             },
           ),
           chip(

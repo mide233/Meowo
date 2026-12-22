@@ -15,7 +15,7 @@ Widget _wrapApp(Widget child) {
 }
 
 void main() {
-  group('Sprint 8 Study Tape, Focus Timer & Memo Resurface', () {
+  group('Sprint 8 Study Tape & Memo Resurface', () {
     test('Study Tape persists through C++ core and peels/covers ephemerally without dirtying document', () async {
       final harness = await createHarness();
       addTearDown(harness.dispose);

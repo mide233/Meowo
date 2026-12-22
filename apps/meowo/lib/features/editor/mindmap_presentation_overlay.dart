@@ -221,7 +221,6 @@ class MindmapPresentationHud extends StatelessWidget {
   const MindmapPresentationHud({
     super.key,
     required this.presentation,
-    required this.readOnly,
     required this.onPrev,
     required this.onRevealOrNext,
     required this.onToggleVeil,
@@ -229,7 +228,6 @@ class MindmapPresentationHud extends StatelessWidget {
   });
 
   final MindmapPresentationController presentation;
-  final bool readOnly;
   final VoidCallback onPrev;
   final VoidCallback onRevealOrNext;
   final VoidCallback onToggleVeil;

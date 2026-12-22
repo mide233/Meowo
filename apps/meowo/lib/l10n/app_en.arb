@@ -571,7 +571,9 @@
   "todoCompletedSection": "Completed ({count})",
   "@todoCompletedSection": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "todoEmptyTitle": "All clear",
@@ -594,7 +596,9 @@
   "todoCreatedOn": "Created {date}",
   "@todoCreatedOn": {
     "placeholders": {
-      "date": { "type": "String" }
+      "date": {
+        "type": "String"
+      }
     }
   },
   "memoTitle": "Memos",
@@ -629,13 +633,17 @@
   "memoImagesCount": "{count} image(s)",
   "@memoImagesCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "memoFilesCount": "{count} file(s)",
   "@memoFilesCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "memoSaved": "Saved",
@@ -663,7 +671,6 @@
   "todoRepeatMonthly": "Monthly",
   "todoSuggestions": "Suggestions",
   "todoSuggestionsEmpty": "You're all caught up!",
-  "todoAddedToMyDay": "Added to My Day",
   "paperTone": "Paper tone",
   "paperTonePaper": "Warm white",
   "paperToneIvory": "Ivory",
@@ -678,74 +685,14 @@
   "memoSketchDone": "Attach sketch",
   "memoSketchClear": "Clear",
   "pastedFromClipboard": "Pasted text from clipboard",
-  "studyHubTitle": "Study",
-  "studyDueCount": "{count} due",
-  "@studyDueCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "studyAllCaughtUp": "All caught up for now!",
-  "studyNoCardsYet": "Capture flashcards from books, notes, or memos to review with spaced repetition.",
-  "studyNewCard": "New card",
-  "studyCardFront": "Front (Question / Prompt)",
-  "studyCardBack": "Back (Answer / Formula)",
-  "studyCardDeck": "Deck (optional)",
-  "studyShowAnswer": "Show answer",
-  "studyRateAgain": "Again",
-  "studyRateHard": "Hard",
-  "studyRateGood": "Good",
-  "studyRateEasy": "Easy",
-  "studyStreakLabel": "{days}d streak",
-  "@studyStreakLabel": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      }
-    }
-  },
-  "studyTotalReviews": "{count} reviews",
-  "@studyTotalReviews": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "studyAddFlashcard": "Make flashcard",
-  "studyFlashcardAdded": "Added to Study flashcards",
-  "studyActivityHeatmap": "12-week activity",
-  "studyAllDecks": "All decks",
   "readerSmartCrop": "Fit text width",
   "readerSmartCropUnavailable": "No text bounds available on this page",
   "brushTape": "Study tape",
   "tapeRevealAll": "Reveal tape",
   "tapeCoverAll": "Cover tape",
   "toolLaser": "Laser pointer",
-  "focusTimerTitle": "Focus timer",
-  "focusTimerStart": "Start",
-  "focusTimerPause": "Pause",
-  "focusTimerResume": "Resume",
-  "focusTimerReset": "Reset",
-  "focusTimerDone": "Focus session complete!",
   "memoRediscoverTitle": "Rediscover",
   "memoRediscoverShuffle": "Another memo",
-  "commandPaletteTitle": "Command palette",
-  "commandPaletteHint": "Type a command or search documents, memos, tasks…",
-  "commandPaletteEmpty": "No matching commands or items",
-  "studyExportTsv": "Copy as Anki TSV",
-  "studyImportTsv": "Import Anki TSV",
-  "studyImportTsvHint": "Paste tab-separated lines: Front<TAB>Back<TAB>Deck",
-  "studyImportedCount": "Imported {count} flashcards",
-  "@studyImportedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "exportPdfTapeMode": "Study tape",
   "exportPdfTapeCovered": "Quiz (covered)",
   "exportPdfTapeRevealed": "Answer key",
@@ -791,40 +738,9 @@
       }
     }
   },
-  "backlinksEmpty": "Select text in Reader to create linked Memos, Flashcards, or Tasks — they will appear here automatically.",
-  "backlinksFlashcards": "Flashcards",
+  "backlinksEmpty": "Select text in Reader to create linked Memos or Tasks — they will appear here automatically.",
   "backlinksMemos": "Memos",
   "backlinksTodos": "Tasks",
-  "backlinksReviewCards": "Review {count} cards",
-  "@backlinksReviewCards": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "harvestDigestCopy": "Copy highlights Markdown",
-  "harvestFlashcards": "Harvest flashcards",
-  "harvestDialogTitle": "Harvest flashcards from annotations",
-  "harvestEmpty": "Highlight PDF text or draw Study Tape over key terms to auto-generate flashcards.",
-  "harvestCreateSelected": "Create {count} cards",
-  "@harvestCreateSelected": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "harvestCreatedCount": "Created {count} linked flashcards",
-  "@harvestCreatedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "harvestBadgeTape": "Study tape",
-  "harvestBadgeHighlight": "Highlight",
   "toolRuler": "Ruler",
   "rulerHide": "Hide ruler",
   "mathComposerToggle": "Formulas",
@@ -836,14 +752,20 @@
   "markdownStatsSummary": "{words} words · ~{minutes} min",
   "@markdownStatsSummary": {
     "placeholders": {
-      "words": { "type": "int" },
-      "minutes": { "type": "int" }
+      "words": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
     }
   },
   "markdownHeadingsCount": "{count} headings",
   "@markdownHeadingsCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "workspaceHealthTitle": "Storage & health",
@@ -856,7 +778,9 @@
   "workspaceHealthOptimized": "Storage optimized ({saved} reclaimed)",
   "@workspaceHealthOptimized": {
     "placeholders": {
-      "saved": { "type": "String" }
+      "saved": {
+        "type": "String"
+      }
     }
   },
   "coverStudioTitle": "Customize cover",
@@ -872,52 +796,51 @@
   "vaultBackupExportSuccess": "Backup saved ({count} docs, {size})",
   "@vaultBackupExportSuccess": {
     "placeholders": {
-      "count": { "type": "int" },
-      "size": { "type": "String" }
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
     }
   },
   "vaultBackupRestoreTitle": "Restore workspace backup?",
   "vaultBackupRestoreBody": "This backup contains {count} documents ({size}). Your current workspace will be safely archived before restoring.",
   "@vaultBackupRestoreBody": {
     "placeholders": {
-      "count": { "type": "int" },
-      "size": { "type": "String" }
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
     }
   },
   "vaultBackupRestoreConfirm": "Restore",
   "vaultBackupRestoreSuccess": "Workspace restored ({count} docs)",
   "@vaultBackupRestoreSuccess": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "vaultBackupInvalid": "Invalid or corrupted backup file",
-  "knowledgeGraphTitle": "Knowledge graph",
-  "knowledgeGraphEmpty": "Link notes with [[Title]], memos, or #tags to grow your graph",
-  "knowledgeGraphFilterAll": "All",
-  "knowledgeGraphFilterTags": "Tags",
-  "knowledgeGraphFilterDecks": "Decks",
-  "knowledgeGraphConnections": "{count} links",
-  "@knowledgeGraphConnections": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "knowledgeGraphOpenNode": "Open",
-  "knowledgeGraphRecenter": "Recenter view",
-  "knowledgeGraphSearchHint": "Filter graph nodes…",
-  "knowledgeGraphLocalOnly": "1-hop local",
   "wikiLinkCreateTitle": "Create linked note?",
   "wikiLinkCreateBody": "No note titled \"{title}\" exists yet. Create and open it now?",
   "@wikiLinkCreateBody": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "wikiLinkNotFound": "Note \"{title}\" not found",
   "@wikiLinkNotFound": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "backlinksMentions": "Wiki-Link Mentions",
@@ -930,8 +853,12 @@
   "wikiLinkPeekPageBadge": "Page {page} of {total}",
   "@wikiLinkPeekPageBadge": {
     "placeholders": {
-      "page": { "type": "int" },
-      "total": { "type": "int" }
+      "page": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
     }
   },
   "pinToStudyBoard": "Pin to Study Board",
@@ -941,18 +868,13 @@
   "connectedCardsNotice": "Connected {count} link(s)",
   "@connectedCardsNotice": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "copySelectionOutline": "Copy outline",
   "selectionOutlineCopied": "Synthesis outline copied",
-  "flashcardsFromSelection": "Make flashcards",
-  "flashcardsCreatedFromCards": "Created {count} flashcard(s)",
-  "@flashcardsCreatedFromCards": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
   "clipRegionToStudyBoard": "Clip region to Study Board",
   "regionSnapshotTitle": "Clip region",
   "regionSnapshotHint": "Drag corners to frame a diagram, equation, or passage",
@@ -960,100 +882,22 @@
   "autoArrangedNotice": "Arranged {count} card(s)",
   "@autoArrangedNotice": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
-  "studyScratchpad": "Scratchpad",
-  "studyScratchpadClear": "Clear",
-  "studyScratchpadHint": "Write your answer here…",
-  "studyCramMode": "Exam cram",
-  "studyCramExit": "Exit cram",
-  "studyCramAgain": "Practice again",
-  "studyCramGotIt": "Got it",
-  "studyCramProgress": "{done} / {total} practiced",
-  "@studyCramProgress": {
-    "placeholders": {
-      "done": { "type": "int" },
-      "total": { "type": "int" }
-    }
-  },
-  "studyBrowseCards": "Browse cards",
-  "studyBrowseSearchHint": "Search flashcards…",
-  "studyEditCard": "Edit flashcard",
-  "studyCardUpdated": "Flashcard updated",
-  "studyOcclusionCaptionHint": "Caption / notes (diagram preserved)",
-  "studyClozeButton": "Cloze",
-  "studyClozeCountBadge": "Generates {count} cloze card(s)",
-  "@studyClozeCountBadge": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "studyClozeExtraBackHint": "Extra notes (optional for Cloze)",
-  "studyMasteredLabel": "Mastered {count}",
-  "@studyMasteredLabel": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "studyLearningLabel": "Learning {count}",
-  "@studyLearningLabel": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "studyNewLabel": "New {count}",
-  "@studyNewLabel": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "studyForecast7d": "7-day due forecast",
-  "studyCramFilterAll": "All shuffled",
-  "studyCramFilterWeakest": "Weakest first",
-  "studyCramFilterDueSoon": "Due ≤ 7d",
-  "studyCramFilterEmpty": "No cards match this cram filter",
-  "studyClozeBlankHint": "Blank: {hint}",
-  "@studyClozeBlankHint": {
-    "placeholders": {
-      "hint": { "type": "String" }
-    }
-  },
-  "studyClozeHiddenBlank": "Hidden blank",
-  "studySwapFrontBack": "Swap front & back",
-  "studySchedulerSettings": "Memory scheduler",
-  "studySchedulerFsrs": "FSRS-5 (Recommended)",
-  "studySchedulerSm2": "SM-2 (Classic)",
-  "studyDesiredRetention": "Target retention: {percent}%",
-  "@studyDesiredRetention": {
-    "placeholders": {
-      "percent": { "type": "int" }
-    }
-  },
-  "studyFsrsDescription": "FSRS-5 models each card's memory stability and difficulty to cut reviews by ~25% at the same retention.",
-  "studyImportApkg": "Import Anki deck (.apkg)",
-  "studyExportApkg": "Export Anki deck (.apkg)",
-  "studyExportApkgSuccess": "Exported {count} card(s) to Anki .apkg",
-  "@studyExportApkgSuccess": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "studyAvgRetention": "Recall {percent}%",
-  "@studyAvgRetention": {
-    "placeholders": {
-      "percent": { "type": "int" }
-    }
-  },
-  "errorUnsupportedApkgFormat": "This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.",
-  "studySchedulerReadOnlyHint": "Workspace is read-only — changes apply to this session only.",
   "synthesizeMindmap": "Synthesize Mindmap",
   "synthesizeMindmapTitle": "Book-to-Mindmap Studio",
   "synthesizeMindmapSummary": "Build an interactive Mindmap on your Study Board from {chapters} chapter(s) and {excerpts} highlight/note(s).",
   "@synthesizeMindmapSummary": {
     "placeholders": {
-      "chapters": { "type": "int" },
-      "excerpts": { "type": "int" }
+      "chapters": {
+        "type": "int"
+      },
+      "excerpts": {
+        "type": "int"
+      }
     }
   },
   "synthesizeMindmapPopulatedOnly": "Populated chapters only",
@@ -1061,21 +905,29 @@
   "synthesizeMindmapAdded": "Synced {nodes} mindmap node(s) to Study Board",
   "@synthesizeMindmapAdded": {
     "placeholders": {
-      "nodes": { "type": "int" }
+      "nodes": {
+        "type": "int"
+      }
     }
   },
   "synthesizeMindmapUpToDate": "Study Board mindmap is already up to date",
   "synthesizeMindmapPagesGroup": "Pages {start}–{end}",
   "@synthesizeMindmapPagesGroup": {
     "placeholders": {
-      "start": { "type": "int" },
-      "end": { "type": "int" }
+      "start": {
+        "type": "int"
+      },
+      "end": {
+        "type": "int"
+      }
     }
   },
   "synthesizeMindmapPageGroupedSummary": "Group {excerpts} highlight/note(s) by page range into an interactive Mindmap on your Study Board.",
   "@synthesizeMindmapPageGroupedSummary": {
     "placeholders": {
-      "excerpts": { "type": "int" }
+      "excerpts": {
+        "type": "int"
+      }
     }
   },
   "synthesizeMindmapEmptyNotice": "No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.",
@@ -1087,26 +939,34 @@
   "mindmapRelayoutDone": "Re-laid out {count} mindmap node(s)",
   "@mindmapRelayoutDone": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "mindmapCollapseBranch": "Collapse branch ({count})",
   "@mindmapCollapseBranch": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "mindmapExpandBranch": "Expand branch ({count})",
   "@mindmapExpandBranch": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "mindmapExpandAll": "Expand all branches",
   "mindmapBranchSelected": "Selected {count} node(s) in branch",
   "@mindmapBranchSelected": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "cardTintAction": "Card tint",
@@ -1123,37 +983,12 @@
   "todoFromNotesEmpty": "No checklist tasks in notes or memos",
   "todoFromNotesEmptyBody": "Write - [ ] tasks on any Note, Study Board card, or Memo and they appear here with 2-way sync.",
   "todoJumpToSource": "Open source",
-  "cockpitDueCards": "{count} due",
-  "@cockpitDueCards": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "cockpitAllCaughtUp": "All caught up",
-  "cockpitReviewTitle": "FSRS-5 Review",
-  "cockpitNoteTasksTitle": "Note & Memo Tasks",
-  "cockpitOpenCount": "{count} open",
-  "@cockpitOpenCount": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "cockpitContinueReading": "Continue Reading",
   "mindmapPresent": "Present & Active Recall",
   "mindmapRecallMode": "Active-recall veil (Feynman mode)",
   "mindmapTapToRecall": "Tap to recall",
   "mindmapRevealCard": "Reveal",
   "mindmapPrevStep": "Previous step",
   "mindmapNextStep": "Next",
-  "mindmapGenerateQuiz": "Generate FSRS-5 Quiz",
-  "mindmapQuizCreated": "{count, plural, =1{Created 1 FSRS-5 flashcard from Mindmap} other{Created {count} FSRS-5 flashcards from Mindmap}}",
-  "@mindmapQuizCreated": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "mindmapQuizUpToDate": "All Mindmap quiz cards are already in your deck",
-  "mindmapQuizStudyNow": "Study Now",
   "shapeDoubleArrow": "Double arrow",
   "shapeRoundedRect": "Rounded rectangle",
   "shapeDiamond": "Diamond",
@@ -1163,46 +998,26 @@
   "scribbleErased": "{count, plural, =1{Erased 1 stroke} other{Erased {count} strokes}}",
   "@scribbleErased": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "smartStraightHighlighter": "Straighten highlighter",
   "smartStraightHighlighterSubtitle": "Snap horizontal & vertical highlight lines cleanly on lift",
   "strokeStyleAction": "Ink color & width",
-  "commandPaletteTitle": "Quick Jump & Commands",
-  "paletteModeAll": "All",
-  "paletteModeActions": "> Actions",
-  "paletteModeOutline": "# Outline",
-  "paletteModeCards": "? Cards",
-  "paletteModeTasks": "@ Tasks",
-  "paletteSectionRecent": "Recent",
-  "paletteSectionActiveDoc": "Current document",
-  "paletteSectionBookmarks": "Bookmark",
-  "paletteSectionFlashcards": "Flashcard",
-  "paletteNoMatches": "No matching commands, notes, or tasks",
-  "paletteCycleTheme": "Cycle reading theme",
-  "paletteToggleReaderLayout": "Switch reading layout",
-  "paletteFitContent": "Fit canvas to content",
-  "paletteImageOcclusionCard": "Image occlusion card",
   "companionPeekTitle": "Companion Notes",
   "companionPeekOpenFull": "Open board",
   "companionPeekEmpty": "Jot a quick note or - [ ] task below — it automatically links back to this exact page.",
   "companionPeekInputHint": "Note for p. {page}…",
   "@companionPeekInputHint": {
     "placeholders": {
-      "page": { "type": "String" }
+      "page": {
+        "type": "String"
+      }
     }
   },
   "companionPeekSave": "Pin to companion board",
-  "digestStudioTitle": "Knowledge Digest & #Tags",
-  "digestDailyEchoes": "Today's Echoes",
-  "digestShuffle": "Shuffle echoes",
-  "digestSearchHint": "Filter highlights, notes, or #tags…",
-  "digestEmpty": "No highlights, cards, or #tagged notes match yet.",
-  "digestCockpitTitle": "Daily Echoes",
-  "digestCockpitSubtitle": "Highlights & #tags",
-  "digestFlashcardPrompt": "Recall this note",
-  "digestFlashcardCreated": "Added to FSRS-5 review deck",
   "audioNotesTitle": "Audio Notes",
   "audioRecord": "Record",
   "audioStopSave": "Stop & save",
@@ -1212,7 +1027,9 @@
   "audioSyncedStrokes": "{count, plural, =1{1 synced note} other{{count} synced notes}}",
   "@audioSyncedStrokes": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "audioEmpty": "Record voice notes while writing — tap any stroke during playback to jump straight to that moment.",
@@ -1221,52 +1038,12 @@
   "audioDefaultTitle": "Recording {number}",
   "@audioDefaultTitle": {
     "placeholders": {
-      "number": { "type": "int" }
+      "number": {
+        "type": "int"
+      }
     }
   },
   "audioDeleteConfirm": "Delete this recording?",
-  "insightsTitle": "Study & Reading Insights",
-  "insightsCockpitTitle": "Insights",
-  "insightsCockpitSubtitle": "Heatmap & goals",
-  "insightsStreakDays": "{count, plural, =0{Start today} =1{1 day streak} other{{count} day streak}}",
-  "@insightsStreakDays": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "insightsBestStreak": "Best {count}d",
-  "@insightsBestStreak": {
-    "placeholders": {
-      "count": { "type": "int" }
-    }
-  },
-  "insightsTodayRings": "Today's Goals",
-  "insightsFocusMinutes": "Focus",
-  "insightsReviewsCount": "Reviews",
-  "insightsPagesRead": "Pages",
-  "insightsAudioMinutes": "Audio",
-  "insightsHeatmapTitle": "12-Week Activity",
-  "insightsHeatmapHint": "Tap any day to inspect activity",
-  "insightsActiveBooks": "Reading Progress & ETA",
-  "insightsNoBooks": "Import a PDF or EPUB to track reading progress and finish ETA.",
-  "insightsPagesLeft": "{count} pages left · ~{minutes} min",
-  "@insightsPagesLeft": {
-    "placeholders": {
-      "count": { "type": "int" },
-      "minutes": { "type": "int" }
-    }
-  },
-  "insightsKnowledgeAudio": "Retention & Audio Studio",
-  "insightsAudioSummary": "{sessions} voice notes · {minutes} min recorded",
-  "@insightsAudioSummary": {
-    "placeholders": {
-      "sessions": { "type": "int" },
-      "minutes": { "type": "int" }
-    }
-  },
-  "insightsCopyWeeklyReport": "Copy weekly report",
-  "insightsWeeklyReportCopied": "Weekly Markdown report copied",
-  "insightsDailyGoalPreset": "Daily goal",
   "splitEmptyPickerTitle": "Open in split view",
   "splitCreateCompanionNote": "New companion note",
   "settingsGestures": "Gestures",
@@ -1283,7 +1060,9 @@
   "captureIncludeLink": "Link {link}",
   "@captureIncludeLink": {
     "placeholders": {
-      "link": { "type": "String" }
+      "link": {
+        "type": "String"
+      }
     }
   },
   "captureQuoteFormat": "Quote",
@@ -1304,7 +1083,9 @@
   "captureSentToNote": "Added to \"{title}\"",
   "@captureSentToNote": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "captureNoNotesYet": "No notes or canvases yet — create one below.",
@@ -1318,8 +1099,12 @@
   "infiniteSheetLabel": "Sheet {current} / {total}",
   "@infiniteSheetLabel": {
     "placeholders": {
-      "current": { "type": "int" },
-      "total": { "type": "int" }
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
     }
   },
   "infiniteAddSheet": "New sheet",
@@ -1327,7 +1112,9 @@
   "infiniteSheetDefaultName": "Sheet {index}",
   "@infiniteSheetDefaultName": {
     "placeholders": {
-      "index": { "type": "int" }
+      "index": {
+        "type": "int"
+      }
     }
   },
   "renameSheet": "Rename sheet",

@@ -83,7 +83,7 @@ PageModel _sampleMindmapPage() {
 }
 
 void main() {
-  group('Sprint 29 Mindmap Active-Recall Presentation & FSRS-5 Quiz', () {
+  group('Sprint 29 Mindmap Active-Recall Presentation', () {
     test('buildMindmapTour creates cycle-safe DFS walkthrough with exact breadcrumbs', () {
       final page = _sampleMindmapPage();
       final steps = buildMindmapTour(page);
@@ -175,7 +175,6 @@ void main() {
                   Positioned.fill(
                     child: MindmapPresentationHud(
                       presentation: pres,
-                      readOnly: false,
                       onPrev: pres.previous,
                       onRevealOrNext: pres.revealOrAdvance,
                       onToggleVeil: pres.toggleRecallVeil,

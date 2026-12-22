@@ -1952,7 +1952,6 @@ class EditorScreenState extends State<EditorScreen>
                             listenable: _mindmapPresentation!,
                             builder: (context, _) => MindmapPresentationHud(
                               presentation: _mindmapPresentation!,
-                              readOnly: controller.readOnly,
                               onPrev: _presentationPrev,
                               onRevealOrNext: _presentationRevealOrNext,
                               onToggleVeil: () {
@@ -2380,7 +2379,7 @@ class EditorScreenState extends State<EditorScreen>
             action: sent.visibleInSplit
                 ? null
                 : SnackBarAction(
-                    label: l10n.knowledgeGraphOpenNode,
+                    label: l10n.open,
                     onPressed: () {
                       unawaited(
                         _runGuarded(() async {

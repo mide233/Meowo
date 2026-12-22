@@ -291,60 +291,6 @@ String synthesizeCardsToMarkdown(
   return sections.join('\n\n---\n\n');
 }
 
-/// Extracts a clean `(front, back)` flashcard pair from a Study Board [card],
-/// gracefully handling `[[Title#pN]]` excerpt cards, headings, and plain notes.
-({String front, String back})? extractFlashcardPairFromTextCard(
-  TextElement card,
-) {
-  final raw = card.markdown.trim();
-  if (raw.isEmpty) return null;
-  final lines = raw
-      .split('\n')
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty)
-      .toList();
-  if (lines.isEmpty) return null;
-
-  String stripQuote(String line) =>
-      line.replaceFirst(RegExp(r'^>+\s*'), '').trim();
-  String stripHeading(String line) =>
-      line.replaceFirst(RegExp(r'^#{1,6}\s*'), '').trim();
-
-  // Case 1: Linked excerpt card starting with a single [[Title#pN]] + quoted body.
-  final first = lines.first;
-  if (first.startsWith('[[') && first.endsWith(']]') && lines.length >= 2) {
-    final inner = first.substring(2, first.length - 2);
-    if (!inner.contains(']]') && !inner.contains('[[')) {
-      final bar = inner.indexOf('|');
-      final target = (bar >= 0 ? inner.substring(0, bar) : inner).trim();
-      final label = formatWikiLinkDisplayLabel(target);
-      final bodyLines = lines
-          .sublist(1)
-          .map(stripQuote)
-          .where((l) => l.isNotEmpty)
-          .toList();
-      if (bodyLines.isEmpty) return null;
-      final front = label.isNotEmpty ? label : bodyLines.first;
-      final back = bodyLines.join('\n');
-      return (front: front, back: back);
-    }
-  }
-
-  // Case 2: Multi-line note/heading card -> first line as prompt, rest as answer.
-  if (lines.length >= 2) {
-    final front = stripHeading(stripQuote(lines.first));
-    final back = lines.sublist(1).map(stripQuote).join('\n').trim();
-    if (front.isNotEmpty && back.isNotEmpty) {
-      return (front: front, back: back);
-    }
-  }
-
-  // Case 3: Single-line card -> use as both recall prompt and answer.
-  final single = stripHeading(stripQuote(lines.first));
-  if (single.isEmpty) return null;
-  return (front: single, back: single);
-}
-
 /// Deterministic spatial sort helper for connecting selected cards left-to-right,
 /// top-to-bottom.
 List<CanvasElement> sortCardsInReadingOrder(Iterable<CanvasElement> elements) {

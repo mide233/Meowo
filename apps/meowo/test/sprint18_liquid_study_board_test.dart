@@ -67,12 +67,6 @@ void main() {
       final cycleOutline = synthesizeCardsToMarkdown([cardA, cardB], [conn, backConn]);
       expect(cycleOutline, contains('Premise A'));
       expect(cycleOutline, contains('Conclusion B'));
-
-      // Flashcard extraction handles linked excerpt cards cleanly.
-      final pair = extractFlashcardPairFromTextCard(cardA);
-      expect(pair, isNotNull);
-      expect(pair!.front, 'Book · p.1');
-      expect(pair.back, 'Premise A');
     });
 
     testWidgets(

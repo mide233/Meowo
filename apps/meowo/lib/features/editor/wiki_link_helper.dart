@@ -493,7 +493,7 @@ Future<void> showWikiLinkPeekSheet(
                         onPressed: () =>
                             Navigator.of(ctx).pop(_WikiLinkPeekAction.open),
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: Text(l10n.knowledgeGraphOpenNode),
+                        label: Text(l10n.open),
                       ),
                       if (canSplit)
                         FilledButton.tonalIcon(
