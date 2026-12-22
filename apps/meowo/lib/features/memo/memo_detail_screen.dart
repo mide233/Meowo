@@ -619,69 +619,114 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
           boxShadow: MeowoSurface.elevatedShadows(context),
         ),
         clipBehavior: Clip.antiAlias,
-        child: SingleChildScrollView(
-          key: const ValueKey('memo-format-toolbar-scroll'),
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            children: [
-              chip('H1', () => _prefixLine('# ')),
-              chip('H2', () => _prefixLine('## ')),
-              chip('B', () => _wrapSelection('**', '**', 'bold')),
-              chip('I', () => _wrapSelection('*', '*', 'italic')),
-              chip('~~', () => _wrapSelection('~~', '~~', 'text')),
-              chip('</>', () => _wrapSelection('`', '`', 'code')),
-              chip('>', () => _prefixLine('> ')),
-              chip('•', () => _prefixLine('- ')),
-              chip(
-                '',
-                () => _prefixLine('- [ ] '),
-                icon: Icons.check_box_outlined,
-              ),
-              chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 6),
-                child: FilterChip(
-                  key: const ValueKey('memo-math-composer-toggle'),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  showCheckmark: false,
-                  selected: _showMathBar,
-                  label: Text(
-                    '∑ ${l10n.mathComposerToggle}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            SingleChildScrollView(
+              key: const ValueKey('memo-format-toolbar-scroll'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 20, 6),
+              child: Row(
+                children: [
+                  chip('H1', () => _prefixLine('# ')),
+                  chip('H2', () => _prefixLine('## ')),
+                  chip('B', () => _wrapSelection('**', '**', 'bold')),
+                  chip('I', () => _wrapSelection('*', '*', 'italic')),
+                  chip('~~', () => _wrapSelection('~~', '~~', 'text')),
+                  chip('</>', () => _wrapSelection('`', '`', 'code')),
+                  chip('>', () => _prefixLine('> ')),
+                  chip('•', () => _prefixLine('- ')),
+                  chip(
+                    '',
+                    () => _prefixLine('- [ ] '),
+                    icon: Icons.check_box_outlined,
+                  ),
+                  chip(r'$x$', () => _wrapSelection(r'$', r'$', r'E=mc^2')),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: FilterChip(
+                      key: const ValueKey('memo-math-composer-toggle'),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      showCheckmark: false,
+                      selected: _showMathBar,
+                      label: Text(
+                        '∑ ${l10n.mathComposerToggle}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onSelected: (v) => setState(() => _showMathBar = v),
                     ),
                   ),
-                  onSelected: (v) => setState(() => _showMathBar = v),
+                  chip(
+                    '',
+                    () => _prefixLine(
+                      '| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n',
+                    ),
+                    icon: Icons.grid_on_outlined,
+                  ),
+                  chip(
+                    l10n.memoAddImage,
+                    () => _addAsset(
+                      toDetail: _activeEditor != _basic,
+                      imageOnly: true,
+                    ),
+                    icon: Icons.image_outlined,
+                  ),
+                  chip(
+                    l10n.memoAddAttachment,
+                    () => _addAsset(
+                      toDetail: _activeEditor != _basic,
+                      imageOnly: false,
+                    ),
+                    icon: Icons.attach_file,
+                  ),
+                ],
+              ),
+            ),
+            PositionedDirectional(
+              start: 0,
+              top: 0,
+              bottom: 0,
+              width: 14,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: AlignmentDirectional.centerStart,
+                      end: AlignmentDirectional.centerEnd,
+                      colors: [
+                        MeowoSurface.floatingColor(scheme),
+                        MeowoSurface.floatingColor(scheme).withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              chip(
-                '',
-                () => _prefixLine(
-                  '| Col 1 | Col 2 |\n| --- | --- |\n| A | B |\n',
+            ),
+            PositionedDirectional(
+              end: 0,
+              top: 0,
+              bottom: 0,
+              width: 22,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: AlignmentDirectional.centerStart,
+                      end: AlignmentDirectional.centerEnd,
+                      colors: [
+                        MeowoSurface.floatingColor(scheme).withValues(alpha: 0),
+                        MeowoSurface.floatingColor(scheme),
+                      ],
+                    ),
+                  ),
                 ),
-                icon: Icons.grid_on_outlined,
               ),
-              chip(
-                l10n.memoAddImage,
-                () => _addAsset(
-                  toDetail: _activeEditor != _basic,
-                  imageOnly: true,
-                ),
-                icon: Icons.image_outlined,
-              ),
-              chip(
-                l10n.memoAddAttachment,
-                () => _addAsset(
-                  toDetail: _activeEditor != _basic,
-                  imageOnly: false,
-                ),
-                icon: Icons.attach_file,
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -953,6 +998,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         },
                       ),
                     MeowoAnchoredMenuButton<String>(
+                      tooltip: l10n.more,
                       icon: const Icon(
                         Icons.more_vert,
                         size: MeowoIconSize.md,
@@ -1292,8 +1338,11 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         },
                       ),
                     ),
-                    if (_showMathBar)
-                      Padding(
+                    MeowoReveal(
+                      visible: _showMathBar,
+                      slideOffset: const Offset(0, 0.14),
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
                         child: MathComposerBar(
                           controller: _activeEditor,
@@ -1306,6 +1355,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           },
                         ),
                       ),
+                    ),
                     _buildBottomFormatToolbar(context),
                   ],
                 ),

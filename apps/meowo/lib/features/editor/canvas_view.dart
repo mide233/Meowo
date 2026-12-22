@@ -5261,13 +5261,18 @@ class _CanvasPainter extends CustomPainter {
       canvas.drawCircle(
         center,
         radius,
-        Paint()..color = const Color(0x1657534E),
+        Paint()
+          ..color = darkSurface
+              ? const Color(0x22F2EFE9)
+              : const Color(0x1657534E),
       );
       canvas.drawCircle(
         center,
         radius,
         Paint()
-          ..color = const Color(0xCC57534E)
+          ..color = darkSurface
+              ? const Color(0xCCF2EFE9)
+              : const Color(0xCC57534E)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5 / math.max(scale, 0.01),
       );

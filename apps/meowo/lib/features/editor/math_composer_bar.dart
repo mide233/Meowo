@@ -33,10 +33,36 @@ class _MathComposerBarState extends State<MathComposerBar> {
         MathSnippetCategory.relations => l10n.mathCatRelations,
       };
 
+  Widget _fadedHorizontalRow(Color bg, Widget scrollView) {
+    return Stack(
+      children: [
+        scrollView,
+        PositionedDirectional(
+          end: 0,
+          top: 0,
+          bottom: 0,
+          width: 18,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: AlignmentDirectional.centerStart,
+                  end: AlignmentDirectional.centerEnd,
+                  colors: [bg.withValues(alpha: 0), bg],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final barBg = scheme.surfaceContainerHigh;
     final visible = mathQuickSnippets
         .where((s) => s.category == _category)
         .toList(growable: false);
@@ -46,70 +72,75 @@ class _MathComposerBarState extends State<MathComposerBar> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
+        color: barBg,
         borderRadius: BorderRadius.circular(MeowoRadius.md),
-        border: Border.all(
-          color: MeowoSurface.dividerColor(scheme),
-          width: 0.8,
-        ),
+        border: MeowoSurface.hairlineBorder(context),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final cat in MathSnippetCategory.values)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: ChoiceChip(
-                      key: ValueKey('math-cat-${cat.name}'),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      label: Text(
-                        _categoryLabel(l10n, cat),
-                        style: const TextStyle(fontSize: 11.5),
+          _fadedHorizontalRow(
+            barBg,
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.only(end: 14),
+              child: Row(
+                children: [
+                  for (final cat in MathSnippetCategory.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: ChoiceChip(
+                        key: ValueKey('math-cat-${cat.name}'),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        label: Text(
+                          _categoryLabel(l10n, cat),
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        selected: _category == cat,
+                        onSelected: (_) => setState(() => _category = cat),
                       ),
-                      selected: _category == cat,
-                      onSelected: (_) => setState(() => _category = cat),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final snippet in visible)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ActionChip(
-                      key: ValueKey('math-snippet-${snippet.id}'),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      backgroundColor: MeowoSurface.cardColor(scheme),
-                      label: Text(
-                        snippet.label,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.primary,
+          _fadedHorizontalRow(
+            barBg,
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsetsDirectional.only(end: 14),
+              child: Row(
+                children: [
+                  for (final snippet in visible)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ActionChip(
+                        key: ValueKey('math-snippet-${snippet.id}'),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: MeowoSurface.cardColor(scheme),
+                        label: Text(
+                          snippet.label,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.primary,
+                          ),
                         ),
+                        onPressed: () {
+                          widget.controller.value = insertMathSnippet(
+                            widget.controller.value,
+                            snippet,
+                          );
+                          widget.onInserted?.call();
+                        },
                       ),
-                      onPressed: () {
-                        widget.controller.value = insertMathSnippet(
-                          widget.controller.value,
-                          snippet,
-                        );
-                        widget.onInserted?.call();
-                      },
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

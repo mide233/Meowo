@@ -1927,7 +1927,8 @@ class LibraryScreenState extends State<LibraryScreen> {
     // The native empty-trash operation clears every trashed document,
     // independent of the active search filter. Count the same scope so the
     // confirmation matches what will actually be deleted.
-    final allTrash = workspace.repository.listDocuments(trash: true);
+    final allTrash = await workspace.repository.listDocumentsAsync(trash: true);
+    if (!mounted) return;
     if (allTrash.isEmpty) return;
     if (!await _confirm(l10n.emptyTrash, l10n.emptyTrashBody(allTrash.length))) return;
     final ok = await _tryAction(workspace.emptyTrash);
@@ -2443,12 +2444,38 @@ class _FolderTile extends StatelessWidget {
                     }
                   },
                   itemBuilder: (context) => [
-                    PopupMenuItem(value: 'open', child: Text(l10n.open)),
+                    PopupMenuItem(
+                      value: 'open',
+                      child: MeowoMenuRow(
+                        icon: Icons.folder_open_outlined,
+                        label: l10n.open,
+                      ),
+                    ),
                     if (!workspace.readOnly && depthOfFolder < 3)
-                      PopupMenuItem(value: 'subfolder', child: Text(l10n.newFolder)),
+                      PopupMenuItem(
+                        value: 'subfolder',
+                        child: MeowoMenuRow(
+                          icon: Icons.create_new_folder_outlined,
+                          label: l10n.newFolder,
+                        ),
+                      ),
                     if (!workspace.readOnly) ...[
-                      PopupMenuItem(value: 'rename', child: Text(l10n.rename)),
-                      PopupMenuItem(value: 'delete', child: Text(l10n.delete)),
+                      PopupMenuItem(
+                        value: 'rename',
+                        child: MeowoMenuRow(
+                          icon: Icons.drive_file_rename_outline,
+                          label: l10n.rename,
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: MeowoMenuRow(
+                          icon: Icons.delete_outline,
+                          label: l10n.delete,
+                          destructive: true,
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -2461,25 +2488,22 @@ class _FolderTile extends StatelessWidget {
           PositionedDirectional(
             start: 0,
             child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: selected ? 1.0 : 0.0,
+              child: AnimatedScale(
+                scale: selected ? 1.0 : 0.35,
                 duration: reduced
                     ? Duration.zero
-                    : const Duration(milliseconds: 150),
+                    : const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
-                child: AnimatedScale(
-                  scale: selected ? 1.0 : 0.35,
+                child: AnimatedContainer(
                   duration: reduced
                       ? Duration.zero
-                      : const Duration(milliseconds: 160),
+                      : const Duration(milliseconds: 150),
                   curve: Curves.easeOutCubic,
-                  child: Container(
-                    width: 3,
-                    height: 16,
-                    decoration: ShapeDecoration(
-                      color: scheme.primary,
-                      shape: const StadiumBorder(),
-                    ),
+                  width: 3,
+                  height: 16,
+                  decoration: ShapeDecoration(
+                    color: scheme.primary.withValues(alpha: selected ? 1.0 : 0.0),
+                    shape: const StadiumBorder(),
                   ),
                 ),
               ),

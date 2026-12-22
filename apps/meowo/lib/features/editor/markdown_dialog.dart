@@ -177,11 +177,15 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
               _editorFocus.requestFocus();
             },
           ),
-        if (_showMathBar)
-          MathComposerBar(
+        MeowoReveal(
+          visible: _showMathBar,
+          slideOffset: const Offset(0, -0.12),
+          alignment: Alignment.topCenter,
+          child: MathComposerBar(
             controller: _controller,
             onInserted: () => setState(() {}),
           ),
+        ),
         Expanded(
           child: TextField(
             controller: _controller,

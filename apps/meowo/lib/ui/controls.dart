@@ -1065,20 +1065,18 @@ class _MeowoSidebarIndicatorState extends State<MeowoSidebarIndicator>
         );
       },
       child: IgnorePointer(
-        child: AnimatedOpacity(
-          opacity: visible ? 1.0 : 0.0,
-          duration: reduced ? Duration.zero : const Duration(milliseconds: 150),
+        child: AnimatedScale(
+          scale: visible ? 1.0 : 0.35,
+          duration:
+              reduced ? Duration.zero : const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
-          child: AnimatedScale(
-            scale: visible ? 1.0 : 0.35,
+          child: AnimatedContainer(
             duration:
-                reduced ? Duration.zero : const Duration(milliseconds: 160),
+                reduced ? Duration.zero : const Duration(milliseconds: 150),
             curve: Curves.easeOutCubic,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: color,
-                shape: const StadiumBorder(),
-              ),
+            decoration: ShapeDecoration(
+              color: color.withValues(alpha: visible ? 1.0 : 0.0),
+              shape: const StadiumBorder(),
             ),
           ),
         ),
