@@ -14,6 +14,7 @@ import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/swipe_action_tile.dart';
 import '../../ui/tokens.dart';
 import 'embedded_task_harvester.dart';
 import 'todo_controller.dart';
@@ -1525,90 +1526,40 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(MeowoRadius.md),
-        child: Dismissible(
-          key: ValueKey('todo-swipe-${item.id}'),
-          movementDuration: const Duration(milliseconds: 220),
-          dismissThresholds: const {
-            DismissDirection.startToEnd: 0.25,
-            DismissDirection.endToStart: 0.32,
+      child: MeowoSwipeActionTile(
+        key: ValueKey('todo-swipe-${item.id}'),
+        actionRadius: MeowoRadius.md,
+        startAction: MeowoSwipeAction(
+          icon: item.isInMyDay(today)
+              ? Icons.star_outline
+              : Icons.wb_sunny_outlined,
+          label: item.isInMyDay(today)
+              ? l10n.todoImportant
+              : l10n.todoAddToMyDay,
+          backgroundColor: scheme.primaryContainer,
+          foregroundColor: scheme.onPrimaryContainer,
+          onTriggered: () async {
+            unawaited(HapticFeedback.lightImpact());
+            await _guard(() {
+              if (item.isInMyDay(today)) {
+                todo.toggleImportant(item);
+              } else {
+                todo.toggleMyDay(item);
+              }
+            });
           },
-          background: ColoredBox(
-            color: scheme.primaryContainer,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 20, end: 16),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item.isInMyDay(today)
-                          ? Icons.star_outline
-                          : Icons.wb_sunny_outlined,
-                      size: MeowoIconSize.md,
-                      color: scheme.onPrimaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      item.isInMyDay(today)
-                          ? l10n.todoImportant
-                          : l10n.todoAddToMyDay,
-                      style: MeowoType.labelStyle(
-                        scheme.onPrimaryContainer,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          secondaryBackground: ColoredBox(
-            color: scheme.errorContainer,
-            child: Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 16, end: 20),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      l10n.delete,
-                      style: MeowoType.labelStyle(
-                        scheme.onErrorContainer,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(
-                      Icons.delete_outline,
-                      size: MeowoIconSize.md,
-                      color: scheme.onErrorContainer,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          confirmDismiss: (direction) async {
-            if (direction == DismissDirection.startToEnd) {
-              unawaited(HapticFeedback.lightImpact());
-              await _guard(() {
-                if (item.isInMyDay(today)) {
-                  todo.toggleImportant(item);
-                } else {
-                  todo.toggleMyDay(item);
-                }
-              });
-              return false;
-            }
-            unawaited(HapticFeedback.mediumImpact());
-            return _confirmDeleteTask(item);
-          },
-          child: tile,
         ),
+        endAction: MeowoSwipeAction(
+          icon: Icons.delete_outline,
+          label: l10n.delete,
+          backgroundColor: scheme.errorContainer,
+          foregroundColor: scheme.onErrorContainer,
+          onTriggered: () async {
+            unawaited(HapticFeedback.mediumImpact());
+            await _confirmDeleteTask(item);
+          },
+        ),
+        child: tile,
       ),
     );
   }

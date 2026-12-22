@@ -3112,4 +3112,74 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get openExternalLinkFailed => '无法在浏览器中打开此链接。';
+
+  @override
+  String get captureSendToNote => '发送到笔记 / 画板';
+
+  @override
+  String get captureTabMemo => '便签';
+
+  @override
+  String get captureTabTodo => '待办';
+
+  @override
+  String get captureTabNote => '笔记 / 画板';
+
+  @override
+  String captureIncludeLink(String link) {
+    return '附带双链 $link';
+  }
+
+  @override
+  String get captureQuoteFormat => '引用格式';
+
+  @override
+  String get captureMemoHint => '补充想法、自由编辑原文或输入 #标签…';
+
+  @override
+  String get captureTagHint => '添加标签（不含空格）';
+
+  @override
+  String get captureTagConflictHint => '标签不含空格及 _ * 等 Markdown 符号，避免与 # 标题冲突';
+
+  @override
+  String get captureTodoTitleLabel => '待办标题';
+
+  @override
+  String get captureTodoNoteLabel => '备注与摘录';
+
+  @override
+  String get captureTodoListLabel => '所属清单';
+
+  @override
+  String get captureDueNone => '无截止日';
+
+  @override
+  String get captureDueTomorrow => '明天';
+
+  @override
+  String get captureTargetDocLabel => '目标笔记 / 画板';
+
+  @override
+  String get captureCurrentSplitBadge => '当前分屏';
+
+  @override
+  String get captureNewNote => '新建笔记';
+
+  @override
+  String get captureNewBoard => '新建画板';
+
+  @override
+  String get captureNoteBodyLabel => '卡片内容（支持 Markdown 与双链）';
+
+  @override
+  String get captureSendButton => '保存';
+
+  @override
+  String captureSentToNote(String title) {
+    return '已发送到「$title」';
+  }
+
+  @override
+  String get captureNoNotesYet => '暂无笔记或画板，可点击下方按钮新建。';
 }

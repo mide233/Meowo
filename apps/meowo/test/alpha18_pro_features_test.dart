@@ -244,7 +244,11 @@ void main() {
         await tester.pumpAndSettle();
         final afterHighlight = controller.page!.layers.first.elements;
         expect(afterHighlight.whereType<StrokeElement>().any((s) => s.highlighter), isTrue);
-        expect(controller.hasTextSelection, isFalse);
+        // Selection stays active after highlighting so users can chain capture/copy.
+        expect(controller.hasTextSelection, isTrue);
+        controller.clearTextSelection();
+        controller.flush();
+        await tester.pumpAndSettle();
       },
     );
 

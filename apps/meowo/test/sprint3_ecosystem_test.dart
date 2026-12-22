@@ -88,17 +88,22 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey('text-selection-memo')));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('excerpt-capture-submit')));
+        await tester.pumpAndSettle();
 
         final memos = harness.workspace.memoController.memos;
         expect(memos.length, 1);
         expect(memos.first.sourceRef, isNotNull);
         expect(memos.first.sourceRef!.documentId, controller.documentId);
         expect(memos.first.sourceRef!.pageIndex, 1);
+        expect(memos.first.basicMarkdown, contains('[['));
 
         // Select again and tap "Add to To Do".
         expect(controller.selectWordAt(quad.bounds.center), isTrue);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('text-selection-todo')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('excerpt-capture-submit')));
         await tester.pumpAndSettle();
 
         final todos = harness.workspace.todoController.items;

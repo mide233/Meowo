@@ -330,6 +330,20 @@ std::vector<std::string> extract_memo_tags(const std::string& basic_md,
         ++i;
         continue;
       }
+      // Skip backslash-escaped characters (e.g. `\#not-a-tag`).
+      if (text[i] == '\\' && i + 1 < n) {
+        i += 2;
+        continue;
+      }
+      // Skip `[[...]]` wiki-links so page anchors like `[[Book #p5]]` are
+      // never misparsed as Memo tags.
+      if (text[i] == '[' && i + 1 < n && text[i + 1] == '[') {
+        const size_t close = text.find("]]", i + 2);
+        if (close != std::string::npos) {
+          i = close + 2;
+          continue;
+        }
+      }
       if (text[i] == '#' &&
           (i == 0 || is_ascii_space(static_cast<unsigned char>(text[i - 1]))) &&
           i + 1 < n) {

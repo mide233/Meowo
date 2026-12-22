@@ -19,6 +19,7 @@ import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/swipe_action_tile.dart';
 import '../../ui/tokens.dart';
 import '../editor/wiki_link_helper.dart';
 import 'memo_controller.dart';
@@ -1258,118 +1259,46 @@ class _MemoScreenState extends State<MemoScreen> {
                                   minWidth: 148,
                                   maxWidth: maxBubbleW,
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: _kMemoBubbleRadius,
-                                  child: Dismissible(
-                                    key: ValueKey('memo-swipe-${memo.id}'),
-                                    movementDuration: const Duration(
-                                      milliseconds: 220,
-                                    ),
-                                    direction: memoController.readOnly
-                                        ? DismissDirection.endToStart
-                                        : DismissDirection.horizontal,
-                                    dismissThresholds: const {
-                                      DismissDirection.startToEnd: 0.22,
-                                      DismissDirection.endToStart: 0.22,
-                                    },
-                                    background: ColoredBox(
-                                      color: scheme.primaryContainer,
-                                      child: Align(
-                                        alignment:
-                                            AlignmentDirectional.centerStart,
-                                        child: Padding(
-                                          padding:
-                                              const EdgeInsetsDirectional.only(
-                                                start: 16,
-                                                end: 12,
-                                              ),
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            alignment: AlignmentDirectional
-                                                .centerStart,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  memo.pinned
-                                                      ? Icons.push_pin_outlined
-                                                      : Icons.push_pin,
-                                                  size: MeowoIconSize.sm,
-                                                  color:
-                                                      scheme.onPrimaryContainer,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  memo.pinned
-                                                      ? l10n.memoUnpin
-                                                      : l10n.memoPin,
-                                                  style: MeowoType.labelStyle(
-                                                    scheme.onPrimaryContainer,
-                                                    weight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
+                                child: MeowoSwipeActionTile(
+                                  key: ValueKey('memo-swipe-${memo.id}'),
+                                  actionRadius: MeowoRadius.lg,
+                                  triggerExtent: 68.0,
+                                  maxExtent: 112.0,
+                                  startAction: memoController.readOnly
+                                      ? null
+                                      : MeowoSwipeAction(
+                                          icon: memo.pinned
+                                              ? Icons.push_pin_outlined
+                                              : Icons.push_pin,
+                                          label: memo.pinned
+                                              ? l10n.memoUnpin
+                                              : l10n.memoPin,
+                                          backgroundColor:
+                                              scheme.primaryContainer,
+                                          foregroundColor:
+                                              scheme.onPrimaryContainer,
+                                          onTriggered: () async {
+                                            unawaited(
+                                              HapticFeedback.selectionClick(),
+                                            );
+                                            await _guard(
+                                              () => memoController
+                                                  .togglePinned(memo),
+                                            );
+                                          },
                                         ),
-                                      ),
-                                    ),
-                                    secondaryBackground: ColoredBox(
-                                      color: scheme.secondaryContainer,
-                                      child: Align(
-                                        alignment:
-                                            AlignmentDirectional.centerEnd,
-                                        child: Padding(
-                                          padding:
-                                              const EdgeInsetsDirectional.only(
-                                                start: 12,
-                                                end: 16,
-                                              ),
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            alignment:
-                                                AlignmentDirectional.centerEnd,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                  Icons.edit_note_rounded,
-                                                  size: MeowoIconSize.sm,
-                                                  color: scheme
-                                                      .onSecondaryContainer,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  l10n.memoDetailTitle,
-                                                  style: MeowoType.labelStyle(
-                                                    scheme.onSecondaryContainer,
-                                                    weight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    confirmDismiss: (direction) async {
-                                      if (direction ==
-                                          DismissDirection.endToStart) {
-                                        unawaited(HapticFeedback.lightImpact());
-                                        unawaited(_openDetail(memo));
-                                      } else if (!memoController.readOnly) {
-                                        unawaited(
-                                          HapticFeedback.selectionClick(),
-                                        );
-                                        await _guard(
-                                          () =>
-                                              memoController.togglePinned(memo),
-                                        );
-                                      }
-                                      return false;
+                                  endAction: MeowoSwipeAction(
+                                    icon: Icons.edit_note_rounded,
+                                    label: l10n.memoDetailTitle,
+                                    backgroundColor: scheme.secondaryContainer,
+                                    foregroundColor:
+                                        scheme.onSecondaryContainer,
+                                    onTriggered: () {
+                                      unawaited(HapticFeedback.lightImpact());
+                                      unawaited(_openDetail(memo));
                                     },
-                                    child: bubbleCard,
                                   ),
+                                  child: bubbleCard,
                                 ),
                               ),
                             ),

@@ -1744,6 +1744,97 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  /// Appends a user-authored Markdown excerpt card directly onto an explicit
+  /// target Note or Infinite Canvas without auto-creating unsolicited boards or
+  /// hijacking split screen.
+  Future<({String documentId, String title, bool visibleInSplit})?>
+  sendExcerptToDocument({
+    required String targetDocId,
+    required String markdown,
+  }) async {
+    if (_disposed || readOnly || _pinningExcerpt) return null;
+    final trimmed = markdown.trim();
+    if (trimmed.isEmpty || targetDocId.isEmpty) return null;
+
+    _pinningExcerpt = true;
+    EditorController? tempController;
+    try {
+      EditorController? existing;
+      for (final tab in _tabs) {
+        if (!tab.isDisposed && tab.documentId == targetDocId) {
+          existing = tab;
+          break;
+        }
+      }
+      final EditorController target;
+      if (existing != null) {
+        target = existing;
+      } else {
+        final opened = repository.openDocument(targetDocId);
+        if (_disposed) return null;
+        tempController = _makeController(opened);
+        await tempController.initialize();
+        if (_disposed) return null;
+        target = tempController;
+      }
+      final added = target.addCustomMarkdownCard(markdown: trimmed);
+      if (added == null) {
+        throw MeowoException(
+          'layer_locked',
+          'Unable to add card onto the target document.',
+        );
+      }
+      final saved = await target.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save card to target document.',
+        );
+      }
+      if (_disposed) return null;
+      final title = target.meta.title;
+      final visibleInSplit = isSplitScreen &&
+          (activeTab?.documentId == targetDocId ||
+              secondaryTab?.documentId == targetDocId);
+      return (
+        documentId: targetDocId,
+        title: title,
+        visibleInSplit: visibleInSplit,
+      );
+    } finally {
+      tempController?.dispose();
+      _pinningExcerpt = false;
+    }
+  }
+
+  /// Creates a new Note or Infinite Canvas on explicit user request and
+  /// appends [markdown] onto its first page without leaving the current reader.
+  Future<({String documentId, String title, bool visibleInSplit})?>
+  createDocumentWithExcerpt({
+    required String title,
+    required DocumentKind kind,
+    required String markdown,
+  }) async {
+    if (_disposed || readOnly || _pinningExcerpt) return null;
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return null;
+    final background = kind == DocumentKind.infinite
+        ? PageBackground.dotted
+        : PageBackground.blank;
+    final opened = repository.createDocument(
+      title: cleanTitle,
+      kind: kind,
+      background: background,
+    );
+    if (!_disposed) {
+      unawaited(refresh(reloadFolders: false, reloadReadingProgress: false));
+    }
+    return sendExcerptToDocument(
+      targetDocId: opened.document.id,
+      markdown: markdown,
+    );
+  }
+
   /// Pins a book/note excerpt card onto the companion Study Board (reusing an
   /// active non-book split pane, an existing `<Title> — <boardSuffix>` board,
   /// or creating a new dot-grid Infinite Canvas Study Board).

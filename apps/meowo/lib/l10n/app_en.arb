@@ -1276,6 +1276,38 @@
   "quickShapeGestureSubtitle": "Pause at the end of a stroke to snap into a clean shape",
   "openInBrowser": "Open",
   "openExternalLinkFailed": "Could not open link in browser.",
+  "captureSendToNote": "Send to note / board",
+  "captureTabMemo": "Memo",
+  "captureTabTodo": "To Do",
+  "captureTabNote": "Note / Board",
+  "captureIncludeLink": "Link {link}",
+  "@captureIncludeLink": {
+    "placeholders": {
+      "link": { "type": "String" }
+    }
+  },
+  "captureQuoteFormat": "Quote",
+  "captureMemoHint": "Add your thought, edit the quote, or type #tag…",
+  "captureTagHint": "Add tag (no spaces)",
+  "captureTagConflictHint": "Tags omit spaces & Markdown symbols so they never clash with # headings",
+  "captureTodoTitleLabel": "Task title",
+  "captureTodoNoteLabel": "Notes & excerpt",
+  "captureTodoListLabel": "List",
+  "captureDueNone": "No due date",
+  "captureDueTomorrow": "Tomorrow",
+  "captureTargetDocLabel": "Destination",
+  "captureCurrentSplitBadge": "Split",
+  "captureNewNote": "New note",
+  "captureNewBoard": "New canvas",
+  "captureNoteBodyLabel": "Card content (Markdown)",
+  "captureSendButton": "Save",
+  "captureSentToNote": "Added to \"{title}\"",
+  "@captureSentToNote": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "captureNoNotesYet": "No notes or canvases yet — create one below.",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

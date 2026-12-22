@@ -5,9 +5,11 @@ import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/editor_panels.dart';
+import 'package:meowo/features/editor/excerpt_capture_sheet.dart';
 import 'package:meowo/features/editor/reader_page_labels.dart';
 import 'package:meowo/l10n/generated/app_localizations.dart';
 import 'package:meowo/platform/export_target.dart';
+import 'package:meowo/ui/swipe_action_tile.dart';
 
 import 'test_helpers.dart';
 
@@ -170,6 +172,139 @@ void main() {
       // After hold duration (1100ms), returns smoothly to idle.
       await tester.pump(const Duration(milliseconds: 1200));
       expect(find.byKey(const ValueKey('save-idle')), findsOneWidget);
+    });
+  });
+
+  group('Excerpt capture, tag conflict safety & swipe tile', () {
+    test('sanitizeMemoTagInputs strips Markdown conflict symbols', () {
+      expect(
+        sanitizeMemoTagInputs('#复习_重点, *加粗* ~删除~ #阅读/单片机'),
+        equals(['复习重点', '加粗', '删除', '阅读/单片机']),
+      );
+      expect(sanitizeMemoTagInputs('###   ___***'), isEmpty);
+    });
+
+    test('suggestTodoTitleFromExcerpt keeps title concise at sentence boundary', () {
+      const longPassage =
+          '中断优先级寄存器用于控制各中断源的响应顺序。后续还有很长一段关于硬件电路细节的展开说明与寄存器位域定义。';
+      expect(
+        suggestTodoTitleFromExcerpt(longPassage),
+        '中断优先级寄存器用于控制各中断源的响应顺序',
+      );
+    });
+
+    testWidgets('MeowoSwipeActionTile triggers start/end actions past threshold', (
+      tester,
+    ) async {
+      var started = 0;
+      var ended = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                height: 64,
+                child: MeowoSwipeActionTile(
+                  startAction: MeowoSwipeAction(
+                    icon: Icons.push_pin,
+                    label: 'Pin',
+                    backgroundColor: Colors.blue.shade100,
+                    foregroundColor: Colors.blue.shade900,
+                    onTriggered: () => started++,
+                  ),
+                  endAction: MeowoSwipeAction(
+                    icon: Icons.delete_outline,
+                    label: 'Delete',
+                    backgroundColor: Colors.red.shade100,
+                    foregroundColor: Colors.red.shade900,
+                    onTriggered: () => ended++,
+                  ),
+                  child: const ColoredBox(color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Small drag under threshold must not trigger.
+      await tester.drag(find.byType(MeowoSwipeActionTile), const Offset(30, 0));
+      await tester.pumpAndSettle();
+      expect(started, 0);
+      expect(ended, 0);
+
+      // Drag right past threshold triggers startAction.
+      await tester.drag(find.byType(MeowoSwipeActionTile), const Offset(110, 0));
+      await tester.pumpAndSettle();
+      expect(started, 1);
+      expect(ended, 0);
+
+      // Drag left past threshold triggers endAction.
+      await tester.drag(find.byType(MeowoSwipeActionTile), const Offset(-110, 0));
+      await tester.pumpAndSettle();
+      expect(started, 1);
+      expect(ended, 1);
+    });
+
+    testWidgets('ExcerptCaptureSheet lets user detach link and pick explicit note', (
+      tester,
+    ) async {
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() async => harness.dispose());
+      await tester.runAsync(() async {
+        await harness.workspace.createDocument(
+          title: 'My Reading Notes',
+          kind: DocumentKind.paged,
+        );
+      });
+      final targetDocId = harness.workspace.activeTab!.documentId;
+
+      ExcerptCaptureResult? captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  captured = await showExcerptCaptureSheet(
+                    ctx,
+                    workspace: harness.workspace,
+                    sourceDocId: 'book-1',
+                    sourceTitle: 'MCU Textbook',
+                    sourcePageIndex: 5,
+                    isInfiniteSource: false,
+                    excerpt: 'Interrupt priority register overview.',
+                    initialTab: ExcerptCaptureTab.note,
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      // Target doc chip is selectable and link toggle detaches [[MCU Textbook#p6]].
+      expect(
+        find.byKey(ValueKey('capture-target-doc-$targetDocId')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('capture-link-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('excerpt-capture-submit')));
+      await tester.pumpAndSettle();
+
+      expect(captured, isA<NoteCaptureResult>());
+      final noteRes = captured! as NoteCaptureResult;
+      expect(noteRes.targetDocId, targetDocId);
+      expect(noteRes.markdown, isNot(contains('[[')));
+      expect(noteRes.markdown, contains('Interrupt priority register overview.'));
     });
   });
 }

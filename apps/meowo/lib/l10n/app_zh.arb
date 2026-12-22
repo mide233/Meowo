@@ -1276,6 +1276,38 @@
   "quickShapeGestureSubtitle": "画完线条或图形后停顿片刻，自动吸附为标准几何图形",
   "openInBrowser": "打开",
   "openExternalLinkFailed": "无法在浏览器中打开此链接。",
+  "captureSendToNote": "发送到笔记 / 画板",
+  "captureTabMemo": "便签",
+  "captureTabTodo": "待办",
+  "captureTabNote": "笔记 / 画板",
+  "captureIncludeLink": "附带双链 {link}",
+  "@captureIncludeLink": {
+    "placeholders": {
+      "link": { "type": "String" }
+    }
+  },
+  "captureQuoteFormat": "引用格式",
+  "captureMemoHint": "补充想法、自由编辑原文或输入 #标签…",
+  "captureTagHint": "添加标签（不含空格）",
+  "captureTagConflictHint": "标签不含空格及 _ * 等 Markdown 符号，避免与 # 标题冲突",
+  "captureTodoTitleLabel": "待办标题",
+  "captureTodoNoteLabel": "备注与摘录",
+  "captureTodoListLabel": "所属清单",
+  "captureDueNone": "无截止日",
+  "captureDueTomorrow": "明天",
+  "captureTargetDocLabel": "目标笔记 / 画板",
+  "captureCurrentSplitBadge": "当前分屏",
+  "captureNewNote": "新建笔记",
+  "captureNewBoard": "新建画板",
+  "captureNoteBodyLabel": "卡片内容（支持 Markdown 与双链）",
+  "captureSendButton": "保存",
+  "captureSentToNote": "已发送到「{title}」",
+  "@captureSentToNote": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "captureNoNotesYet": "暂无笔记或画板，可点击下方按钮新建。",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

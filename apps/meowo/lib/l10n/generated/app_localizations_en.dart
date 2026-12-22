@@ -3195,4 +3195,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openExternalLinkFailed => 'Could not open link in browser.';
+
+  @override
+  String get captureSendToNote => 'Send to note / board';
+
+  @override
+  String get captureTabMemo => 'Memo';
+
+  @override
+  String get captureTabTodo => 'To Do';
+
+  @override
+  String get captureTabNote => 'Note / Board';
+
+  @override
+  String captureIncludeLink(String link) {
+    return 'Link $link';
+  }
+
+  @override
+  String get captureQuoteFormat => 'Quote';
+
+  @override
+  String get captureMemoHint =>
+      'Add your thought, edit the quote, or type #tag…';
+
+  @override
+  String get captureTagHint => 'Add tag (no spaces)';
+
+  @override
+  String get captureTagConflictHint =>
+      'Tags omit spaces & Markdown symbols so they never clash with # headings';
+
+  @override
+  String get captureTodoTitleLabel => 'Task title';
+
+  @override
+  String get captureTodoNoteLabel => 'Notes & excerpt';
+
+  @override
+  String get captureTodoListLabel => 'List';
+
+  @override
+  String get captureDueNone => 'No due date';
+
+  @override
+  String get captureDueTomorrow => 'Tomorrow';
+
+  @override
+  String get captureTargetDocLabel => 'Destination';
+
+  @override
+  String get captureCurrentSplitBadge => 'Split';
+
+  @override
+  String get captureNewNote => 'New note';
+
+  @override
+  String get captureNewBoard => 'New canvas';
+
+  @override
+  String get captureNoteBodyLabel => 'Card content (Markdown)';
+
+  @override
+  String get captureSendButton => 'Save';
+
+  @override
+  String captureSentToNote(String title) {
+    return 'Added to \"$title\"';
+  }
+
+  @override
+  String get captureNoNotesYet =>
+      'No notes or canvases yet — create one below.';
 }

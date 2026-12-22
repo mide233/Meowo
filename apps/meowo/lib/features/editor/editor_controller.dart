@@ -3581,7 +3581,11 @@ class EditorController extends ChangeNotifier {
   /// Converts the active PDF/book text selection into clean per-line
   /// highlighter [StrokeElement] annotations on the active editable layer.
   /// Returns `true` when at least one highlight stroke was created.
-  bool highlightSelectedText({ui.Color? color}) {
+  ///
+  /// When [clearSelection] is `false` (default), the active text selection is
+  /// kept so users can highlight first and immediately capture to Memo/Todo/Note
+  /// or copy without re-selecting.
+  bool highlightSelectedText({ui.Color? color, bool clearSelection = false}) {
     if (!_requireWritable()) return false;
     if (!hasTextSelection) return false;
     final page = _page;
@@ -3648,7 +3652,9 @@ class EditorController extends ChangeNotifier {
     }
     if (strokes.isEmpty) return false;
     final newLayer = layer.copyWith(elements: [...layer.elements, ...strokes]);
-    _clearTextSelectionState();
+    if (clearSelection) {
+      _clearTextSelectionState();
+    }
     _applyPageChange(
       page.copyWith(
         layers: [for (final l in page.layers) l.id == layer.id ? newLayer : l],
@@ -5831,14 +5837,35 @@ class EditorController extends ChangeNotifier {
       excerpt: excerpt,
       isInfiniteSource: isInfiniteSource,
     );
-    if (markdown.trim().isEmpty) return null;
+    return addCustomMarkdownCard(markdown: markdown);
+  }
+
+  /// Adds a freely authored Markdown card onto the current page's editable
+  /// layer using the spatial masonry layout.
+  TextElement? addCustomMarkdownCard({required String markdown}) {
+    if (!_requireWritable()) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    var layer = _editableLayer();
+    if (layer == null) {
+      for (final candidate in page.layers) {
+        if (candidate.visible && !candidate.locked) {
+          layer = candidate;
+          break;
+        }
+      }
+    }
+    if (layer == null) return null;
+    final trimmed = markdown.trim();
+    if (trimmed.isEmpty) return null;
     final inkColor =
         _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
     final cardWidth = _meta.isInfinite
         ? 292.0
         : math.min(280.0, math.max(180.0, page.width - 72.0));
     final metrics = measureMarkdownText(
-      markdown: markdown,
+      markdown: trimmed,
       maxWidth: cardWidth,
       fontSize: 15.0,
       lineHeight: 1.45,
@@ -5864,7 +5891,7 @@ class EditorController extends ChangeNotifier {
       y: y.toDouble(),
       w: cardWidth,
       h: cardHeight,
-      markdown: markdown,
+      markdown: trimmed,
       fontSize: 15.0,
       lineHeight: 1.45,
       color: inkColor,

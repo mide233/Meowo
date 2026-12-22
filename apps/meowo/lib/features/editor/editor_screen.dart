@@ -25,6 +25,7 @@ import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
 import 'epub_reflow_view.dart';
+import 'excerpt_capture_sheet.dart';
 import 'image_edit_dialog.dart';
 import 'ink_geometry.dart';
 import 'margin_dialog.dart';
@@ -253,6 +254,7 @@ class EditorScreenState extends State<EditorScreen>
   VoidCallback? _audioPageListener;
   int? _lastObservedPageIndex;
   String? _lastObservedPageId;
+  bool _hadTextSelection = false;
 
   void _syncAudioObservedPage(EditorController target) {
     final audio = _audioNotes;
@@ -1193,6 +1195,14 @@ class EditorScreenState extends State<EditorScreen>
       );
     } else {
       final readerVisible = _readerChromeVisible;
+      final hasTextSelectionNow = controller.hasTextSelection;
+      if (hasTextSelectionNow && !_hadTextSelection) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+        });
+      }
+      _hadTextSelection = hasTextSelectionNow;
       final useScroll = _readerScrollActive;
       final presenting = _mindmapPresentation != null;
       final hideEditorChrome = _focusMode || presenting;
@@ -1343,13 +1353,13 @@ class EditorScreenState extends State<EditorScreen>
               : _highlightSelectedTextWithColor,
           onSaveToMemo: controller.readOnly
               ? null
-              : () => unawaited(_saveSelectedTextToMemo()),
+              : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.memo)),
           onAddToTodo: controller.readOnly
               ? null
-              : () => unawaited(_addSelectedTextToTodo()),
+              : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.todo)),
           onPinToStudyBoard: controller.readOnly
               ? null
-              : () => unawaited(_pinSelectedTextToStudyBoard()),
+              : () => unawaited(_openExcerptCapture(ExcerptCaptureTab.note)),
         ),
       );
 
@@ -1462,7 +1472,10 @@ class EditorScreenState extends State<EditorScreen>
                   final annotateBottomWidgets = Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      textSelectionReveal,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                        child: Center(child: textSelectionReveal),
+                      ),
                       MeowoReveal(
                         visible:
                             !controller.hasTextSelection &&
@@ -1898,7 +1911,24 @@ class EditorScreenState extends State<EditorScreen>
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (isReader) textSelectionReveal,
+                            if (isReader)
+                              AnimatedPadding(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : MeowoMotion.exitFast,
+                                curve: MeowoMotion.standard,
+                                padding: EdgeInsets.fromLTRB(
+                                  12,
+                                  0,
+                                  12,
+                                  controller.hasTextSelection
+                                      ? (readerVisible
+                                            ? 8.0
+                                            : safeBottom + 14.0)
+                                      : 0.0,
+                                ),
+                                child: Center(child: textSelectionReveal),
+                              ),
                             MeowoReveal(
                               visible: isReader,
                               animateSize: false,
@@ -1906,10 +1936,24 @@ class EditorScreenState extends State<EditorScreen>
                               alignment: Alignment.bottomCenter,
                               enterDuration: const Duration(milliseconds: 220),
                               exitDuration: const Duration(milliseconds: 150),
-                              child: _chromeVisibility(
-                                visible: readerVisible,
-                                hiddenOffset: const Offset(0, 0.35),
-                                child: readerBottomWidgets,
+                              child: ClipRect(
+                                child: AnimatedAlign(
+                                  alignment: Alignment.topCenter,
+                                  heightFactor: readerVisible ? 1.0 : 0.0,
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : (readerVisible
+                                            ? MeowoMotion.enterMedium
+                                            : MeowoMotion.exitFast),
+                                  curve: readerVisible
+                                      ? MeowoMotion.standard
+                                      : MeowoMotion.exit,
+                                  child: _chromeVisibility(
+                                    visible: readerVisible,
+                                    hiddenOffset: const Offset(0, 0.35),
+                                    child: readerBottomWidgets,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -2245,62 +2289,134 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
-  Future<void> _saveSelectedTextToMemo() async {
+  Future<void> _openExcerptCapture(ExcerptCaptureTab initialTab) async {
     if (controller.isDisposed || controller.readOnly) return;
     final raw = controller.selectedText.trim();
     if (raw.isEmpty) return;
+    final sourceDocId = controller.documentId;
+    final sourceTitle = controller.meta.title;
+    final sourcePageIndex = controller.pageIndex;
+    final isInfinite = controller.meta.isInfinite;
     final ref = _currentSelectionSourceRef(raw);
-    final sanitizedTag = truncateUtf8Bytes(
-      controller.meta.title
-          .trim()
-          .replaceAll(RegExp(r'[\s#,.:;!?()\[\]{}<>"`*~|\\]+'), '_')
-          .replaceAll(RegExp(r'^_+|_+$'), ''),
-      56,
-      suffix: '',
-    );
-    final tagLine = sanitizedTag.isNotEmpty ? '\n\n#$sanitizedTag' : '';
-    final quoted = raw.split('\n').map((l) => '> $l').join('\n');
-    try {
-      await widget.workspace.memoController.sendMemo(
-        basicMarkdown: '$quoted$tagLine',
-        sourceRef: ref,
-      );
-      controller.clearTextSelection();
-      if (!mounted) return;
-      _showSnack(
-        context.l10n.savedToMemoNotice,
-        bottomMargin: controller.readerMode ? 118.0 : null,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      _showSnack(describeError(context.l10n, error));
-    }
-  }
+    final companion = widget.workspace.companionTabFor(controller);
+    final splitCompanionDocId =
+        (companion != null && !companion.isDisposed && !companion.meta.isBook)
+            ? companion.documentId
+            : null;
 
-  Future<void> _addSelectedTextToTodo() async {
-    if (controller.isDisposed || controller.readOnly) return;
-    final raw = controller.selectedText.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (raw.isEmpty) return;
-    final ref = _currentSelectionSourceRef(raw);
-    final title = truncateUtf8Bytes(raw, 420);
-    final note = truncateUtf8Bytes('${ref.displayLabel()}\n\n> $raw', 60000);
+    final result = await showExcerptCaptureSheet(
+      context,
+      workspace: widget.workspace,
+      sourceDocId: sourceDocId,
+      sourceTitle: sourceTitle,
+      sourcePageIndex: sourcePageIndex,
+      isInfiniteSource: isInfinite,
+      excerpt: raw,
+      initialTab: initialTab,
+      splitCompanionDocId: splitCompanionDocId,
+    );
+    if (result == null || !mounted || controller.isDisposed) return;
+
+    final l10n = context.l10n;
+    final bottomMargin = controller.readerMode
+        ? _readerSearchNoticeBottomMargin(
+            searchBarWillBeVisible: _readerSearchBarVisible,
+          )
+        : null;
+
     try {
-      final todoCtrl = widget.workspace.todoController;
-      todoCtrl.addTask(
-        title: title,
-        myDayDate: todoCtrl.today,
-        note: note,
-        sourceRef: ref,
-      );
-      controller.clearTextSelection();
-      if (!mounted) return;
-      _showSnack(
-        context.l10n.addedToTodoNotice,
-        bottomMargin: controller.readerMode ? 118.0 : null,
-      );
+      switch (result) {
+        case MemoCaptureResult(:final basicMarkdown, :final includeSourceRef):
+          final created = await widget.workspace.memoController.sendMemo(
+            basicMarkdown: basicMarkdown,
+            sourceRef: includeSourceRef ? ref : null,
+          );
+          controller.clearTextSelection();
+          if (!mounted) return;
+          _showSnack(
+            l10n.savedToMemoNotice,
+            bottomMargin: bottomMargin,
+            action: SnackBarAction(
+              label: l10n.undo,
+              onPressed: () {
+                try {
+                  widget.workspace.memoController.deleteMemo(created.id);
+                } catch (_) {}
+              },
+            ),
+          );
+        case TodoCaptureResult(
+          :final title,
+          :final note,
+          :final listId,
+          :final inMyDay,
+          :final important,
+          :final dueDate,
+          :final includeSourceRef,
+        ):
+          final todoCtrl = widget.workspace.todoController;
+          final created = todoCtrl.addTask(
+            title: title,
+            listId: listId,
+            myDayDate: inMyDay ? todoCtrl.today : null,
+            important: important,
+            dueDate: dueDate,
+            note: note,
+            sourceRef: includeSourceRef ? ref : null,
+          );
+          controller.clearTextSelection();
+          if (!mounted) return;
+          _showSnack(
+            l10n.addedToTodoNotice,
+            bottomMargin: bottomMargin,
+            action: SnackBarAction(
+              label: l10n.undo,
+              onPressed: () {
+                try {
+                  todoCtrl.deleteTask(created.id);
+                } catch (_) {}
+              },
+            ),
+          );
+        case NoteCaptureResult(
+          :final markdown,
+          :final targetDocId,
+          :final newDocumentTitle,
+          :final newDocumentKind,
+        ):
+          final sent = targetDocId != null
+              ? await widget.workspace.sendExcerptToDocument(
+                  targetDocId: targetDocId,
+                  markdown: markdown,
+                )
+              : await widget.workspace.createDocumentWithExcerpt(
+                  title: newDocumentTitle ?? l10n.untitled,
+                  kind: newDocumentKind ?? DocumentKind.paged,
+                  markdown: markdown,
+                );
+          if (sent == null || !mounted || controller.isDisposed) return;
+          controller.clearTextSelection();
+          _showSnack(
+            l10n.captureSentToNote(sent.title),
+            bottomMargin: bottomMargin,
+            duration: const Duration(seconds: 3),
+            action: sent.visibleInSplit
+                ? null
+                : SnackBarAction(
+                    label: l10n.knowledgeGraphOpenNode,
+                    onPressed: () {
+                      unawaited(
+                        _runGuarded(() async {
+                          await widget.workspace.openDocument(sent.documentId);
+                        }),
+                      );
+                    },
+                  ),
+          );
+      }
     } catch (error) {
       if (!mounted) return;
-      _showSnack(describeError(context.l10n, error));
+      _showSnack(describeError(l10n, error));
     }
   }
 
@@ -2426,57 +2542,6 @@ class EditorScreenState extends State<EditorScreen>
     } finally {
       ownedPreview?.dispose();
       _clippingRegion = false;
-    }
-  }
-
-  Future<void> _pinSelectedTextToStudyBoard() async {
-    if (controller.isDisposed || controller.readOnly) return;
-    final raw = controller.selectedText.trim();
-    if (raw.isEmpty) return;
-    // Use controller.pageIndex (authoritative page of controller.selectedText,
-    // matching _currentSelectionSourceRef) so slight scrolling never stamps
-    // the wrong #pN anchor.
-    final sourcePageIndex = controller.pageIndex;
-    final viewportWidth = MediaQuery.sizeOf(context).width;
-    final l10n = context.l10n;
-    try {
-      final pinned = await widget.workspace.pinExcerptToStudyBoard(
-        sourceDocId: controller.documentId,
-        sourceTitle: controller.meta.title,
-        sourcePageIndex: sourcePageIndex,
-        excerpt: raw,
-        viewportWidth: viewportWidth,
-        isInfiniteSource: controller.meta.isInfinite,
-        boardSuffix: l10n.studyBoardSuffix,
-      );
-      if (pinned == null || !mounted || controller.isDisposed) return;
-      controller.clearTextSelection();
-      final bottomMargin = controller.readerMode
-          ? _readerSearchNoticeBottomMargin(
-              searchBarWillBeVisible: _readerSearchBarVisible,
-            )
-          : null;
-      final action = pinned.openedInSplit
-          ? null
-          : SnackBarAction(
-              label: l10n.knowledgeGraphOpenNode,
-              onPressed: () {
-                unawaited(
-                  _runGuarded(() async {
-                    await widget.workspace.openDocument(pinned.board.documentId);
-                  }),
-                );
-              },
-            );
-      _showSnack(
-        l10n.pinnedToStudyBoard,
-        action: action,
-        duration: const Duration(seconds: 3),
-        bottomMargin: bottomMargin,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      _showSnack(describeError(l10n, error));
     }
   }
 

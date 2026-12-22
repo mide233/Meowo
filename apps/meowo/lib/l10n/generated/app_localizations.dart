@@ -5863,6 +5863,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not open link in browser.'**
   String get openExternalLinkFailed;
+
+  /// No description provided for @captureSendToNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to note / board'**
+  String get captureSendToNote;
+
+  /// No description provided for @captureTabMemo.
+  ///
+  /// In en, this message translates to:
+  /// **'Memo'**
+  String get captureTabMemo;
+
+  /// No description provided for @captureTabTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'To Do'**
+  String get captureTabTodo;
+
+  /// No description provided for @captureTabNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Note / Board'**
+  String get captureTabNote;
+
+  /// No description provided for @captureIncludeLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Link {link}'**
+  String captureIncludeLink(String link);
+
+  /// No description provided for @captureQuoteFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote'**
+  String get captureQuoteFormat;
+
+  /// No description provided for @captureMemoHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add your thought, edit the quote, or type #tag…'**
+  String get captureMemoHint;
+
+  /// No description provided for @captureTagHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add tag (no spaces)'**
+  String get captureTagHint;
+
+  /// No description provided for @captureTagConflictHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tags omit spaces & Markdown symbols so they never clash with # headings'**
+  String get captureTagConflictHint;
+
+  /// No description provided for @captureTodoTitleLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Task title'**
+  String get captureTodoTitleLabel;
+
+  /// No description provided for @captureTodoNoteLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes & excerpt'**
+  String get captureTodoNoteLabel;
+
+  /// No description provided for @captureTodoListLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'List'**
+  String get captureTodoListLabel;
+
+  /// No description provided for @captureDueNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No due date'**
+  String get captureDueNone;
+
+  /// No description provided for @captureDueTomorrow.
+  ///
+  /// In en, this message translates to:
+  /// **'Tomorrow'**
+  String get captureDueTomorrow;
+
+  /// No description provided for @captureTargetDocLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Destination'**
+  String get captureTargetDocLabel;
+
+  /// No description provided for @captureCurrentSplitBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Split'**
+  String get captureCurrentSplitBadge;
+
+  /// No description provided for @captureNewNote.
+  ///
+  /// In en, this message translates to:
+  /// **'New note'**
+  String get captureNewNote;
+
+  /// No description provided for @captureNewBoard.
+  ///
+  /// In en, this message translates to:
+  /// **'New canvas'**
+  String get captureNewBoard;
+
+  /// No description provided for @captureNoteBodyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Card content (Markdown)'**
+  String get captureNoteBodyLabel;
+
+  /// No description provided for @captureSendButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get captureSendButton;
+
+  /// No description provided for @captureSentToNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to \"{title}\"'**
+  String captureSentToNote(String title);
+
+  /// No description provided for @captureNoNotesYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No notes or canvases yet — create one below.'**
+  String get captureNoNotesYet;
 }
 
 class _AppLocalizationsDelegate
