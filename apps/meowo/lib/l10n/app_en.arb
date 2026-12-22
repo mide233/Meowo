@@ -1109,6 +1109,16 @@
       "count": { "type": "int" }
     }
   },
+  "cardTintAction": "Card tint",
+  "cardTintNone": "Transparent",
+  "cardTintPaper": "Paper card",
+  "cardTintAmber": "Warm amber",
+  "cardTintSage": "Sage green",
+  "cardTintSky": "Sky blue",
+  "cardTintLavender": "Lavender",
+  "cardTintRose": "Soft rose",
+  "noteSearchHint": "Find in document…",
+  "spatialMinimap": "Spatial minimap",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

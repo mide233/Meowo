@@ -536,11 +536,12 @@ MindmapSynthesisPlan synthesizeBookMindmapPlan({
         x: _kOriginX,
         y: _kOriginY,
         w: _kRootWidth,
-        h: _estimateCardHeight(rootMd.toString(), _kRootWidth, 16.0),
+        h: _estimateCardHeight(rootMd.toString(), _kRootWidth - 20.0, 16.0) + 16.0,
         markdown: rootMd.toString(),
         fontSize: 16.0,
         lineHeight: 1.4,
         color: rootColor,
+        cardTint: CardTint.amber,
       );
   if (rootAdded) newCards.add(rootCard);
 
@@ -577,6 +578,11 @@ MindmapSynthesisPlan synthesizeBookMindmapPlan({
         ? '$prefix${branch.title}'
         : '$prefix${branch.title}\n\n$link';
     final colorIdx = (branch.depth - 1).clamp(0, branchColorByDepth.length - 1);
+    const branchTintByDepth = <CardTint>[
+      CardTint.amber,
+      CardTint.sage,
+      CardTint.sky,
+    ];
 
     final TextElement branchCard;
     final bool isExistingBranch = existingBranch != null;
@@ -588,11 +594,12 @@ MindmapSynthesisPlan synthesizeBookMindmapPlan({
         x: _kOriginX,
         y: _kOriginY,
         w: _kBranchWidth,
-        h: _estimateCardHeight(branchMd, _kBranchWidth, 14.5),
+        h: _estimateCardHeight(branchMd, _kBranchWidth - 20.0, 14.5) + 16.0,
         markdown: branchMd,
         fontSize: 14.5,
         lineHeight: 1.38,
         color: branchColorByDepth[colorIdx],
+        cardTint: branchTintByDepth[colorIdx],
       );
       newCards.add(branchCard);
       chaptersAdded++;
@@ -637,11 +644,14 @@ MindmapSynthesisPlan synthesizeBookMindmapPlan({
         x: _kOriginX,
         y: _kOriginY,
         w: _kExcerptWidth,
-        h: _estimateCardHeight(exMd, _kExcerptWidth, 13.5),
+        h: _estimateCardHeight(exMd, _kExcerptWidth - 20.0, 13.5) + 16.0,
         markdown: exMd,
         fontSize: 13.5,
         lineHeight: 1.4,
         color: excerptColor,
+        cardTint: ex.isNote
+            ? CardTint.lavender
+            : CardTint.fromAccentColor(ex.accentColor),
       );
       newCards.add(exCard);
       excerptsAdded++;

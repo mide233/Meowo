@@ -1109,6 +1109,16 @@
       "count": { "type": "int" }
     }
   },
+  "cardTintAction": "卡片底色",
+  "cardTintNone": "无背景",
+  "cardTintPaper": "纸面卡片",
+  "cardTintAmber": "暖琥珀",
+  "cardTintSage": "鼠尾草绿",
+  "cardTintSky": "天空蓝",
+  "cardTintLavender": "薰衣草紫",
+  "cardTintRose": "柔玫瑰",
+  "noteSearchHint": "在文档中查找…",
+  "spatialMinimap": "全局缩略地图",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

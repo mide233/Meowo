@@ -584,10 +584,41 @@ void paintTextBlock(
   required TextAlignment align,
   required double opacity,
   bool showOverflowMarker = true,
+  CardTint cardTint = CardTint.none,
+  bool darkSurface = false,
 }) {
+  var textRect = rect;
+  if (cardTint != CardTint.none && rect.width > 12 && rect.height > 12) {
+    final effOpacity = opacity.clamp(0.0, 1.0).toDouble();
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10.0));
+    // Crisp soft elevation shadow beneath semantic card surface.
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 1.5)),
+      Paint()
+        ..color = (darkSurface ? const Color(0xFF000000) : const Color(0xFF2B2218))
+            .withValues(alpha: (darkSurface ? 0.24 : 0.06) * effOpacity),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = cardTint
+            .fillColor(darkSurface: darkSurface)
+            .withValues(alpha: effOpacity),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = cardTint
+            .borderColor(darkSurface: darkSurface)
+            .withValues(alpha: effOpacity)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.05,
+    );
+    textRect = cardTextContentRect(rect, cardTint);
+  }
   paintMarkdownText(
     canvas,
-    rect: rect,
+    rect: textRect,
     markdown: markdown,
     fontSize: fontSize,
     lineHeight: lineHeight,
@@ -836,6 +867,8 @@ void paintPageLayers(
               color: element.color,
               align: element.align,
               opacity: layer.opacity * element.opacity,
+              cardTint: element.cardTint,
+              darkSurface: darkSurface,
             );
             canvas.restore();
           } else {
@@ -848,6 +881,8 @@ void paintPageLayers(
               color: element.color,
               align: element.align,
               opacity: layer.opacity * element.opacity,
+              cardTint: element.cardTint,
+              darkSurface: darkSurface,
             );
           }
         case ImageElement():

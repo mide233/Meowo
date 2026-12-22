@@ -2756,4 +2756,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String mindmapBranchSelected(int count) {
     return '已选中分支中 $count 个节点';
   }
+
+  @override
+  String get cardTintAction => '卡片底色';
+
+  @override
+  String get cardTintNone => '无背景';
+
+  @override
+  String get cardTintPaper => '纸面卡片';
+
+  @override
+  String get cardTintAmber => '暖琥珀';
+
+  @override
+  String get cardTintSage => '鼠尾草绿';
+
+  @override
+  String get cardTintSky => '天空蓝';
+
+  @override
+  String get cardTintLavender => '薰衣草紫';
+
+  @override
+  String get cardTintRose => '柔玫瑰';
+
+  @override
+  String get noteSearchHint => '在文档中查找…';
+
+  @override
+  String get spatialMinimap => '全局缩略地图';
 }

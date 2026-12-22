@@ -104,6 +104,8 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
   }
 
   double _estimatedWorldHeightFor(TextElement el) {
+    final contentRect = cardTextContentRect(el.bounds, el.cardTint);
+    final padY = (el.h - contentRect.height).clamp(0.0, 24.0);
     final tp = TextPainter(
       text: TextSpan(
         text: _text.text.isEmpty ? ' ' : _text.text,
@@ -113,8 +115,8 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: math.max(40.0, el.w - 8.0));
-    final h = tp.height + 20.0;
+    )..layout(maxWidth: math.max(40.0, contentRect.width - 4.0));
+    final h = tp.height + 16.0 + padY;
     tp.dispose();
     return math.max(el.h, h);
   }
@@ -224,14 +226,17 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     final maxBoxHeight = math.max(minHeight, widget.viewport.height * 0.65);
 
     // Choose a surface fill that preserves high contrast with the element ink
-    // regardless of whether the app shell is in light or dark mode.
+    // and matches any semantic CardTint surface!
     final inkIsLight = el.color.computeLuminance() > 0.45;
-    final boxFill = (inkIsLight
-            ? const Color(0xFF1F2328)
-            : widget.controller.paperTone.isDark
-                ? const Color(0xFFFAF6EE)
-                : widget.controller.paperTone.fillColor)
-        .withValues(alpha: 0.92);
+    final darkSurface = widget.controller.paperTone.isDark;
+    final boxFill = (el.cardTint != CardTint.none
+            ? el.cardTint.fillColor(darkSurface: darkSurface)
+            : (inkIsLight
+                  ? const Color(0xFF1F2328)
+                  : darkSurface
+                      ? const Color(0xFFFAF6EE)
+                      : widget.controller.paperTone.fillColor))
+        .withValues(alpha: 0.96);
 
     // Position the compact formatting pill right above the text box (or below
     // if near the top edge), always clamped inside the viewport.

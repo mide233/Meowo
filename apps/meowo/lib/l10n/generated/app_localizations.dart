@@ -5209,6 +5209,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Selected {count} node(s) in branch'**
   String mindmapBranchSelected(int count);
+
+  /// No description provided for @cardTintAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Card tint'**
+  String get cardTintAction;
+
+  /// No description provided for @cardTintNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Transparent'**
+  String get cardTintNone;
+
+  /// No description provided for @cardTintPaper.
+  ///
+  /// In en, this message translates to:
+  /// **'Paper card'**
+  String get cardTintPaper;
+
+  /// No description provided for @cardTintAmber.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm amber'**
+  String get cardTintAmber;
+
+  /// No description provided for @cardTintSage.
+  ///
+  /// In en, this message translates to:
+  /// **'Sage green'**
+  String get cardTintSage;
+
+  /// No description provided for @cardTintSky.
+  ///
+  /// In en, this message translates to:
+  /// **'Sky blue'**
+  String get cardTintSky;
+
+  /// No description provided for @cardTintLavender.
+  ///
+  /// In en, this message translates to:
+  /// **'Lavender'**
+  String get cardTintLavender;
+
+  /// No description provided for @cardTintRose.
+  ///
+  /// In en, this message translates to:
+  /// **'Soft rose'**
+  String get cardTintRose;
+
+  /// No description provided for @noteSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Find in document…'**
+  String get noteSearchHint;
+
+  /// No description provided for @spatialMinimap.
+  ///
+  /// In en, this message translates to:
+  /// **'Spatial minimap'**
+  String get spatialMinimap;
 }
 
 class _AppLocalizationsDelegate

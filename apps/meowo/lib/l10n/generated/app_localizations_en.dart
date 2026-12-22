@@ -2810,4 +2810,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String mindmapBranchSelected(int count) {
     return 'Selected $count node(s) in branch';
   }
+
+  @override
+  String get cardTintAction => 'Card tint';
+
+  @override
+  String get cardTintNone => 'Transparent';
+
+  @override
+  String get cardTintPaper => 'Paper card';
+
+  @override
+  String get cardTintAmber => 'Warm amber';
+
+  @override
+  String get cardTintSage => 'Sage green';
+
+  @override
+  String get cardTintSky => 'Sky blue';
+
+  @override
+  String get cardTintLavender => 'Lavender';
+
+  @override
+  String get cardTintRose => 'Soft rose';
+
+  @override
+  String get noteSearchHint => 'Find in document…';
+
+  @override
+  String get spatialMinimap => 'Spatial minimap';
 }

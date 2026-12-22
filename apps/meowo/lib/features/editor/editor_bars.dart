@@ -51,6 +51,8 @@ class EditorScreenActions {
     required this.onResetInfiniteOrigin,
     required this.onFitInfiniteContent,
     this.onRelayoutMindmap,
+    this.onToggleMinimap,
+    this.minimapVisible = false,
     required this.onFitPage,
     required this.onToggleLayers,
     required this.onEditSelection,
@@ -92,6 +94,8 @@ class EditorScreenActions {
   final VoidCallback onResetInfiniteOrigin;
   final VoidCallback onFitInfiniteContent;
   final VoidCallback? onRelayoutMindmap;
+  final VoidCallback? onToggleMinimap;
+  final bool minimapVisible;
   final VoidCallback onFitPage;
   final VoidCallback onToggleLayers;
   final VoidCallback onEditSelection;
@@ -312,6 +316,15 @@ class EditorTopBar extends StatelessWidget {
                 constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
                 onSelected: (value) => _exportSelected(context, value),
                 itemBuilder: (context) => [
+                  if (!controller.meta.isBook)
+                    PopupMenuItem(
+                      key: const ValueKey('editor-menu-note-search'),
+                      value: 'search',
+                      child: _EditorMenuRow(
+                        icon: Icons.search,
+                        label: l10n.noteSearchHint,
+                      ),
+                    ),
                   if (controller.meta.isBook) ...[
                     _QuickActionsMenuEntry(
                       actions: [
@@ -1503,6 +1516,7 @@ class EditorBottomBar extends StatelessWidget {
       Key? key,
       required String tooltip,
       required IconData icon,
+      Color? color,
       required VoidCallback? onPressed,
     }) {
       return IconButton(
@@ -1512,7 +1526,7 @@ class EditorBottomBar extends StatelessWidget {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
         onPressed: onPressed,
-        icon: Icon(icon, size: 19),
+        icon: Icon(icon, size: 19, color: color),
       );
     }
 
@@ -2427,6 +2441,18 @@ class EditorBottomBar extends StatelessWidget {
                             icon: Icons.account_tree_outlined,
                             onPressed: actions.onRelayoutMindmap,
                           ),
+                        if (actions.onToggleMinimap != null)
+                          compactIcon(
+                            key: const ValueKey('infinite-toggle-minimap'),
+                            tooltip: l10n.spatialMinimap,
+                            icon: actions.minimapVisible
+                                ? Icons.map
+                                : Icons.map_outlined,
+                            color: actions.minimapVisible
+                                ? scheme.primary
+                                : null,
+                            onPressed: actions.onToggleMinimap,
+                          ),
                         compactIcon(
                           key: const ValueKey('page-background-button'),
                           tooltip: l10n.pageBackground,
@@ -3036,6 +3062,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
       Key? key,
       required String tooltip,
       required IconData icon,
+      Color? color,
       required VoidCallback? onPressed,
     }) {
       return IconButton(
@@ -3045,7 +3072,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
         onPressed: onPressed,
-        icon: Icon(icon, size: 19),
+        icon: Icon(icon, size: 19, color: color),
       );
     }
 
@@ -3067,6 +3094,25 @@ class EditorFloatingCornerPills extends StatelessWidget {
                   icon: Icons.fit_screen_outlined,
                   onPressed: actions.onFitInfiniteContent,
                 ),
+                if (controller.pageHasMindmapConnectors &&
+                    !controller.readOnly &&
+                    actions.onRelayoutMindmap != null)
+                  compactIcon(
+                    key: const ValueKey('infinite-relayout-mindmap'),
+                    tooltip: l10n.mindmapRelayoutTree,
+                    icon: Icons.account_tree_outlined,
+                    onPressed: actions.onRelayoutMindmap,
+                  ),
+                if (actions.onToggleMinimap != null)
+                  compactIcon(
+                    key: const ValueKey('infinite-toggle-minimap'),
+                    tooltip: l10n.spatialMinimap,
+                    icon: actions.minimapVisible
+                        ? Icons.map
+                        : Icons.map_outlined,
+                    color: actions.minimapVisible ? scheme.primary : null,
+                    onPressed: actions.onToggleMinimap,
+                  ),
                 compactIcon(
                   key: const ValueKey('page-background-button'),
                   tooltip: l10n.pageBackground,

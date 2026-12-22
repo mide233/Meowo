@@ -106,6 +106,105 @@ enum TextAlignment {
   };
 }
 
+/// Optional semantic surface tint for [TextElement] cards (Mindmaps & Study
+/// Boards). Serialized additively into `elements.data_json` (`cardTint`) and
+/// omitted when [CardTint.none] for 100% backward compatibility.
+enum CardTint {
+  none,
+  paper,
+  amber,
+  sage,
+  sky,
+  lavender,
+  rose;
+
+  static CardTint parse(String? value) => switch (value) {
+    'paper' => CardTint.paper,
+    'amber' => CardTint.amber,
+    'sage' => CardTint.sage,
+    'sky' => CardTint.sky,
+    'lavender' => CardTint.lavender,
+    'rose' => CardTint.rose,
+    _ => CardTint.none,
+  };
+
+  /// Suggests a semantic tint matching a book highlighter [color], or [paper].
+  static CardTint fromAccentColor(Color? color) {
+    if (color == null) return CardTint.paper;
+    final r = (color.r * 255).round();
+    final g = (color.g * 255).round();
+    final b = (color.b * 255).round();
+    if (g > r + 20 && g >= b) return CardTint.sage;
+    if (b > r + 25 && b > g) return CardTint.sky;
+    if (r > g + 35 && b > g + 20) return CardTint.lavender;
+    if (r > g + 45 && r > b + 30) return CardTint.rose;
+    if (r >= 170 && g >= 110 && b < 140) return CardTint.amber;
+    return CardTint.paper;
+  }
+
+  Color fillColor({required bool darkSurface}) => switch (this) {
+    CardTint.none => const Color(0x00000000),
+    CardTint.paper => darkSurface
+        ? const Color(0xFF2B2D33)
+        : const Color(0xFFFFFDF8),
+    CardTint.amber => darkSurface
+        ? const Color(0xFF3A2E20)
+        : const Color(0xFFFFF5E4),
+    CardTint.sage => darkSurface
+        ? const Color(0xFF21342A)
+        : const Color(0xFFEEF7F0),
+    CardTint.sky => darkSurface
+        ? const Color(0xFF1F2E3E)
+        : const Color(0xFFEEF5FD),
+    CardTint.lavender => darkSurface
+        ? const Color(0xFF2F283E)
+        : const Color(0xFFF4F0FC),
+    CardTint.rose => darkSurface
+        ? const Color(0xFF3C262B)
+        : const Color(0xFFFDF0F2),
+  };
+
+  Color borderColor({required bool darkSurface}) => switch (this) {
+    CardTint.none => const Color(0x00000000),
+    CardTint.paper => darkSurface
+        ? const Color(0xFF474A54)
+        : const Color(0xFFDCD3C5),
+    CardTint.amber => darkSurface
+        ? const Color(0xFF8C6434)
+        : const Color(0xFFE3BD8A),
+    CardTint.sage => darkSurface
+        ? const Color(0xFF437A5D)
+        : const Color(0xFFAAD2B7),
+    CardTint.sky => darkSurface
+        ? const Color(0xFF436B94)
+        : const Color(0xFFA8C8EA),
+    CardTint.lavender => darkSurface
+        ? const Color(0xFF6A5796)
+        : const Color(0xFFC8B8E8),
+    CardTint.rose => darkSurface
+        ? const Color(0xFF8F4C5A)
+        : const Color(0xFFE6B3BE),
+  };
+}
+
+/// Returns the inner text layout rect for a [TextElement] with [bounds] and
+/// [tint]. Shared across painting, `[[Wiki-Link]]` hit-testing, `- [ ]` task
+/// checkbox hit-testing, inline editing, and `fitTextElementToContent` so all
+/// coordinate systems stay pixel-synchronized!
+Rect cardTextContentRect(Rect bounds, CardTint tint) {
+  if (tint == CardTint.none || bounds.width <= 12 || bounds.height <= 12) {
+    return bounds;
+  }
+  final padX = math.min(10.0, bounds.width * 0.14);
+  final padY = math.min(8.0, bounds.height * 0.14);
+  return Rect.fromLTRB(
+    bounds.left + padX,
+    bounds.top + padY,
+    bounds.right - padX,
+    bounds.bottom - padY,
+  );
+}
+
 /// Alignment operation applied to a multi-element selection.
 enum SelectionAlign {
   left,
@@ -912,6 +1011,7 @@ class TextElement extends CanvasElement {
     this.align = TextAlignment.left,
     this.rotation = 0,
     this.opacity = 1,
+    this.cardTint = CardTint.none,
   });
 
   final double x;
@@ -926,6 +1026,7 @@ class TextElement extends CanvasElement {
   final double rotation;
   @override
   final double opacity;
+  final CardTint cardTint;
 
   @override
   String get type => 'text';
@@ -955,6 +1056,7 @@ class TextElement extends CanvasElement {
     if (normalizeElementRotation(rotation) != 0)
       'rotation': normalizeElementRotation(rotation),
     'opacity': opacity,
+    if (cardTint != CardTint.none) 'cardTint': cardTint.name,
   };
 
   factory TextElement.fromJson(Map<String, dynamic> json, {String? id}) => TextElement(
@@ -970,6 +1072,7 @@ class TextElement extends CanvasElement {
     align: TextAlignment.parse(readNullableString(json['align'])),
     rotation: readDouble(json['rotation'], 0),
     opacity: readDouble(json['opacity'], 1),
+    cardTint: CardTint.parse(readNullableString(json['cardTint'])),
   );
 
   TextElement copyWith({
@@ -984,6 +1087,7 @@ class TextElement extends CanvasElement {
     TextAlignment? align,
     double? rotation,
     double? opacity,
+    CardTint? cardTint,
   }) => TextElement(
     id: id,
     x: x ?? this.x,
@@ -997,6 +1101,7 @@ class TextElement extends CanvasElement {
     align: align ?? this.align,
     rotation: rotation ?? this.rotation,
     opacity: opacity ?? this.opacity,
+    cardTint: cardTint ?? this.cardTint,
   );
 
   @override

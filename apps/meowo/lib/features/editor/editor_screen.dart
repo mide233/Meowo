@@ -17,6 +17,7 @@ import 'canvas_view.dart';
 import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
 import 'document_nav_sheet.dart';
+import 'document_text_search.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'editor_panels.dart';
@@ -147,6 +148,14 @@ class EditorScreenState extends State<EditorScreen>
   bool _epubReflowActive = false;
   bool _focusMode = false;
   bool _hasToggledReaderMode = false;
+  bool _noteSearchOpen = false;
+  final _noteSearchController = TextEditingController();
+  final _noteSearchFocus = FocusNode();
+  List<DocumentTextHit> _noteSearchHits = const [];
+  int _noteSearchIndex = 0;
+  int _noteSearchGen = 0;
+  Timer? _noteSearchDebounce;
+  bool _minimapVisible = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -197,6 +206,13 @@ class EditorScreenState extends State<EditorScreen>
       widget.controller.notice.addListener(_onNotice);
       _readerChromeVisible = true;
       _searchSheetOpen = false;
+      _noteSearchOpen = false;
+      _noteSearchHits = const [];
+      _noteSearchIndex = 0;
+      _noteSearchGen++;
+      _noteSearchDebounce?.cancel();
+      _noteSearchController.clear();
+      _minimapVisible = false;
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
@@ -239,6 +255,9 @@ class EditorScreenState extends State<EditorScreen>
     controller.notice.removeListener(_onNotice);
     _canvasFocusNode.dispose();
     _readerScrollFocusNode.dispose();
+    _noteSearchDebounce?.cancel();
+    _noteSearchController.dispose();
+    _noteSearchFocus.dispose();
     _zoomNotifier.dispose();
     super.dispose();
   }
@@ -259,6 +278,10 @@ class EditorScreenState extends State<EditorScreen>
     }
     if (_focusMode) {
       setState(() => _focusMode = false);
+      return true;
+    }
+    if (_noteSearchOpen) {
+      _closeNoteSearch();
       return true;
     }
     if (_navPanelOpen) {
@@ -311,8 +334,13 @@ class EditorScreenState extends State<EditorScreen>
     });
   }
 
-  bool get _isTextInputFocused =>
-      FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+  bool get _isTextInputFocused {
+    if (_noteSearchFocus.hasFocus || controller.isInlineEditing) return true;
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
 
   void _onNotice() {
     final code = controller.notice.value;
@@ -425,13 +453,21 @@ class EditorScreenState extends State<EditorScreen>
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
       onRelayoutMindmap: _relayoutMindmapTree,
+      onToggleMinimap: () => _canvasState?.toggleMinimap(),
+      minimapVisible: _minimapVisible,
       onFitPage: () => _canvasState?.animateResetToFit(),
       onToggleLayers: _toggleLayers,
       onEditSelection: _editSelection,
       onFitTextSelection: _fitSelectionTextToContent,
       onOpenSelectionAttachment: _openSelectionAttachment,
       onToggleLassoRectangle: _toggleLasso,
-      onOpenSearch: () => unawaited(_openSearch()),
+      onOpenSearch: () {
+        if (controller.meta.isBook) {
+          unawaited(_openSearch());
+        } else {
+          _openNoteSearch();
+        }
+      },
       onOpenOutline: () => unawaited(_openOutline()),
       onOpenPageText: () => unawaited(_openPageText()),
       onToggleBookmark: () {
@@ -481,35 +517,171 @@ class EditorScreenState extends State<EditorScreen>
         final actions = _actions();
         final canEditShortcuts =
             !controller.readOnly && !controller.readerMode && !_readerScrollActive;
+        // Never bind bare single-letter / Backspace / Delete / clipboard
+        // shortcuts in CallbackShortcuts while a TextField overlay
+        // (NoteSearchBar, inline card editor, or docked nav filter) is active,
+        // because CallbackShortcuts always swallows matching keys even when
+        // the callback returns early!
+        final allowCanvasKeyShortcuts =
+            !_noteSearchOpen && !controller.isInlineEditing && !_navPanelOpen;
         final shortcuts = <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-            if (canEditShortcuts) controller.undo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
-            if (canEditShortcuts) controller.undo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
-            if (canEditShortcuts) controller.redo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): () {
-            if (canEditShortcuts) controller.redo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-            if (canEditShortcuts) controller.redo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyC, control: true):
-              _handleCopyShortcut,
-          const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
-              _handleCopyShortcut,
-          const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
-            if (canEditShortcuts) {
-              unawaited(controller.pasteClipboardSmart(center: _insertionCenter));
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
-            if (canEditShortcuts) {
-              unawaited(controller.pasteClipboardSmart(center: _insertionCenter));
-            }
+          if (allowCanvasKeyShortcuts) ...{
+            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) controller.undo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) controller.undo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) controller.redo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) controller.redo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) controller.redo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+                _handleCopyShortcut,
+            const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
+                _handleCopyShortcut,
+            const SingleActivator(LogicalKeyboardKey.keyV, control: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) {
+                unawaited(
+                  controller.pasteClipboardSmart(center: _insertionCenter),
+                );
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () {
+              if (canEditShortcuts && !_isTextInputFocused) {
+                unawaited(
+                  controller.pasteClipboardSmart(center: _insertionCenter),
+                );
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.delete): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts && controller.hasSelection) {
+                controller.deleteSelection();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.backspace): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts && controller.hasSelection) {
+                controller.deleteSelection();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyP): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts) controller.setTool(EditorTool.pen);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyE): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts) controller.setTool(EditorTool.eraser);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyV): () {
+              if (_isTextInputFocused) return;
+              if (!controller.readerMode) controller.setTool(EditorTool.select);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyT): () {
+              if (_isTextInputFocused) return;
+              if (controller.meta.isBook) unawaited(_selectReaderText());
+            },
+            const SingleActivator(LogicalKeyboardKey.keyH): () {
+              if (_isTextInputFocused) return;
+              controller.setTool(EditorTool.hand);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyM): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts) controller.setTool(EditorTool.highlighter);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyS): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts) controller.setTool(EditorTool.shape);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyL): () {
+              if (_isTextInputFocused) return;
+              if (!controller.readerMode) controller.setTool(EditorTool.laser);
+            },
+            const SingleActivator(LogicalKeyboardKey.keyZ): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts && controller.kind != DocumentKind.infinite) {
+                final page = controller.page;
+                controller.brushState.toggleZoomWindow(
+                  pageSize: page == null ? null : Size(page.width, page.height),
+                );
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyR): () {
+              if (_isTextInputFocused) return;
+              if (canEditShortcuts) {
+                controller.brushState.toggleRuler(center: _insertionCenter);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.equal): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(1.25);
+              } else {
+                _canvasState?.zoomBy(1.25);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.equal, shift: true): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(1.25);
+              } else {
+                _canvasState?.zoomBy(1.25);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.add): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(1.25);
+              } else {
+                _canvasState?.zoomBy(1.25);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.numpadAdd): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(1.25);
+              } else {
+                _canvasState?.zoomBy(1.25);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.minus): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(0.8);
+              } else {
+                _canvasState?.zoomBy(0.8);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.numpadSubtract): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.zoomBy(0.8);
+              } else {
+                _canvasState?.zoomBy(0.8);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.digit0): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.resetZoom();
+              } else {
+                _canvasState?.resetToFit();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.numpad0): () {
+              if (_isTextInputFocused) return;
+              if (_readerScrollActive) {
+                _readerScrollKey.currentState?.resetZoom();
+              } else {
+                _canvasState?.resetToFit();
+              }
+            },
           },
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
             unawaited(controller.flush());
@@ -517,52 +689,8 @@ class EditorScreenState extends State<EditorScreen>
           const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
             unawaited(controller.flush());
           },
-          const SingleActivator(LogicalKeyboardKey.delete): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts && controller.hasSelection) {
-              controller.deleteSelection();
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.backspace): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts && controller.hasSelection) {
-              controller.deleteSelection();
-            }
-          },
           const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
               _handleEscape,
-          const SingleActivator(LogicalKeyboardKey.keyP): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts) controller.setTool(EditorTool.pen);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyE): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts) controller.setTool(EditorTool.eraser);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyV): () {
-            if (_isTextInputFocused) return;
-            if (!controller.readerMode) controller.setTool(EditorTool.select);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyT): () {
-            if (_isTextInputFocused) return;
-            if (controller.meta.isBook) unawaited(_selectReaderText());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyH): () {
-            if (_isTextInputFocused) return;
-            controller.setTool(EditorTool.hand);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyM): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts) controller.setTool(EditorTool.highlighter);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyS): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts) controller.setTool(EditorTool.shape);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyL): () {
-            if (_isTextInputFocused) return;
-            if (!controller.readerMode) controller.setTool(EditorTool.laser);
-          },
           const SingleActivator(
             LogicalKeyboardKey.keyL,
             control: true,
@@ -585,97 +713,26 @@ class EditorScreenState extends State<EditorScreen>
               _relayoutMindmapTree();
             }
           },
-          const SingleActivator(LogicalKeyboardKey.keyZ): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts && controller.kind != DocumentKind.infinite) {
-              final page = controller.page;
-              controller.brushState.toggleZoomWindow(
-                pageSize: page == null ? null : Size(page.width, page.height),
-              );
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.keyR): () {
-            if (_isTextInputFocused) return;
-            if (canEditShortcuts) {
-              controller.brushState.toggleRuler(center: _insertionCenter);
-            }
-          },
           const SingleActivator(
             LogicalKeyboardKey.keyF,
             control: true,
             includeRepeats: false,
           ): () {
-            if (controller.meta.isBook) unawaited(_openSearch());
+            if (controller.meta.isBook) {
+              unawaited(_openSearch());
+            } else {
+              _openNoteSearch();
+            }
           },
           const SingleActivator(
             LogicalKeyboardKey.keyF,
             meta: true,
             includeRepeats: false,
           ): () {
-            if (controller.meta.isBook) unawaited(_openSearch());
-          },
-          const SingleActivator(LogicalKeyboardKey.equal): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(1.25);
+            if (controller.meta.isBook) {
+              unawaited(_openSearch());
             } else {
-              _canvasState?.zoomBy(1.25);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.equal, shift: true): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(1.25);
-            } else {
-              _canvasState?.zoomBy(1.25);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.add): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(1.25);
-            } else {
-              _canvasState?.zoomBy(1.25);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.numpadAdd): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(1.25);
-            } else {
-              _canvasState?.zoomBy(1.25);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.minus): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(0.8);
-            } else {
-              _canvasState?.zoomBy(0.8);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.numpadSubtract): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.zoomBy(0.8);
-            } else {
-              _canvasState?.zoomBy(0.8);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.digit0): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.resetZoom();
-            } else {
-              _canvasState?.resetToFit();
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.numpad0): () {
-            if (_isTextInputFocused) return;
-            if (_readerScrollActive) {
-              _readerScrollKey.currentState?.resetZoom();
-            } else {
-              _canvasState?.resetToFit();
+              _openNoteSearch();
             }
           },
         };
@@ -1013,6 +1070,13 @@ class EditorScreenState extends State<EditorScreen>
                     ? null
                     : () => unawaited(_createFlashcardsFromSelectedCards()),
                 onSaveFailure: _notifySaveFailure,
+                minimapBottomInset:
+                    MediaQuery.sizeOf(context).width >= 760 ? 84.0 : 12.0,
+                onMinimapVisibilityChanged: (visible) {
+                  if (mounted && _minimapVisible != visible) {
+                    setState(() => _minimapVisible = visible);
+                  }
+                },
               ),
             );
 
@@ -1393,6 +1457,26 @@ class EditorScreenState extends State<EditorScreen>
                           ],
                         ),
                       ),
+                      if (_noteSearchOpen && !controller.meta.isBook)
+                        Positioned(
+                          top: annotateContentTopInset + 10,
+                          left: 12,
+                          right: 12,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: NoteSearchBar(
+                              controller: _noteSearchController,
+                              focusNode: _noteSearchFocus,
+                              hitCount: _noteSearchHits.length,
+                              activeIndex: _noteSearchIndex,
+                              searching: false,
+                              onQueryChanged: _runNoteSearch,
+                              onPrev: () => _stepNoteSearch(-1),
+                              onNext: () => _stepNoteSearch(1),
+                              onClose: _closeNoteSearch,
+                            ),
+                          ),
+                        ),
                     ],
                   );
 
@@ -3278,6 +3362,95 @@ class EditorScreenState extends State<EditorScreen>
     if (count > 0 && mounted) {
       _showSnack(context.l10n.mindmapRelayoutDone(count));
     }
+  }
+
+  void _openNoteSearch() {
+    if (!mounted || controller.isDisposed || controller.meta.isBook) return;
+    setState(() => _noteSearchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _noteSearchOpen) {
+        _noteSearchFocus.requestFocus();
+      }
+    });
+  }
+
+  void _closeNoteSearch() {
+    if (!_noteSearchOpen) return;
+    _noteSearchGen++;
+    _noteSearchDebounce?.cancel();
+    setState(() {
+      _noteSearchOpen = false;
+      _noteSearchHits = const [];
+      _noteSearchIndex = 0;
+      _noteSearchController.clear();
+    });
+    _canvasFocusNode.requestFocus();
+  }
+
+  void _runNoteSearch(String query) {
+    if (!mounted || controller.isDisposed) return;
+    _noteSearchDebounce?.cancel();
+    final gen = ++_noteSearchGen;
+    void execute() {
+      if (!mounted || controller.isDisposed || gen != _noteSearchGen) return;
+      final hits = controller.searchDocumentText(query);
+      setState(() {
+        _noteSearchHits = hits;
+        _noteSearchIndex = 0;
+      });
+      if (hits.isNotEmpty) {
+        unawaited(_jumpToNoteSearchHit(hits.first, expectedGen: gen));
+      }
+    }
+
+    if (controller.pages.length <= 1 || query.trim().isEmpty) {
+      execute();
+    } else {
+      _noteSearchDebounce = Timer(const Duration(milliseconds: 90), execute);
+    }
+  }
+
+  void _stepNoteSearch(int delta) {
+    if (_noteSearchHits.isEmpty) return;
+    final next = (_noteSearchIndex + delta) % _noteSearchHits.length;
+    final wrapped = next < 0 ? next + _noteSearchHits.length : next;
+    final gen = ++_noteSearchGen;
+    setState(() => _noteSearchIndex = wrapped);
+    unawaited(_jumpToNoteSearchHit(_noteSearchHits[wrapped], expectedGen: gen));
+  }
+
+  Future<void> _jumpToNoteSearchHit(
+    DocumentTextHit hit, {
+    required int expectedGen,
+  }) async {
+    if (!mounted || controller.isDisposed || expectedGen != _noteSearchGen) {
+      return;
+    }
+    if (hit.pageIndex < 0 || hit.pageIndex >= controller.pages.length) return;
+    if (controller.pageIndex != hit.pageIndex) {
+      final ok = await controller.goToPage(hit.pageIndex);
+      if (!ok ||
+          !mounted ||
+          controller.isDisposed ||
+          expectedGen != _noteSearchGen) {
+        return;
+      }
+    }
+    if (hit.elementId != null) {
+      controller.expandAncestorsOf(hit.elementId!);
+      final el = controller.page?.elementById(hit.elementId!);
+      if (el != null) {
+        controller.requestFocusWorldPoint(
+          el.visualBounds.center,
+          minZoom: controller.meta.isInfinite ? 0.9 : 1.4,
+        );
+        return;
+      }
+    }
+    controller.requestFocusWorldPoint(
+      hit.worldCenter,
+      minZoom: controller.meta.isInfinite ? 0.9 : 1.4,
+    );
   }
 
   void _fitInfiniteContent() {

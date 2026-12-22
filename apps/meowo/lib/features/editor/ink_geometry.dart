@@ -992,7 +992,8 @@ Rect infiniteContentBounds(
     if (!layer.visible) continue;
     for (final element in layer.elements) {
       if (hiddenIds.isNotEmpty && hiddenIds.contains(element.id)) continue;
-      include(visualElementBounds(element));
+      final b = visualElementBounds(element);
+      if (b.isFinite) include(b);
     }
   }
   if (result == null) return const Rect.fromLTWH(0, 0, 1000, 700);

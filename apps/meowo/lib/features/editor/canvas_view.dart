@@ -22,6 +22,7 @@ import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
 import 'snap_guides.dart';
+import 'spatial_minimap.dart';
 import 'study_board_logic.dart';
 
 const double kInfiniteMinZoom = 0.1;
@@ -82,6 +83,8 @@ class CanvasView extends StatefulWidget {
     this.onCopySelectionOutline,
     this.onCreateFlashcardsFromSelection,
     this.onSaveFailure,
+    this.minimapBottomInset = 12.0,
+    this.onMinimapVisibilityChanged,
   });
 
   final EditorController controller;
@@ -92,6 +95,8 @@ class CanvasView extends StatefulWidget {
   final VoidCallback? onCopySelectionOutline;
   final VoidCallback? onCreateFlashcardsFromSelection;
   final VoidCallback? onSaveFailure;
+  final double minimapBottomInset;
+  final ValueChanged<bool>? onMinimapVisibilityChanged;
 
   @override
   State<CanvasView> createState() => CanvasViewState();
@@ -265,6 +270,10 @@ class CanvasViewState extends State<CanvasView>
 
   int _observedSearchNavigationGeneration = 0;
   int _observedViewportFitGeneration = 0;
+  int _observedCanvasFocusGeneration = 0;
+  bool _tintPickerExpanded = false;
+  bool _minimapVisible = false;
+  Rect? _cachedInfiniteCullWorld;
   bool _searchRevealScheduled = false;
   EditorController? _pendingSearchRevealController;
   String? _pendingSearchRevealPageId;
@@ -377,6 +386,7 @@ class CanvasViewState extends State<CanvasView>
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
     _observedViewportFitGeneration = controller.viewportFitGeneration;
+    _observedCanvasFocusGeneration = controller.canvasFocusGeneration;
     _scheduleRegionFocusIfNeeded();
   }
 
@@ -551,6 +561,9 @@ class CanvasViewState extends State<CanvasView>
       _observedSearchNavigationGeneration =
           widget.controller.searchNavigationGeneration;
       _observedViewportFitGeneration = widget.controller.viewportFitGeneration;
+      _observedCanvasFocusGeneration = widget.controller.canvasFocusGeneration;
+      _tintPickerExpanded = false;
+      _cachedInfiniteCullWorld = null;
       _clearPendingSearchReveal();
       // Switching tabs/controllers is a different reading session: never leak
       // the previous document's zoom, pan or wheel throttling state.
@@ -633,6 +646,9 @@ class CanvasViewState extends State<CanvasView>
 
   void _onControllerChanged() {
     if (!mounted) return;
+    if (_tintPickerExpanded && !controller.hasSelection) {
+      _tintPickerExpanded = false;
+    }
     _scheduleRegionFocusIfNeeded();
     final fitGen = controller.viewportFitGeneration;
     if (fitGen != _observedViewportFitGeneration) {
@@ -657,6 +673,18 @@ class CanvasViewState extends State<CanvasView>
             _fittedPageId = page.id;
           });
           _scheduleZoomPublish();
+        });
+      }
+    }
+    final focusGen = controller.canvasFocusGeneration;
+    if (focusGen != _observedCanvasFocusGeneration) {
+      _observedCanvasFocusGeneration = focusGen;
+      final pt = controller.pendingCanvasFocusPoint;
+      final minZoom = controller.pendingCanvasFocusMinZoom;
+      if (pt != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || controller.isDisposed) return;
+          centerOnWorldPoint(pt, minZoom: minZoom);
         });
       }
     }
@@ -774,7 +802,10 @@ class CanvasViewState extends State<CanvasView>
   bool fitInfiniteContent() {
     final page = controller.page;
     if (!_isInfinite || _viewportSize.isEmpty || page == null) return false;
-    if (!hasInfiniteContent(page)) {
+    if (!hasInfiniteContent(
+      page,
+      hiddenIds: controller.hiddenMindmapElementIds,
+    )) {
       resetInfiniteOrigin();
       return false;
     }
@@ -793,6 +824,8 @@ class CanvasViewState extends State<CanvasView>
     }
     _needsFit = true;
     _fittedPageId = null;
+    _tintPickerExpanded = false;
+    _cachedInfiniteCullWorld = null;
     _panning = false;
     _middlePan = false;
     _viewGesture = false;
@@ -1126,6 +1159,42 @@ class CanvasViewState extends State<CanvasView>
         keyboard.isShiftPressed ||
         keyboard.isControlPressed ||
         keyboard.isMetaPressed;
+  }
+
+  bool get minimapVisible => _minimapVisible;
+
+  void toggleMinimap() {
+    if (!mounted || !_isInfinite) return;
+    setState(() => _minimapVisible = !_minimapVisible);
+    widget.onMinimapVisibilityChanged?.call(_minimapVisible);
+  }
+
+  /// Centers the Infinite or Paged canvas smoothly onto [worldPoint].
+  void centerOnWorldPoint(Offset worldPoint, {double? minZoom}) {
+    if (!mounted ||
+        _viewportSize.isEmpty ||
+        !worldPoint.dx.isFinite ||
+        !worldPoint.dy.isFinite) {
+      return;
+    }
+    if (_isInfinite) {
+      final targetZoom = (minZoom != null ? math.max(_zoom, minZoom) : _zoom)
+          .clamp(kInfiniteMinZoom, kInfiniteMaxZoom)
+          .toDouble();
+      final nextOffset = _clampInfiniteOffset(
+        _viewportSize.center(Offset.zero) - worldPoint * targetZoom,
+        targetZoom,
+      );
+      setState(() {
+        _zoom = targetZoom;
+        _lastScale = targetZoom;
+        _offset = nextOffset;
+        _needsFit = false;
+      });
+      _scheduleZoomPublish();
+    } else {
+      revealPagePoint(worldPoint, minZoom: minZoom ?? 1.4);
+    }
   }
 
   void _fitInfiniteContent(Size viewport, PageModel page) {
@@ -1788,6 +1857,35 @@ class CanvasViewState extends State<CanvasView>
                       ),
                     ),
                   ),
+                if (_isInfinite &&
+                    _minimapVisible &&
+                    !controller.isInlineEditing &&
+                    hasInfiniteContent(
+                      page,
+                      hiddenIds: controller.hiddenMindmapElementIds,
+                    ))
+                  Positioned(
+                    right: 12,
+                    bottom: widget.minimapBottomInset,
+                    child: SpatialMinimap(
+                      page: page,
+                      hiddenIds: controller.hiddenMindmapElementIds,
+                      visibleWorldRect: (_lastScale > 0 && !_viewportSize.isEmpty)
+                          ? Rect.fromLTWH(
+                              -_offset.dx / _lastScale,
+                              -_offset.dy / _lastScale,
+                              _viewportSize.width / _lastScale,
+                              _viewportSize.height / _lastScale,
+                            )
+                          : Rect.zero,
+                      darkSurface: controller.paperTone.isDark,
+                      onJumpToWorldPoint: (pt) => centerOnWorldPoint(pt),
+                      onClose: () {
+                        setState(() => _minimapVisible = false);
+                        widget.onMinimapVisibilityChanged?.call(false);
+                      },
+                    ),
+                  ),
                 Positioned(
                   top: 12,
                   left: 0,
@@ -1889,6 +1987,42 @@ class CanvasViewState extends State<CanvasView>
     final revealedTapeIds = controller.revealedTapeIds;
     final revealedTapeList = revealedTapeIds.toList()..sort();
     final revealedTapeToken = revealedTapeList.join(',');
+    // 120Hz viewport-culled static picture on mega Infinite Boards (>48 items):
+    // records a generous padded chunk around the visible world so panning stays
+    // 120Hz with zero pop-in while folding/editing avoids re-rasterizing offscreen
+    // content far outside the camera!
+    Rect? infiniteCullWorld;
+    String infiniteCullToken = '';
+    if (_isInfinite && _lastScale > 0 && !_viewportSize.isEmpty) {
+      var elementCount = 0;
+      for (final layer in page.layers) {
+        if (layer.visible) elementCount += layer.elements.length;
+      }
+      if (elementCount > 48) {
+        final liveWorld = Rect.fromLTWH(
+          -_offset.dx / _lastScale,
+          -_offset.dy / _lastScale,
+          _viewportSize.width / _lastScale,
+          _viewportSize.height / _lastScale,
+        );
+        final cached = _cachedInfiniteCullWorld;
+        if (cached != null &&
+            cached.contains(liveWorld.topLeft) &&
+            cached.contains(liveWorld.bottomRight) &&
+            cached.width <= liveWorld.width * 5.0 &&
+            cached.height <= liveWorld.height * 5.0) {
+          infiniteCullWorld = cached;
+        } else {
+          final margin = math.max(liveWorld.width, liveWorld.height) * 0.85;
+          infiniteCullWorld = liveWorld.inflate(margin);
+          _cachedInfiniteCullWorld = infiniteCullWorld;
+        }
+        infiniteCullToken =
+            '${infiniteCullWorld.left.round()},${infiniteCullWorld.top.round()},${infiniteCullWorld.right.round()},${infiniteCullWorld.bottom.round()}';
+      } else {
+        _cachedInfiniteCullWorld = null;
+      }
+    }
     final key = _StaticSceneKey(
       kind: kind,
       paper: paper,
@@ -1903,6 +2037,7 @@ class CanvasViewState extends State<CanvasView>
       hiddenElementId: hiddenElementId,
       hiddenElementsToken: hiddenMindmapToken,
       revealedTapeToken: revealedTapeToken,
+      infiniteCullToken: infiniteCullToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -1928,6 +2063,7 @@ class CanvasViewState extends State<CanvasView>
         page: page,
         images: images,
         paintStrokes: true,
+        visibleWorld: infiniteCullWorld,
         hiddenElementId: hiddenElementId,
         hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
@@ -2115,22 +2251,31 @@ class CanvasViewState extends State<CanvasView>
     final actionCount =
         3 + // duplicate + bringToFront + delete
         (hasTextEdit ? 1 : 0) +
+        (hasSelectedTextCards ? 1 : 0) + // semantic card tint picker
         (showMindmapBranchActions ? 2 : 0) + // +child +sibling
         (showSelectBranch ? 1 : 0) +
         (canConnect ? 2 : 0) + // connect + auto-arrange
         (showOutline ? 1 : 0) +
         (showFlashcards ? 1 : 0);
+    if (!hasSelectedTextCards && _tintPickerExpanded) {
+      _tintPickerExpanded = false;
+    }
     final maxPillWidth = math.max(144.0, viewport.width - 24.0);
     final pillEstWidth = math.min(maxPillWidth, actionCount * 44.0 + 12.0);
     const pillHeight = 44.0;
+    final totalOverlayHeight =
+        (_tintPickerExpanded && hasSelectedTextCards) ? pillHeight + 48.0 : pillHeight;
     final clampedLeft = (centerX - pillEstWidth * 0.5)
         .clamp(12.0, math.max(12.0, viewport.width - pillEstWidth - 12.0))
         .toDouble();
-    final preferAbove = topPx - pillHeight - 28.0;
+    final preferAbove = topPx - totalOverlayHeight - 28.0;
     final top = preferAbove >= 10.0
         ? preferAbove
         : (bottomPx + 14.0)
-              .clamp(10.0, math.max(10.0, viewport.height - pillHeight - 10.0))
+              .clamp(
+                10.0,
+                math.max(10.0, viewport.height - totalOverlayHeight - 10.0),
+              )
               .toDouble();
 
     Widget pillAction({
@@ -2163,38 +2308,57 @@ class CanvasViewState extends State<CanvasView>
     return Positioned(
       left: clampedLeft,
       top: top,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxPillWidth),
-        child: Material(
-          key: const ValueKey('selection-floating-pill'),
-          color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
-          elevation: 6,
-          shadowColor: scheme.shadow.withValues(alpha: 0.24),
-          clipBehavior: Clip.antiAlias,
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: scheme.outlineVariant.withValues(alpha: 0.55),
-              width: 0.8,
-            ),
-          ),
-          child: SizedBox(
-            height: pillHeight,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(width: 4),
-                  if (hasTextEdit)
-                    pillAction(
-                      key: const ValueKey('selection-pill-edit'),
-                      semanticLabel: l10n.textEditorEditTitle,
-                      icon: Icons.edit_outlined,
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        controller.beginInlineEditText(singleEl.id);
-                      },
-                    ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxPillWidth),
+            child: Material(
+              key: const ValueKey('selection-floating-pill'),
+              color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+              elevation: 6,
+              shadowColor: scheme.shadow.withValues(alpha: 0.24),
+              clipBehavior: Clip.antiAlias,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.55),
+                  width: 0.8,
+                ),
+              ),
+              child: SizedBox(
+                height: pillHeight,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(width: 4),
+                      if (hasTextEdit)
+                        pillAction(
+                          key: const ValueKey('selection-pill-edit'),
+                          semanticLabel: l10n.textEditorEditTitle,
+                          icon: Icons.edit_outlined,
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            controller.beginInlineEditText(singleEl.id);
+                          },
+                        ),
+                      if (hasSelectedTextCards)
+                        pillAction(
+                          key: const ValueKey('selection-pill-card-tint'),
+                          semanticLabel: l10n.cardTintAction,
+                          icon: _tintPickerExpanded
+                              ? Icons.palette
+                              : Icons.palette_outlined,
+                          color: _tintPickerExpanded ? scheme.primary : null,
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            setState(
+                              () => _tintPickerExpanded = !_tintPickerExpanded,
+                            );
+                          },
+                        ),
                   if (showMindmapBranchActions) ...[
                     pillAction(
                       key: const ValueKey('selection-pill-add-child'),
@@ -2317,6 +2481,88 @@ class CanvasViewState extends State<CanvasView>
           ),
         ),
       ),
+      if (_tintPickerExpanded && hasSelectedTextCards) ...[
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxPillWidth),
+          child: Material(
+            key: const ValueKey('selection-card-tint-bar'),
+            color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+            elevation: 6,
+            shadowColor: scheme.shadow.withValues(alpha: 0.22),
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.6),
+                width: 0.8,
+              ),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final tint in CardTint.values)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Semantics(
+                        button: true,
+                        label: switch (tint) {
+                          CardTint.none => l10n.cardTintNone,
+                          CardTint.paper => l10n.cardTintPaper,
+                          CardTint.amber => l10n.cardTintAmber,
+                          CardTint.sage => l10n.cardTintSage,
+                          CardTint.sky => l10n.cardTintSky,
+                          CardTint.lavender => l10n.cardTintLavender,
+                          CardTint.rose => l10n.cardTintRose,
+                        },
+                        child: InkWell(
+                          key: ValueKey('card-tint-${tint.name}'),
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            controller.setSelectedCardTint(tint);
+                            setState(() => _tintPickerExpanded = false);
+                          },
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: tint == CardTint.none
+                                  ? scheme.surface
+                                  : tint.fillColor(
+                                      darkSurface: controller.paperTone.isDark,
+                                    ),
+                              border: Border.all(
+                                color: tint == CardTint.none
+                                    ? scheme.outline
+                                    : tint.borderColor(
+                                        darkSurface:
+                                            controller.paperTone.isDark,
+                                      ),
+                                width: 1.8,
+                              ),
+                            ),
+                            child: tint == CardTint.none
+                                ? Icon(
+                                    Icons.block_rounded,
+                                    size: 14,
+                                    color: scheme.onSurfaceVariant,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    ],
+  ),
     );
   }
 
@@ -4041,6 +4287,7 @@ class _StaticSceneKey {
     this.hiddenElementId,
     this.hiddenElementsToken = '',
     this.revealedTapeToken = '',
+    this.infiniteCullToken = '',
   });
 
   final DocumentKind kind;
@@ -4056,6 +4303,7 @@ class _StaticSceneKey {
   final String? hiddenElementId;
   final String hiddenElementsToken;
   final String revealedTapeToken;
+  final String infiniteCullToken;
 
   @override
   bool operator ==(Object other) {
@@ -4067,6 +4315,7 @@ class _StaticSceneKey {
         hiddenElementId != other.hiddenElementId ||
         hiddenElementsToken != other.hiddenElementsToken ||
         revealedTapeToken != other.revealedTapeToken ||
+        infiniteCullToken != other.infiniteCullToken ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||

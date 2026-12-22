@@ -20,6 +20,7 @@ import 'book_raster.dart';
 import 'book_vector.dart';
 import 'brush_presets.dart';
 import 'brush_state.dart';
+import 'document_text_search.dart';
 import 'ink_geometry.dart';
 import 'markdown_text.dart';
 import 'mindmap_tree_logic.dart';
@@ -264,6 +265,9 @@ class EditorController extends ChangeNotifier {
   int _bookSearchGeneration = 0;
   int _searchNavigationGeneration = 0;
   int _viewportFitGeneration = 0;
+  int _canvasFocusGeneration = 0;
+  ui.Offset? _pendingCanvasFocusPoint;
+  double _pendingCanvasFocusMinZoom = 1.0;
 
   // Ephemeral (never persisted) exact-region focus halo pulsed when jumping
   // back from a Study Board visual excerpt `[[Book#pN@l,t,r,b]]`.
@@ -427,6 +431,93 @@ class EditorController extends ChangeNotifier {
     _foldedMindmapRoots.clear();
     _invalidateMindmapFoldCache();
     _notify();
+  }
+
+  /// Unfolds any collapsed Mindmap ancestors hiding [elementId] so jumping to
+  /// a search hit inside a folded subtree reveals it immediately.
+  bool expandAncestorsOf(String elementId) {
+    if (_disposed || _foldedMindmapRoots.isEmpty) return false;
+    final graph = _currentMindmapGraph();
+    if (graph == null) return false;
+    var changed = false;
+    for (final root in List<String>.of(_foldedMindmapRoots)) {
+      if (graph.descendantsOf(root).contains(elementId)) {
+        _foldedMindmapRoots.remove(root);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _invalidateMindmapFoldCache();
+      _notify();
+    }
+    return changed;
+  }
+
+  /// Read-only safe in-document text search across up to 120 pages of a Paged
+  /// Note or Infinite Study Board (BodyText + visible TextElement cards).
+  List<DocumentTextHit> searchDocumentText(String query) {
+    if (_disposed) return const [];
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final hits = <DocumentTextHit>[];
+    final activePage = _page;
+    final activeIdx = _pageIndex;
+    final activeHidden = hiddenMindmapElementIds;
+    final maxPages = math.min(_pages.length, 120);
+    for (var i = 0; i < maxPages; i++) {
+      final summary = _pages[i];
+      PageModel? model;
+      if (activePage != null && i == activeIdx && activePage.id == summary.id) {
+        model = activePage;
+      } else {
+        model = _pageCache[summary.id];
+      }
+      if (model == null &&
+          (summary.hasBody || summary.annotationCount > 0 || _meta.isInfinite)) {
+        try {
+          model = repository.getPage(documentId, pageIndex: i);
+        } catch (_) {
+          model = null;
+        }
+      }
+      if (model == null) continue;
+      hits.addAll(
+        searchPageTextHits(
+          model,
+          trimmed,
+          pageIndexOverride: i,
+          hiddenIds: i == activeIdx ? activeHidden : const {},
+        ),
+      );
+      if (hits.length >= 200) break;
+    }
+    return hits.length > 200 ? hits.sublist(0, 200) : hits;
+  }
+
+  /// Applies a semantic [CardTint] to all selected [TextElement]s in 1 atomic
+  /// Undoable step.
+  int setSelectedCardTint(CardTint tint) {
+    if (!_requireWritable()) return 0;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null || _selectedIds.isEmpty) return 0;
+    final replacements = <String, CanvasElement>{};
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final el in layer.elements) {
+        if (_selectedIds.contains(el.id) &&
+            el is TextElement &&
+            el.cardTint != tint) {
+          replacements[el.id] = el.copyWith(cardTint: tint);
+        }
+      }
+    }
+    if (replacements.isEmpty) return 0;
+    _applyPageChange(
+      _replaceElements(page, replacements),
+      label: 'card_tint',
+    );
+    return replacements.length;
   }
 
   void _pruneFoldedMindmapRoots(PageModel after) {
@@ -884,12 +975,25 @@ class EditorController extends ChangeNotifier {
   /// including re-selecting the currently active match.
   int get searchNavigationGeneration => _searchNavigationGeneration;
   int get viewportFitGeneration => _viewportFitGeneration;
+  int get canvasFocusGeneration => _canvasFocusGeneration;
+  ui.Offset? get pendingCanvasFocusPoint => _pendingCanvasFocusPoint;
+  double get pendingCanvasFocusMinZoom => _pendingCanvasFocusMinZoom;
 
   /// Requests any attached infinite [CanvasView] to re-fit its viewport onto
   /// the current page's content (e.g., after Mindmap synthesis or tree layout).
   void requestViewportFit() {
     if (_disposed) return;
     _viewportFitGeneration++;
+    _notify();
+  }
+
+  /// Smoothly centers the attached [CanvasView] onto [worldPoint] (e.g. from
+  /// in-document `Ctrl+F` search on Notes & Infinite Study Boards).
+  void requestFocusWorldPoint(ui.Offset worldPoint, {double minZoom = 1.0}) {
+    if (_disposed || !worldPoint.dx.isFinite || !worldPoint.dy.isFinite) return;
+    _pendingCanvasFocusPoint = worldPoint;
+    _pendingCanvasFocusMinZoom = minZoom.clamp(0.4, 4.0).toDouble();
+    _canvasFocusGeneration++;
     _notify();
   }
 
@@ -1678,14 +1782,28 @@ class EditorController extends ChangeNotifier {
         final el = layer.elements[ei];
         if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement) continue;
-        final rect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        final outerRect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        final rect = cardTextContentRect(outerRect, el.cardTint);
+        var localPoint = pagePoint;
+        if (el.rotation.abs() > 1e-6) {
+          final c = outerRect.center;
+          final dx = pagePoint.dx - c.dx;
+          final dy = pagePoint.dy - c.dy;
+          final rad = -el.rotation * math.pi / 180.0;
+          final cos = math.cos(rad);
+          final sin = math.sin(rad);
+          localPoint = ui.Offset(
+            c.dx + dx * cos - dy * sin,
+            c.dy + dx * sin + dy * cos,
+          );
+        }
         final hitIdx = hitTestMarkdownTaskCheckbox(
           rect: rect,
           markdown: el.markdown,
           fontSize: el.fontSize,
           lineHeight: el.lineHeight,
           align: el.align,
-          point: pagePoint,
+          point: localPoint,
         );
         if (hitIdx != null) {
           final nextMd = toggleMarkdownTaskAt(el.markdown, hitIdx);
@@ -1749,10 +1867,11 @@ class EditorController extends ChangeNotifier {
             !el.markdown.contains('[[')) {
           continue;
         }
-        final rect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        final outerRect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+        final rect = cardTextContentRect(outerRect, el.cardTint);
         var localPoint = pagePoint;
         if (el.rotation.abs() > 1e-6) {
-          final c = rect.center;
+          final c = outerRect.center;
           final dx = pagePoint.dx - c.dx;
           final dy = pagePoint.dy - c.dy;
           final rad = -el.rotation * math.pi / 180.0;
@@ -5458,6 +5577,7 @@ class EditorController extends ChangeNotifier {
       color: inkColor,
       align: TextAlignment.left,
       opacity: 1.0,
+      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
     );
     final nextLayer = layer.copyWith(elements: [...layer.elements, card]);
     final after = page.copyWith(
@@ -5677,6 +5797,7 @@ class EditorController extends ChangeNotifier {
       color: inkColor,
       align: TextAlignment.left,
       opacity: 1.0,
+      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
     );
     final nextLayer = layer.copyWith(
       elements: [...layer.elements, image, caption],
@@ -5797,6 +5918,7 @@ class EditorController extends ChangeNotifier {
       color: _mindmapInkColor(),
       align: TextAlignment.left,
       opacity: 1.0,
+      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
     );
     final connector = StrokeElement(
       id: IdGenerator.next(),
@@ -5885,6 +6007,7 @@ class EditorController extends ChangeNotifier {
       color: _mindmapInkColor(),
       align: TextAlignment.left,
       opacity: 1.0,
+      cardTint: _meta.isInfinite ? CardTint.paper : CardTint.none,
     );
     StrokeElement? createdConnector;
     final added = <CanvasElement>[];
@@ -5952,6 +6075,7 @@ class EditorController extends ChangeNotifier {
       color: _mindmapInkColor(),
       align: TextAlignment.left,
       opacity: 1.0,
+      cardTint: CardTint.paper,
     );
     final nextLayer = layer.copyWith(elements: [...layer.elements, card]);
     final after = page.copyWith(
@@ -6489,9 +6613,14 @@ class EditorController extends ChangeNotifier {
     }
     final base = _repairedTextGeometry(element, page);
     if (!base.w.isFinite || base.w <= 0) return false;
+    final contentRect = cardTextContentRect(
+      ui.Rect.fromLTWH(base.x, base.y, base.w, math.max(base.h, 40.0)),
+      element.cardTint,
+    );
+    final padY = (math.max(base.h, 40.0) - contentRect.height).clamp(0.0, 24.0);
     final metrics = measureMarkdownText(
       markdown: element.markdown,
-      maxWidth: base.w,
+      maxWidth: math.max(24.0, contentRect.width),
       fontSize: element.fontSize,
       lineHeight: element.lineHeight,
       color: element.color,
@@ -6500,7 +6629,10 @@ class EditorController extends ChangeNotifier {
     );
     if (!metrics.height.isFinite) return false;
     const minHeight = 24.0;
-    var targetHeight = math.max(minHeight, metrics.height.ceilToDouble());
+    var targetHeight = math.max(
+      minHeight,
+      (metrics.height + padY).ceilToDouble(),
+    );
     final double minY;
     final double maxY;
     if (_meta.isInfinite) {
