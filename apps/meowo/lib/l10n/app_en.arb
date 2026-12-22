@@ -1154,6 +1154,22 @@
   "infiniteResetOrigin": "Back to top-left origin",
   "outlineExpand": "Expand section",
   "outlineCollapse": "Collapse section",
+  "coverColorTerracotta": "Terracotta",
+  "coverColorForestPine": "Forest Pine",
+  "coverColorPrussianNavy": "Prussian Navy",
+  "coverColorWarmOchre": "Warm Ochre",
+  "coverColorPlumSlate": "Plum Slate",
+  "coverColorCharcoalInk": "Charcoal Ink",
+  "coverColorAegeanTeal": "Aegean Teal",
+  "coverColorDustyRose": "Dusty Rose",
+  "pageShort": "p. {page}",
+  "@pageShort": {
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

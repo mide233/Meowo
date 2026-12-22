@@ -286,7 +286,7 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              '${widget.bookController.meta.title} · p. $pageLabel',
+                              '${widget.bookController.meta.title} · ${l10n.pageShort(pageLabel)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: MeowoType.captionStyle(

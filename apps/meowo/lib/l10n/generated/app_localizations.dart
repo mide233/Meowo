@@ -5287,6 +5287,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Collapse section'**
   String get outlineCollapse;
+
+  /// No description provided for @coverColorTerracotta.
+  ///
+  /// In en, this message translates to:
+  /// **'Terracotta'**
+  String get coverColorTerracotta;
+
+  /// No description provided for @coverColorForestPine.
+  ///
+  /// In en, this message translates to:
+  /// **'Forest Pine'**
+  String get coverColorForestPine;
+
+  /// No description provided for @coverColorPrussianNavy.
+  ///
+  /// In en, this message translates to:
+  /// **'Prussian Navy'**
+  String get coverColorPrussianNavy;
+
+  /// No description provided for @coverColorWarmOchre.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm Ochre'**
+  String get coverColorWarmOchre;
+
+  /// No description provided for @coverColorPlumSlate.
+  ///
+  /// In en, this message translates to:
+  /// **'Plum Slate'**
+  String get coverColorPlumSlate;
+
+  /// No description provided for @coverColorCharcoalInk.
+  ///
+  /// In en, this message translates to:
+  /// **'Charcoal Ink'**
+  String get coverColorCharcoalInk;
+
+  /// No description provided for @coverColorAegeanTeal.
+  ///
+  /// In en, this message translates to:
+  /// **'Aegean Teal'**
+  String get coverColorAegeanTeal;
+
+  /// No description provided for @coverColorDustyRose.
+  ///
+  /// In en, this message translates to:
+  /// **'Dusty Rose'**
+  String get coverColorDustyRose;
+
+  /// No description provided for @pageShort.
+  ///
+  /// In en, this message translates to:
+  /// **'p. {page}'**
+  String pageShort(String page);
 }
 
 class _AppLocalizationsDelegate

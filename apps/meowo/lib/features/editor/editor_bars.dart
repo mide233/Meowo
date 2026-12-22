@@ -8,6 +8,7 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/home_chrome.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
@@ -1694,18 +1695,27 @@ class EditorBottomBar extends StatelessWidget {
           PopupMenuItem(
             value: 'add',
             enabled: !controller.readOnly,
-            child: Text(l10n.addPage),
+            child: MeowoMenuRow(
+              icon: Icons.note_add_outlined,
+              label: l10n.addPage,
+            ),
           ),
           PopupMenuItem(
             value: 'duplicate',
             enabled: !controller.readOnly && !controller.isBookSourcePage,
-            child: Text(l10n.duplicatePage),
+            child: MeowoMenuRow(
+              icon: Icons.content_copy_outlined,
+              label: l10n.duplicatePage,
+            ),
           ),
           PopupMenuItem(
             value: 'background',
             key: const ValueKey('page-more-background'),
             enabled: !controller.readOnly && !controller.isBookSourcePage,
-            child: Text(l10n.pageBackground),
+            child: MeowoMenuRow(
+              icon: Icons.wallpaper_outlined,
+              label: l10n.pageBackground,
+            ),
           ),
           PopupMenuItem(
             value: 'delete',
@@ -1713,10 +1723,20 @@ class EditorBottomBar extends StatelessWidget {
                 !controller.readOnly &&
                 controller.pages.length > 1 &&
                 !controller.isBookSourcePage,
-            child: Text(l10n.deletePage),
+            child: MeowoMenuRow(
+              icon: Icons.delete_outline,
+              label: l10n.deletePage,
+              destructive: true,
+            ),
           ),
           const PopupMenuDivider(),
-          PopupMenuItem(value: 'fit', child: Text(l10n.fitPage)),
+          PopupMenuItem(
+            value: 'fit',
+            child: MeowoMenuRow(
+              icon: Icons.fit_screen_outlined,
+              label: l10n.fitPage,
+            ),
+          ),
         ],
       );
     }
@@ -3938,6 +3958,7 @@ Future<void> showVectorStampTray(
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    useSafeArea: true,
     isScrollControlled: true,
     builder: (ctx) => _VectorStampTraySheet(
       controller: controller,

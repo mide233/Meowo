@@ -626,7 +626,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                'p.$pageToken',
+                                l10n.pageShort(pageToken),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context)

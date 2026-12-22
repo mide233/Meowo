@@ -412,6 +412,28 @@ class MemoController extends ChangeNotifier {
     return updated;
   }
 
+  Future<MemoItemModel> updateMemoAsync({
+    required String id,
+    String? basicMarkdown,
+    String? detailMarkdown,
+    List<MemoAssetRef>? basicAssets,
+    List<MemoAssetRef>? detailAssets,
+    bool? pinned,
+  }) async {
+    final updated = await repository.updateMemoAsync(
+      id: id,
+      basicMarkdown: basicMarkdown,
+      detailMarkdown: detailMarkdown,
+      basicAssets: basicAssets,
+      detailAssets: detailAssets,
+      pinned: pinned,
+    );
+    if (!_disposed) {
+      patchMemoInMemory(updated);
+    }
+    return updated;
+  }
+
   MemoItemModel togglePinned(MemoItemModel memo) =>
       updateMemo(id: memo.id, pinned: !memo.pinned);
 

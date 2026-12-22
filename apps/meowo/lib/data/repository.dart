@@ -371,6 +371,7 @@ class MeowoRepository {
     'add_asset_file',
     'delete_asset',
     'touch_document_opened',
+    'update_memo',
     'import_book',
     'import_document',
     'import_markdown',
@@ -1403,6 +1404,46 @@ class MeowoRepository {
     bool? pinned,
   }) {
     final result = core.call('update_memo', {
+      'id': id,
+      'basicMarkdown': ?basicMarkdown,
+      'detailMarkdown': ?detailMarkdown,
+      if (basicAssets != null)
+        'basicAssets': [for (final a in basicAssets) a.toJson()],
+      if (detailAssets != null)
+        'detailAssets': [for (final a in detailAssets) a.toJson()],
+      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
+      if (clearSourceRef) 'clearSourceRef': true,
+      'pinned': ?pinned,
+    });
+    return MemoItemModel.fromJson(asMap(result['memo']));
+  }
+
+  /// Persists memo edits off the UI isolate via the interactive DB worker so
+  /// debounced autosave while typing never stalls frame rendering. Test
+  /// subclasses fall back to synchronous [updateMemo].
+  Future<MemoItemModel> updateMemoAsync({
+    required String id,
+    String? basicMarkdown,
+    String? detailMarkdown,
+    List<MemoAssetRef>? basicAssets,
+    List<MemoAssetRef>? detailAssets,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
+    bool? pinned,
+  }) async {
+    if (runtimeType != MeowoRepository) {
+      return updateMemo(
+        id: id,
+        basicMarkdown: basicMarkdown,
+        detailMarkdown: detailMarkdown,
+        basicAssets: basicAssets,
+        detailAssets: detailAssets,
+        sourceRef: sourceRef,
+        clearSourceRef: clearSourceRef,
+        pinned: pinned,
+      );
+    }
+    final result = await _worker('update_memo', {
       'id': id,
       'basicMarkdown': ?basicMarkdown,
       'detailMarkdown': ?detailMarkdown,

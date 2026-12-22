@@ -2855,4 +2855,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get outlineCollapse => 'Collapse section';
+
+  @override
+  String get coverColorTerracotta => 'Terracotta';
+
+  @override
+  String get coverColorForestPine => 'Forest Pine';
+
+  @override
+  String get coverColorPrussianNavy => 'Prussian Navy';
+
+  @override
+  String get coverColorWarmOchre => 'Warm Ochre';
+
+  @override
+  String get coverColorPlumSlate => 'Plum Slate';
+
+  @override
+  String get coverColorCharcoalInk => 'Charcoal Ink';
+
+  @override
+  String get coverColorAegeanTeal => 'Aegean Teal';
+
+  @override
+  String get coverColorDustyRose => 'Dusty Rose';
+
+  @override
+  String pageShort(String page) {
+    return 'p. $page';
+  }
 }

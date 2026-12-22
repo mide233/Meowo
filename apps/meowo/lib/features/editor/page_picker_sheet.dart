@@ -1601,8 +1601,11 @@ class _PageTileState extends State<_PageTile> {
             if (isBook) ...[
               PopupMenuItem(
                 value: 'bookmark',
-                child: Text(
-                  bookmarked
+                child: MeowoMenuRow(
+                  icon: bookmarked
+                      ? Icons.bookmark_remove_outlined
+                      : Icons.bookmark_add_outlined,
+                  label: bookmarked
                       ? l10n.readerBookmarkRemove
                       : l10n.readerBookmarkAdd,
                 ),
@@ -1610,35 +1613,52 @@ class _PageTileState extends State<_PageTile> {
               if (bookmarked)
                 PopupMenuItem(
                   value: 'editBookmark',
-                  child: Text(l10n.bookmarkEditLabel),
+                  child: MeowoMenuRow(
+                    icon: Icons.edit_outlined,
+                    label: l10n.bookmarkEditLabel,
+                  ),
                 ),
               const PopupMenuDivider(),
             ],
             PopupMenuItem(
               value: 'rename',
               enabled: !isBook || isNote,
-              child: Text(isInfinite ? l10n.renameSheet : l10n.renamePage),
+              child: MeowoMenuRow(
+                icon: Icons.drive_file_rename_outline,
+                label: isInfinite ? l10n.renameSheet : l10n.renamePage,
+              ),
             ),
             PopupMenuItem(
               value: 'insert',
-              child: Text(
-                isInfinite ? l10n.infiniteAddSheet : l10n.addNotePage,
+              child: MeowoMenuRow(
+                icon: Icons.note_add_outlined,
+                label: isInfinite ? l10n.infiniteAddSheet : l10n.addNotePage,
               ),
             ),
             PopupMenuItem(
               value: 'background',
               enabled: !isBook || isNote,
-              child: Text(l10n.pageBackground),
+              child: MeowoMenuRow(
+                icon: Icons.wallpaper_outlined,
+                label: l10n.pageBackground,
+              ),
             ),
             PopupMenuItem(
               value: 'duplicate',
               enabled: !isBook || isNote,
-              child: Text(l10n.duplicatePage),
+              child: MeowoMenuRow(
+                icon: Icons.content_copy_outlined,
+                label: l10n.duplicatePage,
+              ),
             ),
             PopupMenuItem(
               value: 'delete',
               enabled: widget.totalPages > 1 && (!isBook || isNote),
-              child: Text(l10n.deletePage),
+              child: MeowoMenuRow(
+                icon: Icons.delete_outline,
+                label: l10n.deletePage,
+                destructive: true,
+              ),
             ),
           ];
         },

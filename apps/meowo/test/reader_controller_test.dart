@@ -769,6 +769,27 @@ class _FakeRepository implements MeowoRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<MemoItemModel> updateMemoAsync({
+    required String id,
+    String? basicMarkdown,
+    String? detailMarkdown,
+    List<MemoAssetRef>? basicAssets,
+    List<MemoAssetRef>? detailAssets,
+    SourceRef? sourceRef,
+    bool clearSourceRef = false,
+    bool? pinned,
+  }) async => updateMemo(
+    id: id,
+    basicMarkdown: basicMarkdown,
+    detailMarkdown: detailMarkdown,
+    basicAssets: basicAssets,
+    detailAssets: detailAssets,
+    sourceRef: sourceRef,
+    clearSourceRef: clearSourceRef,
+    pinned: pinned,
+  );
+
+  @override
   void deleteMemo(String id) => throw UnimplementedError();
 
   @override

@@ -345,7 +345,10 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                                 ? ConstrainedBox(
                                     constraints: const BoxConstraints(maxWidth: 72),
                                     child: Text(
-                                      'p.${todo.sourceRef!.pageLabel ?? (todo.sourceRef!.pageIndex! + 1)}',
+                                      l10n.pageShort(
+                                        todo.sourceRef!.pageLabel ??
+                                            '${todo.sourceRef!.pageIndex! + 1}',
+                                      ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: Theme.of(context)
@@ -456,7 +459,7 @@ class _BacklinkTile extends StatelessWidget {
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 72),
                       child: Text(
-                        'p.$pageLabel',
+                        context.l10n.pageShort(pageLabel!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(

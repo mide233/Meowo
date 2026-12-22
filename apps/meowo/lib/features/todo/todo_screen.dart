@@ -1384,7 +1384,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         final sourceLabel = (!task.isMemo &&
                 task.documentKind != DocumentKind.infinite &&
                 task.pageIndex != null)
-            ? '$resolvedTitle · p.${task.pageIndex! + 1}'
+            ? '$resolvedTitle · ${l10n.pageShort('${task.pageIndex! + 1}')}'
             : resolvedTitle;
 
         return Material(
@@ -1674,6 +1674,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     const clearSentinel = '__meowo_default_tasks_list__';
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(

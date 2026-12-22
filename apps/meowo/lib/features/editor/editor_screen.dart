@@ -1331,21 +1331,18 @@ class EditorScreenState extends State<EditorScreen>
             );
 
       // Single-instance surface swap avoids duplicate GlobalKeys/FocusNodes
-      // during rapid Paged <-> Scroll <-> Spread toggling while giving each
-      // newly mounted surface a smooth GPU fade entrance.
+      // during rapid Paged <-> Scroll <-> Spread toggling without allocating a
+      // full-viewport offscreen FadeTransition FBO over the heavy PDF/canvas.
       final documentSurface = AnimatedContainer(
         duration: reduced ? Duration.zero : const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         color: surfaceColor,
-        child: MeowoEntranceFadeSlide(
+        child: KeyedSubtree(
           key: ValueKey(
             useScroll
                 ? 'surface-wrap-scroll'
                 : (useSpread ? 'surface-wrap-spread' : 'surface-wrap-canvas'),
           ),
-          enabled: _hasToggledReaderMode,
-          offset: Offset.zero,
-          duration: const Duration(milliseconds: 180),
           child: activeSurfaceWidget,
         ),
       );
@@ -1980,11 +1977,7 @@ class EditorScreenState extends State<EditorScreen>
                         ),
                       ),
                       Expanded(
-                        child: AnimatedPadding(
-                          duration: (reduced || useScroll)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 210),
-                          curve: Curves.easeOutCubic,
+                        child: Padding(
                           padding: EdgeInsets.only(top: annotateContentTopInset),
                           child: workspacePane,
                         ),
@@ -3541,6 +3534,7 @@ class EditorScreenState extends State<EditorScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) => AttachmentsSheet(
         controller: controller,
@@ -3902,6 +3896,7 @@ class EditorScreenState extends State<EditorScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (sheetContext) => SizedBox(
         height: MediaQuery.sizeOf(sheetContext).height * 0.62,

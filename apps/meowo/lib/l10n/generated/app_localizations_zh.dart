@@ -2784,4 +2784,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get outlineCollapse => '折叠章节';
+
+  @override
+  String get coverColorTerracotta => '陶土红';
+
+  @override
+  String get coverColorForestPine => '松林绿';
+
+  @override
+  String get coverColorPrussianNavy => '普鲁士蓝';
+
+  @override
+  String get coverColorWarmOchre => '暖赭黄';
+
+  @override
+  String get coverColorPlumSlate => '梅子灰';
+
+  @override
+  String get coverColorCharcoalInk => '炭墨黑';
+
+  @override
+  String get coverColorAegeanTeal => '爱琴海青';
+
+  @override
+  String get coverColorDustyRose => '烟灰玫瑰';
+
+  @override
+  String pageShort(String page) {
+    return '第 $page 页';
+  }
 }

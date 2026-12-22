@@ -33,15 +33,15 @@ const List<int> kCoverStudioPalette = [
   0xFF965143, // Dusty Rose
 ];
 
-const List<String> _kCoverColorNames = [
-  'Terracotta',
-  'Forest Pine',
-  'Prussian Navy',
-  'Warm Ochre',
-  'Plum Slate',
-  'Charcoal Ink',
-  'Aegean Teal',
-  'Dusty Rose',
+List<String> _coverColorNames(AppLocalizations l10n) => [
+  l10n.coverColorTerracotta,
+  l10n.coverColorForestPine,
+  l10n.coverColorPrussianNavy,
+  l10n.coverColorWarmOchre,
+  l10n.coverColorPlumSlate,
+  l10n.coverColorCharcoalInk,
+  l10n.coverColorAegeanTeal,
+  l10n.coverColorDustyRose,
 ];
 
 /// Immutable notebook cover customization persisted per-document in workspace
@@ -427,7 +427,7 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
                     Semantics(
                       button: true,
                       selected: _colorArgb == kCoverStudioPalette[i],
-                      label: _kCoverColorNames[i],
+                      label: _coverColorNames(l10n)[i],
                       child: InkWell(
                         key: ValueKey(
                           'cover-color-${kCoverStudioPalette[i].toRadixString(16)}',

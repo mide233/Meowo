@@ -1154,6 +1154,22 @@
   "infiniteResetOrigin": "回到左上角原点",
   "outlineExpand": "展开章节",
   "outlineCollapse": "折叠章节",
+  "coverColorTerracotta": "陶土红",
+  "coverColorForestPine": "松林绿",
+  "coverColorPrussianNavy": "普鲁士蓝",
+  "coverColorWarmOchre": "暖赭黄",
+  "coverColorPlumSlate": "梅子灰",
+  "coverColorCharcoalInk": "炭墨黑",
+  "coverColorAegeanTeal": "爱琴海青",
+  "coverColorDustyRose": "烟灰玫瑰",
+  "pageShort": "第 {page} 页",
+  "@pageShort": {
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

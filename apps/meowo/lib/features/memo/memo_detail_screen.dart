@@ -49,7 +49,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   bool _showMathBar = false;
   bool _dirty = false;
   bool _saving = false;
+  bool _saveInFlight = false;
   bool _saveFailed = false;
+  int _editVersion = 0;
   Timer? _debounce;
   late TextEditingController _lastFocusedEditor = _detail;
   late final Listenable _textStatsListenable = Listenable.merge([
@@ -224,13 +226,56 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   void _scheduleSave() {
     if (_readOnly) return;
     final wasClean = !_dirty && !_saveFailed;
+    _editVersion++;
     _dirty = true;
     _saveFailed = false;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 550), () {
-      _saveSync();
+      unawaited(_saveAsync());
     });
     if (wasClean && mounted) setState(() {});
+  }
+
+  Future<void> _saveAsync() async {
+    final current = _memo;
+    if (current == null || _readOnly || !_dirty || _saveInFlight) return;
+    final saveVersion = _editVersion;
+    final basicSnapshot = _basic.text;
+    final detailSnapshot = _detail.text;
+    final memoId = current.id;
+    _saveInFlight = true;
+    if (mounted) setState(() => _saving = true);
+    try {
+      final updated = await memoController.updateMemoAsync(
+        id: memoId,
+        basicMarkdown: basicSnapshot,
+        detailMarkdown: detailSnapshot,
+      );
+      _memo = updated;
+      _saveFailed = false;
+      if (_editVersion == saveVersion) {
+        _dirty = false;
+      }
+    } catch (error) {
+      _saveFailed = true;
+      if (mounted) {
+        final msg = describeError(context.l10n, error);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } finally {
+      _saveInFlight = false;
+      if (mounted) {
+        setState(() => _saving = false);
+        if (_dirty && _editVersion != saveVersion && !_saveFailed) {
+          _debounce?.cancel();
+          _debounce = Timer(const Duration(milliseconds: 120), () {
+            unawaited(_saveAsync());
+          });
+        }
+      }
+    }
   }
 
   bool _saveSync() {
