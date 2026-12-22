@@ -1170,6 +1170,8 @@
       }
     }
   },
+  "noFavorites": "No favorites yet",
+  "noFavoritesBody": "Star any book or note to keep it pinned here.",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

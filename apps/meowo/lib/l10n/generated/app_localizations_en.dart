@@ -2884,4 +2884,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String pageShort(String page) {
     return 'p. $page';
   }
+
+  @override
+  String get noFavorites => 'No favorites yet';
+
+  @override
+  String get noFavoritesBody => 'Star any book or note to keep it pinned here.';
 }

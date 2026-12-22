@@ -578,10 +578,16 @@ class LibraryScreenState extends State<LibraryScreen> {
     final trash = workspace.loadedFilter == LibraryFilter.trash;
     final favorites = workspace.loadedFilter == LibraryFilter.favorites;
     final inFolder = workspace.loadedFolderId != null;
-    final title = searching ? l10n.noSearchResults : (trash ? l10n.noTrash : l10n.noDocuments);
+    final title = searching
+        ? l10n.noSearchResults
+        : (trash
+              ? l10n.noTrash
+              : (favorites ? l10n.noFavorites : l10n.noDocuments));
     final body = searching
         ? l10n.noSearchResultsBody
-        : (trash ? l10n.noTrashBody : l10n.noDocumentsBody);
+        : (trash
+              ? l10n.noTrashBody
+              : (favorites ? l10n.noFavoritesBody : l10n.noDocumentsBody));
     final icon = searching
         ? Icons.search_off_rounded
         : (trash

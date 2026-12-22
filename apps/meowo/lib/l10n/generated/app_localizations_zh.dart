@@ -2813,4 +2813,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String pageShort(String page) {
     return '第 $page 页';
   }
+
+  @override
+  String get noFavorites => '暂无收藏文档';
+
+  @override
+  String get noFavoritesBody => '点击文档卡片上的星标，即可收藏到这里。';
 }

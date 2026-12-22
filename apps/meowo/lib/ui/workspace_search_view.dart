@@ -9,6 +9,7 @@ import '../features/memo/memo_detail_screen.dart';
 import '../l10n/count_text.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
+import 'motion.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
 
@@ -112,11 +113,14 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
     final scheme = Theme.of(context).colorScheme;
     final total = _docs.length + _todos.length + _memos.length;
 
+    final String stateKey;
+    final Widget body;
     if (_loading && total == 0) {
-      return const Center(child: CircularProgressIndicator.adaptive());
-    }
-    if (_error != null && total == 0) {
-      return Center(
+      stateKey = 'loading';
+      body = const Center(child: CircularProgressIndicator.adaptive());
+    } else if (_error != null && total == 0) {
+      stateKey = 'error';
+      body = Center(
         key: const ValueKey('global-search-error'),
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -139,9 +143,9 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
           ),
         ),
       );
-    }
-    if (total == 0) {
-      return Center(
+    } else if (total == 0) {
+      stateKey = 'empty';
+      body = Center(
         key: const ValueKey('global-search-empty'),
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -158,109 +162,122 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
           ),
         ),
       );
+    } else {
+      stateKey = 'results';
+      body = ListView(
+        key: const ValueKey('global-search-results'),
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
+        children: [
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (_docs.isNotEmpty) ...[
+            _sectionHeader(
+              context,
+              icon: Icons.auto_stories_outlined,
+              title: l10n.searchSectionDocuments,
+              count: _docs.length,
+            ),
+            for (final doc in _docs)
+              _resultCard(
+                context,
+                key: ValueKey('global-hit-doc-${doc.id}'),
+                icon: switch (doc.kind) {
+                  DocumentKind.book => Icons.menu_book_outlined,
+                  DocumentKind.infinite => Icons.open_with,
+                  DocumentKind.paged => Icons.description_outlined,
+                },
+                title: doc.title.isEmpty ? l10n.untitled : doc.title,
+                subtitle: doc.snippets.isNotEmpty
+                    ? doc.snippets.first.text
+                    : pageCountText(l10n, doc.pageCount),
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  widget.onDismissSearch();
+                  unawaited(widget.workspace.openDocument(doc.id));
+                },
+              ),
+            const SizedBox(height: 12),
+          ],
+          if (_todos.isNotEmpty) ...[
+            _sectionHeader(
+              context,
+              icon: Icons.check_circle_outline,
+              title: l10n.searchSectionTodos,
+              count: _todos.length,
+            ),
+            for (final item in _todos)
+              _resultCard(
+                context,
+                key: ValueKey('global-hit-todo-${item.id}'),
+                icon: item.completed
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                title: item.title,
+                strikeTitle: item.completed,
+                subtitle: item.note.trim().isNotEmpty
+                    ? item.note.trim().replaceAll(RegExp(r'\s+'), ' ')
+                    : (item.dueDate ?? ''),
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  widget.workspace.setHomeSection(HomeSection.todo);
+                  widget.workspace.todoController.selectSmartFilter(
+                    TodoSmartFilter.all,
+                  );
+                  widget.workspace.todoController.setQuery(widget.query);
+                  if (widget.onDismissPreservingQuery != null) {
+                    widget.onDismissPreservingQuery!(widget.query);
+                  } else {
+                    widget.onDismissSearch();
+                  }
+                },
+              ),
+            const SizedBox(height: 12),
+          ],
+          if (_memos.isNotEmpty) ...[
+            _sectionHeader(
+              context,
+              icon: Icons.chat_bubble_outline_rounded,
+              title: l10n.searchSectionMemos,
+              count: _memos.length,
+            ),
+            for (final memo in _memos)
+              _resultCard(
+                context,
+                key: ValueKey('global-hit-memo-${memo.id}'),
+                icon: Icons.chat_bubble_outline_rounded,
+                title: memo.basicMarkdown.trim().isNotEmpty
+                    ? memo.basicMarkdown.trim().replaceAll(RegExp(r'\s+'), ' ')
+                    : (memo.detailMarkdown.trim().isNotEmpty
+                          ? memo.detailMarkdown
+                                .trim()
+                                .replaceAll(RegExp(r'\s+'), ' ')
+                          : l10n.navMemo),
+                subtitle: memo.tags.isNotEmpty
+                    ? memo.tags.map((t) => '#$t').join(' ')
+                    : '',
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MemoDetailScreen(
+                        workspace: widget.workspace,
+                        memoId: memo.id,
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ],
+      );
     }
 
-    return ListView(
-      key: const ValueKey('global-search-results'),
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
-      children: [
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: LinearProgressIndicator(minHeight: 2),
-          ),
-        if (_docs.isNotEmpty) ...[
-          _sectionHeader(
-            context,
-            icon: Icons.auto_stories_outlined,
-            title: l10n.searchSectionDocuments,
-            count: _docs.length,
-          ),
-          for (final doc in _docs)
-            _resultCard(
-              context,
-              key: ValueKey('global-hit-doc-${doc.id}'),
-              icon: doc.kind == DocumentKind.book
-                  ? Icons.menu_book_outlined
-                  : Icons.description_outlined,
-              title: doc.title.isEmpty ? l10n.untitled : doc.title,
-              subtitle: doc.snippets.isNotEmpty
-                  ? doc.snippets.first.text
-                  : pageCountText(l10n, doc.pageCount),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                widget.onDismissSearch();
-                unawaited(widget.workspace.openDocument(doc.id));
-              },
-            ),
-          const SizedBox(height: 12),
-        ],
-        if (_todos.isNotEmpty) ...[
-          _sectionHeader(
-            context,
-            icon: Icons.check_circle_outline,
-            title: l10n.searchSectionTodos,
-            count: _todos.length,
-          ),
-          for (final item in _todos)
-            _resultCard(
-              context,
-              key: ValueKey('global-hit-todo-${item.id}'),
-              icon: item.completed
-                  ? Icons.check_circle
-                  : Icons.radio_button_unchecked,
-              title: item.title,
-              subtitle: item.note.trim().isNotEmpty
-                  ? item.note.trim().replaceAll(RegExp(r'\s+'), ' ')
-                  : (item.dueDate ?? ''),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                widget.workspace.setHomeSection(HomeSection.todo);
-                widget.workspace.todoController.selectSmartFilter(
-                  TodoSmartFilter.all,
-                );
-                widget.workspace.todoController.setQuery(widget.query);
-                if (widget.onDismissPreservingQuery != null) {
-                  widget.onDismissPreservingQuery!(widget.query);
-                } else {
-                  widget.onDismissSearch();
-                }
-              },
-            ),
-          const SizedBox(height: 12),
-        ],
-        if (_memos.isNotEmpty) ...[
-          _sectionHeader(
-            context,
-            icon: Icons.chat_bubble_outline_rounded,
-            title: l10n.searchSectionMemos,
-            count: _memos.length,
-          ),
-          for (final memo in _memos)
-            _resultCard(
-              context,
-              key: ValueKey('global-hit-memo-${memo.id}'),
-              icon: Icons.chat_bubble_outline_rounded,
-              title: memo.basicMarkdown.trim().isNotEmpty
-                  ? memo.basicMarkdown.trim().replaceAll(RegExp(r'\s+'), ' ')
-                  : memo.detailMarkdown.trim().replaceAll(RegExp(r'\s+'), ' '),
-              subtitle: memo.tags.isNotEmpty
-                  ? memo.tags.map((t) => '#$t').join(' ')
-                  : '',
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) => MemoDetailScreen(
-                      workspace: widget.workspace,
-                      memoId: memo.id,
-                    ),
-                  ),
-                );
-              },
-            ),
-        ],
-      ],
+    return MeowoFadeThrough(
+      duration: MeowoMotion.enterFast,
+      child: KeyedSubtree(key: ValueKey(stateKey), child: body),
     );
   }
 
@@ -289,6 +306,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
             '$count',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: scheme.outline,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -303,6 +321,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    bool strikeTitle = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -322,7 +341,11 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
             ),
             child: Row(
               children: [
-                Icon(icon, size: 18, color: scheme.primary),
+                Icon(
+                  icon,
+                  size: 18,
+                  color: strikeTitle ? scheme.onSurfaceVariant : scheme.primary,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -334,6 +357,10 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w500,
+                          decoration: strikeTitle
+                              ? TextDecoration.lineThrough
+                              : null,
+                          color: strikeTitle ? scheme.onSurfaceVariant : null,
                         ),
                       ),
                       if (subtitle.isNotEmpty) ...[

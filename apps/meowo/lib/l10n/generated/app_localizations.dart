@@ -5341,6 +5341,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'p. {page}'**
   String pageShort(String page);
+
+  /// No description provided for @noFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'No favorites yet'**
+  String get noFavorites;
+
+  /// No description provided for @noFavoritesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Star any book or note to keep it pinned here.'**
+  String get noFavoritesBody;
 }
 
 class _AppLocalizationsDelegate
