@@ -254,3 +254,16 @@
   - Android `arm64-v8a` Release APK **36.0 MB**（`< 50 MB`）；
   - **Pixel 3 XL（Android 15）真机实测**：冷启动 517–528 ms，完整实拍知识图谱、局部 1 跳星图、画布圆角双链胶囊、玻璃态速览卡、复制页面双链、文本/框选色轮图表固定到学习白板，Logcat 零异常。
 - 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-14-20.md`。
+
+## D-060 · Flagship Evolution（Sprints 21–27：FSRS-5 / Anki `.apkg` / 原生 Cloze / 书籍一键导图 / 交互式导图 2.0 / 空间画布引擎 2.0）
+
+- 状态：`Delivered / Real-Device Verified（2026-12-22；分支 feat/flagship-evolution，文档与工作区 Schema v3；本地提交，未 push、未发布）`
+- 决策与实现：
+  1. **次世代记忆复习闭环（Sprints 21–24）**：图像遮挡记忆卡（学习胶带直生、原位揭示）、Study Hub 2.0（120Hz 零 `setState` 草稿板、5000 卡浏览器/统一编辑器、考前冲刺与焦点安全快捷键）、原生交互式完形填空引擎（`{{c1::answer::hint}}` + `Ctrl+Shift+C` + 多序数自动拆卡 + 2D LaTeX/双链）、原生 C++23 19 权重 FSRS-5 引擎与 O(1) SQLite 牌组诊断、以及零新增依赖（MuPDF ZIP + SQLite3）的流式抗 ZIP-bomb + `ExclusiveFile` 原子发布 Anki `.apkg` 导入/导出。
+  2. **书籍到活体导图闭环（Sprints 25–26）**：一键 Book-to-Mindmap 零重叠 DAG 合成（多级目录/10 页聚类 + 批注/高亮增量去重同步 + 深色纸面适配 + 无限画布专属保护），叠加交互式导图工作室 2.0（`−`/`+N` 非破坏性分支折叠展开、`Tab`/`Enter`/浮窗一键子节点与同级节点、空卡取消自动回滚防幽灵连线、双击无限画布建卡、整支选中联动拖拽、一键锁定安全水平树重排）。
+  3. **空间画布引擎 2.0（Sprint 27）**：向后兼容加性 `TextElement.cardTint` 7 色语义底色卡片（全链路 WYSIWYG + `cardTextContentRect` 统一绘制/双链/复选框/原位编辑坐标系）、笔记与无限白板通用 `Ctrl+F` 搜索条（自动展开折叠导图并飞至匹配坐标，同步修复 `CallbackShortcuts` 在输入框聚焦时吞噬单键工具快捷键问题）、实时交互式 `SpatialMinimap` 缩略地图、以及大型白板（>48 元素）120Hz 缓冲视口裁剪静态场景缓存。
+- 验证结果：
+  - `scripts/verify.sh --bench` **exit 0**：C++23 Linux & Android `arm64-v8a` **0 警告**，GTest **159/159 PASS**；`flutter analyze` **0 issues**；Flutter **701/701 PASS**；`open_500_page_doc_ms` **4.17 ms**，`load_20k_strokes_packed_ms` **77.64 ms**，`rss_after_500_pages_mib` **12.25 MiB**；
+  - Android `arm64-v8a` Release APK **36.6 MB**（`< 50 MB`）；
+  - **Pixel 3 XL（Android 15）真机实测**：冷启动 **453–646 ms**，实拍验证 FSRS-5、Cloze、草稿板、Book-to-Mindmap、分支折叠（`+1`）、7 色卡片底色浮窗与持久化、空间缩略地图及 `NoteSearchBar` 全键输入定位，Logcat 零异常。
+- 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-21-27.md`。
