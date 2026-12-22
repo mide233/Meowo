@@ -445,7 +445,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.58),
+          color: MeowoSurface.floatingTileColor(scheme),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
@@ -466,7 +466,13 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
         onPressed: onPressed,
-        icon: Icon(icon, size: size, color: scheme.onSurfaceVariant),
+        icon: Icon(
+          icon,
+          size: size,
+          color: onPressed == null
+              ? scheme.onSurface.withValues(alpha: 0.32)
+              : scheme.onSurfaceVariant,
+        ),
       );
     }
 
@@ -524,9 +530,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                           height: 18,
                           width: double.infinity,
                           alignment: Alignment.center,
-                          color: scheme.surfaceContainerLow.withValues(
-                            alpha: 0.9,
-                          ),
                           child: Container(
                             width: 36,
                             height: 4,
@@ -543,9 +546,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                         height: 40,
                         padding: const EdgeInsets.fromLTRB(10, 0, 8, 4),
                         decoration: BoxDecoration(
-                          color: scheme.surfaceContainerLow.withValues(
-                            alpha: 0.9,
-                          ),
                           border: Border(
                             bottom: BorderSide(
                               color: MeowoSurface.dividerColor(scheme),
@@ -577,9 +577,13 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               flex: 2,
                               child: Align(
                                 alignment: AlignmentDirectional.centerEnd,
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
+                                child: MeowoHorizontalFade(
+                                  fadeColor: MeowoSurface.floatingColor(scheme),
+                                  leadingWidth: 12,
+                                  trailingWidth: 12,
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       controlPill(
@@ -716,6 +720,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                       ),
                                     ],
                                   ),
+                                ),
                                 ),
                               ),
                             ),

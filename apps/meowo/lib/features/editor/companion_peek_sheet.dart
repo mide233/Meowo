@@ -76,6 +76,8 @@ class _MobileCompanionPeekSheet extends StatefulWidget {
 class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
   final TextEditingController _composer = TextEditingController();
   bool _saving = false;
+  bool _loadingSnapshot = false;
+  int _snapshotGen = 0;
   String? _errorMessage;
   String? _companionDocId;
   String? _companionTitle;
@@ -113,6 +115,8 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
 
   void _loadCompanionSnapshot({EditorController? preferredBoard}) {
     if (preferredBoard != null && !preferredBoard.isDisposed) {
+      _snapshotGen++;
+      _loadingSnapshot = false;
       _companionDocId = preferredBoard.documentId;
       _companionTitle = preferredBoard.meta.title;
       final page = preferredBoard.page;
@@ -147,6 +151,8 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
     }).firstOrNull;
 
     if (openBoard != null && openBoard.page != null) {
+      _snapshotGen++;
+      _loadingSnapshot = false;
       _companionDocId = openBoard.documentId;
       _companionTitle = openBoard.meta.title;
       _extractCardsFromPage(openBoard.page!);
@@ -168,6 +174,8 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
     }
     found ??= prefixMatch;
     if (found == null) {
+      _snapshotGen++;
+      _loadingSnapshot = false;
       _companionDocId = null;
       _companionTitle = null;
       _recentCards = const [];
@@ -175,11 +183,28 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
     }
     _companionDocId = found.id;
     _companionTitle = found.title;
+    _loadingSnapshot = true;
+    final gen = ++_snapshotGen;
+    unawaited(_fetchClosedBoardPage(found.id, gen));
+  }
+
+  Future<void> _fetchClosedBoardPage(String docId, int gen) async {
     try {
-      final page = ws.repository.getPage(found.id, pageIndex: 0);
-      _extractCardsFromPage(page);
+      final page = await widget.workspace.repository.getPageAsync(
+        docId,
+        pageIndex: 0,
+      );
+      if (!mounted || gen != _snapshotGen) return;
+      setState(() {
+        _extractCardsFromPage(page);
+        _loadingSnapshot = false;
+      });
     } catch (_) {
-      _recentCards = const [];
+      if (!mounted || gen != _snapshotGen) return;
+      setState(() {
+        _recentCards = const [];
+        _loadingSnapshot = false;
+      });
     }
   }
 
@@ -255,7 +280,7 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
         builder: (context, scrollController) {
           return Material(
             key: const ValueKey('mobile-companion-peek-sheet'),
-            color: MeowoSurface.cardColor(scheme),
+            color: MeowoSurface.floatingColor(scheme),
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(MeowoRadius.xl),
             ),
@@ -307,7 +332,11 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
                 ),
                 Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
                 Expanded(
-                  child: _recentCards.isEmpty
+                  child: _loadingSnapshot && _recentCards.isEmpty
+                      ? const Center(
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : _recentCards.isEmpty
                       ? Center(
                           child: Padding(
                             padding: const EdgeInsets.all(24),
@@ -331,9 +360,7 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHigh.withValues(
-                                  alpha: 0.7,
-                                ),
+                                color: MeowoSurface.floatingTileColor(scheme),
                                 borderRadius: BorderRadius.circular(
                                   MeowoRadius.md,
                                 ),
@@ -386,8 +413,7 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
                               hintText: l10n.companionPeekInputHint(pageLabel),
                               isDense: true,
                               filled: true,
-                              fillColor: scheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.55),
+                              fillColor: MeowoSurface.floatingTileColor(scheme),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(20),
                                 borderSide: BorderSide.none,
@@ -400,24 +426,31 @@ class _MobileCompanionPeekSheetState extends State<_MobileCompanionPeekSheet> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        IconButton.filled(
-                          key: const ValueKey('companion-peek-send'),
-                          tooltip: l10n.companionPeekSave,
-                          onPressed: _saving
-                              ? null
-                              : () => unawaited(_submitQuickNote()),
-                          icon: _saving
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.arrow_upward_rounded,
-                                  size: 18,
-                                ),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _composer,
+                          builder: (context, value, _) {
+                            final canSend =
+                                !_saving && value.text.trim().isNotEmpty;
+                            return IconButton.filled(
+                              key: const ValueKey('companion-peek-send'),
+                              tooltip: l10n.companionPeekSave,
+                              onPressed: canSend
+                                  ? () => unawaited(_submitQuickNote())
+                                  : null,
+                              icon: _saving
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.arrow_upward_rounded,
+                                      size: 18,
+                                    ),
+                            );
+                          },
                         ),
                       ],
                     ),

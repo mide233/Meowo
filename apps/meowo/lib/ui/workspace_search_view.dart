@@ -158,6 +158,12 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                 l10n.searchNoResults,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
+              const SizedBox(height: 6),
+              Text(
+                l10n.noSearchResultsBody,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
             ],
           ),
         ),

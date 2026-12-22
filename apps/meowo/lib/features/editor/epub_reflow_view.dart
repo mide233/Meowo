@@ -372,49 +372,58 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: InkWell(
-                            key: ValueKey('epub-theme-${entry.$1.name}'),
+                          child: Material(
+                            color: Colors.transparent,
                             borderRadius: BorderRadius.circular(14),
-                            onTap: () => updateTheme(entry.$1),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                                horizontal: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: entry.$2,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: _theme == entry.$1
-                                      ? scheme.primary
-                                      : scheme.outlineVariant,
-                                  width: _theme == entry.$1 ? 2.2 : 1,
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: ValueKey('epub-theme-${entry.$1.name}'),
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => updateTheme(entry.$1),
+                              child: AnimatedContainer(
+                                duration: MeowoMotion.reduce(context)
+                                    ? Duration.zero
+                                    : MeowoMotion.exitFast,
+                                curve: Curves.easeOutCubic,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
+                                  horizontal: 6,
                                 ),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    _theme == entry.$1
-                                        ? Icons.check_circle
-                                        : Icons.text_fields,
-                                    size: 18,
+                                decoration: BoxDecoration(
+                                  color: entry.$2,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
                                     color: _theme == entry.$1
                                         ? scheme.primary
-                                        : entry.$3.withValues(alpha: 0.75),
+                                        : scheme.outlineVariant,
+                                    width: _theme == entry.$1 ? 2.2 : 1,
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    entry.$4,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: entry.$3,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _theme == entry.$1
+                                          ? Icons.check_circle
+                                          : Icons.text_fields,
+                                      size: 18,
+                                      color: _theme == entry.$1
+                                          ? scheme.primary
+                                          : entry.$3.withValues(alpha: 0.75),
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      entry.$4,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: entry.$3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -589,17 +598,19 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                                       vertical: 8,
                                     ),
                                     child: _pageImage != null
-                                        ? ColorFiltered(
-                                            colorFilter: _pageColorFilter ??
-                                                const ColorFilter.mode(
-                                                  Colors.transparent,
-                                                  BlendMode.dst,
-                                                ),
-                                            child: RawImage(
-                                              image: _pageImage,
-                                              fit: BoxFit.contain,
-                                            ),
-                                          )
+                                        ? (_pageColorFilter != null
+                                              ? ColorFiltered(
+                                                  colorFilter:
+                                                      _pageColorFilter!,
+                                                  child: RawImage(
+                                                    image: _pageImage,
+                                                    fit: BoxFit.contain,
+                                                  ),
+                                                )
+                                              : RawImage(
+                                                  image: _pageImage,
+                                                  fit: BoxFit.contain,
+                                                ))
                                         : page.text.isNotEmpty
                                             ? SingleChildScrollView(
                                                 padding:
@@ -653,7 +664,12 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                         IconButton(
                           key: const ValueKey('epub-prev-page'),
                           tooltip: l10n.previousPage,
-                          icon: Icon(Icons.chevron_left, color: _fgColor),
+                          icon: Icon(
+                            Icons.chevron_left,
+                            color: _pageIndex > 0
+                                ? _fgColor
+                                : _fgColor.withValues(alpha: 0.3),
+                          ),
                           onPressed: _pageIndex > 0
                               ? () => _goToPage(_pageIndex - 1)
                               : null,
@@ -667,6 +683,9 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                                 color: _fgColor,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w500,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
@@ -674,7 +693,12 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                         IconButton(
                           key: const ValueKey('epub-next-page'),
                           tooltip: l10n.nextPage,
-                          icon: Icon(Icons.chevron_right, color: _fgColor),
+                          icon: Icon(
+                            Icons.chevron_right,
+                            color: _pageIndex + 1 < _pageCount
+                                ? _fgColor
+                                : _fgColor.withValues(alpha: 0.3),
+                          ),
                           onPressed: _pageIndex + 1 < _pageCount
                               ? () => _goToPage(_pageIndex + 1)
                               : null,
