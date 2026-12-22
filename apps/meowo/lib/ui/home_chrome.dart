@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../features/library/workspace_health_dialog.dart';
 import '../l10n/l10n.dart';
+import 'controls.dart';
 import 'motion.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
@@ -688,7 +689,14 @@ Future<void> showMeowoSettingsDialog(
         final scheme = Theme.of(dialogContext).colorScheme;
         final localeCode = workspace.locale?.languageCode ?? 'system';
         return AlertDialog(
-          title: Text(l10n.settings),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+          contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+          title: MeowoDialogHeader(
+            icon: Icons.settings_outlined,
+            title: l10n.settings,
+          ),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(

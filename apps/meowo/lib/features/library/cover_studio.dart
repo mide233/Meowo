@@ -436,46 +436,60 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
                       button: true,
                       selected: _colorArgb == kCoverStudioPalette[i],
                       label: _coverColorNames(l10n)[i],
-                      child: InkWell(
-                        key: ValueKey(
-                          'cover-color-${kCoverStudioPalette[i].toRadixString(16)}',
-                        ),
-                        customBorder: const CircleBorder(),
-                        onTap: () => setState(
-                          () => _colorArgb = kCoverStudioPalette[i],
-                        ),
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: Color(kCoverStudioPalette[i]),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: _colorArgb == kCoverStudioPalette[i]
-                                      ? scheme.primary
-                                      : (scheme.brightness == Brightness.light
-                                            ? Colors.black.withValues(
-                                                alpha: 0.18,
-                                              )
-                                            : Colors.white.withValues(
-                                                alpha: 0.24,
-                                              )),
-                                  width: _colorArgb == kCoverStudioPalette[i]
-                                      ? 3.0
-                                      : 1.0,
+                      child: Tooltip(
+                        message: _coverColorNames(l10n)[i],
+                        excludeFromSemantics: true,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: ValueKey(
+                              'cover-color-${kCoverStudioPalette[i].toRadixString(16)}',
+                            ),
+                            customBorder: const CircleBorder(),
+                            onTap: () => setState(
+                              () => _colorArgb = kCoverStudioPalette[i],
+                            ),
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: AnimatedContainer(
+                                  duration: MeowoMotion.reduce(context)
+                                      ? Duration.zero
+                                      : MeowoMotion.exitFast,
+                                  curve: Curves.easeOutCubic,
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: Color(kCoverStudioPalette[i]),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color:
+                                          _colorArgb == kCoverStudioPalette[i]
+                                          ? scheme.primary
+                                          : (scheme.brightness ==
+                                                    Brightness.light
+                                                ? Colors.black.withValues(
+                                                    alpha: 0.18,
+                                                  )
+                                                : Colors.white.withValues(
+                                                    alpha: 0.24,
+                                                  )),
+                                      width:
+                                          _colorArgb == kCoverStudioPalette[i]
+                                          ? 3.0
+                                          : 1.0,
+                                    ),
+                                  ),
+                                  child: _colorArgb == kCoverStudioPalette[i]
+                                      ? const Icon(
+                                          Icons.check,
+                                          size: 17,
+                                          color: Colors.white,
+                                        )
+                                      : null,
                                 ),
                               ),
-                              child: _colorArgb == kCoverStudioPalette[i]
-                                  ? const Icon(
-                                      Icons.check,
-                                      size: 17,
-                                      color: Colors.white,
-                                    )
-                                  : null,
                             ),
                           ),
                         ),

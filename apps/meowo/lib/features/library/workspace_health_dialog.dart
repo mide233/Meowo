@@ -7,6 +7,7 @@ import '../../core/models.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -268,20 +269,15 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
       canPop: !_busy,
       child: AlertDialog(
         key: const ValueKey('workspace-health-dialog'),
-      scrollable: true,
-      title: Row(
-        children: [
-          Icon(Icons.health_and_safety_outlined, color: scheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              l10n.workspaceHealthTitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+        contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+        title: MeowoDialogHeader(
+          icon: Icons.health_and_safety_outlined,
+          title: l10n.workspaceHealthTitle,
+        ),
       content: SizedBox(
         width: 420,
         child: MeowoFadeThrough(

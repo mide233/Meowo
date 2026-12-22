@@ -3032,38 +3032,63 @@ class _DocumentCard extends StatelessWidget {
             padding: EdgeInsetsDirectional.only(
               end: trailingActions == null ? bodyEndInset : 0.0,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
-                        style: MeowoType.captionStyle(
-                          scheme.onSurfaceVariant,
-                          weight: FontWeight.w400,
-                        ),
-                      ),
-                      Text(
-                        dateText,
-                        style: MeowoType.captionStyle(
-                          scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                          weight: FontWeight.w400,
-                          tabularFigures: true,
-                        ),
-                      ),
-                      if (folderName != null && folderName!.isNotEmpty)
-                        _buildFolderChip(context),
-                    ],
+            child: () {
+              final largeText = MediaQuery.textScalerOf(context).scale(1.0) >= 1.35;
+              final metaWrap = Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: MeowoType.captionStyle(
+                      scheme.onSurfaceVariant,
+                      weight: FontWeight.w400,
+                    ),
                   ),
-                ),
-                ?trailingActions,
-              ],
-            ),
+                  Text(
+                    dateText,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: MeowoType.captionStyle(
+                      scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                      weight: FontWeight.w400,
+                      tabularFigures: true,
+                    ),
+                  ),
+                  if (folderName != null && folderName!.isNotEmpty)
+                    _buildFolderChip(context),
+                ],
+              );
+              if (largeText && trailingActions != null) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(end: bodyEndInset),
+                      child: metaWrap,
+                    ),
+                    const SizedBox(height: 2),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: trailingActions,
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: metaWrap),
+                  ?trailingActions,
+                ],
+              );
+            }(),
           ),
           if (hasProgress) ...[
             const SizedBox(height: 6),
