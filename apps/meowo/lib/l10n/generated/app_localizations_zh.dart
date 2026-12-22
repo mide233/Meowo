@@ -2821,4 +2821,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cockpitContinueReading => '继续阅读';
+
+  @override
+  String get mindmapPresent => '导图演示与主动回忆';
+
+  @override
+  String get mindmapRecallMode => '主动回忆遮罩（费曼模式）';
+
+  @override
+  String get mindmapTapToRecall => '点击回忆';
+
+  @override
+  String get mindmapRevealCard => '揭示';
+
+  @override
+  String get mindmapPrevStep => '上一步';
+
+  @override
+  String get mindmapNextStep => '下一步';
+
+  @override
+  String get mindmapGenerateQuiz => '生成 FSRS-5 测验卡片';
+
+  @override
+  String mindmapQuizCreated(int count) {
+    return '已从导图生成 $count 张 FSRS-5 记忆卡';
+  }
+
+  @override
+  String get mindmapQuizUpToDate => '该导图的测验记忆卡均已在卡组中';
+
+  @override
+  String get mindmapQuizStudyNow => '立即复习';
 }

@@ -1139,6 +1139,21 @@
     }
   },
   "cockpitContinueReading": "Continue Reading",
+  "mindmapPresent": "Present & Active Recall",
+  "mindmapRecallMode": "Active-recall veil (Feynman mode)",
+  "mindmapTapToRecall": "Tap to recall",
+  "mindmapRevealCard": "Reveal",
+  "mindmapPrevStep": "Previous step",
+  "mindmapNextStep": "Next",
+  "mindmapGenerateQuiz": "Generate FSRS-5 Quiz",
+  "mindmapQuizCreated": "{count, plural, =1{Created 1 FSRS-5 flashcard from Mindmap} other{Created {count} FSRS-5 flashcards from Mindmap}}",
+  "@mindmapQuizCreated": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapQuizUpToDate": "All Mindmap quiz cards are already in your deck",
+  "mindmapQuizStudyNow": "Study Now",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

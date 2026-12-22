@@ -51,6 +51,7 @@ class EditorScreenActions {
     required this.onResetInfiniteOrigin,
     required this.onFitInfiniteContent,
     this.onRelayoutMindmap,
+    this.onStartMindmapPresentation,
     this.onToggleMinimap,
     this.minimapVisible = false,
     required this.onFitPage,
@@ -94,6 +95,7 @@ class EditorScreenActions {
   final VoidCallback onResetInfiniteOrigin;
   final VoidCallback onFitInfiniteContent;
   final VoidCallback? onRelayoutMindmap;
+  final VoidCallback? onStartMindmapPresentation;
   final VoidCallback? onToggleMinimap;
   final bool minimapVisible;
   final VoidCallback onFitPage;
@@ -2441,6 +2443,14 @@ class EditorBottomBar extends StatelessWidget {
                             icon: Icons.account_tree_outlined,
                             onPressed: actions.onRelayoutMindmap,
                           ),
+                        if (controller.pageHasMindmapConnectors &&
+                            actions.onStartMindmapPresentation != null)
+                          compactIcon(
+                            key: const ValueKey('infinite-present-mindmap'),
+                            tooltip: l10n.mindmapPresent,
+                            icon: Icons.slideshow_outlined,
+                            onPressed: actions.onStartMindmapPresentation,
+                          ),
                         if (actions.onToggleMinimap != null)
                           compactIcon(
                             key: const ValueKey('infinite-toggle-minimap'),
@@ -3102,6 +3112,14 @@ class EditorFloatingCornerPills extends StatelessWidget {
                     tooltip: l10n.mindmapRelayoutTree,
                     icon: Icons.account_tree_outlined,
                     onPressed: actions.onRelayoutMindmap,
+                  ),
+                if (controller.pageHasMindmapConnectors &&
+                    actions.onStartMindmapPresentation != null)
+                  compactIcon(
+                    key: const ValueKey('infinite-present-mindmap'),
+                    tooltip: l10n.mindmapPresent,
+                    icon: Icons.slideshow_outlined,
+                    onPressed: actions.onStartMindmapPresentation,
                   ),
                 if (actions.onToggleMinimap != null)
                   compactIcon(

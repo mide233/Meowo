@@ -1217,6 +1217,10 @@ class EditorController extends ChangeNotifier {
     if (includeVector) unawaited(_loadVectorFor(page));
   }
 
+  /// Commits any active inline card text edit or live stroke/transform gesture
+  /// cleanly before switching modes (e.g., Mindmap Presentation Mode).
+  void commitActiveInlineEdit() => _commitLiveGestures();
+
   void _commitLiveGestures() {
     if (_disposed) return;
     if (_inlineEditingElementId != null && !_committingInline) {

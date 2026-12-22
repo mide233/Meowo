@@ -26,6 +26,8 @@ import 'image_edit_dialog.dart';
 import 'ink_geometry.dart';
 import 'margin_dialog.dart';
 import 'markdown_dialog.dart';
+import 'mindmap_presentation.dart';
+import 'mindmap_presentation_overlay.dart';
 import 'page_render.dart';
 import 'pdf_export_job.dart';
 import 'pdf_export_scope.dart';
@@ -156,6 +158,9 @@ class EditorScreenState extends State<EditorScreen>
   int _noteSearchGen = 0;
   Timer? _noteSearchDebounce;
   bool _minimapVisible = false;
+  MindmapPresentationController? _mindmapPresentation;
+  String? _presentationPageId;
+  bool _quizBusy = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -213,6 +218,10 @@ class EditorScreenState extends State<EditorScreen>
       _noteSearchDebounce?.cancel();
       _noteSearchController.clear();
       _minimapVisible = false;
+      _mindmapPresentation?.dispose();
+      _mindmapPresentation = null;
+      _presentationPageId = null;
+      _quizBusy = false;
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
@@ -258,6 +267,8 @@ class EditorScreenState extends State<EditorScreen>
     _noteSearchDebounce?.cancel();
     _noteSearchController.dispose();
     _noteSearchFocus.dispose();
+    _mindmapPresentation?.dispose();
+    _mindmapPresentation = null;
     _zoomNotifier.dispose();
     super.dispose();
   }
@@ -274,6 +285,10 @@ class EditorScreenState extends State<EditorScreen>
   bool handleBack() {
     if (_epubReflowActive) {
       setState(() => _epubReflowActive = false);
+      return true;
+    }
+    if (_mindmapPresentation != null) {
+      _exitMindmapPresentation();
       return true;
     }
     if (_focusMode) {
@@ -453,6 +468,7 @@ class EditorScreenState extends State<EditorScreen>
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
       onRelayoutMindmap: _relayoutMindmapTree,
+      onStartMindmapPresentation: _startMindmapPresentation,
       onToggleMinimap: () => _canvasState?.toggleMinimap(),
       minimapVisible: _minimapVisible,
       onFitPage: () => _canvasState?.animateResetToFit(),
@@ -514,17 +530,43 @@ class EditorScreenState extends State<EditorScreen>
             ),
           );
         }
+        if (_mindmapPresentation != null &&
+            (page.id != _presentationPageId || !controller.meta.isInfinite)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _mindmapPresentation != null) {
+              _exitMindmapPresentation();
+            }
+          });
+        }
         final actions = _actions();
+        final presenting = _mindmapPresentation != null;
         final canEditShortcuts =
-            !controller.readOnly && !controller.readerMode && !_readerScrollActive;
+            !presenting &&
+            !controller.readOnly &&
+            !controller.readerMode &&
+            !_readerScrollActive;
         // Never bind bare single-letter / Backspace / Delete / clipboard
         // shortcuts in CallbackShortcuts while a TextField overlay
-        // (NoteSearchBar, inline card editor, or docked nav filter) is active,
-        // because CallbackShortcuts always swallows matching keys even when
-        // the callback returns early!
+        // (NoteSearchBar, inline card editor, docked nav filter) or Mindmap
+        // Presentation Mode is active, because CallbackShortcuts always
+        // swallows matching keys even when the callback returns early!
         final allowCanvasKeyShortcuts =
-            !_noteSearchOpen && !controller.isInlineEditing && !_navPanelOpen;
+            !presenting &&
+            !_noteSearchOpen &&
+            !controller.isInlineEditing &&
+            !_navPanelOpen;
         final shortcuts = <ShortcutActivator, VoidCallback>{
+          if (presenting) ...{
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+              if (!_isTextInputFocused) _presentationPrev();
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+              if (!_isTextInputFocused) _presentationRevealOrNext();
+            },
+            const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false): () {
+              if (!_isTextInputFocused) _presentationRevealOrNext();
+            },
+          },
           if (allowCanvasKeyShortcuts) ...{
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
               if (canEditShortcuts && !_isTextInputFocused) controller.undo();
@@ -718,6 +760,7 @@ class EditorScreenState extends State<EditorScreen>
             control: true,
             includeRepeats: false,
           ): () {
+            if (presenting) return;
             if (controller.meta.isBook) {
               unawaited(_openSearch());
             } else {
@@ -729,6 +772,7 @@ class EditorScreenState extends State<EditorScreen>
             meta: true,
             includeRepeats: false,
           ): () {
+            if (presenting) return;
             if (controller.meta.isBook) {
               unawaited(_openSearch());
             } else {
@@ -983,7 +1027,9 @@ class EditorScreenState extends State<EditorScreen>
     } else {
       final readerVisible = _readerChromeVisible;
       final useScroll = _readerScrollActive;
-      final topBarVisible = isReader ? readerVisible : !_focusMode;
+      final presenting = _mindmapPresentation != null;
+      final hideEditorChrome = _focusMode || presenting;
+      final topBarVisible = isReader ? readerVisible : !hideEditorChrome;
       final topChromeHeight =
           kMeowoWorkspaceTopBarHeight + MediaQuery.paddingOf(context).top;
       final safeBottom = MediaQuery.paddingOf(context).bottom;
@@ -1077,6 +1123,7 @@ class EditorScreenState extends State<EditorScreen>
                     setState(() => _minimapVisible = visible);
                   }
                 },
+                presentation: _mindmapPresentation,
               ),
             );
 
@@ -1214,7 +1261,7 @@ class EditorScreenState extends State<EditorScreen>
                     ),
             ),
           MeowoReveal(
-            visible: !isReader && controller.readOnly && !_focusMode,
+            visible: !isReader && controller.readOnly && !hideEditorChrome,
             slideOffset: const Offset(0, -0.15),
             alignment: Alignment.topCenter,
             child: readOnlyBanner,
@@ -1222,7 +1269,7 @@ class EditorScreenState extends State<EditorScreen>
         ],
       );
 
-      final double annotateContentTopInset = (!isReader && !_focusMode)
+      final double annotateContentTopInset = (!isReader && !hideEditorChrome)
           ? (topChromeHeight + (controller.readOnly ? 30.0 : 0.0))
           : 0.0;
 
@@ -1321,7 +1368,7 @@ class EditorScreenState extends State<EditorScreen>
                           left: 14,
                           right: 14,
                           child: MeowoReveal(
-                            visible: !isReader && !_focusMode,
+                            visible: !isReader && !hideEditorChrome,
                             animateSize: false,
                             slideOffset: const Offset(0, -0.75),
                             alignment: Alignment.topCenter,
@@ -1339,7 +1386,7 @@ class EditorScreenState extends State<EditorScreen>
                           right: 0,
                           bottom: 0,
                           child: MeowoReveal(
-                            visible: !isReader && !_focusMode,
+                            visible: !isReader && !hideEditorChrome,
                             animateSize: false,
                             slideOffset: const Offset(0, 0.55),
                             alignment: Alignment.bottomCenter,
@@ -1353,30 +1400,40 @@ class EditorScreenState extends State<EditorScreen>
                         top: 12,
                         end: 14,
                         child: ExcludeFocus(
-                          excluding: isReader || !_focusMode,
+                          excluding: isReader || !_focusMode || presenting,
                           child: ExcludeSemantics(
-                            excluding: isReader || !_focusMode,
+                            excluding: isReader || !_focusMode || presenting,
                             child: IgnorePointer(
-                              ignoring: isReader || !_focusMode,
+                              ignoring: isReader || !_focusMode || presenting,
                               child: AnimatedOpacity(
                                 duration: reduced
                                     ? Duration.zero
-                                    : ((!isReader && _focusMode)
+                                    : ((!isReader && _focusMode && !presenting)
                                           ? MeowoMotion.enterFast
                                           : MeowoMotion.exitFast),
-                                opacity: (!isReader && _focusMode) ? 1.0 : 0.0,
+                                opacity:
+                                    (!isReader && _focusMode && !presenting)
+                                    ? 1.0
+                                    : 0.0,
                                 child: AnimatedScale(
                                   duration: reduced
                                       ? Duration.zero
-                                      : ((!isReader && _focusMode)
+                                      : ((!isReader &&
+                                                _focusMode &&
+                                                !presenting)
                                             ? MeowoMotion.enterFast
                                             : MeowoMotion.exitFast),
-                                  curve: (!isReader && _focusMode)
+                                  curve:
+                                      (!isReader && _focusMode && !presenting)
                                       ? MeowoMotion.standard
                                       : MeowoMotion.exit,
                                   alignment: AlignmentDirectional.topEnd
                                       .resolve(Directionality.of(context)),
-                                  scale: ((!isReader && _focusMode) || reduced)
+                                  scale:
+                                      ((!isReader &&
+                                              _focusMode &&
+                                              !presenting) ||
+                                          reduced)
                                       ? 1.0
                                       : 0.94,
                                   child: SafeArea(
@@ -1387,7 +1444,10 @@ class EditorScreenState extends State<EditorScreen>
                                       child: Semantics(
                                         button: true,
                                         label: l10n.exitFocusMode,
-                                        child: (!isReader && _focusMode)
+                                        child:
+                                            (!isReader &&
+                                                _focusMode &&
+                                                !presenting)
                                             ? Container(
                                                 key: const ValueKey(
                                                   'editor-focus-exit',
@@ -1457,7 +1517,29 @@ class EditorScreenState extends State<EditorScreen>
                           ],
                         ),
                       ),
-                      if (_noteSearchOpen && !controller.meta.isBook)
+                      if (_mindmapPresentation != null)
+                        Positioned.fill(
+                          child: ListenableBuilder(
+                            listenable: _mindmapPresentation!,
+                            builder: (context, _) => MindmapPresentationHud(
+                              presentation: _mindmapPresentation!,
+                              readOnly: controller.readOnly,
+                              quizBusy: _quizBusy,
+                              onPrev: _presentationPrev,
+                              onRevealOrNext: _presentationRevealOrNext,
+                              onToggleVeil: () {
+                                _mindmapPresentation?.toggleRecallVeil();
+                                _canvasFocusNode.requestFocus();
+                              },
+                              onGenerateQuiz: () =>
+                                  unawaited(_generateMindmapQuiz()),
+                              onExit: _exitMindmapPresentation,
+                            ),
+                          ),
+                        ),
+                      if (_noteSearchOpen &&
+                          !controller.meta.isBook &&
+                          _mindmapPresentation == null)
                         Positioned(
                           top: annotateContentTopInset + 10,
                           left: 12,
@@ -1486,7 +1568,7 @@ class EditorScreenState extends State<EditorScreen>
                           children: [
                             Expanded(child: viewportStack),
                             MeowoReveal(
-                              visible: !isReader,
+                              visible: !isReader && !hideEditorChrome,
                               slideOffset: const Offset(0, 0.35),
                               alignment: Alignment.bottomCenter,
                               enterDuration: const Duration(milliseconds: 220),
@@ -1511,7 +1593,7 @@ class EditorScreenState extends State<EditorScreen>
                         padding: EdgeInsets.only(top: panelTopPad),
                         child: _buildDockedNavPanel(
                           context,
-                          allowShow: isReader || !_focusMode,
+                          allowShow: isReader || !hideEditorChrome,
                         ),
                       ),
                       Expanded(
@@ -1532,7 +1614,10 @@ class EditorScreenState extends State<EditorScreen>
                           curve: Curves.easeOutCubic,
                           padding: EdgeInsets.only(top: panelTopPad),
                           child: MeowoReveal(
-                            visible: !isReader && _layersPanelOpen && !_focusMode,
+                            visible:
+                                !isReader &&
+                                _layersPanelOpen &&
+                                !hideEditorChrome,
                             axis: Axis.horizontal,
                             slideOffset: const Offset(0.14, 0),
                             alignment: AlignmentDirectional.centerStart,
@@ -1686,6 +1771,10 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   void _handleEscape() {
+    if (_mindmapPresentation != null) {
+      _exitMindmapPresentation();
+      return;
+    }
     if (_focusMode) {
       setState(() => _focusMode = false);
       return;
@@ -2592,6 +2681,10 @@ class EditorScreenState extends State<EditorScreen>
     const scrollStep = 120.0;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft:
+        if (_mindmapPresentation != null) {
+          if (event is KeyDownEvent) _presentationPrev();
+          return KeyEventResult.handled;
+        }
         if (spreadView != null) {
           if (event is KeyDownEvent) spreadView.stepPrev();
           return KeyEventResult.handled;
@@ -2600,6 +2693,10 @@ class EditorScreenState extends State<EditorScreen>
         canvas!.panByScreen(const Offset(panStep, 0));
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
+        if (_mindmapPresentation != null) {
+          if (event is KeyDownEvent) _presentationRevealOrNext();
+          return KeyEventResult.handled;
+        }
         if (spreadView != null) {
           if (event is KeyDownEvent) spreadView.stepNext();
           return KeyEventResult.handled;
@@ -2683,6 +2780,10 @@ class EditorScreenState extends State<EditorScreen>
         }
         return KeyEventResult.ignored;
       case LogicalKeyboardKey.space:
+        if (_mindmapPresentation != null) {
+          if (event is KeyDownEvent) _presentationRevealOrNext();
+          return KeyEventResult.handled;
+        }
         if (!controller.readerMode || controller.kind == DocumentKind.infinite) {
           return KeyEventResult.ignored;
         }
@@ -3362,6 +3463,159 @@ class EditorScreenState extends State<EditorScreen>
     if (count > 0 && mounted) {
       _showSnack(context.l10n.mindmapRelayoutDone(count));
     }
+  }
+
+  void _startMindmapPresentation() {
+    if (!mounted || controller.isDisposed || !controller.meta.isInfinite) return;
+    controller.commitActiveInlineEdit();
+    final page = controller.page;
+    if (page == null) return;
+    final startRootId = controller.singleSelectedElement?.id;
+    final steps = buildMindmapTour(
+      page,
+      startRootId: startRootId,
+      hiddenIds: controller.hiddenMindmapElementIds,
+    );
+    if (steps.isEmpty) return;
+    controller.clearSelection();
+    _closeNoteSearch();
+    _mindmapPresentation?.dispose();
+    final pres = MindmapPresentationController(
+      steps: steps,
+      recallVeilEnabled: true,
+    );
+    setState(() {
+      _mindmapPresentation = pres;
+      _presentationPageId = page.id;
+    });
+    _canvasFocusNode.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _mindmapPresentation == pres) {
+        _canvasState?.focusWorldRect(pres.currentCameraTarget);
+      }
+    });
+  }
+
+  void _exitMindmapPresentation() {
+    final pres = _mindmapPresentation;
+    if (pres == null) return;
+    setState(() {
+      _mindmapPresentation = null;
+      _presentationPageId = null;
+    });
+    pres.dispose();
+  }
+
+  void _presentationPrev() {
+    final pres = _mindmapPresentation;
+    if (pres == null) return;
+    if (pres.previous()) {
+      unawaited(HapticFeedback.selectionClick());
+      _canvasState?.focusWorldRect(pres.currentCameraTarget);
+    }
+    _canvasFocusNode.requestFocus();
+  }
+
+  void _presentationRevealOrNext() {
+    final pres = _mindmapPresentation;
+    if (pres == null) return;
+    final hadVeil = pres.hasUnrevealedChildren;
+    final advanced = pres.revealOrAdvance();
+    unawaited(HapticFeedback.selectionClick());
+    if (advanced || hadVeil) {
+      _canvasState?.focusWorldRect(pres.currentCameraTarget);
+    }
+    _canvasFocusNode.requestFocus();
+  }
+
+  Future<void> _generateMindmapQuiz() async {
+    if (!mounted || controller.isDisposed || controller.readOnly || _quizBusy) {
+      return;
+    }
+    final page = controller.page;
+    if (page == null) return;
+    final l10n = context.l10n;
+    final deck = truncateUtf8(
+      controller.meta.title.trim().isEmpty
+          ? l10n.untitled
+          : controller.meta.title.trim(),
+      64,
+    );
+    setState(() => _quizBusy = true);
+    try {
+      final existing = controller.repository.listFlashcards(
+        deck: deck,
+        limit: 5000,
+      );
+      final existingFronts = <String>[
+        for (final c in existing.flashcards) c.frontMarkdown,
+      ];
+
+      final startRootId = _mindmapPresentation?.steps.first.nodeId;
+      final drafts = synthesizeMindmapQuizDrafts(
+        page,
+        documentId: controller.documentId,
+        documentTitle: controller.meta.title,
+        startRootId: startRootId,
+        hiddenIds: controller.hiddenMindmapElementIds,
+        existingFronts: existingFronts,
+      );
+      if (drafts.isEmpty) {
+        _showPresentationSnack(l10n.mindmapQuizUpToDate);
+        return;
+      }
+      var created = 0;
+      for (final d in drafts) {
+        controller.repository.createFlashcard(
+          frontMarkdown: truncateUtf8(d.frontMarkdown, 32000),
+          backMarkdown: truncateUtf8(d.backMarkdown, 64000),
+          deck: deck,
+          sourceRef: d.sourceRef,
+        );
+        created++;
+      }
+      if (!mounted) return;
+      _showPresentationSnack(
+        l10n.mindmapQuizCreated(created),
+        action: SnackBarAction(
+          label: l10n.mindmapQuizStudyNow,
+          onPressed: () {
+            if (!mounted) return;
+            _exitMindmapPresentation();
+            unawaited(
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      StudyReviewScreen(workspace: widget.workspace),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    } catch (error) {
+      if (mounted) _showErrorSnack(error);
+    } finally {
+      if (mounted) {
+        setState(() => _quizBusy = false);
+        _canvasFocusNode.requestFocus();
+      }
+    }
+  }
+
+  void _showPresentationSnack(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, safeBottom + 78),
+          content: Text(message),
+          action: action,
+        ),
+      );
   }
 
   void _openNoteSearch() {

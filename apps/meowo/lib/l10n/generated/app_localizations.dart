@@ -5329,6 +5329,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Continue Reading'**
   String get cockpitContinueReading;
+
+  /// No description provided for @mindmapPresent.
+  ///
+  /// In en, this message translates to:
+  /// **'Present & Active Recall'**
+  String get mindmapPresent;
+
+  /// No description provided for @mindmapRecallMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Active-recall veil (Feynman mode)'**
+  String get mindmapRecallMode;
+
+  /// No description provided for @mindmapTapToRecall.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to recall'**
+  String get mindmapTapToRecall;
+
+  /// No description provided for @mindmapRevealCard.
+  ///
+  /// In en, this message translates to:
+  /// **'Reveal'**
+  String get mindmapRevealCard;
+
+  /// No description provided for @mindmapPrevStep.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous step'**
+  String get mindmapPrevStep;
+
+  /// No description provided for @mindmapNextStep.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get mindmapNextStep;
+
+  /// No description provided for @mindmapGenerateQuiz.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate FSRS-5 Quiz'**
+  String get mindmapGenerateQuiz;
+
+  /// No description provided for @mindmapQuizCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Created 1 FSRS-5 flashcard from Mindmap} other{Created {count} FSRS-5 flashcards from Mindmap}}'**
+  String mindmapQuizCreated(int count);
+
+  /// No description provided for @mindmapQuizUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'All Mindmap quiz cards are already in your deck'**
+  String get mindmapQuizUpToDate;
+
+  /// No description provided for @mindmapQuizStudyNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Study Now'**
+  String get mindmapQuizStudyNow;
 }
 
 class _AppLocalizationsDelegate

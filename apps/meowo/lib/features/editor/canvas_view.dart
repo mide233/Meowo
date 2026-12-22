@@ -18,6 +18,8 @@ import 'editor_controller.dart';
 import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
 import 'ink_smoother.dart';
+import 'mindmap_presentation.dart';
+import 'mindmap_presentation_overlay.dart';
 import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
@@ -85,6 +87,7 @@ class CanvasView extends StatefulWidget {
     this.onSaveFailure,
     this.minimapBottomInset = 12.0,
     this.onMinimapVisibilityChanged,
+    this.presentation,
   });
 
   final EditorController controller;
@@ -97,6 +100,7 @@ class CanvasView extends StatefulWidget {
   final VoidCallback? onSaveFailure;
   final double minimapBottomInset;
   final ValueChanged<bool>? onMinimapVisibilityChanged;
+  final MindmapPresentationController? presentation;
 
   @override
   State<CanvasView> createState() => CanvasViewState();
@@ -578,6 +582,12 @@ class CanvasViewState extends State<CanvasView>
       _observedRegionFocusGeneration = 0;
       _scheduleRegionFocusIfNeeded();
       return;
+    }
+    if (oldWidget.presentation == null && widget.presentation != null) {
+      _cancelActiveGesture();
+      _hoverCursor = null;
+      _tintPickerExpanded = false;
+      _notifyLiveInk();
     }
     _scheduleRegionFocusIfNeeded();
     final page = controller.page;
@@ -1161,12 +1171,65 @@ class CanvasViewState extends State<CanvasView>
         keyboard.isMetaPressed;
   }
 
+  bool get _isPresenting => widget.presentation != null;
+
   bool get minimapVisible => _minimapVisible;
 
   void toggleMinimap() {
     if (!mounted || !_isInfinite) return;
     setState(() => _minimapVisible = !_minimapVisible);
     widget.onMinimapVisibilityChanged?.call(_minimapVisible);
+  }
+
+  /// Smoothly frames [worldRect] inside the Infinite Canvas viewport (used by
+  /// Sprint 29 Mindmap Presentation Mode), respecting top/bottom HUD & system
+  /// safe areas and clamping zoom so small cards stay legible while mega-trees
+  /// still fit cleanly.
+  void focusWorldRect(Rect worldRect, {double padding = 76.0}) {
+    if (!mounted || !_isInfinite || _viewportSize.isEmpty || !worldRect.isFinite) {
+      return;
+    }
+    final mediaPad = MediaQuery.paddingOf(context);
+    final topSafe = mediaPad.top + 68.0;
+    final bottomSafe = mediaPad.bottom + 82.0;
+    final padded = worldRect.inflate(padding);
+    final availW = math.max(40.0, _viewportSize.width - 48.0);
+    final availH = math.max(40.0, _viewportSize.height - topSafe - bottomSafe);
+    final targetZoom = math
+        .min(
+          availW / math.max(1.0, padded.width),
+          availH / math.max(1.0, padded.height),
+        )
+        .clamp(0.15, 1.65)
+        .toDouble();
+    final safeCenter = Offset(
+      _viewportSize.width / 2,
+      topSafe + availH / 2,
+    );
+    final targetOffset = _clampInfiniteOffset(
+      safeCenter - padded.center * targetZoom,
+      targetZoom,
+    );
+    if ((targetZoom - _zoom).abs() < 0.005 &&
+        (targetOffset - _offset).distance < 0.5) {
+      return;
+    }
+    if (MeowoMotion.reduce(context)) {
+      _stopZoomAnimation();
+      setState(() {
+        _zoom = targetZoom;
+        _lastScale = targetZoom;
+        _offset = targetOffset;
+        _needsFit = false;
+      });
+      _scheduleZoomPublish();
+      return;
+    }
+    _animStartZoom = _zoom;
+    _animEndZoom = targetZoom;
+    _animStartOffset = _offset;
+    _animEndOffset = targetOffset;
+    _zoomAnimController.forward(from: 0.0);
   }
 
   /// Centers the Infinite or Paged canvas smoothly onto [worldPoint].
@@ -1336,11 +1399,15 @@ class CanvasViewState extends State<CanvasView>
               ? controller.highlighterColor.withValues(alpha: 0.7)
               : controller.penColor.withValues(alpha: 0.85));
     _liveInk.zoomWindowBox =
-        (!_isInfinite && !controller.readerMode && controller.brushState.zoomWindowOpen)
+        (!_isInfinite &&
+                !_isPresenting &&
+                !controller.readerMode &&
+                controller.brushState.zoomWindowOpen)
             ? controller.brushState.zoomWindowBox
             : null;
     _liveInk.rulerState =
-        (!controller.readerMode &&
+        (!_isPresenting &&
+                !controller.readerMode &&
                 !controller.readOnly &&
                 controller.brushState.rulerOpen)
             ? controller.brushState.rulerState
@@ -1512,6 +1579,14 @@ class CanvasViewState extends State<CanvasView>
                 (previousViewport.center(Offset.zero) - previousOffset) / previousLastScale;
             final nextScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
             _offset = viewport.center(Offset.zero) - centerWorld * nextScale;
+            if (_isPresenting) {
+              final pres = widget.presentation!;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && widget.presentation == pres) {
+                  focusWorldRect(pres.currentCameraTarget);
+                }
+              });
+            }
           }
           _lastScale = _zoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble();
           _zoom = _lastScale;
@@ -1598,16 +1673,18 @@ class CanvasViewState extends State<CanvasView>
           }
         }
 
-        final cursor = switch (controller.tool) {
-          EditorTool.hand => SystemMouseCursors.grab,
-          EditorTool.select => SystemMouseCursors.basic,
-          EditorTool.textSelect => SystemMouseCursors.text,
-          EditorTool.pen ||
-          EditorTool.highlighter ||
-          EditorTool.eraser ||
-          EditorTool.shape ||
-          EditorTool.laser => SystemMouseCursors.precise,
-        };
+        final cursor = _isPresenting
+            ? SystemMouseCursors.grab
+            : switch (controller.tool) {
+                EditorTool.hand => SystemMouseCursors.grab,
+                EditorTool.select => SystemMouseCursors.basic,
+                EditorTool.textSelect => SystemMouseCursors.text,
+                EditorTool.pen ||
+                EditorTool.highlighter ||
+                EditorTool.eraser ||
+                EditorTool.shape ||
+                EditorTool.laser => SystemMouseCursors.precise,
+              };
         final searchHighlights = _searchHighlightsFor(page);
         final halo = controller.regionFocusHalo;
         final Rect? regionFocusRect =
@@ -1744,7 +1821,22 @@ class CanvasViewState extends State<CanvasView>
                   ),
                 ),
                 ),
-                if (!controller.readerMode &&
+                if (widget.presentation != null && _isInfinite)
+                  Positioned.fill(
+                    child: ListenableBuilder(
+                      listenable: widget.presentation!,
+                      builder: (context, _) => MindmapSpotlightVeilLayer(
+                        page: page,
+                        presentation: widget.presentation!,
+                        canvasOffset: _offset,
+                        scale: _lastScale,
+                        viewport: viewport,
+                        darkSurface: controller.paperTone.isDark,
+                      ),
+                    ),
+                  ),
+                if (widget.presentation == null &&
+                    !controller.readerMode &&
                     !controller.isInlineEditing &&
                     _isInfinite &&
                     controller.pageHasMindmapConnectors &&
@@ -1756,7 +1848,8 @@ class CanvasViewState extends State<CanvasView>
                     page: page,
                     viewport: viewport,
                   ),
-                if (!controller.readOnly &&
+                if (widget.presentation == null &&
+                    !controller.readOnly &&
                     !controller.readerMode &&
                     !controller.isInlineEditing &&
                     controller.hasSelection &&
@@ -1769,7 +1862,8 @@ class CanvasViewState extends State<CanvasView>
                     bounds: controller.selectionBounds!,
                     viewport: viewport,
                   ),
-                if (!controller.readOnly &&
+                if (widget.presentation == null &&
+                    !controller.readOnly &&
                     !controller.readerMode &&
                     controller.inlineEditingElementId != null &&
                     page.elementById(controller.inlineEditingElementId!)
@@ -1783,7 +1877,8 @@ class CanvasViewState extends State<CanvasView>
                     scale: _lastScale,
                     viewport: viewport,
                   ),
-                if ((controller.pageHasTapeStrokes ||
+                if (widget.presentation == null &&
+                    (controller.pageHasTapeStrokes ||
                         (_isInfinite && controller.hasFoldedMindmapBranches)) &&
                     !controller.isInlineEditing)
                   Positioned(
@@ -1857,7 +1952,8 @@ class CanvasViewState extends State<CanvasView>
                       ),
                     ),
                   ),
-                if (_isInfinite &&
+                if (widget.presentation == null &&
+                    _isInfinite &&
                     _minimapVisible &&
                     !controller.isInlineEditing &&
                     hasInfiniteContent(
@@ -2571,7 +2667,10 @@ class CanvasViewState extends State<CanvasView>
   // ---------------------------------------------------------------------------
 
   void _onPointerHover(PointerHoverEvent event) {
-    if (controller.isDisposed || controller.readOnly || controller.readerMode) {
+    if (_isPresenting ||
+        controller.isDisposed ||
+        controller.readOnly ||
+        controller.readerMode) {
       if (_hoverCursor != null) {
         _hoverCursor = null;
         _notifyLiveInk();
@@ -2719,6 +2818,7 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _panBy(Offset delta) {
+    _stopZoomAnimation();
     setState(() {
       if (_isInfinite) {
         _offset = _clampInfiniteOffset(_offset + delta, _lastScale);
@@ -2735,6 +2835,7 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _startViewGesture() {
+    _stopZoomAnimation();
     _cancelActiveGesture();
     final points = _touches.values.take(2).toList();
     if (points.length < 2) return;
@@ -2986,6 +3087,17 @@ class CanvasViewState extends State<CanvasView>
         _toolPointer = null;
         _toolKind = null;
       }
+      return;
+    }
+    // Presentation Mode enforces strict pan/pinch isolation: no ink, erasing,
+    // shapes, card moves, checkbox mutations, ruler drags, or double-tap edits.
+    if (_isPresenting) {
+      _stopZoomAnimation();
+      _handPointer = event.pointer;
+      _handDownLocal = event.localPosition;
+      _handMovedEnough = false;
+      _panLast = event.localPosition;
+      setState(() => _panning = true);
       return;
     }
     // Inverted stylus end acts as a temporary eraser without changing tool.
@@ -3468,7 +3580,7 @@ class CanvasViewState extends State<CanvasView>
       final localPosition = event.localPosition;
       setState(() => _panning = false);
       _resetHandGesture();
-      if (wasTap && controller.tool == EditorTool.hand) {
+      if (wasTap && !_isPresenting && controller.tool == EditorTool.hand) {
         _handleHandTap(localPosition);
       }
       return;
@@ -3574,7 +3686,10 @@ class CanvasViewState extends State<CanvasView>
     _touchTapMoved = false;
     _touchTapStarts.clear();
     if (moved || downAt == null || maxCount < 2 || maxCount > 3) return;
-    if (controller.isDisposed || controller.readOnly || controller.readerMode) {
+    if (_isPresenting ||
+        controller.isDisposed ||
+        controller.readOnly ||
+        controller.readerMode) {
       return;
     }
     if (DateTime.now().difference(downAt) > const Duration(milliseconds: 260)) {

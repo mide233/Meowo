@@ -1139,6 +1139,21 @@
     }
   },
   "cockpitContinueReading": "继续阅读",
+  "mindmapPresent": "导图演示与主动回忆",
+  "mindmapRecallMode": "主动回忆遮罩（费曼模式）",
+  "mindmapTapToRecall": "点击回忆",
+  "mindmapRevealCard": "揭示",
+  "mindmapPrevStep": "上一步",
+  "mindmapNextStep": "下一步",
+  "mindmapGenerateQuiz": "生成 FSRS-5 测验卡片",
+  "mindmapQuizCreated": "已从导图生成 {count} 张 FSRS-5 记忆卡",
+  "@mindmapQuizCreated": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapQuizUpToDate": "该导图的测验记忆卡均已在卡组中",
+  "mindmapQuizStudyNow": "立即复习",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

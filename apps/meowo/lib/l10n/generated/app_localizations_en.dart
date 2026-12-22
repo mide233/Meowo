@@ -2875,4 +2875,43 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cockpitContinueReading => 'Continue Reading';
+
+  @override
+  String get mindmapPresent => 'Present & Active Recall';
+
+  @override
+  String get mindmapRecallMode => 'Active-recall veil (Feynman mode)';
+
+  @override
+  String get mindmapTapToRecall => 'Tap to recall';
+
+  @override
+  String get mindmapRevealCard => 'Reveal';
+
+  @override
+  String get mindmapPrevStep => 'Previous step';
+
+  @override
+  String get mindmapNextStep => 'Next';
+
+  @override
+  String get mindmapGenerateQuiz => 'Generate FSRS-5 Quiz';
+
+  @override
+  String mindmapQuizCreated(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Created $count FSRS-5 flashcards from Mindmap',
+      one: 'Created 1 FSRS-5 flashcard from Mindmap',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mindmapQuizUpToDate =>
+      'All Mindmap quiz cards are already in your deck';
+
+  @override
+  String get mindmapQuizStudyNow => 'Study Now';
 }
