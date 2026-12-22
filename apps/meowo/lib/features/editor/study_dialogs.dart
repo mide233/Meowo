@@ -81,7 +81,7 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final width = (screenWidth - 96).clamp(220.0, 320.0).toDouble();
+    final width = (screenWidth - 48).clamp(240.0, 368.0).toDouble();
     return AlertDialog(
       key: const ValueKey('page-background-dialog'),
       scrollable: true,

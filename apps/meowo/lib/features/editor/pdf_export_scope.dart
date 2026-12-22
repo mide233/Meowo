@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/export_models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 
 /// Stable key for a scope choice chip in [PdfExportScopeDialog].
@@ -233,7 +234,13 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
     final allCount = _countFor(PdfExportScope.all);
     final currentCount = _countFor(PdfExportScope.current);
     return AlertDialog(
-      title: Text(l10n.exportPdfTitle),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.picture_as_pdf_outlined,
+        title: l10n.exportPdfTitle,
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -278,19 +285,25 @@ class _PdfExportScopeDialogState extends State<PdfExportScopeDialog> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              if (_scope == PdfExportScope.custom)
-                TextField(
-                  key: kPdfExportRangeFieldKey,
-                  controller: _rangeController,
-                  decoration: InputDecoration(
-                    hintText: l10n.exportRangeHint,
-                    errorText: error == null ? null : _rangeError(l10n, error),
+              MeowoReveal(
+                visible: _scope == PdfExportScope.custom,
+                slideOffset: const Offset(0, -0.1),
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: TextField(
+                    key: kPdfExportRangeFieldKey,
+                    controller: _rangeController,
+                    decoration: InputDecoration(
+                      hintText: l10n.exportRangeHint,
+                      errorText: error == null ? null : _rangeError(l10n, error),
+                    ),
+                    onChanged: (_) {
+                      if (_error != null) setState(() => _error = null);
+                    },
                   ),
-                  onChanged: (_) {
-                    if (_error != null) setState(() => _error = null);
-                  },
                 ),
+              ),
               if (_scope != PdfExportScope.custom && error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),

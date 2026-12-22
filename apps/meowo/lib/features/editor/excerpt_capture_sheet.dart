@@ -617,23 +617,33 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
           const SizedBox(height: 10),
           Flexible(
             child: SingleChildScrollView(
-              child: switch (_tab) {
-                ExcerptCaptureTab.memo => _buildMemoTab(
-                  context,
-                  l10n,
-                  scheme,
-                  existingTags,
+              child: MeowoFadeThrough(
+                duration: MeowoMotion.enterFast,
+                child: KeyedSubtree(
+                  key: ValueKey(_tab),
+                  child: switch (_tab) {
+                    ExcerptCaptureTab.memo => _buildMemoTab(
+                      context,
+                      l10n,
+                      scheme,
+                      existingTags,
+                    ),
+                    ExcerptCaptureTab.todo => _buildTodoTab(
+                      context,
+                      l10n,
+                      scheme,
+                      todoLists,
+                      today,
+                      tomorrow,
+                    ),
+                    ExcerptCaptureTab.note => _buildNoteTab(
+                      context,
+                      l10n,
+                      scheme,
+                    ),
+                  },
                 ),
-                ExcerptCaptureTab.todo => _buildTodoTab(
-                  context,
-                  l10n,
-                  scheme,
-                  todoLists,
-                  today,
-                  tomorrow,
-                ),
-                ExcerptCaptureTab.note => _buildNoteTab(context, l10n, scheme),
-              },
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -648,13 +658,16 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
               FilledButton.icon(
                 key: const ValueKey('excerpt-capture-submit'),
                 onPressed: _canSubmit ? _submit : null,
-                icon: Icon(
-                  switch (_tab) {
-                    ExcerptCaptureTab.memo => Icons.send_rounded,
-                    ExcerptCaptureTab.todo => Icons.check_rounded,
-                    ExcerptCaptureTab.note => Icons.arrow_forward_rounded,
-                  },
-                  size: 17,
+                icon: MeowoIconSwap(
+                  child: Icon(
+                    switch (_tab) {
+                      ExcerptCaptureTab.memo => Icons.send_rounded,
+                      ExcerptCaptureTab.todo => Icons.check_rounded,
+                      ExcerptCaptureTab.note => Icons.arrow_forward_rounded,
+                    },
+                    key: ValueKey(_tab),
+                    size: 17,
+                  ),
                 ),
                 label: Text(l10n.captureSendButton),
               ),
@@ -706,11 +719,17 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
               ),
             ),
             const SizedBox(width: 6),
-            IconButton.filledTonal(
-              tooltip: l10n.create,
-              visualDensity: VisualDensity.compact,
-              onPressed: _commitTagInput,
-              icon: const Icon(Icons.add, size: 18),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _tagInputController,
+              builder: (context, value, _) {
+                final hasTag = value.text.trim().isNotEmpty;
+                return IconButton.filledTonal(
+                  tooltip: l10n.create,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: hasTag ? _commitTagInput : null,
+                  icon: const Icon(Icons.add, size: 18),
+                );
+              },
             ),
           ],
         ),

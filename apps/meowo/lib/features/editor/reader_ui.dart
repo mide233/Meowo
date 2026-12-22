@@ -1510,7 +1510,13 @@ class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
     final scheme = Theme.of(context).colorScheme;
     final canOpen = isOpenableExternalUrl(widget.url);
     return AlertDialog(
-      title: Text(l10n.externalLinkTitle),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.open_in_new_rounded,
+        title: l10n.externalLinkTitle,
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1518,9 +1524,22 @@ class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
           children: [
             Text(l10n.externalLinkBody),
             const SizedBox(height: 12),
-            SelectableText(
-              widget.url,
-              key: const ValueKey('external-link-url'),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: MeowoSurface.floatingTileColor(scheme),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: MeowoSurface.dividerColor(scheme),
+                  width: 0.8,
+                ),
+              ),
+              child: SelectableText(
+                widget.url,
+                key: const ValueKey('external-link-url'),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+              ),
             ),
             if (_openFailed) ...[
               const SizedBox(height: 10),
@@ -1626,33 +1645,40 @@ class _ReaderThemeSwatchRow extends StatelessWidget {
         button: true,
         selected: selected,
         label: label,
-        child: InkWell(
-          key: ValueKey('reader-theme-${theme.name}'),
-          customBorder: const CircleBorder(),
-          onTap: () {
-            unawaited(HapticFeedback.selectionClick());
-            onSelect(theme);
-          },
-          child: SizedBox(
-            width: 40,
-            height: 40,
-            child: Center(
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: fill,
-                  border: Border.all(
-                    color: selected
-                        ? scheme.primary
-                        : MeowoSurface.dividerColor(scheme),
-                    width: selected ? 2.2 : 1.0,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('reader-theme-${theme.name}'),
+            customBorder: const CircleBorder(),
+            onTap: () {
+              unawaited(HapticFeedback.selectionClick());
+              onSelect(theme);
+            },
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.exitFast,
+                  curve: Curves.easeOutCubic,
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: fill,
+                    border: Border.all(
+                      color: selected
+                          ? scheme.primary
+                          : MeowoSurface.dividerColor(scheme),
+                      width: selected ? 2.2 : 1.0,
+                    ),
                   ),
+                  child: selected
+                      ? Icon(Icons.check, size: 15, color: checkColor)
+                      : null,
                 ),
-                child: selected
-                    ? Icon(Icons.check, size: 15, color: checkColor)
-                    : null,
               ),
             ),
           ),
@@ -1706,7 +1732,7 @@ class _ReaderLayoutSelectorRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: MeowoSurface.blockColor(scheme),
+        color: MeowoSurface.floatingTileColor(scheme),
         borderRadius: BorderRadius.circular(MeowoRadius.md),
       ),
       child: Row(
