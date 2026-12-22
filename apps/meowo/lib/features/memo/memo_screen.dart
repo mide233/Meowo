@@ -1199,7 +1199,9 @@ class MemoScreenState extends State<MemoScreen> {
     final scheme = theme.colorScheme;
     final bubbleStyleSheet = _bubbleStyleSheetFor(theme);
     final width = MediaQuery.sizeOf(context).width;
-    final wide = widget.showPortraitChrome ? width >= 900 : false;
+    final wide = !widget.showWideSidebar ||
+        (widget.showPortraitChrome && width >= 900);
+    final compactWide = width < 960;
 
     return ListenableBuilder(
       listenable: memoController,
@@ -1232,7 +1234,12 @@ class MemoScreenState extends State<MemoScreen> {
                 const MeowoReadOnlyBanner(),
               if (wide) ...[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
+                  padding: EdgeInsets.fromLTRB(
+                    compactWide ? 16 : 28,
+                    compactWide ? 12 : 22,
+                    compactWide ? 16 : 28,
+                    compactWide ? 6 : 10,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -1275,7 +1282,7 @@ class MemoScreenState extends State<MemoScreen> {
                       _buildPinFilterSwitch(context),
                       const SizedBox(width: 10),
                       SizedBox(
-                        width: 240,
+                        width: compactWide ? 176 : 240,
                         child: _buildSearchField(context),
                       ),
                       if (widget.showWideSidebar) ...[

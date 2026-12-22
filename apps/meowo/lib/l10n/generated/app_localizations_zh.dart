@@ -1792,7 +1792,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoEmptyTitle => '一切井然有序';
 
   @override
-  String get todoEmptyBody => '在下方输入框添加待办任务，开始规划你的一天。';
+  String get todoEmptyBody => '在下方添加待办任务，规划你的每一天。';
 
   @override
   String get todoAddToMyDay => '添加到「我的一天」';

@@ -354,6 +354,9 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
+  Map<String, String> listSettingsSync({String prefix = ''}) => const {};
+
+  @override
   Future<PageModel> getPageAsync(
     String documentId, {
     String? pageId,

@@ -652,6 +652,57 @@ class MeowoRepository {
     );
   }
 
+  /// Synchronously fetches all settings matching [prefix] (defaults to global
+  /// `settings` table rows, excluding `reading.` / `bookmarks.`) in bounded
+  /// pages so [EditorController.initialize] pays 1 FFI round-trip instead of 9.
+  Map<String, String> listSettingsSync({String prefix = ''}) {
+    final items = <String, String>{};
+    var offset = 0;
+    for (var page = 0; page < 20; page++) {
+      final result = _call('list_settings', {
+        'prefix': prefix,
+        'offset': offset,
+      });
+      final ({List<MapEntry<String, String>> items, bool truncated}) parsed;
+      try {
+        parsed = _parseListSettingsPage(result);
+      } on FormatException catch (error) {
+        throw MeowoException(
+          'bad_core',
+          'Invalid list_settings response: ${error.message}',
+        );
+      }
+      for (final entry in parsed.items) {
+        if (items.containsKey(entry.key)) {
+          throw MeowoException(
+            'bad_core',
+            'Invalid list_settings response: duplicate key',
+          );
+        }
+        items[entry.key] = entry.value;
+      }
+      if (!parsed.truncated) return items;
+      if (parsed.items.isEmpty) {
+        throw MeowoException(
+          'bad_core',
+          'Invalid list_settings response: truncated page made no progress',
+        );
+      }
+      final nextOffset = offset + parsed.items.length;
+      if (nextOffset <= offset || nextOffset > _maxSettingsOffset) {
+        throw MeowoException(
+          'bad_core',
+          'Invalid list_settings response: offset out of range',
+        );
+      }
+      offset = nextOffset;
+    }
+    throw MeowoException(
+      'bad_core',
+      'Invalid list_settings response: pagination limit exceeded',
+    );
+  }
+
   PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
     final args = <String, dynamic>{
       'documentId': documentId,

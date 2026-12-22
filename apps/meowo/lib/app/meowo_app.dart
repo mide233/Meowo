@@ -975,6 +975,7 @@ class _MeowoShellState extends State<MeowoShell>
                     ];
                     final pickedId = await showModalBottomSheet<String>(
                       context: context,
+                      useSafeArea: true,
                       showDragHandle: true,
                       builder: (sheetCtx) => SafeArea(
                         child: ConstrainedBox(
@@ -1290,6 +1291,7 @@ class _MeowoShellState extends State<MeowoShell>
               viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
           final useTabletFadeThrough = viewportWidth >= 760;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+          final viewportHeight = MediaQuery.sizeOf(context).height;
           final pageColor = MeowoSurface.pageColor(Theme.of(context).colorScheme);
           final libraryContent = RepaintBoundary(
             child: KeyedSubtree(
@@ -1298,7 +1300,7 @@ class _MeowoShellState extends State<MeowoShell>
                 key: _homeHostKey,
                 workspace: workspace,
                 topTabsBar: libTabs,
-                wide: viewportWidth >= 760,
+                wide: viewportWidth >= 760 && viewportWidth > viewportHeight,
                 keyboardOpen: keyboardOpen,
               ),
             ),
@@ -2776,6 +2778,13 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          MeowoReveal(
+            visible: widget.topTabsBar != null,
+            slideOffset: const Offset(0, -0.25),
+            alignment: Alignment.topCenter,
+            enterDuration: Duration.zero,
+            child: widget.topTabsBar ?? const SizedBox.shrink(),
+          ),
           if (widget.workspace.readOnly) const MeowoReadOnlyBanner(),
           // Shared persistent top bar + search pill: stay rock-steady across
           // Library / To Do / Memos transitions while only the page content

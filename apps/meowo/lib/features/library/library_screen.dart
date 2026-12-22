@@ -263,7 +263,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         }
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
-        final wide = width >= 900;
+        final wide = !widget.showWideSidebar || width >= 900;
         final reduced = MeowoMotion.reduce(context);
         final content = PopScope(
           canPop: !_selecting,
@@ -739,12 +739,18 @@ class LibraryScreenState extends State<LibraryScreen> {
     final title = _currentLocationTitle(context);
     final count = workspace.documents.length;
     final destKey = _loadedDestKey;
+    final compactWide = MediaQuery.sizeOf(context).width < 960;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
         Padding(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
+          padding: EdgeInsets.fromLTRB(
+            compactWide ? 16 : 28,
+            compactWide ? 12 : 22,
+            compactWide ? 16 : 28,
+            compactWide ? 6 : 10,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -776,12 +782,15 @@ class LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
-              SizedBox(width: 248, child: _searchField(context)),
+              SizedBox(
+                width: compactWide ? 184 : 248,
+                child: _searchField(context),
+              ),
               const SizedBox(width: 8),
               _organizeMenuButton(context),
               if (!workspace.readOnly) ...[
                 const SizedBox(width: 8),
-                _newButton(context),
+                _newButton(context, compact: compactWide),
               ],
             ],
           ),
@@ -1053,7 +1062,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     }
     final snippetExtent = snippetsActive ? 38.0 * textScale + 12.0 : 0.0;
     final baseExtent = columns == 1 ? 210.0 : 254.0;
-    final cardExtent = baseExtent + (textScale - 1.0) * 96.0 + snippetExtent;
+    final cardExtent = baseExtent + (textScale - 1.0) * 112.0 + snippetExtent;
     return SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: columns,
       mainAxisSpacing: 12,
@@ -2867,17 +2876,23 @@ class _DocumentCard extends StatelessWidget {
     Widget buildMetaSection({
       Widget? trailingActions,
       double bodyEndInset = 0.0,
-    }) => Column(
+    }) {
+      final allowTwoLineTitle =
+          trailingActions != null &&
+          MediaQuery.textScalerOf(context).scale(1.0) < 1.65;
+      return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: allowTwoLineTitle
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
             Expanded(
               child: Text(
                 document.title,
-                maxLines: 1,
+                maxLines: allowTwoLineTitle ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
@@ -3001,6 +3016,7 @@ class _DocumentCard extends StatelessWidget {
         ),
       ],
     );
+    }
 
     if (heroSpotlight) {
       final percent = hasProgress

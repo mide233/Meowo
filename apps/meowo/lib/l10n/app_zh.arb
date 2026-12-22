@@ -581,7 +581,7 @@
     }
   },
   "todoEmptyTitle": "一切井然有序",
-  "todoEmptyBody": "在下方输入框添加待办任务，开始规划你的一天。",
+  "todoEmptyBody": "在下方添加待办任务，规划你的每一天。",
   "todoAddToMyDay": "添加到「我的一天」",
   "todoRemoveFromMyDay": "移出「我的一天」",
   "todoAddedToMyDay": "已加入我的一天",

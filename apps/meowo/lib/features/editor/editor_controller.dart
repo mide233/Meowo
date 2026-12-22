@@ -1317,13 +1317,21 @@ class EditorController extends ChangeNotifier {
       _readerMode = true;
       _tool = EditorTool.hand;
     }
-    _loadReaderLayoutFromStorage();
-    _loadReadingThemeFromStorage();
-    _loadPaperToneFromStorage();
+    Map<String, String>? prefetchedSettings;
+    if (repository.runtimeType == MeowoRepository) {
+      try {
+        prefetchedSettings = repository.listSettingsSync();
+      } catch (_) {
+        prefetchedSettings = null;
+      }
+    }
+    _loadReaderLayoutFromStorage(prefetchedSettings);
+    _loadReadingThemeFromStorage(prefetchedSettings);
+    _loadPaperToneFromStorage(prefetchedSettings);
     _loadBookmarksFromStorage();
-    _loadRecentColorsFromStorage();
-    _loadInkGesturePrefsFromStorage();
-    _loadCustomStampsFromStorage();
+    _loadRecentColorsFromStorage(prefetchedSettings);
+    _loadInkGesturePrefsFromStorage(prefetchedSettings);
+    _loadCustomStampsFromStorage(prefetchedSettings);
     final startIndex = _meta.isBook ? _savedReadingStartIndex() : 0;
     try {
       _setPageModelFromSource(startIndex);
@@ -1945,9 +1953,14 @@ class EditorController extends ChangeNotifier {
   PaperTone _paperTone = PaperTone.paper;
   PaperTone get paperTone => _paperTone;
 
-  void _loadPaperToneFromStorage() {
+  String? _readSetting(String key, Map<String, String>? prefetched) =>
+      prefetched != null ? prefetched[key] : repository.getSetting(key);
+
+  void _loadPaperToneFromStorage([Map<String, String>? prefetched]) {
     try {
-      _paperTone = decodePaperTone(repository.getSetting(paperToneSettingKey));
+      _paperTone = decodePaperTone(
+        _readSetting(paperToneSettingKey, prefetched),
+      );
     } catch (_) {
       _paperTone = PaperTone.paper;
     }
@@ -2263,14 +2276,14 @@ class EditorController extends ChangeNotifier {
     return count;
   }
 
-  void _loadReadingThemeFromStorage() {
+  void _loadReadingThemeFromStorage([Map<String, String>? prefetched]) {
     if (!_meta.isBook) {
       _readingTheme = ReadingTheme.paper;
       return;
     }
     try {
       _readingTheme = decodeReadingTheme(
-        repository.getSetting(readerThemeSettingKey),
+        _readSetting(readerThemeSettingKey, prefetched),
       );
     } catch (_) {
       _readingTheme = ReadingTheme.paper;
@@ -2293,14 +2306,14 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
-  void _loadReaderLayoutFromStorage() {
+  void _loadReaderLayoutFromStorage([Map<String, String>? prefetched]) {
     if (!_meta.isBook) {
       _readerLayout = ReaderLayout.paged;
       return;
     }
     try {
       _readerLayout = decodeReaderLayout(
-        repository.getSetting(readerLayoutSettingKey),
+        _readSetting(readerLayoutSettingKey, prefetched),
       );
     } catch (_) {
       _readerLayout = ReaderLayout.paged;
@@ -4539,10 +4552,10 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
-  void _loadRecentColorsFromStorage() {
+  void _loadRecentColorsFromStorage([Map<String, String>? prefetched]) {
     _recentColors.clear();
     try {
-      final raw = repository.getSetting(editorRecentColorsKey);
+      final raw = _readSetting(editorRecentColorsKey, prefetched);
       _recentColors.addAll(decodeRecentColors(raw));
     } catch (_) {
       _recentColors.clear();
@@ -4583,26 +4596,26 @@ class EditorController extends ChangeNotifier {
     return assigned;
   }
 
-  void _loadInkGesturePrefsFromStorage() {
+  void _loadInkGesturePrefsFromStorage([Map<String, String>? prefetched]) {
     var scribble = true;
     var straightHl = true;
     var multiFinger = true;
     var quickShape = true;
     try {
       scribble = decodeBoolSetting(
-        repository.getSetting(editorScribbleToEraseKey),
+        _readSetting(editorScribbleToEraseKey, prefetched),
         fallback: true,
       );
       straightHl = decodeBoolSetting(
-        repository.getSetting(editorSmartStraightHighlighterKey),
+        _readSetting(editorSmartStraightHighlighterKey, prefetched),
         fallback: true,
       );
       multiFinger = decodeBoolSetting(
-        repository.getSetting(editorMultiFingerGesturesKey),
+        _readSetting(editorMultiFingerGesturesKey, prefetched),
         fallback: true,
       );
       quickShape = decodeBoolSetting(
-        repository.getSetting(editorQuickShapeKey),
+        _readSetting(editorQuickShapeKey, prefetched),
         fallback: true,
       );
     } catch (_) {}
@@ -4659,10 +4672,10 @@ class EditorController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void _loadCustomStampsFromStorage() {
+  void _loadCustomStampsFromStorage([Map<String, String>? prefetched]) {
     _customStamps.clear();
     try {
-      final raw = repository.getSetting(customStampsSettingKey);
+      final raw = _readSetting(customStampsSettingKey, prefetched);
       _customStamps.addAll(decodeCustomStamps(raw));
     } catch (_) {
       _customStamps.clear();

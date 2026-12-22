@@ -1965,95 +1965,115 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         if (todo.readOnly && (wide || widget.showPortraitChrome))
           const MeowoReadOnlyBanner(),
         if (wide) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        heading,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isMyDayView
-                            ? '$today · ${todoCountText(l10n, displayTotalCount)}'
-                            : todoCountText(l10n, displayTotalCount),
-                        style: MeowoType.captionStyle(
-                          scheme.onSurfaceVariant,
-                          tabularFigures: true,
-                        ),
-                      ),
-                    ],
-                  ),
+          Builder(
+            builder: (context) {
+              final compactWide = MediaQuery.sizeOf(context).width < 960;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  compactWide ? 16 : 28,
+                  compactWide ? 12 : 22,
+                  compactWide ? 16 : 28,
+                  compactWide ? 6 : 10,
                 ),
-                if (!todo.readOnly &&
-                    !_showEmbeddedView &&
-                    displayTotalCount > 0) ...[
-                  IconButton(
-                    key: const ValueKey('todo-select-toggle'),
-                    tooltip: effectiveSelectionMode ? l10n.close : l10n.select,
-                    onPressed: effectiveSelectionMode
-                        ? _exitSelectionMode
-                        : _enterSelectionMode,
-                    icon: Icon(
-                      effectiveSelectionMode
-                          ? Icons.close_rounded
-                          : Icons.checklist_rounded,
-                      size: MeowoIconSize.md,
-                      color: effectiveSelectionMode ? scheme.primary : null,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            heading,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isMyDayView
+                                ? '$today · ${todoCountText(l10n, displayTotalCount)}'
+                                : todoCountText(l10n, displayTotalCount),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeowoType.captionStyle(
+                              scheme.onSurfaceVariant,
+                              tabularFigures: true,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                _buildCompletionRing(
-                  context,
-                  completedCount: displayCompletedCount,
-                  totalCount: displayTotalCount,
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 240,
-                  child: _buildSearchField(context),
-                ),
-                if (!todo.readOnly && selectedList != null) ...[
-                  const SizedBox(width: 8),
-                  MeowoAnchoredMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, size: MeowoIconSize.md),
-                    onSelected: (v) {
-                      if (v == 'rename') {
-                        unawaited(_showCreateListDialog(existing: selectedList));
-                      } else if (v == 'delete') {
-                        unawaited(_confirmDeleteList(selectedList));
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        value: 'rename',
-                        child: MeowoMenuRow(
-                          icon: Icons.drive_file_rename_outline,
-                          label: l10n.todoRenameList,
+                    if (!todo.readOnly &&
+                        !_showEmbeddedView &&
+                        displayTotalCount > 0) ...[
+                      IconButton(
+                        key: const ValueKey('todo-select-toggle'),
+                        tooltip: effectiveSelectionMode
+                            ? l10n.close
+                            : l10n.select,
+                        onPressed: effectiveSelectionMode
+                            ? _exitSelectionMode
+                            : _enterSelectionMode,
+                        icon: Icon(
+                          effectiveSelectionMode
+                              ? Icons.close_rounded
+                              : Icons.checklist_rounded,
+                          size: MeowoIconSize.md,
+                          color: effectiveSelectionMode ? scheme.primary : null,
                         ),
                       ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: MeowoMenuRow(
-                          icon: Icons.delete_outline,
-                          label: l10n.todoDeleteList,
-                          destructive: true,
+                      const SizedBox(width: 4),
+                    ],
+                    _buildCompletionRing(
+                      context,
+                      completedCount: displayCompletedCount,
+                      totalCount: displayTotalCount,
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: compactWide ? 176 : 240,
+                      child: _buildSearchField(context),
+                    ),
+                    if (!todo.readOnly && selectedList != null) ...[
+                      const SizedBox(width: 8),
+                      MeowoAnchoredMenuButton<String>(
+                        tooltip: l10n.more,
+                        icon: const Icon(
+                          Icons.more_vert,
+                          size: MeowoIconSize.md,
                         ),
+                        onSelected: (v) {
+                          if (v == 'rename') {
+                            unawaited(
+                              _showCreateListDialog(existing: selectedList),
+                            );
+                          } else if (v == 'delete') {
+                            unawaited(_confirmDeleteList(selectedList));
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'rename',
+                            child: MeowoMenuRow(
+                              icon: Icons.drive_file_rename_outline,
+                              label: l10n.todoRenameList,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: MeowoMenuRow(
+                              icon: Icons.delete_outline,
+                              label: l10n.todoDeleteList,
+                              destructive: true,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-              ],
-            ),
+                  ],
+                ),
+              );
+            },
           ),
         ] else ...[
           if (widget.showPortraitChrome) ...[
@@ -2173,6 +2193,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 if (!todo.readOnly && selectedList != null) ...[
                   const SizedBox(width: 4),
                   MeowoAnchoredMenuButton<String>(
+                    tooltip: l10n.more,
                     icon: const Icon(Icons.more_horiz, size: MeowoIconSize.md),
                     iconConstraints: MeowoControl.toolbarIconConstraints,
                     onSelected: (v) {
@@ -2449,7 +2470,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         return LayoutBuilder(
           builder: (context, constraints) {
             final availW = constraints.maxWidth;
-            final wide = widget.showPortraitChrome ? availW >= 720 : false;
+            final wide = !widget.showWideSidebar ||
+                (widget.showPortraitChrome && availW >= 720);
             final inlineDetail = wide && availW >= 980;
             final selectedTask = _selectedTaskId == null
                 ? null
