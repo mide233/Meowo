@@ -160,22 +160,9 @@ void main() {
       );
       expect(md, contains('# Relativity — Highlights'));
       expect(md, contains('> '));
-
-      final clozes = harvestStudyTapeClozes(
-        page: page,
-        lines: [line],
-        documentId: 'doc-1',
-        documentTitle: 'Relativity',
-        pageIndex: 0,
-        pageLabel: '1',
-      );
-      expect(clozes.length, 1);
-      expect(clozes.first.fromStudyTape, isTrue);
-      expect(clozes.first.frontPrompt, contains('{{c1::'));
-      expect(clozes.first.backAnswer, contains('mass'));
     });
 
-    testWidgets('BacklinksInspectorTab aggregates linked Flashcards, Memos & Todos and filters by page', (tester) async {
+    testWidgets('BacklinksInspectorTab aggregates linked Memos & Todos and filters by page', (tester) async {
       final harness = await tester.runAsync(createHarness);
       addTearDown(() async {
         await tester.runAsync(harness!.dispose);
@@ -192,11 +179,6 @@ void main() {
         await ctrl.jumpToPage(0);
         await ctrl.flush();
 
-        harness.repository.createFlashcard(
-          frontMarkdown: 'What is LTP?',
-          backMarkdown: 'Long-term potentiation',
-          sourceRef: SourceRef(documentId: docId, pageIndex: 0, pageLabel: '1'),
-        );
         harness.repository.createMemo(
           basicMarkdown: 'Hippocampus consolidation note',
           sourceRef: SourceRef(documentId: docId, pageIndex: 1, pageLabel: '2'),
@@ -221,10 +203,9 @@ void main() {
       for (var i = 0; i < 25; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
         await tester.pump();
-        if (find.text('What is LTP?').evaluate().isNotEmpty) break;
+        if (find.text('Re-read synaptic plasticity chapter').evaluate().isNotEmpty) break;
       }
 
-      expect(find.text('What is LTP?'), findsOneWidget);
       expect(find.text('Hippocampus consolidation note'), findsOneWidget);
       expect(find.text('Re-read synaptic plasticity chapter'), findsOneWidget);
 
@@ -236,7 +217,6 @@ void main() {
         await tester.pump();
         if (find.text('Hippocampus consolidation note').evaluate().isEmpty) break;
       }
-      expect(find.text('What is LTP?'), findsOneWidget);
       expect(find.text('Re-read synaptic plasticity chapter'), findsOneWidget);
       expect(find.text('Hippocampus consolidation note'), findsNothing);
     });

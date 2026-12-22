@@ -31,7 +31,6 @@ import 'reader_text_selection.dart';
 import 'reading_pace.dart';
 import 'stamp_library.dart';
 import 'study_board_logic.dart';
-import '../study/image_occlusion_card.dart';
 import 'wiki_link_parser.dart';
 
 enum EditorTool { pen, highlighter, eraser, select, textSelect, hand, shape, laser }
@@ -5827,56 +5826,6 @@ class EditorController extends ChangeNotifier {
       if (!layer.visible) continue;
       for (final el in layer.elements) {
         if (el is TextElement && _selectedIds.contains(el.id)) {
-          out.add(el);
-        }
-      }
-    }
-    return out;
-  }
-
-  /// Fast short-circuiting check for whether any selected [ImageElement] has
-  /// at least one overlapping visible Study Tape mask (safe to call in build).
-  bool get hasSelectedOcclusionImage {
-    final page = _page;
-    if (page == null || _selectedIds.isEmpty || !pageHasTapeStrokes) {
-      return false;
-    }
-    for (final layer in page.layers) {
-      if (!layer.visible) continue;
-      for (final el in layer.elements) {
-        if (el is ImageElement &&
-            _selectedIds.contains(el.id) &&
-            collectStudyTapeMasksForImage(
-              page,
-              el,
-              stopAfterFirst: true,
-            ).isNotEmpty) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /// Selected [ImageElement] diagrams that have at least one overlapping
-  /// visible Study Tape (`BrushKind.tape`) stroke ready to convert into
-  /// Image-Occlusion SM-2 flashcards.
-  List<ImageElement> get selectedOcclusionImages {
-    final page = _page;
-    if (page == null || _selectedIds.isEmpty || !pageHasTapeStrokes) {
-      return const [];
-    }
-    final out = <ImageElement>[];
-    for (final layer in page.layers) {
-      if (!layer.visible) continue;
-      for (final el in layer.elements) {
-        if (el is ImageElement &&
-            _selectedIds.contains(el.id) &&
-            collectStudyTapeMasksForImage(
-              page,
-              el,
-              stopAfterFirst: true,
-            ).isNotEmpty) {
           out.add(el);
         }
       }

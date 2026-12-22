@@ -28,8 +28,6 @@ class DocumentNavPanel extends StatelessWidget {
     this.onSelectPage,
     this.onOpenMemo,
     this.onOpenDocument,
-    this.onOpenLocalGraph,
-    this.onReviewFlashcards,
     this.onSynthesizeMindmap,
     this.docked = false,
   });
@@ -41,8 +39,6 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
-  final VoidCallback? onOpenLocalGraph;
-  final VoidCallback? onReviewFlashcards;
   final SynthesizeMindmapCallback? onSynthesizeMindmap;
   final bool docked;
 
@@ -262,8 +258,6 @@ class DocumentNavPanel extends StatelessWidget {
                           onSelectPage: docked ? onSelectPage : null,
                           onOpenMemo: onOpenMemo,
                           onOpenDocument: onOpenDocument,
-                          onOpenLocalGraph: onOpenLocalGraph,
-                          onReviewFlashcards: onReviewFlashcards,
                           keepOpenOnNavigate: docked,
                         ),
                       ),
@@ -300,8 +294,6 @@ class DocumentNavPanel extends StatelessWidget {
                           onSelectPage: docked ? onSelectPage : null,
                           onOpenMemo: onOpenMemo,
                           onOpenDocument: onOpenDocument,
-                          onOpenLocalGraph: onOpenLocalGraph,
-                          onReviewFlashcards: onReviewFlashcards,
                           keepOpenOnNavigate: docked,
                         ),
                       ),
@@ -324,8 +316,6 @@ Future<int?> showDocumentNavigationSideSheet(
   ValueChanged<DocumentNavTab>? onTabChanged,
   ValueChanged<String>? onOpenMemo,
   ValueChanged<String>? onOpenDocument,
-  VoidCallback? onOpenLocalGraph,
-  VoidCallback? onReviewFlashcards,
   SynthesizeMindmapCallback? onSynthesizeMindmap,
 }) {
   final reduced = MeowoMotion.reduce(context);
@@ -352,8 +342,6 @@ Future<int?> showDocumentNavigationSideSheet(
           onTabChanged: onTabChanged,
           onOpenMemo: onOpenMemo,
           onOpenDocument: onOpenDocument,
-          onOpenLocalGraph: onOpenLocalGraph,
-          onReviewFlashcards: onReviewFlashcards,
           onSynthesizeMindmap: onSynthesizeMindmap,
         );
       },
@@ -388,8 +376,6 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     this.onTabChanged,
     this.onOpenMemo,
     this.onOpenDocument,
-    this.onOpenLocalGraph,
-    this.onReviewFlashcards,
     this.onSynthesizeMindmap,
   });
 
@@ -398,8 +384,6 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   final ValueChanged<DocumentNavTab>? onTabChanged;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
-  final VoidCallback? onOpenLocalGraph;
-  final VoidCallback? onReviewFlashcards;
   final SynthesizeMindmapCallback? onSynthesizeMindmap;
 
   @override
@@ -440,8 +424,6 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 tab: _tab,
                 onOpenMemo: widget.onOpenMemo,
                 onOpenDocument: widget.onOpenDocument,
-                onOpenLocalGraph: widget.onOpenLocalGraph,
-                onReviewFlashcards: widget.onReviewFlashcards,
                 onSynthesizeMindmap: widget.onSynthesizeMindmap,
                 onTabChanged: (next) {
                   if (next != _tab) {

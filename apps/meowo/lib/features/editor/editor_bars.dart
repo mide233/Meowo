@@ -1363,7 +1363,6 @@ class TextSelectionBar extends StatelessWidget {
     this.onQuote,
     this.onSaveToMemo,
     this.onAddToTodo,
-    this.onMakeFlashcard,
     this.onPinToStudyBoard,
   });
 
@@ -1375,7 +1374,6 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback? onQuote;
   final VoidCallback? onSaveToMemo;
   final VoidCallback? onAddToTodo;
-  final VoidCallback? onMakeFlashcard;
   final VoidCallback? onPinToStudyBoard;
 
   @override
@@ -1481,13 +1479,6 @@ class TextSelectionBar extends StatelessWidget {
                   tooltip: l10n.addToTodo,
                   onPressed: hasText ? onAddToTodo : null,
                   icon: const Icon(Icons.add_task_rounded, size: 19),
-                ),
-              if (!controller.readOnly && onMakeFlashcard != null)
-                IconButton(
-                  key: const ValueKey('text-selection-flashcard'),
-                  tooltip: l10n.studyAddFlashcard,
-                  onPressed: hasText ? onMakeFlashcard : null,
-                  icon: const Icon(Icons.style_outlined, size: 19),
                 ),
               if (!controller.readOnly && onPinToStudyBoard != null)
                 IconButton(

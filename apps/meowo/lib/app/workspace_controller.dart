@@ -15,9 +15,6 @@ import '../features/editor/book_region_snapshot.dart';
 import '../features/editor/book_mindmap_synthesizer.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
-import '../features/study/focus_timer.dart';
-import '../features/study/knowledge_digest_harvester.dart';
-import '../features/study/study_activity_ledger.dart';
 import '../features/todo/embedded_task_harvester.dart';
 import '../features/todo/todo_controller.dart';
 
@@ -39,19 +36,7 @@ class _SignalNotifier extends ChangeNotifier {
 const double kSplitScreenMinWidth = 680.0;
 
 class WorkspaceController extends ChangeNotifier {
-  WorkspaceController({required this.repository}) {
-    focusTimer.addCompletedListener(() {
-      if (_disposed) return;
-      final mins = (focusTimer.totalSeconds / 60.0).round();
-      if (mins > 0) {
-        StudyActivityLedger.recordFocusMinutes(
-          repository,
-          mins,
-          readOnly: readOnly,
-        );
-      }
-    });
-  }
+  WorkspaceController({required this.repository});
 
   final MeowoRepository repository;
 
@@ -127,9 +112,7 @@ class WorkspaceController extends ChangeNotifier {
   HomeSection homeSection = HomeSection.library;
   TodoController? _todoController;
   MemoController? _memoController;
-  final FocusTimerController focusTimer = FocusTimerController();
   final EmbeddedTaskHarvestCache embeddedTaskCache = EmbeddedTaskHarvestCache();
-  final KnowledgeDigestCache knowledgeDigestCache = KnowledgeDigestCache();
 
   TodoController get todoController {
     final existing = _todoController;
@@ -2205,7 +2188,6 @@ class WorkspaceController extends ChangeNotifier {
     _todoController = null;
     _memoController?.dispose();
     _memoController = null;
-    focusTimer.dispose();
     repository.dispose();
     _themeLocaleNotifier.dispose();
     super.dispose();

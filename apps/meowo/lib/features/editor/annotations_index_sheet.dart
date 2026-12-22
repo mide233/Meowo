@@ -15,7 +15,6 @@ class _PageAnnotationDigest {
     required this.bodySnippet,
     required this.fullBodyNote,
     this.harvestedHighlights = const [],
-    this.harvestedClozes = const [],
   });
 
   final int pageIndex;
@@ -28,14 +27,12 @@ class _PageAnnotationDigest {
   final String? bodySnippet;
   final String? fullBodyNote;
   final List<HarvestedHighlight> harvestedHighlights;
-  final List<HarvestedFlashcardDraft> harvestedClozes;
 
   bool get isEmpty =>
       highlightCount == 0 &&
       inkCount == 0 &&
       textSnippets.isEmpty &&
       harvestedHighlights.isEmpty &&
-      harvestedClozes.isEmpty &&
       (bodySnippet == null || bodySnippet!.isEmpty);
 }
 
@@ -54,19 +51,6 @@ List<MindmapExcerptInput> _excerptsFromDigests(
             pageLabel: pageLabel,
             text: h.text.trim(),
             accentColor: h.color,
-          ),
-        );
-      }
-    }
-    for (final c in entry.harvestedClozes) {
-      final raw = c.sourceRef.excerpt?.trim() ?? '';
-      if (raw.isNotEmpty) {
-        excerpts.add(
-          MindmapExcerptInput(
-            pageIndex: entry.pageIndex,
-            pageLabel: pageLabel,
-            text: raw,
-            accentColor: c.color,
           ),
         );
       }
@@ -301,20 +285,11 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
               : rawBodyFull)
         : null;
     var harvestedHighlights = const <HarvestedHighlight>[];
-    var harvestedClozes = const <HarvestedFlashcardDraft>[];
     if (controller.meta.isBook && !page.isNotePage) {
       final lines = controller.readerTextLinesForDocumentPage(pageIndex);
       if (lines.isNotEmpty) {
         final label = controller.pageLabelOrNumber(pageIndex);
         harvestedHighlights = harvestHighlightedPassages(
-          page: page,
-          lines: lines,
-          documentId: controller.documentId,
-          documentTitle: controller.meta.title,
-          pageIndex: pageIndex,
-          pageLabel: label,
-        );
-        harvestedClozes = harvestStudyTapeClozes(
           page: page,
           lines: lines,
           documentId: controller.documentId,
@@ -335,7 +310,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
       bodySnippet: bodySnippet,
       fullBodyNote: fullBodyNote,
       harvestedHighlights: harvestedHighlights,
-      harvestedClozes: harvestedClozes,
     );
   }
 
@@ -489,7 +463,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
             bodySnippet: d.bodySnippet,
             fullBodyNote: d.fullBodyNote,
             harvestedHighlights: d.harvestedHighlights,
-            harvestedClozes: d.harvestedClozes,
           ),
         );
       }
@@ -581,65 +554,6 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
     } finally {
       if (mounted) setState(() => _synthesizing = false);
     }
-  }
-
-  Future<void> _openHarvestFlashcards(
-    List<_PageAnnotationDigest> entries,
-  ) async {
-    if (controller.readOnly) return;
-    final l10n = context.l10n;
-    final drafts = <HarvestedFlashcardDraft>[];
-    for (final entry in entries) {
-      drafts.addAll(entry.harvestedClozes);
-      for (var i = 0; i < entry.harvestedHighlights.length; i++) {
-        final h = entry.harvestedHighlights[i];
-        drafts.add(
-          HarvestedFlashcardDraft(
-            id: 'hl-${entry.pageIndex}-$i',
-            pageIndex: h.pageIndex,
-            pageLabel: h.pageLabel,
-            frontPrompt:
-                '${controller.meta.title} (p.${h.pageLabel}) — Key quote:',
-            backAnswer: '> ${h.text}',
-            fromStudyTape: false,
-            color: h.color,
-            sourceRef: h.sourceRef,
-          ),
-        );
-      }
-    }
-    if (drafts.isEmpty) {
-      showReaderSnack(context, l10n.harvestEmpty);
-      return;
-    }
-    final picked = await showMeowoDialog<List<HarvestedFlashcardDraft>>(
-      context: context,
-      builder: (_) => _HarvestFlashcardsDialog(drafts: drafts),
-    );
-    if (picked == null || picked.isEmpty || !mounted) return;
-    var created = 0;
-    Object? lastError;
-    final deck = truncateUtf8(controller.meta.title.trim(), 64);
-    for (final d in picked) {
-      try {
-        controller.repository.createFlashcard(
-          frontMarkdown: truncateUtf8(d.frontPrompt, 32000),
-          backMarkdown: truncateUtf8(d.backAnswer, 64000),
-          deck: deck,
-          sourceRef: d.sourceRef,
-        );
-        created++;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-    if (!mounted) return;
-    showReaderSnack(
-      context,
-      created == 0 && lastError != null
-          ? describeError(l10n, lastError)
-          : l10n.harvestCreatedCount(created),
-    );
   }
 
   void _jumpToPage(int pageIndex) {
@@ -878,52 +792,16 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                     ),
                     const SizedBox(height: 6),
                   ],
-                  if (controller.meta.isBook && !controller.readOnly)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            key: const ValueKey('annotations-harvest-flashcards'),
-                            onPressed: _scanning
-                                ? null
-                                : () => unawaited(_openHarvestFlashcards(entries)),
-                            icon: const Icon(Icons.style_outlined, size: 16),
-                            label: Text(
-                              l10n.harvestFlashcards,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: FilledButton.tonalIcon(
-                            key: const ValueKey('annotations-copy-markdown'),
-                            onPressed:
-                                _copying ? null : () => _copyMarkdown(entries),
-                            icon: const Icon(Icons.copy_all_outlined, size: 16),
-                            label: Text(
-                              _copied
-                                  ? l10n.copied
-                                  : l10n.copyAnnotationsMarkdown,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  else
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('annotations-copy-markdown'),
-                      onPressed: _copying ? null : () => _copyMarkdown(entries),
-                      icon: const Icon(Icons.copy_all_outlined, size: 17),
-                      label: Text(
-                        _copied ? l10n.copied : l10n.copyAnnotationsMarkdown,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('annotations-copy-markdown'),
+                    onPressed: _copying ? null : () => _copyMarkdown(entries),
+                    icon: const Icon(Icons.copy_all_outlined, size: 17),
+                    label: Text(
+                      _copied ? l10n.copied : l10n.copyAnnotationsMarkdown,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                  ),
                 ],
               ),
             ),
@@ -1016,106 +894,6 @@ class _SynthesizeMindmapDialogState extends State<_SynthesizeMindmapDialog> {
                 ).pop(canTogglePopulated ? _populatedOnly : false),
           icon: const Icon(Icons.account_tree_outlined, size: 18),
           label: Text(l10n.synthesizeMindmap),
-        ),
-      ],
-    );
-  }
-}
-
-class _HarvestFlashcardsDialog extends StatefulWidget {
-  const _HarvestFlashcardsDialog({required this.drafts});
-  final List<HarvestedFlashcardDraft> drafts;
-
-  @override
-  State<_HarvestFlashcardsDialog> createState() =>
-      _HarvestFlashcardsDialogState();
-}
-
-class _HarvestFlashcardsDialogState extends State<_HarvestFlashcardsDialog> {
-  late final Set<String> _selected = {
-    for (final d in widget.drafts) d.id,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final maxH = (MediaQuery.sizeOf(context).height * 0.48).clamp(160.0, 360.0);
-    return AlertDialog(
-      title: Text(l10n.harvestDialogTitle),
-      content: SizedBox(
-        width: 440,
-        height: maxH,
-        child: ListView.separated(
-          itemCount: widget.drafts.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final d = widget.drafts[index];
-            final checked = _selected.contains(d.id);
-            return CheckboxListTile(
-              key: ValueKey('harvest-draft-${d.id}'),
-              dense: true,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: checked,
-              onChanged: (v) {
-                setState(() {
-                  if (v == true) {
-                    _selected.add(d.id);
-                  } else {
-                    _selected.remove(d.id);
-                  }
-                });
-              },
-              title: Text(
-                summarizeFlashcardFace(d.frontPrompt, d.backAnswer).title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: d.color,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      '${d.fromStudyTape ? l10n.harvestBadgeTape : l10n.harvestBadgeHighlight} · p.${d.pageLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          key: const ValueKey('harvest-confirm-btn'),
-          onPressed: _selected.isEmpty
-              ? null
-              : () => Navigator.of(context).pop(
-                  widget.drafts
-                      .where((d) => _selected.contains(d.id))
-                      .toList(growable: false),
-                ),
-          child: Text(l10n.harvestCreateSelected(_selected.length)),
         ),
       ],
     );

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/backlinks_sheet.dart';
-import 'package:meowo/features/study/knowledge_graph_screen.dart';
 import 'package:meowo/l10n/generated/app_localizations.dart';
 import 'package:meowo/ui/rich_markdown_view.dart';
 
@@ -17,7 +16,7 @@ Widget _wrapApp(Widget child) {
 }
 
 void main() {
-  group('Sprint 15 Bidirectional [[Wiki-Links]] & 1-Hop Local Ego-Graph', () {
+  group('Sprint 15 Bidirectional [[Wiki-Links]]', () {
     test('replaceWikiLinksForDisplay converts links outside code and preserves code spans', () {
       const md = r'''
 See [[Linear Algebra]], [[Calculus (2026)]], [[my_note_v2]], and [[Eigenvalues|eigen]]!
@@ -70,7 +69,7 @@ final x = "[[AlsoNotALink]]";
       expect(tapped, 'Quantum Mechanics');
     });
 
-    testWidgets('BacklinksInspectorTab renders inbound [[Wiki-Link]] memo & local graph button', (tester) async {
+    testWidgets('BacklinksInspectorTab renders inbound [[Wiki-Link]] memo', (tester) async {
       final harness = await tester.runAsync(createHarness);
       addTearDown(() async {
         await tester.runAsync(harness!.dispose);
@@ -86,13 +85,11 @@ final x = "[[AlsoNotALink]]";
         );
       });
 
-      var openedGraph = false;
       final ctrl = harness!.workspace.activeTab!;
       await tester.pumpWidget(
         _wrapApp(
           BacklinksInspectorTab(
             controller: ctrl,
-            onOpenLocalGraph: () => openedGraph = true,
           ),
         ),
       );
@@ -106,51 +103,6 @@ final x = "[[AlsoNotALink]]";
         }
       }
       expect(find.textContaining('Compactness theorem'), findsOneWidget);
-      expect(find.byKey(const ValueKey('backlinks-local-graph-btn')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('backlinks-local-graph-btn')));
-      expect(openedGraph, isTrue);
-    });
-
-    testWidgets('KnowledgeGraphScreen supports initialLocalOnly 1-hop ego-graph toggle', (tester) async {
-      final harness = await tester.runAsync(createHarness);
-      addTearDown(() async {
-        await tester.runAsync(harness!.dispose);
-      });
-      late String docId;
-      await tester.runAsync(() async {
-        await harness!.workspace.createDocument(
-          title: 'Anchor Note',
-          kind: DocumentKind.paged,
-        );
-        docId = harness.workspace.activeTab!.documentId;
-        harness.workspace.repository.createMemo(
-          basicMarkdown: 'Note about [[Anchor Note]] #core',
-        );
-        await harness.workspace.showLibrary();
-      });
-
-      await tester.pumpWidget(
-        _wrapApp(
-          KnowledgeGraphScreen(
-            workspace: harness!.workspace,
-            initialFocusNodeId: 'doc:$docId',
-            initialLocalOnly: true,
-          ),
-        ),
-      );
-      for (var i = 0; i < 25; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pump();
-        if (find.byKey(const ValueKey('graph-filter-local')).evaluate().isNotEmpty) {
-          break;
-        }
-      }
-      expect(find.byKey(const ValueKey('graph-filter-local')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('graph-filter-local')));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
     });
   });
 }

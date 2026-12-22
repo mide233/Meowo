@@ -222,21 +222,17 @@ class MindmapPresentationHud extends StatelessWidget {
     super.key,
     required this.presentation,
     required this.readOnly,
-    this.quizBusy = false,
     required this.onPrev,
     required this.onRevealOrNext,
     required this.onToggleVeil,
-    required this.onGenerateQuiz,
     required this.onExit,
   });
 
   final MindmapPresentationController presentation;
   final bool readOnly;
-  final bool quizBusy;
   final VoidCallback onPrev;
   final VoidCallback onRevealOrNext;
   final VoidCallback onToggleVeil;
-  final VoidCallback onGenerateQuiz;
   final VoidCallback onExit;
 
   @override
@@ -291,37 +287,6 @@ class MindmapPresentationHud extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        if (!readOnly) ...[
-                          const SizedBox(width: 2),
-                          IconButton(
-                            key: const ValueKey('mindmap-presentation-quiz'),
-                            tooltip: l10n.mindmapGenerateQuiz,
-                            visualDensity: VisualDensity.compact,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 40,
-                              minHeight: 40,
-                            ),
-                            padding: EdgeInsets.zero,
-                            onPressed: quizBusy ? null : onGenerateQuiz,
-                            icon: quizBusy
-                                ? SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: scheme.primary,
-                                    ),
-                                  )
-                                : Icon(
-                                    Icons.style_outlined,
-                                    size: 19,
-                                    color: scheme.primary,
-                                  ),
-                          ),
-                        ],
                         IconButton(
                           key: const ValueKey('mindmap-presentation-exit'),
                           tooltip: l10n.close,

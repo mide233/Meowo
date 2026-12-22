@@ -54,9 +54,6 @@ class Workspace {
   bool has_memo_source_ref_column_ = false;
   bool has_recurrence_column_ = false;
   bool has_memo_tags_table_ = false;
-  bool has_flashcards_table_ = false;
-  bool has_fsrs_columns_ = false;
-  bool has_study_activity_table_ = false;
   AdvisoryFileLock lock_;
   std::unique_ptr<Database> db_;
   std::unique_ptr<BookSessionCache> book_sessions_;
@@ -162,18 +159,9 @@ class Workspace {
   json update_memo(const json& request);
   json delete_memo(const json& request);
   json promote_memo_to_note(const json& request);
-
-  // Flashcards & Study Activity ops (implemented in flashcard_ops.cpp).
-  json list_flashcards(const json& request);
-  json create_flashcard(const json& request);
-  json update_flashcard(const json& request);
-  json delete_flashcard(const json& request);
-  json review_flashcard(const json& request);
-  json get_study_heatmap(const json& request);
-  json import_apkg(const json& request);
-  json export_apkg(const json& request);
   json list_document_backlinks(const json& request);
-  json get_knowledge_graph(const json& request);
+
+  // Workspace maintenance & vault backup ops.
   json get_workspace_health();
   json optimize_workspace();
   json export_workspace_backup(const json& request);

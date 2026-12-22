@@ -333,7 +333,6 @@ class MeowoRepository {
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
     'delete_asset',
-    'import_apkg',
     'import_book',
     'import_document',
     'import_markdown',
@@ -1265,148 +1264,6 @@ class MeowoRepository {
     return (id: readString(doc['id']), title: readString(doc['title']));
   }
 
-  // ---------------------------------------------------------------------------
-  // Spaced-Repetition Flashcards & Study Activity Heatmap
-  // ---------------------------------------------------------------------------
-
-  FlashcardListResult listFlashcards({
-    String? deck,
-    bool dueOnly = false,
-    int? nowMs,
-    int limit = 200,
-  }) {
-    final result = _call('list_flashcards', {
-      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
-      'dueOnly': dueOnly,
-      'nowMs': ?nowMs,
-      'limit': limit,
-    });
-    return FlashcardListResult(
-      flashcards: [
-        for (final raw in asList(result['flashcards']))
-          FlashcardModel.fromJson(asMap(raw)),
-      ],
-      dueCount: readInt(result['dueCount']),
-      totalCount: readInt(result['totalCount']),
-      decks: [
-        for (final raw in asList(result['decks']))
-          FlashcardDeckSummary.fromJson(asMap(raw)),
-      ],
-    );
-  }
-
-  FlashcardModel createFlashcard({
-    required String frontMarkdown,
-    required String backMarkdown,
-    String deck = '',
-    SourceRef? sourceRef,
-  }) {
-    final result = _call('create_flashcard', {
-      'frontMarkdown': frontMarkdown,
-      'backMarkdown': backMarkdown,
-      if (deck.trim().isNotEmpty) 'deck': deck.trim(),
-      if (sourceRef != null) 'sourceRef': sourceRef.toJson(),
-    });
-    return FlashcardModel.fromJson(asMap(result['flashcard']));
-  }
-
-  FlashcardModel updateFlashcard({
-    required String id,
-    String? frontMarkdown,
-    String? backMarkdown,
-    String? deck,
-  }) {
-    final result = _call('update_flashcard', {
-      'id': id,
-      'frontMarkdown': ?frontMarkdown,
-      'backMarkdown': ?backMarkdown,
-      'deck': ?deck,
-    });
-    return FlashcardModel.fromJson(asMap(result['flashcard']));
-  }
-
-  void deleteFlashcard(String id) {
-    _call('delete_flashcard', {'id': id});
-  }
-
-  ({FlashcardModel flashcard, int dueCount}) reviewFlashcard(
-    String id,
-    int rating, {
-    int? nowMs,
-    String? scheduler,
-    double? desiredRetention,
-  }) {
-    final result = _call('review_flashcard', {
-      'id': id,
-      'rating': rating,
-      'nowMs': ?nowMs,
-      'scheduler': ?scheduler,
-      'desiredRetention': ?desiredRetention,
-    });
-    return (
-      flashcard: FlashcardModel.fromJson(asMap(result['flashcard'])),
-      dueCount: readInt(result['dueCount']),
-    );
-  }
-
-  StudyHeatmapModel getStudyHeatmap({
-    int days = 84,
-    String? deck,
-    int? tzOffsetMinutes,
-    int? nowMs,
-  }) {
-    final result = _call('get_study_heatmap', {
-      'days': days,
-      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
-      'tzOffsetMinutes': ?tzOffsetMinutes,
-      'nowMs': ?nowMs,
-    });
-    return StudyHeatmapModel.fromJson(result);
-  }
-
-  ApkgImportResult importApkg(
-    String sourcePath, {
-    String? defaultDeck,
-    int maxCards = 5000,
-  }) {
-    final raw = _call('import_apkg', {
-      'sourcePath': sourcePath,
-      if (defaultDeck != null && defaultDeck.trim().isNotEmpty)
-        'defaultDeck': defaultDeck.trim(),
-      'maxCards': maxCards,
-    });
-    return _parseResponse('import_apkg', () => ApkgImportResult.fromJson(raw));
-  }
-
-  Future<ApkgImportResult> importApkgAsync(
-    String sourcePath, {
-    String? defaultDeck,
-    int maxCards = 5000,
-  }) async {
-    final raw = await _worker('import_apkg', {
-      'sourcePath': sourcePath,
-      if (defaultDeck != null && defaultDeck.trim().isNotEmpty)
-        'defaultDeck': defaultDeck.trim(),
-      'maxCards': maxCards,
-    });
-    return _parseResponse('import_apkg', () => ApkgImportResult.fromJson(raw));
-  }
-
-  /// Exports flashcards to an Anki-compatible `.apkg` archive on a worker
-  /// isolate. Must stay outside [_workerWriteOps] so read-only workspaces work.
-  Future<ApkgExportResult> exportApkgAsync(
-    String targetPath, {
-    String? deck,
-    bool overwrite = false,
-  }) async {
-    final raw = await _worker('export_apkg', {
-      'targetPath': targetPath,
-      if (deck != null && deck.trim().isNotEmpty) 'deck': deck.trim(),
-      'overwrite': overwrite,
-    });
-    return _parseResponse('export_apkg', () => ApkgExportResult.fromJson(raw));
-  }
-
   DocumentBacklinks listDocumentBacklinks(
     String documentId, {
     int? pageIndex,
@@ -1480,16 +1337,4 @@ class MeowoRepository {
       WorkspaceBackupRestoreResult.fromJson(
         _call('restore_workspace_backup', {'sourcePath': sourcePath}),
       );
-
-  /// Read-only local Knowledge Graph snapshot (documents, memos, #tags, decks,
-  /// sourceRef & [[Wiki-Link]] edges) executed in a background worker isolate.
-  Future<KnowledgeGraphModel> getKnowledgeGraphAsync({
-    int maxNodes = 160,
-    int maxEdges = 400,
-  }) async => KnowledgeGraphModel.fromJson(
-    await _worker('get_knowledge_graph', {
-      'maxNodes': maxNodes,
-      'maxEdges': maxEdges,
-    }),
-  );
 }

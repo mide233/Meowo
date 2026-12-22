@@ -14,7 +14,6 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
-import '../study/study_activity_ledger.dart';
 import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
 import 'book_mindmap_synthesizer.dart';
@@ -40,11 +39,7 @@ import 'reader_scroll_view.dart';
 import 'reader_sheets.dart';
 import 'reader_spread_view.dart';
 import 'reader_ui.dart';
-import 'study_board_logic.dart';
 import 'study_dialogs.dart';
-import '../study/image_occlusion_card.dart';
-import '../study/knowledge_graph_screen.dart';
-import '../study/study_review_screen.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/input_dialog.dart';
@@ -211,7 +206,6 @@ class EditorScreenState extends State<EditorScreen>
   bool _minimapVisible = false;
   MindmapPresentationController? _mindmapPresentation;
   String? _presentationPageId;
-  bool _quizBusy = false;
   AudioNoteController? _audioNotes;
   bool _audioBarOpen = false;
   EditorController get controller => widget.controller;
@@ -268,21 +262,9 @@ class EditorScreenState extends State<EditorScreen>
     if (nextIdx == _lastObservedPageIndex && nextId == _lastObservedPageId) {
       return;
     }
-    final prevIdx = _lastObservedPageIndex;
     _lastObservedPageIndex = nextIdx;
     _lastObservedPageId = nextId;
     audio.setObservedPageIndex(nextIdx, pageId: nextId);
-    if (prevIdx != null &&
-        nextIdx != prevIdx &&
-        target.meta.isBook &&
-        !target.readOnly) {
-      StudyActivityLedger.recordPageRead(
-        target.repository,
-        target.documentId,
-        nextIdx,
-        readOnly: target.readOnly,
-      );
-    }
   }
 
   void _attachAudioController(EditorController target) {
@@ -360,7 +342,6 @@ class EditorScreenState extends State<EditorScreen>
       _mindmapPresentation?.dispose();
       _mindmapPresentation = null;
       _presentationPageId = null;
-      _quizBusy = false;
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
@@ -1162,24 +1143,6 @@ class EditorScreenState extends State<EditorScreen>
                 widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
               ),
               onOpenDocument: (docId) => unawaited(_openBacklinkDocument(docId)),
-              onOpenLocalGraph: () => unawaited(
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) => KnowledgeGraphScreen(
-                      workspace: widget.workspace,
-                      initialFocusNodeId: 'doc:${controller.documentId}',
-                      initialLocalOnly: true,
-                    ),
-                  ),
-                ),
-              ),
-              onReviewFlashcards: () => unawaited(
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) => StudyReviewScreen(workspace: widget.workspace),
-                  ),
-                ),
-              ),
               onSynthesizeMindmap:
                   ({
                     required List<MindmapExcerptInput> excerpts,
@@ -1317,9 +1280,6 @@ class EditorScreenState extends State<EditorScreen>
                 onOpenWikiLink: (target) => unawaited(_openCanvasWikiLink(target)),
                 onCopySelectionOutline: () =>
                     unawaited(_copySelectedCardsOutline()),
-                onCreateFlashcardsFromSelection: controller.readOnly
-                    ? null
-                    : () => unawaited(_createFlashcardsFromSelectedCards()),
                 onSaveFailure: _notifySaveFailure,
                 minimapBottomInset:
                     MediaQuery.sizeOf(context).width >= 760 ? 84.0 : 12.0,
@@ -1387,9 +1347,6 @@ class EditorScreenState extends State<EditorScreen>
           onAddToTodo: controller.readOnly
               ? null
               : () => unawaited(_addSelectedTextToTodo()),
-          onMakeFlashcard: controller.readOnly
-              ? null
-              : () => unawaited(_makeFlashcardFromSelection()),
           onPinToStudyBoard: controller.readOnly
               ? null
               : () => unawaited(_pinSelectedTextToStudyBoard()),
@@ -1965,15 +1922,12 @@ class EditorScreenState extends State<EditorScreen>
                             builder: (context, _) => MindmapPresentationHud(
                               presentation: _mindmapPresentation!,
                               readOnly: controller.readOnly,
-                              quizBusy: _quizBusy,
                               onPrev: _presentationPrev,
                               onRevealOrNext: _presentationRevealOrNext,
                               onToggleVeil: () {
                                 _mindmapPresentation?.toggleRecallVeil();
                                 _canvasFocusNode.requestFocus();
                               },
-                              onGenerateQuiz: () =>
-                                  unawaited(_generateMindmapQuiz()),
                               onExit: _exitMindmapPresentation,
                             ),
                           ),
@@ -2377,28 +2331,6 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
-  Future<void> _makeFlashcardFromSelection() async {
-    if (controller.isDisposed || controller.readOnly) return;
-    final raw = controller.selectedText.trim();
-    if (raw.isEmpty) return;
-    final ref = _currentSelectionSourceRef(raw);
-    final deck = truncateUtf8Bytes(controller.meta.title.trim(), 56, suffix: '');
-    final created = await showCreateFlashcardDialog(
-      context,
-      workspace: widget.workspace,
-      initialFront: '',
-      initialBack: raw,
-      initialDeck: deck,
-      sourceRef: ref,
-    );
-    if (created == null || !mounted || controller.isDisposed) return;
-    controller.clearTextSelection();
-    _showSnack(
-      context.l10n.studyFlashcardAdded,
-      bottomMargin: controller.readerMode ? 118.0 : null,
-    );
-  }
-
   bool _clippingRegion = false;
 
   Future<void> _clipRegionToStudyBoard() async {
@@ -2587,108 +2519,6 @@ class EditorScreenState extends State<EditorScreen>
     } catch (_) {
       if (!mounted) return;
       _showSnack(l10n.copyFailed);
-    }
-  }
-
-  bool _creatingFlashcards = false;
-
-  Future<void> _createFlashcardsFromSelectedCards() async {
-    if (_creatingFlashcards || controller.isDisposed || controller.readOnly) {
-      return;
-    }
-    final page = controller.page;
-    if (page == null) return;
-    final occlusionImages = controller.selectedOcclusionImages;
-    final cards = sortCardsInReadingOrder(controller.selectedTextElements)
-        .whereType<TextElement>()
-        .toList();
-    if (cards.isEmpty && occlusionImages.isEmpty) return;
-    _creatingFlashcards = true;
-    try {
-      final l10n = context.l10n;
-      final deck = truncateUtf8Bytes(
-        controller.meta.title.replaceAll('\u0000', '').trim(),
-        56,
-        suffix: '',
-      );
-      final ref = SourceRef(
-        documentId: controller.documentId,
-        documentTitle: truncateUtf8Bytes(
-          controller.meta.title.replaceAll('\u0000', '').trim(),
-          240,
-        ),
-        pageIndex: controller.pageIndex,
-        pageLabel: truncateUtf8Bytes(
-          controller.pageLabelOrNumber(controller.pageIndex),
-          60,
-        ),
-      );
-      var created = 0;
-      Object? lastError;
-
-      // 1. Generate Image-Occlusion SM-2 flashcards for any selected diagrams
-      //    covered with Study Tape strokes (1 card per tape mask!).
-      //    Caption is bounded BEFORE JSON fence encoding so JSON is never sliced.
-      var consumedCaptions = const <String>{};
-      if (occlusionImages.isNotEmpty) {
-        final extracted = extractImageOcclusionCards(
-          documentId: controller.documentId,
-          page: page,
-          images: occlusionImages,
-        );
-        consumedCaptions = extracted.consumedCaptionIds;
-        for (final occ in extracted.cards) {
-          final front = occ.front.replaceAll('\u0000', '').trim();
-          final back = occ.back.replaceAll('\u0000', '').trim();
-          if (front.isEmpty || back.isEmpty) continue;
-          try {
-            widget.workspace.repository.createFlashcard(
-              frontMarkdown: front,
-              backMarkdown: back,
-              deck: deck,
-              sourceRef: ref,
-            );
-            created++;
-          } catch (error) {
-            lastError = error;
-          }
-        }
-      }
-
-      // 2. Generate standard text/excerpt flashcards for remaining text cards.
-      for (final card in cards) {
-        if (consumedCaptions.contains(card.id)) continue;
-        final pair = extractFlashcardPairFromTextCard(card);
-        if (pair == null) continue;
-        final front = truncateUtf8Bytes(
-          pair.front.replaceAll('\u0000', '').trim(),
-          4000,
-        );
-        final back = truncateUtf8Bytes(
-          pair.back.replaceAll('\u0000', '').trim(),
-          8000,
-        );
-        if (front.isEmpty || back.isEmpty) continue;
-        try {
-          widget.workspace.repository.createFlashcard(
-            frontMarkdown: front,
-            backMarkdown: back,
-            deck: deck,
-            sourceRef: ref,
-          );
-          created++;
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      if (!mounted) return;
-      if (created > 0) {
-        _showSnack(l10n.flashcardsCreatedFromCards(created));
-      } else if (lastError != null) {
-        _showSnack(describeError(l10n, lastError));
-      }
-    } finally {
-      _creatingFlashcards = false;
     }
   }
 
@@ -2945,30 +2775,6 @@ class EditorScreenState extends State<EditorScreen>
       },
       onOpenDocument: (docId) =>
           unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onOpenLocalGraph: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => KnowledgeGraphScreen(
-                workspace: widget.workspace,
-                initialFocusNodeId: 'doc:${controller.documentId}',
-                initialLocalOnly: true,
-              ),
-            ),
-          ),
-        );
-      },
-      onReviewFlashcards: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
-            ),
-          ),
-        );
-      },
       onSynthesizeMindmap:
           ({
             required List<MindmapExcerptInput> excerpts,
@@ -3015,30 +2821,6 @@ class EditorScreenState extends State<EditorScreen>
       },
       onOpenDocument: (docId) =>
           unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onOpenLocalGraph: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => KnowledgeGraphScreen(
-                workspace: widget.workspace,
-                initialFocusNodeId: 'doc:${controller.documentId}',
-                initialLocalOnly: true,
-              ),
-            ),
-          ),
-        );
-      },
-      onReviewFlashcards: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
-            ),
-          ),
-        );
-      },
       onSynthesizeMindmap:
           ({
             required List<MindmapExcerptInput> excerpts,
@@ -3932,30 +3714,6 @@ class EditorScreenState extends State<EditorScreen>
       },
       onOpenDocument: (docId) =>
           unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onOpenLocalGraph: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => KnowledgeGraphScreen(
-                workspace: widget.workspace,
-                initialFocusNodeId: 'doc:${controller.documentId}',
-                initialLocalOnly: true,
-              ),
-            ),
-          ),
-        );
-      },
-      onReviewFlashcards: () {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(
-          Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
-            ),
-          ),
-        );
-      },
       onSynthesizeMindmap:
           ({
             required List<MindmapExcerptInput> excerpts,
@@ -4073,96 +3831,6 @@ class EditorScreenState extends State<EditorScreen>
       _canvasState?.focusWorldRect(pres.currentCameraTarget);
     }
     _canvasFocusNode.requestFocus();
-  }
-
-  Future<void> _generateMindmapQuiz() async {
-    if (!mounted || controller.isDisposed || controller.readOnly || _quizBusy) {
-      return;
-    }
-    final page = controller.page;
-    if (page == null) return;
-    final l10n = context.l10n;
-    final deck = truncateUtf8(
-      controller.meta.title.trim().isEmpty
-          ? l10n.untitled
-          : controller.meta.title.trim(),
-      64,
-    );
-    setState(() => _quizBusy = true);
-    try {
-      final existing = controller.repository.listFlashcards(
-        deck: deck,
-        limit: 5000,
-      );
-      final existingFronts = <String>[
-        for (final c in existing.flashcards) c.frontMarkdown,
-      ];
-
-      final startRootId = _mindmapPresentation?.steps.first.nodeId;
-      final drafts = synthesizeMindmapQuizDrafts(
-        page,
-        documentId: controller.documentId,
-        documentTitle: controller.meta.title,
-        startRootId: startRootId,
-        hiddenIds: controller.hiddenMindmapElementIds,
-        existingFronts: existingFronts,
-      );
-      if (drafts.isEmpty) {
-        _showPresentationSnack(l10n.mindmapQuizUpToDate);
-        return;
-      }
-      var created = 0;
-      for (final d in drafts) {
-        controller.repository.createFlashcard(
-          frontMarkdown: truncateUtf8(d.frontMarkdown, 32000),
-          backMarkdown: truncateUtf8(d.backMarkdown, 64000),
-          deck: deck,
-          sourceRef: d.sourceRef,
-        );
-        created++;
-      }
-      if (!mounted) return;
-      _showPresentationSnack(
-        l10n.mindmapQuizCreated(created),
-        action: SnackBarAction(
-          label: l10n.mindmapQuizStudyNow,
-          onPressed: () {
-            if (!mounted) return;
-            _exitMindmapPresentation();
-            unawaited(
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      StudyReviewScreen(workspace: widget.workspace),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } catch (error) {
-      if (mounted) _showErrorSnack(error);
-    } finally {
-      if (mounted) {
-        setState(() => _quizBusy = false);
-        _canvasFocusNode.requestFocus();
-      }
-    }
-  }
-
-  void _showPresentationSnack(String message, {SnackBarAction? action}) {
-    if (!mounted) return;
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(16, 0, 16, safeBottom + 78),
-          content: Text(message),
-          action: action,
-        ),
-      );
   }
 
   void _openNoteSearch() {

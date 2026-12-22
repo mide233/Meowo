@@ -633,9 +633,6 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
     has_memo_source_ref_column_ = false;
     has_recurrence_column_ = false;
     has_memo_tags_table_ = false;
-    has_flashcards_table_ = false;
-    has_fsrs_columns_ = false;
-    has_study_activity_table_ = false;
     return;
   }
   bool todo_has_ref =
@@ -646,24 +643,9 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
       table_has_column(*db_, "memos", "source_ref_json");
   bool tags_table = table_has_columns(
       *db_, "memo_tags", {"memo_id", "tag"}, {"memo_id", "tag"});
-  bool fc_table = table_has_columns(
-      *db_, "flashcards",
-      {"id", "front_markdown", "back_markdown", "deck", "source_ref_json",
-       "ease", "interval_days", "repetitions", "due_at", "last_reviewed_at",
-       "created_at", "updated_at"},
-      {"id"});
-  bool fsrs_cols =
-      fc_table &&
-      table_has_column(*db_, "flashcards", "fsrs_stability") &&
-      table_has_column(*db_, "flashcards", "fsrs_difficulty") &&
-      table_has_column(*db_, "flashcards", "fsrs_state");
-  bool act_table = table_has_columns(
-      *db_, "study_activity",
-      {"day_iso", "reviews", "notes_edited", "memos_created"}, {"day_iso"});
 
   if (allow_write &&
-      (!todo_has_ref || !todo_has_rec || !memo_has_ref || !tags_table ||
-       !fc_table || !fsrs_cols || !act_table)) {
+      (!todo_has_ref || !todo_has_rec || !memo_has_ref || !tags_table)) {
     Transaction tx(*db_);
     if (!todo_has_ref) {
       db_->exec("ALTER TABLE todo_items ADD COLUMN source_ref_json TEXT;");
@@ -694,63 +676,12 @@ void Workspace::detect_or_upgrade_todo_memo_extensions(bool allow_write) {
       }
       tags_table = true;
     }
-    if (!fc_table) {
-      db_->exec(
-          "CREATE TABLE IF NOT EXISTS flashcards ("
-          "  id TEXT PRIMARY KEY,"
-          "  front_markdown TEXT NOT NULL,"
-          "  back_markdown TEXT NOT NULL,"
-          "  deck TEXT NOT NULL DEFAULT '',"
-          "  source_ref_json TEXT,"
-          "  ease REAL NOT NULL DEFAULT 2.5,"
-          "  interval_days INTEGER NOT NULL DEFAULT 0,"
-          "  repetitions INTEGER NOT NULL DEFAULT 0,"
-          "  due_at INTEGER NOT NULL,"
-          "  last_reviewed_at INTEGER,"
-          "  created_at INTEGER NOT NULL,"
-          "  updated_at INTEGER NOT NULL,"
-          "  fsrs_stability REAL NOT NULL DEFAULT 0.0,"
-          "  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,"
-          "  fsrs_state INTEGER NOT NULL DEFAULT 0"
-          ");"
-          "CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);"
-          "CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);");
-      fc_table = true;
-      fsrs_cols = true;
-    } else if (!fsrs_cols) {
-      if (!table_has_column(*db_, "flashcards", "fsrs_stability")) {
-        db_->exec(
-            "ALTER TABLE flashcards ADD COLUMN fsrs_stability REAL NOT NULL DEFAULT 0.0;");
-      }
-      if (!table_has_column(*db_, "flashcards", "fsrs_difficulty")) {
-        db_->exec(
-            "ALTER TABLE flashcards ADD COLUMN fsrs_difficulty REAL NOT NULL DEFAULT 0.0;");
-      }
-      if (!table_has_column(*db_, "flashcards", "fsrs_state")) {
-        db_->exec(
-            "ALTER TABLE flashcards ADD COLUMN fsrs_state INTEGER NOT NULL DEFAULT 0;");
-      }
-      fsrs_cols = true;
-    }
-    if (!act_table) {
-      db_->exec(
-          "CREATE TABLE IF NOT EXISTS study_activity ("
-          "  day_iso TEXT PRIMARY KEY,"
-          "  reviews INTEGER NOT NULL DEFAULT 0,"
-          "  notes_edited INTEGER NOT NULL DEFAULT 0,"
-          "  memos_created INTEGER NOT NULL DEFAULT 0"
-          ");");
-      act_table = true;
-    }
     tx.commit();
   }
   has_todo_source_ref_column_ = todo_has_ref;
   has_memo_source_ref_column_ = memo_has_ref;
   has_recurrence_column_ = todo_has_rec;
   has_memo_tags_table_ = tags_table;
-  has_flashcards_table_ = fc_table;
-  has_fsrs_columns_ = fsrs_cols;
-  has_study_activity_table_ = act_table;
 }
 
 void Workspace::sync_memo_tags_in_tx(const std::string& memo_id,
@@ -2069,6 +2000,427 @@ json Workspace::promote_memo_to_note(const json& request) {
 
   return json{{"document",
                json{{"id", doc_id}, {"title", title}, {"kind", "paged"}}}};
+}
+
+namespace {
+
+std::string bl_ascii_lower_trimmed(std::string s) {
+  s = trim(std::move(s));
+  for (char& ch : s) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+  return s;
+}
+
+bool bl_is_valid_region_anchor_suffix(std::string_view suffix) {
+  if (suffix.empty()) return true;
+  if (suffix.front() != '@') return false;
+  suffix.remove_prefix(1);
+  int vals[4] = {0, 0, 0, 0};
+  size_t pos = 0;
+  for (int part = 0; part < 4; ++part) {
+    const size_t comma =
+        (part < 3) ? suffix.find(',', pos) : std::string_view::npos;
+    if (part < 3 && comma == std::string_view::npos) return false;
+    std::string_view tok =
+        (part < 3) ? suffix.substr(pos, comma - pos) : suffix.substr(pos);
+    if (tok.empty() || tok.size() > 3) return false;
+    int v = 0;
+    for (char c : tok) {
+      if (c < '0' || c > '9') return false;
+      v = v * 10 + (c - '0');
+    }
+    if (v < 0 || v > 100) return false;
+    vals[part] = v;
+    if (part < 3) pos = comma + 1;
+  }
+  return vals[0] < vals[2] && vals[1] < vals[3];
+}
+
+std::string bl_strip_wikilink_page_anchor(std::string raw) {
+  raw = trim(std::move(raw));
+  const size_t hash = raw.rfind('#');
+  if (hash != std::string::npos && hash > 0 && hash + 2 <= raw.size()) {
+    const char p = raw[hash + 1];
+    if (p == 'p' || p == 'P') {
+      const std::string_view after_p(raw.data() + hash + 2,
+                                     raw.size() - (hash + 2));
+      const size_t at = after_p.find('@');
+      const std::string_view digits =
+          (at == std::string_view::npos) ? after_p : after_p.substr(0, at);
+      const std::string_view region =
+          (at == std::string_view::npos) ? std::string_view{}
+                                         : after_p.substr(at);
+      if (digits.size() >= 1 && digits.size() <= 6 && digits[0] != '0') {
+        bool all_digits = true;
+        for (char c : digits) {
+          if (c < '0' || c > '9') {
+            all_digits = false;
+            break;
+          }
+        }
+        if (all_digits && bl_is_valid_region_anchor_suffix(region)) {
+          return trim(raw.substr(0, hash));
+        }
+      }
+    }
+  }
+  return raw;
+}
+
+bool bl_text_mentions_wikilink(const std::string& text,
+                               const std::string& target_norm) {
+  if (target_norm.empty()) return false;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const size_t open = text.find("[[", pos);
+    if (open == std::string::npos) return false;
+    const size_t close = text.find("]]", open + 2);
+    if (close == std::string::npos) return false;
+    const size_t next_open = text.find("[[", open + 2);
+    if (next_open != std::string::npos && next_open < close) {
+      pos = next_open;
+      continue;
+    }
+    const size_t len = close - (open + 2);
+    if (len > 0 && len <= 180) {
+      std::string raw = text.substr(open + 2, len);
+      if (raw.find('\n') == std::string::npos &&
+          raw.find('\r') == std::string::npos &&
+          raw.find('[') == std::string::npos &&
+          raw.find(']') == std::string::npos) {
+        const size_t bar = raw.find('|');
+        if (bar != std::string::npos) raw.resize(bar);
+        raw = trim(std::move(raw));
+        if (bl_ascii_lower_trimmed(raw) == target_norm) return true;
+        const std::string base = bl_strip_wikilink_page_anchor(raw);
+        if (base != raw && bl_ascii_lower_trimmed(base) == target_norm) {
+          return true;
+        }
+        pos = close + 2;
+        continue;
+      }
+    }
+    pos = open + 2;
+  }
+  return false;
+}
+
+}  // namespace
+
+json Workspace::list_document_backlinks(const json& request) {
+  const std::string doc_id = require_string_field(request, "documentId");
+  if (!safe_id(doc_id)) {
+    throw CoreError("bad_request", "Invalid documentId");
+  }
+  const auto page_index = optional_int64_field(request, "pageIndex");
+  if (page_index && (*page_index < 0 || *page_index > 1000000)) {
+    throw CoreError("bad_request", "pageIndex out of range");
+  }
+  const int64_t limit = optional_int64_field(request, "limit").value_or(50);
+  if (limit < 1 || limit > 200) {
+    throw CoreError("bad_request", "limit must be between 1 and 200");
+  }
+
+  auto parse_json_col = [](const std::string& raw, json fallback) -> json {
+    if (raw.empty()) return fallback;
+    try {
+      return json::parse(raw);
+    } catch (...) {
+      return fallback;
+    }
+  };
+  auto parse_ref_col = [&](const std::string& raw) -> json {
+    json parsed = parse_json_col(raw, nullptr);
+    return parsed.is_object() ? parsed : json(nullptr);
+  };
+
+  struct DeferredReadTx {
+    Database* db = nullptr;
+    bool active = false;
+    explicit DeferredReadTx(Database* d) : db(d) {
+      if (db) {
+        db->exec("BEGIN DEFERRED;");
+        active = true;
+      }
+    }
+    void commit() {
+      if (active && db) {
+        active = false;
+        db->exec("COMMIT;");
+      }
+    }
+    ~DeferredReadTx() {
+      if (active && db) {
+        try {
+          db->exec("ROLLBACK;");
+        } catch (...) {
+        }
+      }
+    }
+  };
+
+  DeferredReadTx read_tx(db_.get());
+
+  const std::string ref_where_base =
+      "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
+      "AND json_type(source_ref_json)='object' "
+      "AND json_type(source_ref_json, '$.documentId')='text' "
+      "AND json_extract(source_ref_json, '$.documentId')=?";
+
+  json memos = json::array();
+  int64_t total_memos = 0;
+  std::unordered_set<std::string> seen_memo_ids;
+  if (has_todo_memo_tables_ && has_memo_source_ref_column_) {
+    std::string where = ref_where_base;
+    if (page_index) {
+      where +=
+          " AND json_type(source_ref_json, '$.pageIndex')='integer' "
+          "AND json_extract(source_ref_json, '$.pageIndex')=?";
+    }
+    {
+      const std::string sql = "SELECT COUNT(*) FROM memos " + where + ";";
+      Statement cnt(db_->get(), sql.c_str());
+      int b = 1;
+      cnt.bind_text(b++, doc_id);
+      if (page_index) cnt.bind_int64(b++, *page_index);
+      if (cnt.step_row()) total_memos = cnt.column_int64(0);
+    }
+    const std::string sql =
+        "SELECT id, document_id, basic_markdown, detail_markdown, "
+        "basic_assets_json, detail_assets_json, pinned, created_at, "
+        "updated_at, source_ref_json FROM memos " +
+        where + " ORDER BY pinned DESC, updated_at DESC LIMIT ?;";
+    Statement stmt(db_->get(), sql.c_str());
+    int b = 1;
+    stmt.bind_text(b++, doc_id);
+    if (page_index) stmt.bind_int64(b++, *page_index);
+    stmt.bind_int64(b++, limit);
+    while (stmt.step_row()) {
+      const std::string memo_id = stmt.column_text(0);
+      seen_memo_ids.insert(memo_id);
+      json ref =
+          stmt.is_null(9) ? json(nullptr) : parse_ref_col(stmt.column_text(9));
+      json tags = json::array();
+      if (has_memo_tags_table_) {
+        Statement tag_stmt(
+            db_->get(),
+            "SELECT tag FROM memo_tags WHERE memo_id=? ORDER BY tag ASC;");
+        tag_stmt.bind_text(1, memo_id);
+        while (tag_stmt.step_row()) {
+          tags.push_back(tag_stmt.column_text(0));
+        }
+      }
+      json basic_assets = parse_json_col(stmt.column_text(4), json::array());
+      if (!basic_assets.is_array()) basic_assets = json::array();
+      json detail_assets = parse_json_col(stmt.column_text(5), json::array());
+      if (!detail_assets.is_array()) detail_assets = json::array();
+      memos.push_back(json{
+          {"id", memo_id},
+          {"documentId", stmt.column_text(1)},
+          {"basicMarkdown", stmt.column_text(2)},
+          {"detailMarkdown", stmt.column_text(3)},
+          {"basicAssets", std::move(basic_assets)},
+          {"detailAssets", std::move(detail_assets)},
+          {"pinned", stmt.column_int64(6) != 0},
+          {"createdAt", stmt.column_int64(7)},
+          {"updatedAt", stmt.column_int64(8)},
+          {"sourceRef", std::move(ref)},
+          {"tags", std::move(tags)},
+      });
+    }
+  }
+
+  json mentioning_documents = json::array();
+  int64_t total_mentions = 0;
+  if (!page_index) {
+    std::string self_title_norm;
+    {
+      Statement tstmt(db_->get(), "SELECT title FROM documents WHERE id=?;");
+      tstmt.bind_text(1, doc_id);
+      if (tstmt.step_row()) {
+        self_title_norm = bl_ascii_lower_trimmed(tstmt.column_text(0));
+      }
+    }
+    if (!self_title_norm.empty()) {
+      auto mentions_self = [&](const std::string& text) -> bool {
+        return bl_text_mentions_wikilink(text, self_title_norm);
+      };
+      const char* doc_sql =
+          has_todo_memo_tables_
+              ? "SELECT id, title, kind, updated_at, "
+                "substr(search_text, 1, 262144), "
+                "CASE WHEN length(search_text) > 262144 "
+                "THEN substr(search_text, -524288) ELSE NULL END "
+                "FROM documents "
+                "WHERE id != ? AND deleted_at IS NULL "
+                "AND instr(search_text, '[[') > 0 "
+                "AND id NOT IN (SELECT document_id FROM memos) "
+                "ORDER BY updated_at DESC LIMIT 500;"
+              : "SELECT id, title, kind, updated_at, "
+                "substr(search_text, 1, 262144), "
+                "CASE WHEN length(search_text) > 262144 "
+                "THEN substr(search_text, -524288) ELSE NULL END "
+                "FROM documents "
+                "WHERE id != ? AND deleted_at IS NULL "
+                "AND instr(search_text, '[[') > 0 "
+                "ORDER BY updated_at DESC LIMIT 500;";
+      Statement dstmt(db_->get(), doc_sql);
+      dstmt.bind_text(1, doc_id);
+      while (dstmt.step_row()) {
+        const bool hit_head =
+            !dstmt.is_null(4) && mentions_self(dstmt.column_text(4));
+        const bool hit_tail =
+            !hit_head && !dstmt.is_null(5) && mentions_self(dstmt.column_text(5));
+        if (!hit_head && !hit_tail) continue;
+        total_mentions++;
+        if (static_cast<int64_t>(mentioning_documents.size()) < limit) {
+          mentioning_documents.push_back(json{
+              {"id", dstmt.column_text(0)},
+              {"title", truncate_utf8(sanitize_utf8(dstmt.column_text(1)), 120)},
+              {"kind", dstmt.column_text(2)},
+              {"updatedAt", dstmt.column_int64(3)},
+          });
+        }
+      }
+
+      if (has_todo_memo_tables_) {
+        const std::string msql =
+            std::string(
+                "SELECT id, document_id, basic_markdown, detail_markdown, "
+                "basic_assets_json, detail_assets_json, pinned, created_at, "
+                "updated_at") +
+            (has_memo_source_ref_column_ ? ", source_ref_json" : ", NULL") +
+            " FROM memos WHERE document_id != ? "
+            "AND (instr(basic_markdown, '[[') > 0 "
+            "OR instr(detail_markdown, '[[') > 0) "
+            "ORDER BY pinned DESC, updated_at DESC LIMIT 500;";
+        Statement mstmt(db_->get(), msql.c_str());
+        mstmt.bind_text(1, doc_id);
+        while (mstmt.step_row()) {
+          const std::string memo_id = mstmt.column_text(0);
+          if (seen_memo_ids.find(memo_id) != seen_memo_ids.end()) continue;
+          json ref = mstmt.is_null(9)
+                         ? json(nullptr)
+                         : parse_ref_col(mstmt.column_text(9));
+          if (ref.is_object() && ref.contains("documentId") &&
+              ref["documentId"].is_string() &&
+              ref["documentId"].get<std::string>() == doc_id) {
+            continue;
+          }
+          const std::string basic = mstmt.column_text(2);
+          const std::string detail = mstmt.column_text(3);
+          if (!mentions_self(basic) && !mentions_self(detail)) continue;
+          seen_memo_ids.insert(memo_id);
+          total_memos++;
+          if (static_cast<int64_t>(memos.size()) < limit) {
+            json tags = json::array();
+            if (has_memo_tags_table_) {
+              Statement tag_stmt(
+                  db_->get(),
+                  "SELECT tag FROM memo_tags WHERE memo_id=? ORDER BY tag ASC;");
+              tag_stmt.bind_text(1, memo_id);
+              while (tag_stmt.step_row()) {
+                tags.push_back(tag_stmt.column_text(0));
+              }
+            }
+            json basic_assets =
+                parse_json_col(mstmt.column_text(4), json::array());
+            if (!basic_assets.is_array()) basic_assets = json::array();
+            json detail_assets =
+                parse_json_col(mstmt.column_text(5), json::array());
+            if (!detail_assets.is_array()) detail_assets = json::array();
+            memos.push_back(json{
+                {"id", memo_id},
+                {"documentId", mstmt.column_text(1)},
+                {"basicMarkdown", basic},
+                {"detailMarkdown", detail},
+                {"basicAssets", std::move(basic_assets)},
+                {"detailAssets", std::move(detail_assets)},
+                {"pinned", mstmt.column_int64(6) != 0},
+                {"createdAt", mstmt.column_int64(7)},
+                {"updatedAt", mstmt.column_int64(8)},
+                {"sourceRef", std::move(ref)},
+                {"tags", std::move(tags)},
+            });
+          }
+        }
+      }
+    }
+  }
+
+  json todos = json::array();
+  int64_t total_todos = 0;
+  if (has_todo_memo_tables_ && has_todo_source_ref_column_) {
+    std::string where = ref_where_base;
+    if (page_index) {
+      where +=
+          " AND json_type(source_ref_json, '$.pageIndex')='integer' "
+          "AND json_extract(source_ref_json, '$.pageIndex')=?";
+    }
+    {
+      const std::string sql = "SELECT COUNT(*) FROM todo_items " + where + ";";
+      Statement cnt(db_->get(), sql.c_str());
+      int b = 1;
+      cnt.bind_text(b++, doc_id);
+      if (page_index) cnt.bind_int64(b++, *page_index);
+      if (cnt.step_row()) total_todos = cnt.column_int64(0);
+    }
+    const std::string sql =
+        std::string(
+            "SELECT id, list_id, title, completed, completed_at, important, "
+            "my_day_date, due_date, note, steps_json, source_ref_json, "
+            "sort_order, created_at, updated_at") +
+        (has_recurrence_column_ ? ", recurrence_json" : ", NULL") +
+        " FROM todo_items " + where +
+        " ORDER BY completed ASC, sort_order ASC, updated_at DESC LIMIT ?;";
+    Statement stmt(db_->get(), sql.c_str());
+    int b = 1;
+    stmt.bind_text(b++, doc_id);
+    if (page_index) stmt.bind_int64(b++, *page_index);
+    stmt.bind_int64(b++, limit);
+    while (stmt.step_row()) {
+      json ref = stmt.is_null(10) ? json(nullptr)
+                                  : parse_ref_col(stmt.column_text(10));
+      json steps = parse_json_col(stmt.column_text(9), json::array());
+      if (!steps.is_array()) steps = json::array();
+      json recurrence = stmt.is_null(14)
+                            ? json(nullptr)
+                            : parse_ref_col(stmt.column_text(14));
+      todos.push_back(json{
+          {"id", stmt.column_text(0)},
+          {"listId", stmt.is_null(1) ? json(nullptr)
+                                     : json(stmt.column_text(1))},
+          {"title", stmt.column_text(2)},
+          {"completed", stmt.column_int64(3) != 0},
+          {"completedAt", stmt.is_null(4) ? json(nullptr)
+                                          : json(stmt.column_int64(4))},
+          {"important", stmt.column_int64(5) != 0},
+          {"myDayDate", stmt.is_null(6) ? json(nullptr)
+                                        : json(stmt.column_text(6))},
+          {"dueDate", stmt.is_null(7) ? json(nullptr)
+                                      : json(stmt.column_text(7))},
+          {"note", stmt.column_text(8)},
+          {"steps", std::move(steps)},
+          {"sourceRef", std::move(ref)},
+          {"sortOrder", stmt.column_int64(11)},
+          {"createdAt", stmt.column_int64(12)},
+          {"updatedAt", stmt.column_int64(13)},
+          {"recurrence", std::move(recurrence)},
+      });
+    }
+  }
+  read_tx.commit();
+
+  return json{
+      {"memos", std::move(memos)},
+      {"todos", std::move(todos)},
+      {"mentioningDocuments", std::move(mentioning_documents)},
+      {"counts",
+       {{"memos", total_memos},
+        {"todos", total_todos},
+        {"mentions", total_mentions}}},
+  };
 }
 
 }  // namespace meowo

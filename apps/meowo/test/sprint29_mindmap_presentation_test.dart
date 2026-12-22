@@ -136,35 +136,6 @@ void main() {
       expect(ctrl.veiledChildIds, isEmpty);
     });
 
-    test('synthesizeMindmapQuizDrafts generates structural recall + bold Cloze cards and deduplicates idempotently', () {
-      final page = _sampleMindmapPage();
-      final drafts = synthesizeMindmapQuizDrafts(
-        page,
-        documentId: 'board-1',
-        documentTitle: 'Thermodynamics Board',
-      );
-      // 2 structural recall cards (root -> law1/law2, law1 -> detail) + 2 Cloze cards (**conserved**, **entropy**)!
-      expect(drafts.length, 4);
-      expect(drafts.where((d) => d.isCloze).length, 2);
-      expect(
-        drafts.any((d) => d.frontMarkdown.contains('{{c1::conserved}}')),
-        isTrue,
-      );
-      expect(
-        drafts.any((d) => d.frontMarkdown.contains('{{c1::entropy}}')),
-        isTrue,
-      );
-
-      // Re-synthesizing with existingFronts yields 0 duplicates!
-      final deduped = synthesizeMindmapQuizDrafts(
-        page,
-        documentId: 'board-1',
-        documentTitle: 'Thermodynamics Board',
-        existingFronts: drafts.map((d) => d.frontMarkdown),
-      );
-      expect(deduped, isEmpty);
-    });
-
     testWidgets('MindmapSpotlightVeilLayer & MindmapPresentationHud fit 360x800@200% and interactively reveal veils', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -182,7 +153,6 @@ void main() {
       );
       addTearDown(pres.dispose);
 
-      var quizTapped = false;
       var exited = false;
 
       await tester.pumpWidget(
@@ -209,7 +179,6 @@ void main() {
                       onPrev: pres.previous,
                       onRevealOrNext: pres.revealOrAdvance,
                       onToggleVeil: pres.toggleRecallVeil,
-                      onGenerateQuiz: () => quizTapped = true,
                       onExit: () => exited = true,
                     ),
                   ),
@@ -241,15 +210,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2 / 4'), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('mindmap-presentation-quiz')));
-      expect(quizTapped, isTrue);
-
       await tester.tap(find.byKey(const ValueKey('mindmap-presentation-exit')));
       expect(exited, isTrue);
       expect(tester.takeException(), isNull);
     });
 
-    test('Cloze synthesis skips code/LaTeX/wiki-links, uses c1 for all blanks, respects hiddenIds & leaf startRootId', () {
+    test('buildMindmapTour falls back to full tour for isolated or leaf startRootId', () {
       TextElement card(String id, double x, double y, String md) => TextElement(
         id: id,
         x: x,
@@ -298,7 +264,7 @@ void main() {
                 'leaf',
                 360,
                 120,
-                'Uses **recursion** and **memoization**.\n\n```python\nx = a ** b + c ** d\n```\nInline `p ** q + r ** s` and \$x^{**} + y^{**}\$.',
+                'Uses **recursion** and **memoization**.',
               ),
               card('hiddenLeaf', 360, 280, 'Hidden **secret** branch.'),
               card('isolated', 720, 400, 'Random sticky note'),
@@ -318,24 +284,6 @@ void main() {
       ]);
       final fullFromLeaf = buildMindmapTour(page, startRootId: 'leaf');
       expect(fullFromLeaf.length, 3);
-
-      // Cloze synthesis protects code & LaTeX, uses c1 for all blanks,
-      // respects hiddenIds, and records real pageIndex (2)!
-      final drafts = synthesizeMindmapQuizDrafts(
-        page,
-        documentId: 'doc-c',
-        documentTitle: 'Comp',
-        hiddenIds: const {'hiddenLeaf'},
-      );
-      final cloze = drafts.where((d) => d.isCloze).toList();
-      expect(cloze.length, 1);
-      expect(cloze.first.sourceRef.pageIndex, 2);
-      expect(cloze.first.frontMarkdown, contains('{{c1::recursion}}'));
-      expect(cloze.first.frontMarkdown, contains('{{c1::memoization}}'));
-      expect(cloze.first.frontMarkdown, isNot(contains('{{c2::')));
-      expect(cloze.first.frontMarkdown, contains('a ** b + c ** d'));
-      expect(cloze.first.frontMarkdown, contains(r'$x^{**} + y^{**}$'));
-      expect(drafts.any((d) => d.frontMarkdown.contains('secret')), isFalse);
     });
 
     testWidgets('EditorScreen presentation isolates canvas pointer input, hides narrow chrome, and exits cleanly on first Escape/Back', (tester) async {

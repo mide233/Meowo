@@ -6,8 +6,6 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../core/models.dart';
 import '../features/library/library_screen.dart';
-import '../features/study/focus_timer.dart';
-import '../features/study/study_workspace_screen.dart';
 import '../features/todo/todo_controller.dart';
 import '../l10n/l10n.dart';
 import 'controls.dart';
@@ -112,17 +110,6 @@ class HomeUnifiedSidebar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          // Show Focus Timer ONLY when actively running or finished — zero idle clutter!
-          ListenableBuilder(
-            listenable: workspace.focusTimer,
-            builder: (context, _) {
-              final ft = workspace.focusTimer;
-              if (!ft.isActive && !ft.completed) {
-                return const SizedBox.shrink();
-              }
-              return FocusTimerPill(timer: ft);
-            },
-          ),
         ],
       ),
     );
@@ -130,35 +117,11 @@ class HomeUnifiedSidebar extends StatelessWidget {
 
   Widget _buildQuietFooter(BuildContext context, ColorScheme scheme) {
     final l10n = context.l10n;
-
-    void openStudyCenter() {
-      FocusManager.instance.primaryFocus?.unfocus();
-      unawaited(HapticFeedback.selectionClick());
-      unawaited(
-        Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => StudyWorkspaceScreen(workspace: workspace),
-          ),
-        ),
-      );
-    }
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _SidebarRow(
-            key: const ValueKey('library-study-sidebar-btn'),
-            icon: Icons.school_outlined,
-            activeIcon: Icons.school,
-            label: l10n.studyHubTitle,
-            count: 0,
-            selected: false,
-            height: 40,
-            onTap: openStudyCenter,
-          ),
-          const SizedBox(height: 2),
           _SidebarRow(
             key: const ValueKey('home-unified-settings-btn'),
             icon: Icons.settings_outlined,

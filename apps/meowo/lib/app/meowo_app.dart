@@ -11,13 +11,11 @@ import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/memo/memo_screen.dart';
-import '../features/study/knowledge_graph_screen.dart';
 import '../features/todo/todo_screen.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
-import '../ui/command_palette.dart';
 import '../ui/controls.dart';
 import '../ui/home_chrome.dart';
 import '../ui/home_unified_sidebar.dart';
@@ -70,7 +68,6 @@ class _MeowoAppState extends State<MeowoApp> {
     }
     _paletteLifecycle = AppLifecycleListener(
       onResume: () {
-        widget.workspace.focusTimer.syncFromClock();
         if (widget.dynamicPaletteOverride == null) {
           unawaited(_refreshDynamicPalette());
         }
@@ -345,7 +342,6 @@ class _MeowoShellState extends State<MeowoShell>
       if (!mounted) return;
       _runOpenTempCleanup();
     });
-    workspace.focusTimer.addCompletedListener(_onFocusTimerCompleted);
     if (workspace.legacyBackupPath != null && !_legacyNoticeScheduled) {
       _legacyNoticeScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -368,21 +364,8 @@ class _MeowoShellState extends State<MeowoShell>
     workspace.releaseBackgroundTabResources();
   }
 
-  void _onFocusTimerCompleted() {
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.focusTimerDone),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
-
   @override
   void dispose() {
-    workspace.focusTimer.removeCompletedListener(_onFocusTimerCompleted);
     WidgetsBinding.instance.removeObserver(this);
     _observedReaderModeTab?.removeListener(_onActiveTabChanged);
     _observedReaderModeTab = null;
@@ -520,17 +503,6 @@ class _MeowoShellState extends State<MeowoShell>
 
   @override
   Widget build(BuildContext context) {
-    void openPalette() {
-      unawaited(
-        showMeowoCommandPalette(
-          context,
-          workspace: workspace,
-          onOpenSettings: () =>
-              unawaited(showMeowoSettingsDialog(context, workspace)),
-        ),
-      );
-    }
-
     Future<void> switchSection(HomeSection section) async {
       final messenger = ScaffoldMessenger.maybeOf(context);
       final l10n = context.l10n;
@@ -549,9 +521,6 @@ class _MeowoShellState extends State<MeowoShell>
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
-            openPalette,
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): openPalette,
         const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
             unawaited(switchSection(HomeSection.library)),
         const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
@@ -2418,23 +2387,6 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             key: const ValueKey('home-shared-top-bar'),
             workspace: widget.workspace,
             trailingActions: [
-              IconButton(
-                key: const ValueKey('home-knowledge-graph-btn'),
-                tooltip: l10n.knowledgeGraphTitle,
-                visualDensity: VisualDensity.compact,
-                constraints: MeowoControl.toolbarIconConstraints,
-                padding: EdgeInsets.zero,
-                onPressed: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          KnowledgeGraphScreen(workspace: widget.workspace),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.hub_outlined, size: MeowoIconSize.md),
-              ),
               MeowoIconSwap(
                 child: switch (section) {
                   HomeSection.library => IconButton(

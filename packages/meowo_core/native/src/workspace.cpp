@@ -97,31 +97,6 @@ CREATE TABLE memo_tags (
   PRIMARY KEY (memo_id, tag)
 );
 CREATE INDEX memo_tags_tag_idx ON memo_tags(tag, memo_id);
-CREATE TABLE flashcards (
-  id TEXT PRIMARY KEY,
-  front_markdown TEXT NOT NULL,
-  back_markdown TEXT NOT NULL,
-  deck TEXT NOT NULL DEFAULT '',
-  source_ref_json TEXT,
-  ease REAL NOT NULL DEFAULT 2.5,
-  interval_days INTEGER NOT NULL DEFAULT 0,
-  repetitions INTEGER NOT NULL DEFAULT 0,
-  due_at INTEGER NOT NULL,
-  last_reviewed_at INTEGER,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  fsrs_stability REAL NOT NULL DEFAULT 0.0,
-  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,
-  fsrs_state INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX flashcards_due_idx ON flashcards(due_at ASC);
-CREATE INDEX flashcards_deck_idx ON flashcards(deck, due_at ASC);
-CREATE TABLE study_activity (
-  day_iso TEXT PRIMARY KEY,
-  reviews INTEGER NOT NULL DEFAULT 0,
-  notes_edited INTEGER NOT NULL DEFAULT 0,
-  memos_created INTEGER NOT NULL DEFAULT 0
-);
 )SQL";
 
 constexpr const char* kWorkspaceV2ToV3Sql = R"SQL(
@@ -172,31 +147,6 @@ CREATE TABLE IF NOT EXISTS memo_tags (
   PRIMARY KEY (memo_id, tag)
 );
 CREATE INDEX IF NOT EXISTS memo_tags_tag_idx ON memo_tags(tag, memo_id);
-CREATE TABLE IF NOT EXISTS flashcards (
-  id TEXT PRIMARY KEY,
-  front_markdown TEXT NOT NULL,
-  back_markdown TEXT NOT NULL,
-  deck TEXT NOT NULL DEFAULT '',
-  source_ref_json TEXT,
-  ease REAL NOT NULL DEFAULT 2.5,
-  interval_days INTEGER NOT NULL DEFAULT 0,
-  repetitions INTEGER NOT NULL DEFAULT 0,
-  due_at INTEGER NOT NULL,
-  last_reviewed_at INTEGER,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  fsrs_stability REAL NOT NULL DEFAULT 0.0,
-  fsrs_difficulty REAL NOT NULL DEFAULT 0.0,
-  fsrs_state INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS flashcards_due_idx ON flashcards(due_at ASC);
-CREATE INDEX IF NOT EXISTS flashcards_deck_idx ON flashcards(deck, due_at ASC);
-CREATE TABLE IF NOT EXISTS study_activity (
-  day_iso TEXT PRIMARY KEY,
-  reviews INTEGER NOT NULL DEFAULT 0,
-  notes_edited INTEGER NOT NULL DEFAULT 0,
-  memos_created INTEGER NOT NULL DEFAULT 0
-);
 )SQL";
 
 bool valid_setting_key(const std::string& key) {
@@ -862,9 +812,6 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
       has_memo_source_ref_column_ = true;
       has_recurrence_column_ = true;
       has_memo_tags_table_ = true;
-      has_flashcards_table_ = true;
-      has_fsrs_columns_ = true;
-      has_study_activity_table_ = true;
     } else if (sqlite3_db_readonly(db_->get(), "main") != 0) {
       // SQLite may silently open a read-only file or directory read-write
       // as a read-only connection. Honor that condition so the workspace uses
@@ -1223,8 +1170,7 @@ json Workspace::invoke(const json& request) {
       "get_book_reader_info", "get_book_page_reader_data", "search_book_text",
       "get_epub_reflow_page", "evict_book_session",
       "list_todo_lists", "list_todo_items", "list_memos", "list_memo_tags",
-      "get_memo", "list_flashcards", "get_study_heatmap", "export_apkg",
-      "list_document_backlinks", "get_knowledge_graph", "get_workspace_health",
+      "get_memo", "list_document_backlinks", "get_workspace_health",
       "export_workspace_backup", "inspect_workspace_backup",
   };
   if (read_only_ && kAllowedWhenReadOnly.find(op) == kAllowedWhenReadOnly.end()) {
@@ -1290,16 +1236,7 @@ json Workspace::invoke(const json& request) {
   if (op == "update_memo") return update_memo(request);
   if (op == "delete_memo") return delete_memo(request);
   if (op == "promote_memo_to_note") return promote_memo_to_note(request);
-  if (op == "list_flashcards") return list_flashcards(request);
-  if (op == "create_flashcard") return create_flashcard(request);
-  if (op == "update_flashcard") return update_flashcard(request);
-  if (op == "delete_flashcard") return delete_flashcard(request);
-  if (op == "review_flashcard") return review_flashcard(request);
-  if (op == "get_study_heatmap") return get_study_heatmap(request);
-  if (op == "import_apkg") return import_apkg(request);
-  if (op == "export_apkg") return export_apkg(request);
   if (op == "list_document_backlinks") return list_document_backlinks(request);
-  if (op == "get_knowledge_graph") return get_knowledge_graph(request);
   if (op == "get_workspace_health") return get_workspace_health();
   if (op == "optimize_workspace") return optimize_workspace();
   if (op == "export_workspace_backup") return export_workspace_backup(request);
@@ -2045,53 +1982,6 @@ json Workspace::rename_document(const json& request) {
           Statement ref_up(
               db_->get(),
               "UPDATE todo_items SET source_ref_json="
-              "json_set(source_ref_json, '$.documentTitle', ?) "
-              "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
-              "AND json_type(source_ref_json)='object' "
-              "AND json_extract(source_ref_json, '$.documentId')=? "
-              "AND json_type(source_ref_json, '$.documentTitle')='text';");
-          ref_up.bind_text(1, ref_title);
-          ref_up.bind_text(2, id);
-          ref_up.step_done();
-        }
-      }
-      if (has_flashcards_table_) {
-        if (should_rewrite_wikilinks) {
-          std::vector<std::tuple<std::string, std::string, std::string>> fc_updates;
-          {
-            Statement s(db_->get(),
-                        "SELECT id, front_markdown, back_markdown FROM flashcards "
-                        "WHERE instr(front_markdown, '[[') > 0 "
-                        "OR instr(back_markdown, '[[') > 0;");
-            while (s.step_row()) {
-              const std::string fid = s.column_text(0);
-              const std::string f = s.column_text(1);
-              const std::string b = s.column_text(2);
-              auto nf = rewrite_wikilinks_in_markdown(f, old_norm, new_title,
-                                                      updated_links);
-              auto nb = rewrite_wikilinks_in_markdown(b, old_norm, new_title,
-                                                      updated_links);
-              if (nf || nb) {
-                fc_updates.emplace_back(fid, nf.value_or(f), nb.value_or(b));
-              }
-            }
-          }
-          Statement up(db_->get(),
-                       "UPDATE flashcards SET front_markdown=?, back_markdown=?, "
-                       "updated_at=? WHERE id=?;");
-          for (const auto& [fid, nf, nb] : fc_updates) {
-            up.reset();
-            up.bind_text(1, nf);
-            up.bind_text(2, nb);
-            up.bind_int64(3, ts);
-            up.bind_text(4, fid);
-            up.step_done();
-          }
-        }
-        if (title_changed) {
-          Statement ref_up(
-              db_->get(),
-              "UPDATE flashcards SET source_ref_json="
               "json_set(source_ref_json, '$.documentTitle', ?) "
               "WHERE source_ref_json IS NOT NULL AND json_valid(source_ref_json)=1 "
               "AND json_type(source_ref_json)='object' "
@@ -3082,11 +2972,6 @@ json Workspace::get_workspace_health() {
     }
   }
 
-  int64_t flashcards_count = 0;
-  if (has_flashcards_table_) {
-    Statement s(db_->get(), "SELECT COUNT(*) FROM flashcards;");
-    if (s.step_row()) flashcards_count = s.column_int64(0);
-  }
   int64_t memos_count = 0;
   int64_t todos_count = 0;
   if (has_todo_memo_tables_) {
@@ -3129,7 +3014,6 @@ json Workspace::get_workspace_health() {
         {"books", books_count},
         {"notes", notes_count},
         {"trash", trash_count},
-        {"flashcards", flashcards_count},
         {"memos", memos_count},
         {"todos", todos_count}}},
       {"bytes",

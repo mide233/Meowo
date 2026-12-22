@@ -8,11 +8,10 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
-import '../study/image_occlusion_card.dart';
 import 'editor_controller.dart';
 
-/// Bidirectional Knowledge Backlinks Inspector showing every Flashcard, Memo,
-/// and Todo linked to the active Document (or active Page) via `SourceRef`.
+/// Bidirectional Knowledge Backlinks Inspector showing every Memo, Todo, and
+/// `[[Wiki-Link]]` mention linked to the active Document (or active Page).
 class BacklinksInspectorTab extends StatefulWidget {
   const BacklinksInspectorTab({
     super.key,
@@ -20,8 +19,6 @@ class BacklinksInspectorTab extends StatefulWidget {
     this.onSelectPage,
     this.onOpenMemo,
     this.onOpenDocument,
-    this.onOpenLocalGraph,
-    this.onReviewFlashcards,
     this.keepOpenOnNavigate = false,
   });
 
@@ -29,8 +26,6 @@ class BacklinksInspectorTab extends StatefulWidget {
   final ValueChanged<int>? onSelectPage;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
-  final VoidCallback? onOpenLocalGraph;
-  final VoidCallback? onReviewFlashcards;
   final bool keepOpenOnNavigate;
 
   @override
@@ -191,14 +186,6 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                   ],
                 ),
               ),
-              if (widget.onOpenLocalGraph != null)
-                IconButton(
-                  key: const ValueKey('backlinks-local-graph-btn'),
-                  tooltip: l10n.knowledgeGraphTitle,
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.hub_outlined, size: 18),
-                  onPressed: widget.onOpenLocalGraph,
-                ),
               IconButton(
                 tooltip: l10n.retry,
                 visualDensity: VisualDensity.compact,
@@ -281,53 +268,6 @@ class _BacklinksInspectorTabState extends State<BacklinksInspectorTab> {
                               : Icons.description_outlined,
                           title: doc.title,
                           onTap: () => widget.onOpenDocument?.call(doc.id),
-                        ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_links.flashcards.isNotEmpty) ...[
-                      _SectionHeader(
-                        icon: Icons.style_outlined,
-                        title:
-                            '${l10n.backlinksFlashcards} (${_links.flashcardCount})',
-                        trailing: widget.onReviewFlashcards != null
-                            ? TextButton(
-                                key: const ValueKey('backlinks-review-btn'),
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                ),
-                                onPressed: widget.onReviewFlashcards,
-                                child: Text(
-                                  l10n.backlinksReviewCards(
-                                    _links.flashcardCount,
-                                  ),
-                                ),
-                              )
-                            : null,
-                      ),
-                      for (final card in _links.flashcards)
-                        Builder(
-                          builder: (_) {
-                            final summary = summarizeFlashcardFace(
-                              card.frontMarkdown,
-                              card.backMarkdown,
-                            );
-                            return _BacklinkTile(
-                              key: ValueKey('backlink-fc-${card.id}'),
-                              icon: summary.isOcclusion
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.style_outlined,
-                              title: summary.title,
-                              subtitle: summary.subtitle,
-                              pageLabel: card.sourceRef?.pageLabel ??
-                                  (card.sourceRef?.pageIndex != null
-                                      ? '${card.sourceRef!.pageIndex! + 1}'
-                                      : null),
-                              onTap: () => _jumpToPage(card.sourceRef?.pageIndex),
-                            );
-                          },
                         ),
                       const SizedBox(height: 12),
                     ],
@@ -431,43 +371,31 @@ class _SectionHeader extends StatelessWidget {
   const _SectionHeader({
     required this.icon,
     required this.title,
-    this.trailing,
   });
 
   final IconData icon;
   final String title;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.spaceBetween,
+      child: Row(
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: scheme.primary),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+          Icon(icon, size: 15, color: scheme.primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurfaceVariant,
               ),
-            ],
+            ),
           ),
-          ?trailing,
         ],
       ),
     );

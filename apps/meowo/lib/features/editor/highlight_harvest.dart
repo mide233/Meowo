@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'dart:ui' show Color, Offset, Rect;
 
 import '../../core/models.dart';
-import '../study/cloze_card.dart';
 import '../../ui/text_limits.dart';
 
 /// A text passage recovered by intersecting a visible highlighter stroke with
@@ -20,31 +19,6 @@ class HarvestedHighlight {
   final String pageLabel;
   final Color color;
   final String text;
-  final SourceRef sourceRef;
-}
-
-/// An auto-generated Cloze / Q&A flashcard draft extracted either from a
-/// Study Tape occlusion strip (occluding a key term inside its sentence) or
-/// from a highlighted book passage.
-class HarvestedFlashcardDraft {
-  const HarvestedFlashcardDraft({
-    required this.id,
-    required this.pageIndex,
-    required this.pageLabel,
-    required this.frontPrompt,
-    required this.backAnswer,
-    required this.fromStudyTape,
-    required this.color,
-    required this.sourceRef,
-  });
-
-  final String id;
-  final int pageIndex;
-  final String pageLabel;
-  final String frontPrompt;
-  final String backAnswer;
-  final bool fromStudyTape;
-  final Color color;
   final SourceRef sourceRef;
 }
 
@@ -251,116 +225,6 @@ List<HarvestedHighlight> harvestHighlightedPassages({
   }
   flush();
   return passages;
-}
-
-/// Recovers Cloze flashcards from visible `BrushKind.tape` occlusion strips on
-/// [page], wrapping the exact tape-covered words with native interactive
-/// `{{c1::...}}` Cloze syntax inside their enclosing context line without
-/// corrupting CJK word spacing!
-List<HarvestedFlashcardDraft> harvestStudyTapeClozes({
-  required PageModel page,
-  required List<PageTextLine> lines,
-  required String documentId,
-  required String documentTitle,
-  required int pageIndex,
-  required String pageLabel,
-}) {
-  if (lines.isEmpty) return const [];
-  final tapes = <StrokeElement>[];
-  for (final layer in page.layers) {
-    if (!layer.visible) continue;
-    for (final el in layer.elements) {
-      if (el is StrokeElement &&
-          !el.highlighter &&
-          el.brush == BrushKind.tape &&
-          el.points.isNotEmpty) {
-        tapes.add(el);
-      }
-    }
-  }
-  if (tapes.isEmpty) return const [];
-
-  final drafts = <HarvestedFlashcardDraft>[];
-  for (final tape in tapes) {
-    final pad = math.max(6.0, tape.width * 1.25);
-    final promptParts = <String>[];
-    final answerParts = <String>[];
-    final fullContextParts = <String>[];
-
-    for (final line in lines) {
-      if (line.chars.isEmpty) continue;
-      final hitIndexes = <int>[];
-      for (var i = 0; i < line.chars.length; i++) {
-        final rect = _quadBounds(line.chars[i].quad);
-        if (!rect.isEmpty && _strokeIntersectsRect(tape, rect, pad)) {
-          hitIndexes.add(i);
-        }
-      }
-      if (hitIndexes.isEmpty) continue;
-      final start = hitIndexes.first;
-      final end = hitIndexes.last;
-      final before = line.chars
-          .sublist(0, start)
-          .map((c) => c.c)
-          .join()
-          .trimRight();
-      final covered = line.chars
-          .sublist(start, end + 1)
-          .map((c) => c.c)
-          .join()
-          .trim();
-      final after = line.chars
-          .sublist(end + 1)
-          .map((c) => c.c)
-          .join()
-          .trimLeft();
-      if (covered.isEmpty) continue;
-      final fullLine = _joinSegments(_joinSegments(before, covered), after)
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
-      final clozeLine = _joinSegments(
-        _joinSegments(before, formatClozeDeletion(covered)),
-        after,
-      ).replaceAll(RegExp(r'\s+'), ' ').trim();
-      promptParts.add(clozeLine);
-      answerParts.add(covered);
-      fullContextParts.add(fullLine);
-    }
-
-    var answer = '';
-    for (final p in answerParts) {
-      answer = _joinSegments(answer, p);
-    }
-    answer = answer.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (answer.isEmpty) continue;
-    final front = truncateUtf8Bytes(
-      promptParts.isEmpty
-          ? '${formatClozeDeletion(answer)} (p. $pageLabel)'
-          : promptParts.join('\n').trim(),
-      32000,
-    );
-    final fullCtx = fullContextParts.join('\n').trim();
-    final back = truncateUtf8Bytes('**$answer**\n\n> $fullCtx', 64000);
-    drafts.add(
-      HarvestedFlashcardDraft(
-        id: 'tape-$pageIndex-${tape.id}',
-        pageIndex: pageIndex,
-        pageLabel: pageLabel,
-        frontPrompt: front,
-        backAnswer: back,
-        fromStudyTape: true,
-        color: tape.color,
-        sourceRef: _safeSourceRef(
-          documentId: documentId,
-          documentTitle: documentTitle,
-          pageIndex: pageIndex,
-          pageLabel: pageLabel,
-          excerpt: fullCtx,
-        ),
-      ),
-    );
-  }
-  return drafts;
 }
 
 /// Formats harvested highlights into a clean Readwise-style Markdown digest.

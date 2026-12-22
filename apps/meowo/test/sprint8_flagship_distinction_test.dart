@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/memo/memo_screen.dart';
-import 'package:meowo/features/study/focus_timer.dart';
 import 'package:meowo/l10n/generated/app_localizations.dart';
 
 import 'test_helpers.dart';
@@ -53,31 +52,6 @@ void main() {
       final page = harness.repository.getPage(docId, pageId: reopened.pages.first.id);
       final stroke = page.layers.first.elements.whereType<StrokeElement>().single;
       expect(stroke.brush, BrushKind.tape);
-    });
-
-    testWidgets('FocusTimerController counts down and FocusTimerPill updates cleanly', (tester) async {
-      final timer = FocusTimerController(clock: tester.binding.clock.now);
-      addTearDown(timer.dispose);
-
-      await tester.pumpWidget(_wrapApp(Center(child: FocusTimerPill(timer: timer))));
-      expect(find.byKey(const ValueKey('focus-timer-btn')), findsOneWidget);
-
-      timer.selectPresetMinutes(5);
-      expect(timer.formattedTime, '05:00');
-      timer.start();
-      await tester.pump(const Duration(seconds: 2));
-      expect(timer.remainingSeconds, 298);
-      expect(find.byKey(const ValueKey('focus-timer-active-pill')), findsOneWidget);
-      expect(find.text('04:58'), findsOneWidget);
-
-      timer.pause();
-      await tester.pump(const Duration(seconds: 2));
-      expect(timer.remainingSeconds, 298);
-
-      timer.reset();
-      await tester.pump();
-      expect(timer.formattedTime, '05:00');
-      expect(find.byKey(const ValueKey('focus-timer-btn')), findsOneWidget);
     });
 
     testWidgets('MemoScreen shows Rediscover resurface card with >=3 memos and supports shuffle & dismiss', (tester) async {

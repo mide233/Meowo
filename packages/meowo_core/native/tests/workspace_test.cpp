@@ -1802,10 +1802,6 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
   core.call({{"op", "set_setting"},
              {"key", "cover." + doc_id},
              {"value", "{\"style\":\"leather\",\"color\":4280832583}"}});
-  core.call({{"op", "create_flashcard"},
-             {"frontMarkdown", "What is $F$?"},
-             {"backMarkdown", "$F = ma$"},
-             {"deck", "Physics"}});
   core.call({{"op", "create_memo"},
              {"basicMarkdown", "Remember #physics exam"}});
 
@@ -1875,18 +1871,17 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
   EXPECT_EQ(restored["documentCount"], exported["documentCount"]);
   EXPECT_TRUE(fs::is_directory(restored["archivePath"].get<std::string>()));
 
-  // Original document, cover setting, flashcard, and memo are all cleanly restored!
+  // Original document, cover setting, and memo are all cleanly restored!
   const json docs_after = core.call({{"op", "list_documents"}})["items"];
   ASSERT_EQ(docs_after.size(), 1u);
   EXPECT_EQ(docs_after[0]["id"], doc_id);
   EXPECT_EQ(docs_after[0]["title"], "Vault Physics");
   EXPECT_EQ(core.call({{"op", "get_setting"}, {"key", "cover." + doc_id}})["value"],
             "{\"style\":\"leather\",\"color\":4280832583}");
-  EXPECT_EQ(core.call({{"op", "list_flashcards"}})["flashcards"].size(), 1u);
   EXPECT_EQ(core.call({{"op", "list_memos"}})["memos"].size(), 1u);
 }
 
-TEST(Workspace, KnowledgeGraphBuildsDocumentMemoTagDeckAndWikiLinkEdges) {
+TEST(Workspace, BacklinksIncludeInboundWikiLinkMentions) {
   TempDir temp;
   Core core(temp.path);
 
@@ -1902,36 +1897,7 @@ TEST(Workspace, KnowledgeGraphBuildsDocumentMemoTagDeckAndWikiLinkEdges) {
              {"basicMarkdown", "See [[bad [[Eigenvalues|eigen]] for proof #math"},
              {"sourceRef", json{{"documentId", doc_id}, {"documentTitle", "Linear Algebra"}}}});
 
-  // Create a flashcard deck linked to Linear Algebra.
-  core.call({{"op", "create_flashcard"},
-             {"frontMarkdown", "det(A - λI) = 0"},
-             {"backMarkdown", "Characteristic polynomial"},
-             {"deck", "LA-Deck"},
-             {"sourceRef", json{{"documentId", doc_id}}}});
-
-  const json graph = core.call({{"op", "get_knowledge_graph"}});
-  EXPECT_EQ(graph["truncated"], false);
-  ASSERT_GE(graph["nodes"].size(), 5u);  // 2 docs + 1 memo + 1 #math tag + 1 deck
-
-  bool found_wikilink = false;
-  bool found_source_ref = false;
-  bool found_tag = false;
-  bool found_flashcard = false;
-  for (const auto& e : graph["edges"]) {
-    const std::string kind = e["kind"];
-    if (kind == "wikilink" && e["target"] == "doc:" + note_id) found_wikilink = true;
-    if (kind == "sourceRef" && e["target"] == "doc:" + doc_id) found_source_ref = true;
-    if (kind == "tag" && e["target"] == "tag:math") found_tag = true;
-    if (kind == "flashcard" && e["source"] == "deck:LA-Deck" && e["target"] == "doc:" + doc_id) {
-      found_flashcard = true;
-    }
-  }
-  EXPECT_TRUE(found_wikilink);
-  EXPECT_TRUE(found_source_ref);
-  EXPECT_TRUE(found_tag);
-  EXPECT_TRUE(found_flashcard);
-
-  // Inbound [[Wiki-Link]] mention backlinks also surface in list_document_backlinks!
+  // Inbound [[Wiki-Link]] mention backlinks surface in list_document_backlinks!
   const json backlinks =
       core.call({{"op", "list_document_backlinks"}, {"documentId", note_id}});
   EXPECT_GE(backlinks["counts"]["memos"].get<int64_t>(), 1);
@@ -1996,17 +1962,10 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
                                                   {"index", 0},
                                                   {"data", text_el}}})}});
 
-  // Create a memo & flashcard linking [[Old Algebra]] + SourceRef.documentTitle.
+  // Create a memo linking [[Old Algebra]] + SourceRef.documentTitle.
   const json memo = core.call(
       {{"op", "create_memo"},
        {"basicMarkdown", "Review [[Old Algebra|Intro]] #math"},
-       {"sourceRef",
-        json{{"documentId", id_a}, {"documentTitle", "Old Algebra"}}}});
-  const json fc = core.call(
-      {{"op", "create_flashcard"},
-       {"frontMarkdown", "From [[Old Algebra]]"},
-       {"backMarkdown", "Answer"},
-       {"deck", "Math"},
        {"sourceRef",
         json{{"documentId", id_a}, {"documentTitle", "Old Algebra"}}}});
 
@@ -2015,7 +1974,7 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
                                   {"id", id_a},
                                   {"title", "Modern Algebra"}});
   EXPECT_EQ(renamed["title"], "Modern Algebra");
-  EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 4);  // memo + fc + body + text
+  EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 3);  // memo + body + text
 
   // Verify Doc B body & text updated while code spans stayed untouched.
   const json page_b_after =
@@ -2026,18 +1985,13 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
   EXPECT_EQ(page_b_after["layers"][0]["elements"][0]["markdown"],
             "Card ref [[Modern Algebra|LA]]");
 
-  // Verify Memo & Flashcard updated both wiki-links and SourceRef.documentTitle.
+  // Verify Memo updated both wiki-links and SourceRef.documentTitle.
   const json memo_after =
       core.call({{"op", "get_memo"}, {"id", memo["memo"]["id"]}})["memo"];
   EXPECT_EQ(memo_after["basicMarkdown"], "Review [[Modern Algebra|Intro]] #math");
   EXPECT_EQ(memo_after["sourceRef"]["documentTitle"], "Modern Algebra");
 
-  const json fcs = core.call({{"op", "list_flashcards"}})["flashcards"];
-  ASSERT_EQ(fcs.size(), 1u);
-  EXPECT_EQ(fcs[0]["frontMarkdown"], "From [[Modern Algebra]]");
-  EXPECT_EQ(fcs[0]["sourceRef"]["documentTitle"], "Modern Algebra");
-
-  // Backlinks & Knowledge Graph remain 100% connected after rename!
+  // Backlinks remain 100% connected after rename!
   const json backlinks =
       core.call({{"op", "list_document_backlinks"}, {"documentId", id_a}});
   EXPECT_EQ(backlinks["counts"]["mentions"].get<int64_t>(), 1);
@@ -2129,18 +2083,6 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
   const json cs_bl =
       core.call({{"op", "list_document_backlinks"}, {"documentId", csharp_id}});
   EXPECT_EQ(cs_bl["counts"]["memos"].get<int64_t>(), 1);
-
-  // Knowledge Graph edges connect memo to both anchored targets.
-  const json graph = core.call({{"op", "get_knowledge_graph"}});
-  bool found_alg_edge = false;
-  bool found_cs_edge = false;
-  for (const auto& edge : graph["edges"]) {
-    const std::string target = edge["target"];
-    if (target == "doc:" + book_id) found_alg_edge = true;
-    if (target == "doc:" + csharp_id) found_cs_edge = true;
-  }
-  EXPECT_TRUE(found_alg_edge);
-  EXPECT_TRUE(found_cs_edge);
 
   // Renaming preserves `#p3`, `#p3@16,24,84,60`, `|Fig 1`, and literal `#` in "C# Basics#p2"!
   const json r1 = core.call({{"op", "rename_document"},

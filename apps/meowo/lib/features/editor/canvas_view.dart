@@ -87,7 +87,6 @@ class CanvasView extends StatefulWidget {
     this.onExternalLinkTap,
     this.onOpenWikiLink,
     this.onCopySelectionOutline,
-    this.onCreateFlashcardsFromSelection,
     this.onSaveFailure,
     this.minimapBottomInset = 12.0,
     this.onMinimapVisibilityChanged,
@@ -101,7 +100,6 @@ class CanvasView extends StatefulWidget {
   final ValueChanged<BookLink>? onExternalLinkTap;
   final ValueChanged<String>? onOpenWikiLink;
   final VoidCallback? onCopySelectionOutline;
-  final VoidCallback? onCreateFlashcardsFromSelection;
   final VoidCallback? onSaveFailure;
   final double minimapBottomInset;
   final ValueChanged<bool>? onMinimapVisibilityChanged;
@@ -2409,13 +2407,8 @@ class CanvasViewState extends State<CanvasView>
     final canConnect = controller.selectedConnectableCount >= 2;
     final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
     final hasSelectedStrokes = controller.selectionHasStrokes;
-    final hasOcclusionImages = controller.hasSelectedOcclusionImage;
     final showOutline =
         hasSelectedTextCards && widget.onCopySelectionOutline != null;
-    final showFlashcards =
-        !controller.readOnly &&
-        (hasSelectedTextCards || hasOcclusionImages) &&
-        widget.onCreateFlashcardsFromSelection != null;
     final actionCount =
         3 + // duplicate + bringToFront + delete
         (hasTextEdit ? 1 : 0) +
@@ -2424,8 +2417,7 @@ class CanvasViewState extends State<CanvasView>
         (showMindmapBranchActions ? 2 : 0) + // +child +sibling
         (showSelectBranch ? 1 : 0) +
         (canConnect ? 2 : 0) + // connect + auto-arrange
-        (showOutline ? 1 : 0) +
-        (showFlashcards ? 1 : 0);
+        (showOutline ? 1 : 0);
     if (!hasSelectedTextCards && _tintPickerExpanded) {
       _tintPickerExpanded = false;
     }
@@ -2632,16 +2624,6 @@ class CanvasViewState extends State<CanvasView>
                       onTap: () {
                         unawaited(HapticFeedback.selectionClick());
                         widget.onCopySelectionOutline?.call();
-                      },
-                    ),
-                  if (showFlashcards)
-                    pillAction(
-                      key: const ValueKey('selection-pill-flashcards'),
-                      semanticLabel: l10n.flashcardsFromSelection,
-                      icon: Icons.style_outlined,
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        widget.onCreateFlashcardsFromSelection?.call();
                       },
                     ),
                   pillAction(

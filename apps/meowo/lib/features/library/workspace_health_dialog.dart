@@ -377,12 +377,6 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                     children: [
                       Chip(
                         visualDensity: VisualDensity.compact,
-                        label: Text(
-                          '${l10n.backlinksFlashcards}: ${h.flashcardsCount}',
-                        ),
-                      ),
-                      Chip(
-                        visualDensity: VisualDensity.compact,
                         label: Text('${l10n.backlinksMemos}: ${h.memosCount}'),
                       ),
                       Chip(

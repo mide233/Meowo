@@ -679,83 +679,6 @@ class _FakeRepository implements MeowoRepository {
   }) => throw UnimplementedError();
 
   @override
-  FlashcardListResult listFlashcards({
-    String? deck,
-    bool dueOnly = false,
-    int? nowMs,
-    int limit = 200,
-  }) => const FlashcardListResult(
-    flashcards: [],
-    dueCount: 0,
-    totalCount: 0,
-    decks: [],
-  );
-
-  @override
-  FlashcardModel createFlashcard({
-    required String frontMarkdown,
-    required String backMarkdown,
-    String deck = '',
-    SourceRef? sourceRef,
-  }) => throw UnimplementedError();
-
-  @override
-  FlashcardModel updateFlashcard({
-    required String id,
-    String? frontMarkdown,
-    String? backMarkdown,
-    String? deck,
-  }) => throw UnimplementedError();
-
-  @override
-  void deleteFlashcard(String id) => throw UnimplementedError();
-
-  @override
-  ({FlashcardModel flashcard, int dueCount}) reviewFlashcard(
-    String id,
-    int rating, {
-    int? nowMs,
-    String? scheduler,
-    double? desiredRetention,
-  }) => throw UnimplementedError();
-
-  @override
-  StudyHeatmapModel getStudyHeatmap({
-    int days = 84,
-    String? deck,
-    int? tzOffsetMinutes,
-    int? nowMs,
-  }) =>
-      const StudyHeatmapModel(
-        days: [],
-        streakDays: 0,
-        totalReviews: 0,
-        dueFlashcards: 0,
-        totalFlashcards: 0,
-      );
-
-  @override
-  ApkgImportResult importApkg(
-    String sourcePath, {
-    String? defaultDeck,
-    int maxCards = 5000,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<ApkgImportResult> importApkgAsync(
-    String sourcePath, {
-    String? defaultDeck,
-    int maxCards = 5000,
-  }) => throw UnimplementedError();
-
-  @override
-  Future<ApkgExportResult> exportApkgAsync(
-    String targetPath, {
-    String? deck,
-    bool overwrite = false,
-  }) => throw UnimplementedError();
-
-  @override
   DocumentBacklinks listDocumentBacklinks(
     String documentId, {
     int? pageIndex,
@@ -783,7 +706,6 @@ class _FakeRepository implements MeowoRepository {
     booksCount: 0,
     notesCount: 0,
     trashCount: 0,
-    flashcardsCount: 0,
     memosCount: 0,
     todosCount: 0,
     catalogDbBytes: 0,
@@ -843,12 +765,6 @@ class _FakeRepository implements MeowoRepository {
         schemaVersion: 3,
         archivePath: '',
       );
-
-  @override
-  Future<KnowledgeGraphModel> getKnowledgeGraphAsync({
-    int maxNodes = 160,
-    int maxEdges = 400,
-  }) async => KnowledgeGraphModel.empty;
 }
 
 ({

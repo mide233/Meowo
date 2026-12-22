@@ -15,12 +15,7 @@ import '../../ui/motion.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
-import '../study/knowledge_digest_screen.dart';
-import '../study/study_activity_ledger.dart';
-import '../study/study_insights_screen.dart';
-import '../study/study_review_screen.dart';
 import 'embedded_task_harvester.dart';
-import 'study_cockpit_strip.dart';
 import 'todo_controller.dart';
 
 const List<int> _kListDotPalette = [
@@ -70,10 +65,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
   EmbeddedTaskHarvestCache get _harvestCache =>
       widget.workspace.embeddedTaskCache;
-  int _dueFlashcards = 0;
-  int _streakDays = 0;
-  DocumentSummary? _recentBook;
-  double? _recentBookProgress;
   bool _cockpitDirty = false;
   bool _togglingEmbedded = false;
 
@@ -128,44 +119,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   void _refreshCockpitAndEmbedded() {
     final ws = widget.workspace;
-    int due = 0;
-    int streak = 0;
-    try {
-      final hm = ws.repository.getStudyHeatmap(
-        days: 84,
-        tzOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
-      );
-      due = hm.dueFlashcards;
-      streak = hm.streakDays;
-    } catch (_) {}
-    try {
-      final ledgerStreak = StudyActivityLedger.loadFrom(
-        ws.repository,
-      ).currentStreakDays();
-      if (ledgerStreak > streak) streak = ledgerStreak;
-    } catch (_) {}
-
-    DocumentSummary? recentBook;
-    double? recentProgress;
-    try {
-      final books = [
-        for (final d in ws.allActiveDocuments)
-          if (!d.isDeleted && d.kind == DocumentKind.book) d,
-      ]..sort((a, b) {
-        final aTs = a.lastOpened ?? a.updatedAt;
-        final bTs = b.lastOpened ?? b.updatedAt;
-        return bTs.compareTo(aTs);
-      });
-      if (books.isNotEmpty) {
-        recentBook = books.first;
-        final prog = ws.readingPositions[recentBook.id];
-        if (prog != null && recentBook.pageCount > 0) {
-          recentProgress =
-              ((prog.pageIndex + 1) / recentBook.pageCount).clamp(0.0, 1.0);
-        }
-      }
-    } catch (_) {}
-
     final harvested = harvestWorkspaceEmbeddedTasks(
       workspace: ws,
       cache: _harvestCache,
@@ -173,17 +126,9 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
     if (mounted) {
       setState(() {
-        _dueFlashcards = due;
-        _streakDays = streak;
-        _recentBook = recentBook;
-        _recentBookProgress = recentProgress;
         _allEmbeddedTasks = harvested;
       });
     } else {
-      _dueFlashcards = due;
-      _streakDays = streak;
-      _recentBook = recentBook;
-      _recentBookProgress = recentProgress;
       _allEmbeddedTasks = harvested;
     }
   }
@@ -198,33 +143,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         untitledFallback: l10n.untitled,
         memoFallback: l10n.memoTitle,
       );
-
-  Future<void> _openStudyReview() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => StudyReviewScreen(workspace: widget.workspace),
-      ),
-    );
-    if (mounted) _refreshCockpitAndEmbedded();
-  }
-
-  Future<void> _openKnowledgeDigest() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => KnowledgeDigestScreen(workspace: widget.workspace),
-      ),
-    );
-    if (mounted) _refreshCockpitAndEmbedded();
-  }
-
-  Future<void> _openStudyInsights() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => StudyInsightsScreen(workspace: widget.workspace),
-      ),
-    );
-    if (mounted) _refreshCockpitAndEmbedded();
-  }
 
   Future<void> _toggleEmbeddedTask(EmbeddedMarkdownTask task) async {
     if (_togglingEmbedded || todo.readOnly) return;
@@ -1918,27 +1836,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     16,
                   ),
                   children: [
-                    if (todo.filter == TodoSmartFilter.myDay &&
-                        todo.query.isEmpty)
-                      TodayStudyCockpit(
-                        dueFlashcards: _dueFlashcards,
-                        streakDays: _streakDays,
-                        openEmbeddedTasks: _openEmbeddedCount,
-                        recentBook: _recentBook,
-                        recentBookProgress: _recentBookProgress,
-                        onOpenReview: () => unawaited(_openStudyReview()),
-                        onOpenEmbeddedTasks: () {
-                          setState(() => _showEmbeddedView = true);
-                          _refreshCockpitAndEmbedded();
-                        },
-                        onOpenRecentBook: _recentBook != null
-                            ? () => unawaited(
-                                widget.workspace.openDocument(_recentBook!.id),
-                              )
-                            : null,
-                        onOpenDigest: () => unawaited(_openKnowledgeDigest()),
-                        onOpenInsights: () => unawaited(_openStudyInsights()),
-                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -1977,27 +1874,6 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     16,
                   ),
                   children: [
-                    if (todo.filter == TodoSmartFilter.myDay &&
-                        todo.query.isEmpty)
-                      TodayStudyCockpit(
-                        dueFlashcards: _dueFlashcards,
-                        streakDays: _streakDays,
-                        openEmbeddedTasks: _openEmbeddedCount,
-                        recentBook: _recentBook,
-                        recentBookProgress: _recentBookProgress,
-                        onOpenReview: () => unawaited(_openStudyReview()),
-                        onOpenEmbeddedTasks: () {
-                          setState(() => _showEmbeddedView = true);
-                          _refreshCockpitAndEmbedded();
-                        },
-                        onOpenRecentBook: _recentBook != null
-                            ? () => unawaited(
-                                widget.workspace.openDocument(_recentBook!.id),
-                              )
-                            : null,
-                        onOpenDigest: () => unawaited(_openKnowledgeDigest()),
-                        onOpenInsights: () => unawaited(_openStudyInsights()),
-                      ),
                     if (!todo.readOnly &&
                         todo.query.isEmpty &&
                         todo.filter != TodoSmartFilter.planned &&

@@ -143,7 +143,7 @@ void main() {
       );
     });
 
-    testWidgets('TodoScreen shows TodayStudyCockpit in My Day and 2-way interactive From Notes view at 360x800@200%', (tester) async {
+    testWidgets('TodoScreen shows 2-way interactive From Notes view at 360x800@200%', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       tester.platformDispatcher.textScaleFactorTestValue = 2.0;
@@ -157,11 +157,6 @@ void main() {
       addTearDown(() async => harness.dispose());
 
       await tester.runAsync(() async {
-        harness.repository.createFlashcard(
-          frontMarkdown: 'What is FSRS?',
-          backMarkdown: 'Free Spaced Repetition Scheduler',
-          deck: 'Memory',
-        );
         await harness.workspace.memoController.sendMemo(
           basicMarkdown: '- [ ] Review neural nets lecture',
         );
@@ -176,18 +171,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-
-      // Today's Study Cockpit renders cleanly in My Day!
-      expect(find.byKey(const ValueKey('today-study-cockpit')), findsOneWidget);
-      expect(find.byKey(const ValueKey('study-cockpit-review')), findsOneWidget);
-      expect(find.byKey(const ValueKey('study-cockpit-embedded')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Tap the Note & Memo Tasks cockpit card -> switches to From Notes view!
-      final embeddedCard = find.byKey(const ValueKey('study-cockpit-embedded'));
-      await tester.ensureVisible(embeddedCard);
+      // Tap the From Notes filter chip -> switches to From Notes view!
+      final fromNotesChip = find.textContaining('From Notes');
+      expect(fromNotesChip, findsOneWidget);
+      await tester.ensureVisible(fromNotesChip);
       await tester.pumpAndSettle();
-      await tester.tap(embeddedCard);
+      await tester.tap(fromNotesChip);
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('todo-embedded-list')), findsOneWidget);

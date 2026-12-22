@@ -12,7 +12,6 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
-import '../../ui/command_palette.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
@@ -23,9 +22,6 @@ import '../../ui/text_limits.dart';
 import '../../ui/tokens.dart';
 import '../editor/page_painter.dart';
 import '../editor/study_dialogs.dart';
-import '../study/focus_timer.dart';
-import '../study/knowledge_graph_screen.dart';
-import '../study/study_review_screen.dart';
 import 'document_cover_cache.dart';
 import 'cover_studio.dart';
 
@@ -330,30 +326,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 const Divider(height: 1),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                  child: ListTile(
-                    key: const ValueKey('library-study-sidebar-btn'),
-                    shape: MeowoSurface.superellipse(12),
-                    leading: const Icon(Icons.style_outlined),
-                    title: Text(context.l10n.studyHubTitle),
-                    trailing: FocusTimerPill(timer: workspace.focusTimer),
-                    dense: true,
-                    onTap: _openStudyHub,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
-                  child: ListTile(
-                    key: const ValueKey('library-graph-sidebar-btn'),
-                    shape: MeowoSurface.superellipse(12),
-                    leading: const Icon(Icons.hub_outlined),
-                    title: Text(context.l10n.knowledgeGraphTitle),
-                    dense: true,
-                    onTap: _openKnowledgeGraph,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
                   child: ListTile(
                     shape: MeowoSurface.superellipse(12),
                     leading: const Icon(Icons.settings_outlined),
@@ -865,7 +838,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
-              _studyHubButton(context),
               _sortButton(context),
               _viewToggleButton(context),
               _selectButton(context),
@@ -1397,14 +1369,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _selecting = !_selecting;
               if (!_selecting) _selected.clear();
             });
-          case 'command':
-            unawaited(
-              showMeowoCommandPalette(
-                context,
-                workspace: workspace,
-                onOpenSettings: () => unawaited(_showSettings()),
-              ),
-            );
           case 'sort_updated':
             unawaited(_guard(() => workspace.setSort(LibrarySort.updated)));
           case 'sort_opened':
@@ -1433,13 +1397,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
               label: _selecting ? l10n.clearSelection : l10n.select,
             ),
           ),
-        PopupMenuItem(
-          value: 'command',
-          child: MeowoMenuRow(
-            icon: Icons.bolt_rounded,
-            label: l10n.commandPaletteTitle,
-          ),
-        ),
         const PopupMenuDivider(height: 10),
         CheckedPopupMenuItem(
           value: 'sort_updated',
@@ -1732,51 +1689,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // ---------------------------------------------------------------------------
 
   Future<void> _showSettings() => showMeowoSettingsDialog(context, workspace);
-
-  Future<void> _openStudyHub() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => StudyReviewScreen(workspace: workspace),
-      ),
-    );
-  }
-
-  Future<void> _openKnowledgeGraph() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => KnowledgeGraphScreen(workspace: workspace),
-      ),
-    );
-  }
-
-  Widget _studyHubButton(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListenableBuilder(
-          listenable: workspace.focusTimer,
-          builder: (context, _) {
-            if (!workspace.focusTimer.isActive &&
-                !workspace.focusTimer.completed) {
-              return const SizedBox.shrink();
-            }
-            return FocusTimerPill(timer: workspace.focusTimer);
-          },
-        ),
-        IconButton(
-          key: const ValueKey('library-study-btn'),
-          tooltip: context.l10n.studyHubTitle,
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-          constraints: MeowoControl.toolbarIconConstraints,
-          onPressed: _openStudyHub,
-          icon: const Icon(Icons.style_outlined, size: MeowoIconSize.md),
-        ),
-      ],
-    );
-  }
 
   // ---------------------------------------------------------------------------
   // Folder helpers

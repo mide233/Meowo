@@ -1,5 +1,4 @@
 #include "helpers.h"
-#include "fsrs.h"
 
 #include <cmath>
 #include <fstream>
@@ -405,56 +404,6 @@ TEST(TodoMemoTest, TodoReorderAndRecurringRollover) {
   EXPECT_EQ(done["nextItem"]["steps"][0]["completed"], false);
 }
 
-TEST(TodoMemoTest, FlashcardsSm2SchedulingAndHeatmap) {
-  TempDir dir;
-  Core core(dir.path);
-
-  const json doc = core.call({{"op", "create_document"}, {"title", "Linear Algebra"}});
-  const std::string doc_id = doc["document"]["id"];
-
-  const json created = core.call({
-      {"op", "create_flashcard"},
-      {"frontMarkdown", "State the spectral theorem"},
-      {"backMarkdown", "$$A = Q \\Lambda Q^T$$"},
-      {"deck", "Math"},
-      {"sourceRef", json{{"documentId", doc_id}, {"documentTitle", "Linear Algebra"}, {"pageIndex", 4}}},
-  });
-  const std::string fc_id = created["flashcard"]["id"];
-  EXPECT_EQ(created["flashcard"]["deck"], "Math");
-  EXPECT_EQ(created["flashcard"]["repetitions"], 0);
-  EXPECT_EQ(created["flashcard"]["sourceRef"]["pageIndex"], 4);
-
-  const int64_t t0 = 1767225600000LL;  // 2026-01-01T00:00:00Z
-  // First Good review -> 1 day interval, reps=1
-  const json r1 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 3}, {"nowMs", t0}});
-  EXPECT_EQ(r1["flashcard"]["intervalDays"], 1);
-  EXPECT_EQ(r1["flashcard"]["repetitions"], 1);
-  EXPECT_EQ(r1["dueCount"], 0);
-
-  // Second Good review -> 6 days interval, reps=2
-  const json r2 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 3}, {"nowMs", t0 + 86400000LL}});
-  EXPECT_EQ(r2["flashcard"]["intervalDays"], 6);
-  EXPECT_EQ(r2["flashcard"]["repetitions"], 2);
-
-  // Again rating resets reps to 0, interval 0, ease drops
-  const json r3 = core.call({{"op", "review_flashcard"}, {"id", fc_id}, {"rating", 1}, {"nowMs", t0 + 2 * 86400000LL}});
-  EXPECT_EQ(r3["flashcard"]["intervalDays"], 0);
-  EXPECT_EQ(r3["flashcard"]["repetitions"], 0);
-  EXPECT_LT(r3["flashcard"]["ease"].get<double>(), 2.5);
-
-  // Heatmap reports 3 reviews and active streak
-  const json hm = core.call({{"op", "get_study_heatmap"}, {"days", 14}, {"nowMs", t0 + 2 * 86400000LL}});
-  EXPECT_EQ(hm["days"].size(), 14u);
-  EXPECT_EQ(hm["totalReviews"], 3);
-  EXPECT_GE(hm["streakDays"].get<int64_t>(), 3);
-
-  // Update and delete work cleanly
-  const json upd = core.call({{"op", "update_flashcard"}, {"id", fc_id}, {"deck", "Eigen"}});
-  EXPECT_EQ(upd["flashcard"]["deck"], "Eigen");
-  const json del = core.call({{"op", "delete_flashcard"}, {"id", fc_id}});
-  EXPECT_EQ(del["deleted"], true);
-}
-
 TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
   TempDir dir;
   Core core(dir.path);
@@ -464,12 +413,7 @@ TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
   const json other = core.call({{"op", "create_document"}, {"title", "Other Book"}});
   const std::string other_id = other["document"]["id"];
 
-  // Create linked Flashcard (p.2), Memo (p.2), Memo (p.5), Todo (p.5), and unrelated item.
-  core.call({{"op", "create_flashcard"},
-             {"frontMarkdown", "Snell's Law?"},
-             {"backMarkdown", "$$n_1\\sin\\theta_1 = n_2\\sin\\theta_2$$"},
-             {"deck", "Optics"},
-             {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 2}, {"pageLabel", "3"}}}});
+  // Create linked Memo (p.2), Memo (p.5), Todo (p.5), and unrelated item.
   core.call({{"op", "create_memo"},
              {"basicMarkdown", "Key insight on refraction #optics"},
              {"sourceRef", {{"documentId", doc_id}, {"pageIndex", 2}, {"pageLabel", "3"}}}});
@@ -484,163 +428,22 @@ TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
              {"sourceRef", {{"documentId", other_id}, {"pageIndex", 0}}}});
 
   const json all = core.call({{"op", "list_document_backlinks"}, {"documentId", doc_id}});
-  EXPECT_EQ(all["counts"]["flashcards"], 1);
   EXPECT_EQ(all["counts"]["memos"], 2);
   EXPECT_EQ(all["counts"]["todos"], 1);
-  EXPECT_EQ(all["flashcards"].size(), 1u);
   EXPECT_EQ(all["memos"].size(), 2u);
   EXPECT_EQ(all["todos"].size(), 1u);
 
   const json page2 = core.call(
       {{"op", "list_document_backlinks"}, {"documentId", doc_id}, {"pageIndex", 2}});
-  EXPECT_EQ(page2["counts"]["flashcards"], 1);
   EXPECT_EQ(page2["counts"]["memos"], 1);
   EXPECT_EQ(page2["counts"]["todos"], 0);
 
   const json page5 = core.call(
       {{"op", "list_document_backlinks"}, {"documentId", doc_id}, {"pageIndex", 5}});
-  EXPECT_EQ(page5["counts"]["flashcards"], 0);
   EXPECT_EQ(page5["counts"]["memos"], 1);
   EXPECT_EQ(page5["counts"]["todos"], 1);
 
   EXPECT_CORE_ERROR(
       core.call({{"op", "list_document_backlinks"}, {"documentId", "../bad"}}),
       "bad_request");
-}
-
-TEST(TodoMemoTest, Fsrs5SchedulingLosslessBootstrapAndO1Diagnostics) {
-  // Exact FSRS-5 power-law forgetting curve: R(S, S) == 0.90.
-  EXPECT_NEAR(meowo::fsrs_retrievability(10.0, 10.0), 0.90, 1e-6);
-  EXPECT_GT(meowo::fsrs_next_interval(20.0, 0.85),
-            meowo::fsrs_next_interval(20.0, 0.95));
-
-  TempDir dir;
-  Core core(dir.path);
-
-  const int64_t t0 = 1766000000000LL;
-  const int64_t day = 86400LL * 1000LL;
-
-  const json c1 = core.call({{"op", "create_flashcard"},
-                             {"frontMarkdown", "FSRS Card"},
-                             {"backMarkdown", "Answer"},
-                             {"deck", "Physics"}});
-  const std::string id1 = c1["flashcard"]["id"];
-
-  const json c2 = core.call({{"op", "create_flashcard"},
-                             {"frontMarkdown", "SM2 Legacy Card"},
-                             {"backMarkdown", "Answer 2"},
-                             {"deck", "Physics"}});
-  const std::string id2 = c2["flashcard"]["id"];
-
-  // First FSRS-5 Good review: stability ~3.17d -> interval 3d at 90% retention.
-  const json r1 = core.call({{"op", "review_flashcard"},
-                             {"id", id1},
-                             {"rating", 3},
-                             {"scheduler", "fsrs"},
-                             {"desiredRetention", 0.90},
-                             {"nowMs", t0}});
-  EXPECT_GT(r1["flashcard"]["stability"].get<double>(), 3.0);
-  EXPECT_EQ(r1["flashcard"]["fsrsState"].get<int>(), 2);
-  EXPECT_GE(r1["flashcard"]["intervalDays"].get<int64_t>(), 3);
-
-  // Second FSRS-5 Good review after 4 days grows stability meaningfully.
-  const double s1 = r1["flashcard"]["stability"].get<double>();
-  const json r2 = core.call({{"op", "review_flashcard"},
-                             {"id", id1},
-                             {"rating", 3},
-                             {"scheduler", "fsrs"},
-                             {"desiredRetention", 0.90},
-                             {"nowMs", t0 + 4 * day}});
-  EXPECT_GT(r2["flashcard"]["stability"].get<double>(), s1 * 2.0);
-
-  // SM-2 card reviewed twice, then seamlessly switched to FSRS-5 (lossless bootstrap).
-  core.call({{"op", "review_flashcard"}, {"id", id2}, {"rating", 3}, {"scheduler", "sm2"}, {"nowMs", t0}});
-  core.call({{"op", "review_flashcard"}, {"id", id2}, {"rating", 3}, {"scheduler", "sm2"}, {"nowMs", t0 + day}});
-  const json r_boot = core.call({{"op", "review_flashcard"},
-                                 {"id", id2},
-                                 {"rating", 3},
-                                 {"scheduler", "fsrs"},
-                                 {"desiredRetention", 0.90},
-                                 {"nowMs", t0 + 7 * day}});
-  EXPECT_GT(r_boot["flashcard"]["stability"].get<double>(), 6.0);
-  EXPECT_GE(r_boot["flashcard"]["repetitions"].get<int64_t>(), 3);
-
-  // O(1) SQLite diagnostics inside get_study_heatmap.
-  const json hm = core.call({{"op", "get_study_heatmap"},
-                             {"deck", "Physics"},
-                             {"nowMs", t0 + 7 * day}});
-  ASSERT_TRUE(hm.contains("diagnostics"));
-  EXPECT_EQ(hm["diagnostics"]["totalCount"].get<int64_t>(), 2);
-  EXPECT_EQ(hm["diagnostics"]["forecast7Days"].size(), 7u);
-  EXPECT_TRUE(hm["diagnostics"]["avgRetrievability"].is_number_integer());
-  EXPECT_GE(hm["diagnostics"]["avgRetrievability"].get<int64_t>(), 80);
-}
-
-TEST(TodoMemoTest, ApkgRoundTripReadOnlyExportAndSecurityGuards) {
-  TempDir src_dir;
-  Core src_core(src_dir.path);
-
-  src_core.call({{"op", "create_flashcard"},
-                 {"frontMarkdown", "What is Newton's 2nd law?"},
-                 {"backMarkdown", "F = ma"},
-                 {"deck", "Mechanics"}});
-  src_core.call({{"op", "create_flashcard"},
-                 {"frontMarkdown", "<!--c:2-->\nThe {{c1::heart}} pumps {{c2::blood}}."},
-                 {"backMarkdown", "Circulatory system"},
-                 {"deck", "Biology"}});
-
-  const auto apkg_path = src_dir.path / "meowo-deck.apkg";
-  const json exp = src_core.call({{"op", "export_apkg"},
-                                  {"targetPath", apkg_path.string()}});
-  EXPECT_EQ(exp["exportedCount"].get<int64_t>(), 2);
-  EXPECT_GT(exp["size"].get<int64_t>(), 256);
-
-  // overwrite=false rejects existing file cleanly.
-  EXPECT_CORE_ERROR(
-      src_core.call({{"op", "export_apkg"},
-                     {"targetPath", apkg_path.string()},
-                     {"overwrite", false}}),
-      "target_exists");
-
-  // Read-only second instance is allowed to export_apkg without writing inside workspace!
-  Core ro_core(src_dir.path);
-  const auto ro_apkg = src_dir.path / "ro-deck.apkg";
-  const json ro_exp = ro_core.call({{"op", "export_apkg"},
-                                    {"targetPath", ro_apkg.string()},
-                                    {"deck", "Biology"}});
-  EXPECT_EQ(ro_exp["exportedCount"].get<int64_t>(), 1);
-
-  // Import into a brand new workspace and verify round-trip fidelity!
-  TempDir dst_dir;
-  Core dst_core(dst_dir.path);
-  const json imp = dst_core.call({{"op", "import_apkg"},
-                                  {"sourcePath", apkg_path.string()}});
-  EXPECT_EQ(imp["importedCount"].get<int64_t>(), 2);
-  const json listed = dst_core.call({{"op", "list_flashcards"}});
-  ASSERT_EQ(listed["flashcards"].size(), 2u);
-  bool found_basic = false;
-  bool found_cloze = false;
-  for (const auto& fc : listed["flashcards"]) {
-    if (fc["deck"] == "Mechanics" &&
-        fc["frontMarkdown"].get<std::string>().find("Newton") != std::string::npos) {
-      found_basic = true;
-    }
-    if (fc["deck"] == "Biology" &&
-        fc["frontMarkdown"].get<std::string>().rfind("<!--c:2-->\n", 0) == 0 &&
-        fc["frontMarkdown"].get<std::string>().find("{{c2::blood}}") != std::string::npos) {
-      found_cloze = true;
-    }
-  }
-  EXPECT_TRUE(found_basic);
-  EXPECT_TRUE(found_cloze);
-
-  // Corrupt non-ZIP file is rejected cleanly.
-  const auto bad_path = dst_dir.path / "corrupt.apkg";
-  {
-    std::ofstream bad(bad_path, std::ios::binary);
-    bad << "not a zip archive at all";
-  }
-  EXPECT_CORE_ERROR(
-      dst_core.call({{"op", "import_apkg"}, {"sourcePath", bad_path.string()}}),
-      "invalid_document_format");
 }
