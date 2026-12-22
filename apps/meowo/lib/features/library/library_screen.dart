@@ -514,11 +514,13 @@ class LibraryScreenState extends State<LibraryScreen> {
       return const SizedBox.shrink();
     }
     final hPad = _paneHPad(context, wide: wide);
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 0),
       child: Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: scheme.error),
           onPressed: () => _guard(_emptyTrash),
           icon: const Icon(Icons.delete_sweep_outlined, size: 18),
           label: Text(l10n.emptyTrash),
@@ -800,7 +802,8 @@ class LibraryScreenState extends State<LibraryScreen> {
               ),
               const SizedBox(width: 8),
               _organizeMenuButton(context),
-              if (!workspace.readOnly) ...[
+              if (!workspace.readOnly &&
+                  workspace.loadedFilter != LibraryFilter.trash) ...[
                 const SizedBox(width: 8),
                 _newButton(context, compact: compactWide),
               ],
@@ -899,7 +902,8 @@ class LibraryScreenState extends State<LibraryScreen> {
               _sortButton(context),
               _viewToggleButton(context),
               _selectButton(context),
-              if (!workspace.readOnly) ...[
+              if (!workspace.readOnly &&
+                  workspace.loadedFilter != LibraryFilter.trash) ...[
                 const SizedBox(width: 4),
                 _newButton(context, compact: true),
                 const SizedBox(width: 4),
@@ -2845,7 +2849,7 @@ class _DocumentCard extends StatelessWidget {
           coverWidget = Container(
             key: ValueKey('cover-placeholder-${document.id}'),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest,
+              color: MeowoSurface.cardColor(scheme),
               borderRadius: radius,
               border: MeowoSurface.hairlineBorder(context),
               boxShadow: coverShadow,
@@ -2881,7 +2885,7 @@ class _DocumentCard extends StatelessWidget {
               bottom: -1,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHigh,
+                  color: MeowoSurface.blockColor(scheme),
                   borderRadius: radius,
                   border: Border.all(
                     color: scheme.outlineVariant.withValues(alpha: 0.7),
@@ -2897,7 +2901,7 @@ class _DocumentCard extends StatelessWidget {
               bottom: -0.5,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLowest,
+                  color: MeowoSurface.cardColor(scheme),
                   borderRadius: radius,
                   border: Border.all(
                     color: scheme.outlineVariant.withValues(alpha: 0.72),
