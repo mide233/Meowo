@@ -1047,6 +1047,39 @@
   },
   "errorUnsupportedApkgFormat": "This Anki package uses the newer .anki21b format. Re-export from Anki with legacy 2.1 compatibility checked.",
   "studySchedulerReadOnlyHint": "Workspace is read-only — changes apply to this session only.",
+  "synthesizeMindmap": "Synthesize Mindmap",
+  "synthesizeMindmapTitle": "Book-to-Mindmap Studio",
+  "synthesizeMindmapSummary": "Build an interactive Mindmap on your Study Board from {chapters} chapter(s) and {excerpts} highlight/note(s).",
+  "@synthesizeMindmapSummary": {
+    "placeholders": {
+      "chapters": { "type": "int" },
+      "excerpts": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapPopulatedOnly": "Populated chapters only",
+  "synthesizeMindmapPopulatedOnlyHint": "Skip chapters without highlights or notes",
+  "synthesizeMindmapAdded": "Synced {nodes} mindmap node(s) to Study Board",
+  "@synthesizeMindmapAdded": {
+    "placeholders": {
+      "nodes": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapUpToDate": "Study Board mindmap is already up to date",
+  "synthesizeMindmapPagesGroup": "Pages {start}–{end}",
+  "@synthesizeMindmapPagesGroup": {
+    "placeholders": {
+      "start": { "type": "int" },
+      "end": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapPageGroupedSummary": "Group {excerpts} highlight/note(s) by page range into an interactive Mindmap on your Study Board.",
+  "@synthesizeMindmapPageGroupedSummary": {
+    "placeholders": {
+      "excerpts": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapEmptyNotice": "No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.",
+  "errorLayerLocked": "All layers on the Study Board are locked or hidden.",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

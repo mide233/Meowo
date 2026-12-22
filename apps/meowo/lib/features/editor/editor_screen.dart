@@ -14,6 +14,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
+import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
 import 'document_nav_sheet.dart';
 import 'editor_bars.dart';
@@ -855,6 +856,14 @@ class EditorScreenState extends State<EditorScreen>
                   ),
                 ),
               ),
+              onSynthesizeMindmap:
+                  ({
+                    required List<MindmapExcerptInput> excerpts,
+                    required bool populatedChaptersOnly,
+                  }) => _synthesizeBookMindmap(
+                    excerpts: excerpts,
+                    populatedChaptersOnly: populatedChaptersOnly,
+                  ),
               onClose: () => setState(() => _navPanelOpen = false),
             ),
           ),
@@ -2316,9 +2325,65 @@ class EditorScreenState extends State<EditorScreen>
           ),
         );
       },
+      onSynthesizeMindmap:
+          ({
+            required List<MindmapExcerptInput> excerpts,
+            required bool populatedChaptersOnly,
+          }) => _synthesizeBookMindmap(
+            excerpts: excerpts,
+            populatedChaptersOnly: populatedChaptersOnly,
+            popModal: true,
+          ),
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);
+  }
+
+  bool _synthesizingMindmap = false;
+
+  Future<void> _synthesizeBookMindmap({
+    required List<MindmapExcerptInput> excerpts,
+    required bool populatedChaptersOnly,
+    bool popModal = false,
+  }) async {
+    final activeController = controller;
+    if (_synthesizingMindmap ||
+        activeController.isDisposed ||
+        activeController.readOnly ||
+        !activeController.meta.isBook) {
+      return;
+    }
+    _synthesizingMindmap = true;
+    try {
+      if (popModal) {
+        Navigator.of(context, rootNavigator: true).maybePop();
+      }
+      final l10n = context.l10n;
+      final viewportWidth = MediaQuery.sizeOf(context).width;
+      final res = await widget.workspace.synthesizeBookMindmap(
+        bookController: activeController,
+        excerpts: excerpts,
+        populatedChaptersOnly: populatedChaptersOnly,
+        viewportWidth: viewportWidth,
+        boardSuffix: l10n.studyBoardSuffix,
+        untitledFallback: l10n.untitled,
+        pageGroupLabel: l10n.synthesizeMindmapPagesGroup,
+      );
+      if (res == null || !mounted) return;
+      if (res.openedInSplit && _navPanelOpen) {
+        setState(() => _navPanelOpen = false);
+      }
+      _showSnack(
+        res.cardsAdded > 0
+            ? l10n.synthesizeMindmapAdded(res.cardsAdded)
+            : l10n.synthesizeMindmapUpToDate,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(describeError(context.l10n, e));
+    } finally {
+      _synthesizingMindmap = false;
+    }
   }
 
   Future<void> _openPageText() async {
@@ -3099,6 +3164,15 @@ class EditorScreenState extends State<EditorScreen>
           ),
         );
       },
+      onSynthesizeMindmap:
+          ({
+            required List<MindmapExcerptInput> excerpts,
+            required bool populatedChaptersOnly,
+          }) => _synthesizeBookMindmap(
+            excerpts: excerpts,
+            populatedChaptersOnly: populatedChaptersOnly,
+            popModal: true,
+          ),
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);

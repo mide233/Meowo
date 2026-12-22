@@ -2679,4 +2679,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get studySchedulerReadOnlyHint => '当前资料库为只读模式，更改仅对本次会话生效。';
+
+  @override
+  String get synthesizeMindmap => '一键生成思维导图';
+
+  @override
+  String get synthesizeMindmapTitle => '书籍思维导图合成';
+
+  @override
+  String synthesizeMindmapSummary(int chapters, int excerpts) {
+    return '基于 $chapters 个章节与 $excerpts 条高亮/笔记，在学习白板生成交互式思维导图。';
+  }
+
+  @override
+  String get synthesizeMindmapPopulatedOnly => '仅包含有摘录的章节';
+
+  @override
+  String get synthesizeMindmapPopulatedOnlyHint => '跳过暂无高亮或笔记的空白章节';
+
+  @override
+  String synthesizeMindmapAdded(int nodes) {
+    return '已向学习白板同步 $nodes 个导图节点';
+  }
+
+  @override
+  String get synthesizeMindmapUpToDate => '学习白板思维导图已是最新';
+
+  @override
+  String synthesizeMindmapPagesGroup(int start, int end) {
+    return '第 $start–$end 页';
+  }
+
+  @override
+  String synthesizeMindmapPageGroupedSummary(int excerpts) {
+    return '将 $excerpts 条高亮/笔记按页码区间分组，生成可交互的思维导图到学习白板。';
+  }
+
+  @override
+  String get synthesizeMindmapEmptyNotice =>
+      '暂未检测到可生成导图的章节或文字高亮/笔记，请先添加文字高亮或批注笔记。';
+
+  @override
+  String get errorLayerLocked => '学习白板上的图层已全部锁定或隐藏。';
 }

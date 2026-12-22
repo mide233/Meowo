@@ -262,6 +262,7 @@ class EditorController extends ChangeNotifier {
   int _activeSearchMatchIndex = -1;
   int _bookSearchGeneration = 0;
   int _searchNavigationGeneration = 0;
+  int _viewportFitGeneration = 0;
 
   // Ephemeral (never persisted) exact-region focus halo pulsed when jumping
   // back from a Study Board visual excerpt `[[Book#pN@l,t,r,b]]`.
@@ -729,6 +730,15 @@ class EditorController extends ChangeNotifier {
   /// Monotonic counter incremented on every successful match navigation,
   /// including re-selecting the currently active match.
   int get searchNavigationGeneration => _searchNavigationGeneration;
+  int get viewportFitGeneration => _viewportFitGeneration;
+
+  /// Requests any attached infinite [CanvasView] to re-fit its viewport onto
+  /// the current page's content (e.g., after Mindmap synthesis or tree layout).
+  void requestViewportFit() {
+    if (_disposed) return;
+    _viewportFitGeneration++;
+    _notify();
+  }
 
   List<BookSearchMatch> get currentPageSearchMatches {
     final result = _bookSearchResult;
@@ -5456,6 +5466,43 @@ class EditorController extends ChangeNotifier {
       ..add(caption.id);
     _applyPageChange(after, label: 'pin_visual_excerpt');
     return (image: image, caption: caption);
+  }
+
+  /// Appends a synthesized Book-to-Mindmap batch of [TextElement] cards and
+  /// directed [StrokeElement] Bézier connectors onto the active unlocked layer
+  /// in a single atomic Undoable command.
+  int applySynthesizedMindmap({
+    required List<TextElement> newCards,
+    required List<StrokeElement> newConnectors,
+  }) {
+    if (!_requireWritable() || (newCards.isEmpty && newConnectors.isEmpty)) {
+      return 0;
+    }
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return 0;
+    var layer = _editableLayer();
+    if (layer == null) {
+      for (final candidate in page.layers) {
+        if (candidate.visible && !candidate.locked) {
+          layer = candidate;
+          break;
+        }
+      }
+    }
+    if (layer == null) return 0;
+    // Place connectors beneath newly added cards so arrows emerge cleanly from
+    // card edges without crossing text.
+    final nextLayer = layer.copyWith(
+      elements: [...layer.elements, ...newConnectors, ...newCards],
+    );
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds.clear();
+    _viewportFitGeneration++;
+    _applyPageChange(after, label: 'synthesize_book_mindmap');
+    return newCards.length;
   }
 
   /// Builds a topologically sorted Markdown synthesis outline from the

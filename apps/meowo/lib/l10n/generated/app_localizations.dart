@@ -5089,6 +5089,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Workspace is read-only — changes apply to this session only.'**
   String get studySchedulerReadOnlyHint;
+
+  /// No description provided for @synthesizeMindmap.
+  ///
+  /// In en, this message translates to:
+  /// **'Synthesize Mindmap'**
+  String get synthesizeMindmap;
+
+  /// No description provided for @synthesizeMindmapTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Book-to-Mindmap Studio'**
+  String get synthesizeMindmapTitle;
+
+  /// No description provided for @synthesizeMindmapSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Build an interactive Mindmap on your Study Board from {chapters} chapter(s) and {excerpts} highlight/note(s).'**
+  String synthesizeMindmapSummary(int chapters, int excerpts);
+
+  /// No description provided for @synthesizeMindmapPopulatedOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Populated chapters only'**
+  String get synthesizeMindmapPopulatedOnly;
+
+  /// No description provided for @synthesizeMindmapPopulatedOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip chapters without highlights or notes'**
+  String get synthesizeMindmapPopulatedOnlyHint;
+
+  /// No description provided for @synthesizeMindmapAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced {nodes} mindmap node(s) to Study Board'**
+  String synthesizeMindmapAdded(int nodes);
+
+  /// No description provided for @synthesizeMindmapUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Study Board mindmap is already up to date'**
+  String get synthesizeMindmapUpToDate;
+
+  /// No description provided for @synthesizeMindmapPagesGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Pages {start}–{end}'**
+  String synthesizeMindmapPagesGroup(int start, int end);
+
+  /// No description provided for @synthesizeMindmapPageGroupedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Group {excerpts} highlight/note(s) by page range into an interactive Mindmap on your Study Board.'**
+  String synthesizeMindmapPageGroupedSummary(int excerpts);
+
+  /// No description provided for @synthesizeMindmapEmptyNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.'**
+  String get synthesizeMindmapEmptyNotice;
+
+  /// No description provided for @errorLayerLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'All layers on the Study Board are locked or hidden.'**
+  String get errorLayerLocked;
 }
 
 class _AppLocalizationsDelegate

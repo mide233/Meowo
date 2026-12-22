@@ -31,6 +31,7 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'page_limit' => l10n.pageLimit,
     'book_source_immutable' => l10n.bookSourceImmutable,
     'layer_limit' => l10n.layerLimit,
+    'layer_locked' => l10n.errorLayerLocked,
     'folder_depth_limit' => l10n.folderDepthLimit,
     'import_failed' || 'file_too_large' || 'file_unreadable' => l10n.errorImportFailed,
     'file_not_found' || 'source_not_found' => l10n.errorFileNotFound,

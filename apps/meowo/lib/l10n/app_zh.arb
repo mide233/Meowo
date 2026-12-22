@@ -1047,6 +1047,39 @@
   },
   "errorUnsupportedApkgFormat": "该 Anki 卡包使用了新版 .anki21b 格式，请在 Anki 导出时勾选“支持旧版 Anki”后重试。",
   "studySchedulerReadOnlyHint": "当前资料库为只读模式，更改仅对本次会话生效。",
+  "synthesizeMindmap": "一键生成思维导图",
+  "synthesizeMindmapTitle": "书籍思维导图合成",
+  "synthesizeMindmapSummary": "基于 {chapters} 个章节与 {excerpts} 条高亮/笔记，在学习白板生成交互式思维导图。",
+  "@synthesizeMindmapSummary": {
+    "placeholders": {
+      "chapters": { "type": "int" },
+      "excerpts": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapPopulatedOnly": "仅包含有摘录的章节",
+  "synthesizeMindmapPopulatedOnlyHint": "跳过暂无高亮或笔记的空白章节",
+  "synthesizeMindmapAdded": "已向学习白板同步 {nodes} 个导图节点",
+  "@synthesizeMindmapAdded": {
+    "placeholders": {
+      "nodes": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapUpToDate": "学习白板思维导图已是最新",
+  "synthesizeMindmapPagesGroup": "第 {start}–{end} 页",
+  "@synthesizeMindmapPagesGroup": {
+    "placeholders": {
+      "start": { "type": "int" },
+      "end": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapPageGroupedSummary": "将 {excerpts} 条高亮/笔记按页码区间分组，生成可交互的思维导图到学习白板。",
+  "@synthesizeMindmapPageGroupedSummary": {
+    "placeholders": {
+      "excerpts": { "type": "int" }
+    }
+  },
+  "synthesizeMindmapEmptyNotice": "暂未检测到可生成导图的章节或文字高亮/笔记，请先添加文字高亮或批注笔记。",
+  "errorLayerLocked": "学习白板上的图层已全部锁定或隐藏。",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

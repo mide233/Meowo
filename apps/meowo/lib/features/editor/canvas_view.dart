@@ -261,6 +261,7 @@ class CanvasViewState extends State<CanvasView>
   List<String> _imageIds = const [];
 
   int _observedSearchNavigationGeneration = 0;
+  int _observedViewportFitGeneration = 0;
   bool _searchRevealScheduled = false;
   EditorController? _pendingSearchRevealController;
   String? _pendingSearchRevealPageId;
@@ -372,6 +373,7 @@ class CanvasViewState extends State<CanvasView>
     controller.brushState.addListener(_onBrushStateChanged);
     _observedSearchNavigationGeneration =
         controller.searchNavigationGeneration;
+    _observedViewportFitGeneration = controller.viewportFitGeneration;
     _scheduleRegionFocusIfNeeded();
   }
 
@@ -545,6 +547,7 @@ class CanvasViewState extends State<CanvasView>
       widget.controller.brushState.addListener(_onBrushStateChanged);
       _observedSearchNavigationGeneration =
           widget.controller.searchNavigationGeneration;
+      _observedViewportFitGeneration = widget.controller.viewportFitGeneration;
       _clearPendingSearchReveal();
       // Switching tabs/controllers is a different reading session: never leak
       // the previous document's zoom, pan or wheel throttling state.
@@ -628,6 +631,29 @@ class CanvasViewState extends State<CanvasView>
   void _onControllerChanged() {
     if (!mounted) return;
     _scheduleRegionFocusIfNeeded();
+    final fitGen = controller.viewportFitGeneration;
+    if (fitGen != _observedViewportFitGeneration) {
+      _observedViewportFitGeneration = fitGen;
+      if (_isInfinite) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || controller.isDisposed || !_isInfinite) return;
+          final page = controller.page;
+          if (page == null || _viewportSize.isEmpty) return;
+          setState(() {
+            if (hasInfiniteContent(page)) {
+              _fitInfiniteContent(_viewportSize, page);
+            } else {
+              _zoom = 1.0;
+              _lastScale = 1.0;
+              _offset = _clampInfiniteOffset(kInfiniteOriginScreen, 1);
+            }
+            _needsFit = false;
+            _fittedPageId = page.id;
+          });
+          _scheduleZoomPublish();
+        });
+      }
+    }
     final generation = controller.searchNavigationGeneration;
     if (generation == _observedSearchNavigationGeneration) return;
     _observedSearchNavigationGeneration = generation;

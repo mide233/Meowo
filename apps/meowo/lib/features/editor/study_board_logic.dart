@@ -13,12 +13,13 @@ List<StrokePoint> buildConnectorArrowPoints(
   Rect fromBounds,
   Rect toBounds, {
   double margin = 8.0,
+  bool forceHorizontal = false,
 }) {
   final fc = fromBounds.center;
   final tc = toBounds.center;
   final dx = tc.dx - fc.dx;
   final dy = tc.dy - fc.dy;
-  final horizontal = dx.abs() >= dy.abs();
+  final horizontal = forceHorizontal || dx.abs() >= dy.abs();
 
   late final Offset start;
   late final Offset end;

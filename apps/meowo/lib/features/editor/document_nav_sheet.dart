@@ -30,6 +30,7 @@ class DocumentNavPanel extends StatelessWidget {
     this.onOpenDocument,
     this.onOpenLocalGraph,
     this.onReviewFlashcards,
+    this.onSynthesizeMindmap,
     this.docked = false,
   });
 
@@ -42,6 +43,7 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<String>? onOpenDocument;
   final VoidCallback? onOpenLocalGraph;
   final VoidCallback? onReviewFlashcards;
+  final SynthesizeMindmapCallback? onSynthesizeMindmap;
   final bool docked;
 
   @override
@@ -228,6 +230,7 @@ class DocumentNavPanel extends StatelessWidget {
                           controller: controller,
                           embedded: true,
                           keepOpenOnNavigate: docked,
+                          onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
                       KeyedSubtree(
@@ -248,6 +251,7 @@ class DocumentNavPanel extends StatelessWidget {
                           embedded: true,
                           onSelectPage: docked ? onSelectPage : null,
                           keepOpenOnNavigate: docked,
+                          onSynthesizeMindmap: onSynthesizeMindmap,
                         ),
                       ),
                       KeyedSubtree(
@@ -321,6 +325,7 @@ Future<int?> showDocumentNavigationSideSheet(
   ValueChanged<String>? onOpenDocument,
   VoidCallback? onOpenLocalGraph,
   VoidCallback? onReviewFlashcards,
+  SynthesizeMindmapCallback? onSynthesizeMindmap,
 }) {
   final reduced = MeowoMotion.reduce(context);
   final effectiveTab = controller.meta.isBook
@@ -347,6 +352,7 @@ Future<int?> showDocumentNavigationSideSheet(
           onOpenDocument: onOpenDocument,
           onOpenLocalGraph: onOpenLocalGraph,
           onReviewFlashcards: onReviewFlashcards,
+          onSynthesizeMindmap: onSynthesizeMindmap,
         );
       },
       transitionsBuilder: (dialogContext, animation, secondaryAnimation, child) {
@@ -381,6 +387,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
     this.onOpenDocument,
     this.onOpenLocalGraph,
     this.onReviewFlashcards,
+    this.onSynthesizeMindmap,
   });
 
   final EditorController controller;
@@ -389,6 +396,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   final ValueChanged<String>? onOpenDocument;
   final VoidCallback? onOpenLocalGraph;
   final VoidCallback? onReviewFlashcards;
+  final SynthesizeMindmapCallback? onSynthesizeMindmap;
 
   @override
   State<_ModalDocumentNavSheet> createState() => _ModalDocumentNavSheetState();
@@ -430,6 +438,7 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 onOpenDocument: widget.onOpenDocument,
                 onOpenLocalGraph: widget.onOpenLocalGraph,
                 onReviewFlashcards: widget.onReviewFlashcards,
+                onSynthesizeMindmap: widget.onSynthesizeMindmap,
                 onTabChanged: (next) {
                   if (next != _tab) setState(() => _tab = next);
                 },

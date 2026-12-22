@@ -9,11 +9,13 @@ class OutlineSheet extends StatefulWidget {
     required this.controller,
     this.embedded = false,
     this.keepOpenOnNavigate = false,
+    this.onSynthesizeMindmap,
   });
 
   final EditorController controller;
   final bool embedded;
   final bool keepOpenOnNavigate;
+  final SynthesizeMindmapCallback? onSynthesizeMindmap;
 
   @override
   State<OutlineSheet> createState() => _OutlineSheetState();
@@ -34,6 +36,7 @@ class _OutlineSheetState extends State<OutlineSheet> {
   final TextEditingController _filterController = TextEditingController();
   String _filterQuery = '';
   String? _actionError;
+  bool _synthesizing = false;
 
   EditorController get controller => widget.controller;
 
@@ -446,6 +449,64 @@ class _OutlineSheetState extends State<OutlineSheet> {
                       ),
               ),
             ),
+            if (controller.meta.isBook &&
+                !controller.readOnly &&
+                widget.onSynthesizeMindmap != null &&
+                info.outline.isNotEmpty)
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                  child: FilledButton.tonalIcon(
+                    key: const ValueKey('outline-synthesize-mindmap'),
+                    onPressed: _synthesizing
+                        ? null
+                        : () async {
+                            setState(() => _synthesizing = true);
+                            try {
+                              final excerpts =
+                                  await collectBookMindmapExcerpts(controller);
+                              if (!context.mounted ||
+                                  !mounted ||
+                                  controller.isDisposed) {
+                                return;
+                              }
+                              final count = countMindmapOutlineNodes(
+                                info.outline,
+                              );
+                              final populatedOnly = await showMeowoDialog<bool>(
+                                context: context,
+                                builder: (_) => _SynthesizeMindmapDialog(
+                                  chapterCount: count,
+                                  excerptCount: excerpts.length,
+                                  initialPopulatedOnly:
+                                      excerpts.isNotEmpty && count > 0,
+                                ),
+                              );
+                              if (populatedOnly == null ||
+                                  !mounted ||
+                                  controller.isDisposed) {
+                                return;
+                              }
+                              await widget.onSynthesizeMindmap!(
+                                excerpts: excerpts,
+                                populatedChaptersOnly: populatedOnly,
+                              );
+                            } finally {
+                              if (mounted) {
+                                setState(() => _synthesizing = false);
+                              }
+                            }
+                          },
+                    icon: const Icon(Icons.account_tree_outlined, size: 17),
+                    label: Text(
+                      l10n.synthesizeMindmap,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
                     ],
                   );
                 },

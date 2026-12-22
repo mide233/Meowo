@@ -11,6 +11,7 @@ import '../core/ids.dart';
 import '../core/models.dart';
 import '../data/repository.dart';
 import '../features/editor/book_region_snapshot.dart';
+import '../features/editor/book_mindmap_synthesizer.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/memo/memo_controller.dart';
 import '../features/study/focus_timer.dart';
@@ -978,6 +979,7 @@ class WorkspaceController extends ChangeNotifier {
     required String sourceTitle,
     required double viewportWidth,
     required String boardSuffix,
+    bool requireInfinite = false,
   }) async {
     final splitVisible = viewportWidth >= kSplitScreenMinWidth;
     EditorController? board;
@@ -991,6 +993,7 @@ class WorkspaceController extends ChangeNotifier {
         !companion.isDisposed &&
         !companion.readOnly &&
         !companion.meta.isBook &&
+        (!requireInfinite || companion.meta.isInfinite) &&
         companion.documentId != sourceDocId) {
       board = companion;
     }
@@ -1004,11 +1007,13 @@ class WorkspaceController extends ChangeNotifier {
     final boardTitleLower = boardTitle.toLowerCase();
 
     if (board == null) {
+      bool matchesKind(DocumentKind kind) =>
+          requireInfinite ? kind == DocumentKind.infinite : kind != DocumentKind.book;
       DocumentSummary? existingDoc;
       for (final d in allActiveDocuments) {
         if (!d.isDeleted &&
             d.id != sourceDocId &&
-            d.kind != DocumentKind.book &&
+            matchesKind(d.kind) &&
             d.title.trim().toLowerCase() == boardTitleLower) {
           existingDoc = d;
           break;
@@ -1019,7 +1024,7 @@ class WorkspaceController extends ChangeNotifier {
           for (final d in repository.listDocuments(trash: false)) {
             if (!d.isDeleted &&
                 d.id != sourceDocId &&
-                d.kind != DocumentKind.book &&
+                matchesKind(d.kind) &&
                 d.title.trim().toLowerCase() == boardTitleLower) {
               existingDoc = d;
               break;
@@ -1113,6 +1118,117 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
     unawaited(refresh(reloadReadingProgress: false));
     return openedInSplit;
+  }
+
+  /// Synthesizes a structured Book-to-Mindmap DAG (root + chapters + highlighted
+  /// excerpts + live auto-routing Bézier connectors) onto the companion dot-grid
+  /// Infinite Study Board with non-destructive incremental deduplication.
+  ///
+  /// On wide viewports (`>= kSplitScreenMinWidth`), reveals the Study Board side
+  /// by side in Split View; on phones, switches directly to the Study Board so
+  /// the user can immediately explore and interact with the mindmap.
+  Future<
+    ({
+      EditorController board,
+      bool openedInSplit,
+      int cardsAdded,
+      int chaptersAdded,
+      int excerptsAdded,
+      int skippedDuplicates,
+    })?
+  >
+  synthesizeBookMindmap({
+    required EditorController bookController,
+    required List<MindmapExcerptInput> excerpts,
+    bool populatedChaptersOnly = true,
+    required double viewportWidth,
+    String boardSuffix = 'Study Board',
+    String untitledFallback = 'Untitled',
+    String Function(int startPage, int endPage)? pageGroupLabel,
+  }) async {
+    if (_disposed || readOnly || _pinningExcerpt || bookController.isDisposed) {
+      return null;
+    }
+    _pinningExcerpt = true;
+    try {
+      await bookController.loadReaderInfo();
+      if (_disposed || bookController.isDisposed) return null;
+      final outline = bookController.readerInfo?.outline ?? const [];
+      final hasNonEmptyExcerpts = excerpts.any((e) => e.text.trim().isNotEmpty);
+      if (!hasNonEmptyExcerpts && countMindmapOutlineNodes(outline) == 0) {
+        return null;
+      }
+      final resolved = await _resolveOrCreateStudyBoard(
+        sourceDocId: bookController.documentId,
+        sourceTitle: bookController.meta.title,
+        viewportWidth: viewportWidth,
+        boardSuffix: boardSuffix,
+        requireInfinite: true,
+      );
+      if (resolved == null) return null;
+      final board = resolved.board;
+      final boardPage = board.page;
+      if (boardPage == null || !board.hasEditableLayer) {
+        throw MeowoException(
+          'layer_locked',
+          'Unable to synthesize mindmap onto the Study Board.',
+        );
+      }
+
+      final sourceToDoc = <int, int>{};
+      for (var i = 0; i < bookController.pages.length; i++) {
+        final s = bookController.pages[i];
+        if (!s.isNotePage && s.sourceIndex != null) {
+          sourceToDoc[s.sourceIndex!] = i;
+        }
+      }
+      final plan = synthesizeBookMindmapPlan(
+        boardPage: boardPage,
+        bookTitle: resolved.baseTitle,
+        bookAuthor: bookController.meta.book?.author,
+        outline: outline,
+        sourceToDocIndex: sourceToDoc,
+        excerpts: excerpts,
+        populatedChaptersOnly: populatedChaptersOnly,
+        darkPaper: board.paperTone.isDark,
+        untitledFallback: untitledFallback,
+        pageGroupLabel: pageGroupLabel,
+      );
+
+      if (!plan.isEmpty) {
+        board.applySynthesizedMindmap(
+          newCards: plan.newCards,
+          newConnectors: plan.newConnectors,
+        );
+        final saved = await board.flush();
+        if (!saved) {
+          throw MeowoException(
+            'save_failed',
+            'Unable to save the synthesized Mindmap.',
+          );
+        }
+      }
+      if (_disposed || board.isDisposed) return null;
+
+      final splitVisible = viewportWidth >= kSplitScreenMinWidth;
+      final bool openedInSplit;
+      if (splitVisible) {
+        openedInSplit = await _presentStudyBoardAfterPin(board, viewportWidth);
+      } else {
+        await _activateController(board);
+        openedInSplit = false;
+      }
+      return (
+        board: board,
+        openedInSplit: openedInSplit,
+        cardsAdded: plan.cardsAdded,
+        chaptersAdded: plan.chaptersAdded,
+        excerptsAdded: plan.excerptsAdded,
+        skippedDuplicates: plan.skippedDuplicates,
+      );
+    } finally {
+      _pinningExcerpt = false;
+    }
   }
 
   /// Pins a book/note excerpt card onto the companion Study Board (reusing an

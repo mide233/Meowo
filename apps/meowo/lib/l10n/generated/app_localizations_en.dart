@@ -2730,4 +2730,49 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get studySchedulerReadOnlyHint =>
       'Workspace is read-only — changes apply to this session only.';
+
+  @override
+  String get synthesizeMindmap => 'Synthesize Mindmap';
+
+  @override
+  String get synthesizeMindmapTitle => 'Book-to-Mindmap Studio';
+
+  @override
+  String synthesizeMindmapSummary(int chapters, int excerpts) {
+    return 'Build an interactive Mindmap on your Study Board from $chapters chapter(s) and $excerpts highlight/note(s).';
+  }
+
+  @override
+  String get synthesizeMindmapPopulatedOnly => 'Populated chapters only';
+
+  @override
+  String get synthesizeMindmapPopulatedOnlyHint =>
+      'Skip chapters without highlights or notes';
+
+  @override
+  String synthesizeMindmapAdded(int nodes) {
+    return 'Synced $nodes mindmap node(s) to Study Board';
+  }
+
+  @override
+  String get synthesizeMindmapUpToDate =>
+      'Study Board mindmap is already up to date';
+
+  @override
+  String synthesizeMindmapPagesGroup(int start, int end) {
+    return 'Pages $start–$end';
+  }
+
+  @override
+  String synthesizeMindmapPageGroupedSummary(int excerpts) {
+    return 'Group $excerpts highlight/note(s) by page range into an interactive Mindmap on your Study Board.';
+  }
+
+  @override
+  String get synthesizeMindmapEmptyNotice =>
+      'No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.';
+
+  @override
+  String get errorLayerLocked =>
+      'All layers on the Study Board are locked or hidden.';
 }
