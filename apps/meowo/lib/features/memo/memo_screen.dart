@@ -461,6 +461,11 @@ class MemoScreenState extends State<MemoScreen> {
     });
   }
 
+  double _paneHPad(BuildContext context, {required bool wide}) {
+    if (!wide) return 14;
+    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
+  }
+
   Widget _buildSelectionHeaderBar(
     BuildContext context, {
     required List<MemoItemModel> memos,
@@ -471,8 +476,9 @@ class MemoScreenState extends State<MemoScreen> {
     final scheme = Theme.of(context).colorScheme;
     final allSelected =
         memos.isNotEmpty && selectedMemos.length == memos.length;
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 6),
+      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
       child: Container(
         key: const ValueKey('memo-selection-header'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -532,9 +538,11 @@ class MemoScreenState extends State<MemoScreen> {
   Widget _buildBatchActionBar(
     BuildContext context, {
     required List<MemoItemModel> selectedMemos,
+    required bool wide,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final hPad = _paneHPad(context, wide: wide);
     final hasSelection = selectedMemos.isNotEmpty;
     final shouldPin = selectedMemos.any((m) => !m.pinned);
 
@@ -559,7 +567,7 @@ class MemoScreenState extends State<MemoScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
         key: const ValueKey('memo-batch-bar'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -569,9 +577,13 @@ class MemoScreenState extends State<MemoScreen> {
           border: MeowoSurface.hairlineBorder(context, strong: true),
           boxShadow: MeowoSurface.elevatedShadows(context),
         ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+        child: MeowoHorizontalFade(
+          fadeColor: MeowoSurface.cardColor(scheme),
+          leadingWidth: 14,
+          trailingWidth: 20,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
             children: [
               actionBtn(
                 key: const ValueKey('memo-batch-pin'),
@@ -623,7 +635,8 @@ class MemoScreenState extends State<MemoScreen> {
                     ? null
                     : () => unawaited(_confirmBatchDeleteMemos(selectedMemos)),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -691,6 +704,7 @@ class MemoScreenState extends State<MemoScreen> {
     final tagStripHeight = MediaQuery.textScalerOf(
       context,
     ).scale(36.0).clamp(36.0, 64.0);
+    final hPad = _paneHPad(context, wide: wide);
     return SizedBox(
       height: tagStripHeight,
       child: MeowoHorizontalFade(
@@ -701,9 +715,9 @@ class MemoScreenState extends State<MemoScreen> {
           key: const ValueKey('memo-tag-filter-strip'),
           scrollDirection: Axis.horizontal,
           padding: EdgeInsetsDirectional.fromSTEB(
-            wide ? 28 : 14,
+            hPad,
             0,
-            wide ? 28 : 26,
+            wide ? hPad : 26,
             0,
           ),
           children: [
@@ -854,11 +868,12 @@ class MemoScreenState extends State<MemoScreen> {
     );
   }
 
-  Widget _buildComposer(BuildContext context) {
+  Widget _buildComposer(BuildContext context, {required bool wide}) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
         padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
         decoration: BoxDecoration(
@@ -1212,6 +1227,7 @@ class MemoScreenState extends State<MemoScreen> {
     final wide = !widget.showWideSidebar ||
         (widget.showPortraitChrome && width >= 900);
     final compactWide = width < 960;
+    final hPad = _paneHPad(context, wide: wide);
 
     return ListenableBuilder(
       listenable: memoController,
@@ -1245,9 +1261,9 @@ class MemoScreenState extends State<MemoScreen> {
               if (wide) ...[
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                    compactWide ? 16 : 28,
+                    hPad,
                     compactWide ? 12 : 22,
-                    compactWide ? 16 : 28,
+                    hPad,
                     compactWide ? 6 : 10,
                   ),
                   child: Row(
@@ -1410,12 +1426,7 @@ class MemoScreenState extends State<MemoScreen> {
                         .replaceAll(_kRediscoverSpaceRe, ' ')
                         .trim();
                     card = Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        wide ? 28 : 14,
-                        2,
-                        wide ? 28 : 14,
-                        6,
-                      ),
+                      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
                       child: Material(
                         key: const ValueKey('memo-rediscover-card'),
                         color: scheme.secondaryContainer.withValues(alpha: 0.42),
@@ -1564,12 +1575,7 @@ class MemoScreenState extends State<MemoScreen> {
                       )
                     : ListView.builder(
                         controller: _scroll,
-                        padding: EdgeInsets.fromLTRB(
-                          wide ? 28 : 14,
-                          4,
-                          wide ? 28 : 14,
-                          16,
-                        ),
+                        padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 16),
                         itemCount:
                             entries.length + (memoController.hasMore ? 1 : 0),
                         itemBuilder: (context, rawIndex) {
@@ -1764,9 +1770,13 @@ class MemoScreenState extends State<MemoScreen> {
                       ),
               ),
               if (_selectionMode)
-                _buildBatchActionBar(context, selectedMemos: selectedMemos)
+                _buildBatchActionBar(
+                  context,
+                  selectedMemos: selectedMemos,
+                  wide: wide,
+                )
               else
-                _buildComposer(context),
+                _buildComposer(context, wide: wide),
             ],
           ),
         );

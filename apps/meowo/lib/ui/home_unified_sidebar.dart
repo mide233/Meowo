@@ -39,6 +39,7 @@ class HomeUnifiedSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final reduced = MeowoMotion.reduce(context);
+    final shortViewport = MediaQuery.sizeOf(context).height < 520;
 
     return Container(
       key: const ValueKey('home-unified-sidebar'),
@@ -51,9 +52,14 @@ class HomeUnifiedSidebar extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildBrandHeader(context),
+              _buildBrandHeader(context, compact: shortViewport),
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  2,
+                  14,
+                  shortViewport ? 8 : 14,
+                ),
                 child: _PrimarySectionSwitcher(
                   section: section,
                   onSelected: onSelectSection,
@@ -83,7 +89,7 @@ class HomeUnifiedSidebar extends StatelessWidget {
                   ),
                 ),
               ),
-              _buildQuietFooter(context, scheme),
+              _buildQuietFooter(context, scheme, compact: shortViewport),
             ],
           ),
         ),
@@ -91,10 +97,15 @@ class HomeUnifiedSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildBrandHeader(BuildContext context) {
+  Widget _buildBrandHeader(BuildContext context, {bool compact = false}) {
     final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 14, 12),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        compact ? 10 : 18,
+        14,
+        compact ? 6 : 12,
+      ),
       child: Row(
         children: [
           const MeowoLogo(size: 32),
@@ -115,10 +126,19 @@ class HomeUnifiedSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildQuietFooter(BuildContext context, ColorScheme scheme) {
+  Widget _buildQuietFooter(
+    BuildContext context,
+    ColorScheme scheme, {
+    bool compact = false,
+  }) {
     final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        compact ? 6 : 12,
+        12,
+        compact ? 8 : 14,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

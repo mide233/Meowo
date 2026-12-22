@@ -1163,11 +1163,17 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildQuickAddBar(BuildContext context) {
+  double _paneHPad(BuildContext context, {required bool wide}) {
+    if (!wide) return 14;
+    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
+  }
+
+  Widget _buildQuickAddBar(BuildContext context, {required bool wide}) {
     if (todo.readOnly) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final today = todo.today;
+    final hPad = _paneHPad(context, wide: wide);
     final showOptions =
         _quickAddFocused ||
         _quickMyDay ||
@@ -1175,7 +1181,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         _quickDueDate != null;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         decoration: BoxDecoration(
@@ -1388,9 +1394,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       );
     }
 
+    final hPad = _paneHPad(context, wide: wide);
     return ListView.separated(
       key: const ValueKey('todo-embedded-list'),
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 18),
+      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 18),
       itemCount: visibleTasks.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
@@ -1770,8 +1777,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     final allSelected =
         allVisible.isNotEmpty && selectedItems.length == allVisible.length;
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 6),
+      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 6),
       child: Container(
         key: const ValueKey('todo-selection-header'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1832,9 +1840,11 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     BuildContext context, {
     required List<TodoItemModel> selectedItems,
     required String today,
+    required bool wide,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final hPad = _paneHPad(context, wide: wide);
     final hasSelection = selectedItems.isNotEmpty;
     final shouldComplete = selectedItems.any((i) => !i.completed);
     final shouldImportant = selectedItems.any((i) => !i.important);
@@ -1861,7 +1871,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
       child: Container(
         key: const ValueKey('todo-batch-bar'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -1871,9 +1881,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           border: MeowoSurface.hairlineBorder(context, strong: true),
           boxShadow: MeowoSurface.elevatedShadows(context),
         ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+        child: MeowoHorizontalFade(
+          fadeColor: MeowoSurface.cardColor(scheme),
+          leadingWidth: 14,
+          trailingWidth: 20,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
             children: [
               actionBtn(
                 key: const ValueKey('todo-batch-complete'),
@@ -1940,7 +1954,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ? null
                     : () => unawaited(_confirmBatchDeleteTasks(selectedItems)),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1984,6 +1999,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           ]
         : const <TodoItemModel>[];
 
+    final hPad = _paneHPad(context, wide: wide);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1995,9 +2011,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
               final compactWide = MediaQuery.sizeOf(context).width < 960;
               return Padding(
                 padding: EdgeInsets.fromLTRB(
-                  compactWide ? 16 : 28,
+                  hPad,
                   compactWide ? 12 : 22,
-                  compactWide ? 16 : 28,
+                  hPad,
                   compactWide ? 6 : 10,
                 ),
                 child: Row(
@@ -2288,12 +2304,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 )
               : active.isEmpty && completed.isEmpty
               ? ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 28 : 14,
-                    4,
-                    wide ? 28 : 14,
-                    16,
-                  ),
+                  padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 16),
                   children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -2342,9 +2353,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         active.length > 1)
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(
-                          wide ? 28 : 14,
+                          hPad,
                           4,
-                          wide ? 28 : 14,
+                          hPad,
                           completed.isEmpty ? 16 : 0,
                         ),
                         sliver: SliverReorderableList(
@@ -2389,9 +2400,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     else if (active.isNotEmpty)
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(
-                          wide ? 28 : 14,
+                          hPad,
                           4,
-                          wide ? 28 : 14,
+                          hPad,
                           completed.isEmpty ? 16 : 0,
                         ),
                         sliver: SliverList.builder(
@@ -2407,9 +2418,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     if (completed.isNotEmpty) ...[
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(
-                          wide ? 28 : 14,
+                          hPad,
                           active.isEmpty ? 4 : 6,
-                          wide ? 28 : 14,
+                          hPad,
                           todo.showCompleted ? 8 : 16,
                         ),
                         sliver: SliverToBoxAdapter(
@@ -2467,12 +2478,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       ),
                       if (todo.showCompleted)
                         SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            wide ? 28 : 14,
-                            0,
-                            wide ? 28 : 14,
-                            16,
-                          ),
+                          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 16),
                           sliver: SliverList.builder(
                             itemCount: completed.length,
                             itemBuilder: (context, index) => _buildTaskItem(
@@ -2492,9 +2498,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             context,
             selectedItems: selectedTasks,
             today: today,
+            wide: wide,
           )
         else if (!_showEmbeddedView)
-          _buildQuickAddBar(context),
+          _buildQuickAddBar(context, wide: wide),
       ],
     );
   }
