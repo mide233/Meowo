@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../platform/dynamic_color.dart';
@@ -265,6 +266,13 @@ abstract final class MeowoTheme {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
+      // On Android tablets with styluses (e.g. Xiaomi Smart Pen), MIUI often
+      // leaves a stale hover pointer parked after pen lift, washing the widget
+      // underneath in a gray hover tint. Disable InkWell hover tint on Android
+      // while preserving desktop mouse hover feedback.
+      hoverColor: defaultTargetPlatform == TargetPlatform.android
+          ? Colors.transparent
+          : null,
       visualDensity: VisualDensity.standard,
       appBarTheme: AppBarTheme(
         backgroundColor: background,

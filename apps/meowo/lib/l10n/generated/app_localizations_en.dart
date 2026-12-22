@@ -3172,4 +3172,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get splitCreateCompanionNote => 'New companion note';
+
+  @override
+  String get settingsGestures => 'Gestures';
+
+  @override
+  String get multiFingerGestures => 'Multi-finger undo & redo';
+
+  @override
+  String get multiFingerGesturesSubtitle =>
+      'Two-finger tap to undo, three-finger tap to redo';
+
+  @override
+  String get quickShapeGesture => 'QuickShape';
+
+  @override
+  String get quickShapeGestureSubtitle =>
+      'Pause at the end of a stroke to snap into a clean shape';
+
+  @override
+  String get openInBrowser => 'Open';
+
+  @override
+  String get openExternalLinkFailed => 'Could not open link in browser.';
 }

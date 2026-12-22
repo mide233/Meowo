@@ -663,6 +663,7 @@ Future<void> showMeowoSettingsDialog(
   BuildContext context,
   WorkspaceController workspace,
 ) async {
+  workspace.syncGesturePrefsFromStorage();
   await showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => ListenableBuilder(
@@ -735,6 +736,60 @@ Future<void> showMeowoSettingsDialog(
                             workspace.setThemeMode(ThemeMode.dark),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    l10n.settingsGestures,
+                    style: Theme.of(dialogContext).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('settings-gesture-multifinger'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(l10n.multiFingerGestures),
+                    subtitle: Text(
+                      l10n.multiFingerGesturesSubtitle,
+                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    ),
+                    value: workspace.multiFingerGestures,
+                    onChanged: workspace.setMultiFingerGestures,
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('settings-gesture-quickshape'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(l10n.quickShapeGesture),
+                    subtitle: Text(
+                      l10n.quickShapeGestureSubtitle,
+                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    ),
+                    value: workspace.quickShapeGesture,
+                    onChanged: workspace.setQuickShapeGesture,
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('settings-gesture-scribble'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(l10n.scribbleToErase),
+                    subtitle: Text(
+                      l10n.scribbleToEraseSubtitle,
+                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    ),
+                    value: workspace.scribbleToErase,
+                    onChanged: workspace.setScribbleToErase,
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('settings-gesture-highlighter'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(l10n.smartStraightHighlighter),
+                    subtitle: Text(
+                      l10n.smartStraightHighlighterSubtitle,
+                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    ),
+                    value: workspace.smartStraightHighlighter,
+                    onChanged: workspace.setSmartStraightHighlighter,
                   ),
                   const SizedBox(height: 16),
                   Text(

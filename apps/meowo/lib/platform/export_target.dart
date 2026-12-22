@@ -425,3 +425,57 @@ Future<void> openFileWithSystem({required String path, required String mime}) as
     'Opening attachments is not supported on this platform yet.',
   );
 }
+
+/// Whether [raw] is a well-formed `http://` or `https://` URL that can be
+/// safely handed off to the system default browser.
+bool isOpenableExternalUrl(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return false;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return false;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return false;
+  return uri.host.isNotEmpty;
+}
+
+/// Opens a validated `http://` or `https://` URL in the system default browser.
+Future<void> openExternalUrl(String raw) async {
+  final trimmed = raw.trim();
+  if (!isOpenableExternalUrl(trimmed)) {
+    throw MeowoException('invalid_url', 'Only http/https URLs can be opened.');
+  }
+  if (Platform.isAndroid) {
+    try {
+      await _filesChannel.invokeMethod<void>('openUrl', {'url': trimmed});
+    } on PlatformException catch (error) {
+      throw MeowoException('url_open_failed', error.message ?? error.code);
+    } on MissingPluginException catch (error) {
+      throw MeowoException('url_open_failed', error.toString());
+    }
+    return;
+  }
+  if (Platform.isLinux) {
+    try {
+      await Process.start('xdg-open', [trimmed], mode: ProcessStartMode.detached);
+    } on ProcessException catch (error) {
+      throw MeowoException('url_open_failed', error.message);
+    }
+    return;
+  }
+  if (Platform.isWindows) {
+    try {
+      await Process.start(
+        'cmd',
+        ['/c', 'start', '', trimmed],
+        mode: ProcessStartMode.detached,
+      );
+    } on ProcessException catch (error) {
+      throw MeowoException('url_open_failed', error.message);
+    }
+    return;
+  }
+  throw MeowoException(
+    'url_open_unsupported',
+    'Opening external URLs is not supported on this platform yet.',
+  );
+}

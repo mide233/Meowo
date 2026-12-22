@@ -224,6 +224,10 @@ class WorkspaceController extends ChangeNotifier {
   double splitRatio = 0.5;
   Locale? locale;
   ThemeMode themeMode = ThemeMode.system;
+  bool scribbleToErase = true;
+  bool smartStraightHighlighter = true;
+  bool multiFingerGestures = true;
+  bool quickShapeGesture = true;
 
   bool get isSplitScreen =>
       activeTab != null &&
@@ -613,6 +617,24 @@ class WorkspaceController extends ChangeNotifier {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    try {
+      scribbleToErase = decodeBoolSetting(
+        repository.getSetting(editorScribbleToEraseKey),
+        fallback: true,
+      );
+      smartStraightHighlighter = decodeBoolSetting(
+        repository.getSetting(editorSmartStraightHighlighterKey),
+        fallback: true,
+      );
+      multiFingerGestures = decodeBoolSetting(
+        repository.getSetting(editorMultiFingerGesturesKey),
+        fallback: true,
+      );
+      quickShapeGesture = decodeBoolSetting(
+        repository.getSetting(editorQuickShapeKey),
+        fallback: true,
+      );
+    } catch (_) {}
   }
 
   bool get _shouldDeferCatalogNotify =>
@@ -1091,6 +1113,105 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (!_disposed) _themeLocaleNotifier.emit();
     _notify();
+  }
+
+  void setScribbleToErase(bool enabled) {
+    if (_disposed) return;
+    scribbleToErase = enabled;
+    for (final tab in _tabs) {
+      if (!tab.isDisposed) tab.brushState.setScribbleToErase(enabled);
+    }
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          editorScribbleToEraseKey,
+          encodeBoolSetting(enabled),
+        );
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setSmartStraightHighlighter(bool enabled) {
+    if (_disposed) return;
+    smartStraightHighlighter = enabled;
+    for (final tab in _tabs) {
+      if (!tab.isDisposed) tab.brushState.setSmartStraightHighlighter(enabled);
+    }
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          editorSmartStraightHighlighterKey,
+          encodeBoolSetting(enabled),
+        );
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setMultiFingerGestures(bool enabled) {
+    if (_disposed) return;
+    multiFingerGestures = enabled;
+    for (final tab in _tabs) {
+      if (!tab.isDisposed) tab.brushState.setMultiFingerGestures(enabled);
+    }
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          editorMultiFingerGesturesKey,
+          encodeBoolSetting(enabled),
+        );
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void setQuickShapeGesture(bool enabled) {
+    if (_disposed) return;
+    quickShapeGesture = enabled;
+    for (final tab in _tabs) {
+      if (!tab.isDisposed) tab.brushState.setQuickShape(enabled);
+    }
+    if (!readOnly) {
+      try {
+        repository.setSetting(
+          editorQuickShapeKey,
+          encodeBoolSetting(enabled),
+        );
+      } catch (_) {}
+    }
+    _notify();
+  }
+
+  void syncGesturePrefsFromStorage() {
+    if (_disposed) return;
+    try {
+      final scribble = decodeBoolSetting(
+        repository.getSetting(editorScribbleToEraseKey),
+        fallback: true,
+      );
+      final straight = decodeBoolSetting(
+        repository.getSetting(editorSmartStraightHighlighterKey),
+        fallback: true,
+      );
+      final multi = decodeBoolSetting(
+        repository.getSetting(editorMultiFingerGesturesKey),
+        fallback: true,
+      );
+      final quick = decodeBoolSetting(
+        repository.getSetting(editorQuickShapeKey),
+        fallback: true,
+      );
+      final changed = scribble != scribbleToErase ||
+          straight != smartStraightHighlighter ||
+          multi != multiFingerGestures ||
+          quick != quickShapeGesture;
+      scribbleToErase = scribble;
+      smartStraightHighlighter = straight;
+      multiFingerGestures = multi;
+      quickShapeGesture = quick;
+      if (changed) _notify();
+    } catch (_) {}
   }
 
   EditorController _makeController(DocumentOpenResult opened) {

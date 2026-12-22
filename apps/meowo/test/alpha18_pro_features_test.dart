@@ -235,24 +235,16 @@ void main() {
         expect(controller.selectWordAt(firstQuad.bounds.center), isTrue);
         await tester.pumpAndSettle();
 
-        // Highlight button and Quote button both appear in TextSelectionBar.
+        // Highlight button appears in TextSelectionBar; excerpt-to-page button
+        // has been intentionally removed from the selection bar.
         expect(find.byKey(const ValueKey('text-selection-highlight')), findsOneWidget);
-        expect(find.byKey(const ValueKey('text-selection-quote')), findsOneWidget);
+        expect(find.byKey(const ValueKey('text-selection-quote')), findsNothing);
 
         await tester.tap(find.byKey(const ValueKey('text-selection-highlight')));
         await tester.pumpAndSettle();
         final afterHighlight = controller.page!.layers.first.elements;
         expect(afterHighlight.whereType<StrokeElement>().any((s) => s.highlighter), isTrue);
         expect(controller.hasTextSelection, isFalse);
-
-        // Select word again and tap Quote.
-        expect(controller.selectWordAt(firstQuad.bounds.center), isTrue);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('text-selection-quote')));
-        await tester.pumpAndSettle();
-        final quotes = controller.page!.layers.first.elements.whereType<TextElement>();
-        expect(quotes, isNotEmpty);
-        expect(quotes.first.markdown, startsWith('> '));
       },
     );
 

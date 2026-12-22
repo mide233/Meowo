@@ -16,6 +16,8 @@ class BrushState extends ChangeNotifier {
   double _inkSmoothing = 0.35;
   bool _scribbleToErase = true;
   bool _smartStraightHighlighter = true;
+  bool _multiFingerGestures = true;
+  bool _quickShape = true;
 
   bool _zoomWindowOpen = false;
   Rect _zoomWindowBox = const Rect.fromLTWH(48, 120, 260, 110);
@@ -34,6 +36,8 @@ class BrushState extends ChangeNotifier {
   double get inkSmoothing => _inkSmoothing;
   bool get scribbleToErase => _scribbleToErase;
   bool get smartStraightHighlighter => _smartStraightHighlighter;
+  bool get multiFingerGestures => _multiFingerGestures;
+  bool get quickShape => _quickShape;
   bool get zoomWindowOpen => _zoomWindowOpen;
   Rect get zoomWindowBox => _zoomWindowBox;
   double get zoomWindowScale => _zoomWindowScale;
@@ -87,16 +91,34 @@ class BrushState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setMultiFingerGestures(bool enabled) {
+    if (_multiFingerGestures == enabled) return;
+    _multiFingerGestures = enabled;
+    notifyListeners();
+  }
+
+  void setQuickShape(bool enabled) {
+    if (_quickShape == enabled) return;
+    _quickShape = enabled;
+    notifyListeners();
+  }
+
   void hydrateInkGesturePrefs({
     required bool scribbleToErase,
     required bool smartStraightHighlighter,
+    bool multiFingerGestures = true,
+    bool quickShape = true,
   }) {
     if (_scribbleToErase == scribbleToErase &&
-        _smartStraightHighlighter == smartStraightHighlighter) {
+        _smartStraightHighlighter == smartStraightHighlighter &&
+        _multiFingerGestures == multiFingerGestures &&
+        _quickShape == quickShape) {
       return;
     }
     _scribbleToErase = scribbleToErase;
     _smartStraightHighlighter = smartStraightHighlighter;
+    _multiFingerGestures = multiFingerGestures;
+    _quickShape = quickShape;
     notifyListeners();
   }
 

@@ -4,6 +4,8 @@ import 'dart:ui' show Color;
 const String editorRecentColorsKey = 'editor.recentColors';
 const String editorScribbleToEraseKey = 'editor.scribbleToErase';
 const String editorSmartStraightHighlighterKey = 'editor.smartStraightHighlighter';
+const String editorMultiFingerGesturesKey = 'editor.multiFingerGestures';
+const String editorQuickShapeKey = 'editor.quickShape';
 const int maxRecentColors = 8;
 const int maxRecentColorsValueBytes = 256;
 

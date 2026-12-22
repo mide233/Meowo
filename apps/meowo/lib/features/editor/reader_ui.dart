@@ -10,6 +10,7 @@ import '../../core/models.dart';
 import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
+import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
@@ -1495,6 +1496,8 @@ class _ExternalLinkDialog extends StatefulWidget {
 
 class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
   bool _copied = false;
+  bool _opening = false;
+  bool _openFailed = false;
 
   Future<void> _copy() async {
     final ok = await copyTextToClipboard(widget.url);
@@ -1502,9 +1505,30 @@ class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
     setState(() => _copied = ok);
   }
 
+  Future<void> _openInBrowser() async {
+    if (_opening) return;
+    setState(() {
+      _opening = true;
+      _openFailed = false;
+    });
+    try {
+      await openExternalUrl(widget.url);
+      if (!mounted) return;
+      Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _opening = false;
+        _openFailed = true;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final canOpen = isOpenableExternalUrl(widget.url);
     return AlertDialog(
       title: Text(l10n.externalLinkTitle),
       content: SingleChildScrollView(
@@ -1518,10 +1542,28 @@ class _ExternalLinkDialogState extends State<_ExternalLinkDialog> {
               widget.url,
               key: const ValueKey('external-link-url'),
             ),
+            if (_openFailed) ...[
+              const SizedBox(height: 10),
+              Text(
+                l10n.openExternalLinkFailed,
+                key: const ValueKey('external-link-open-error'),
+                style: MeowoType.captionStyle(scheme.error),
+              ),
+            ],
           ],
         ),
       ),
       actions: [
+        if (canOpen)
+          TextButton.icon(
+            key: const ValueKey('external-link-open'),
+            style: TextButton.styleFrom(
+              foregroundColor: scheme.onSurfaceVariant,
+            ),
+            onPressed: _opening ? null : _openInBrowser,
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: Text(l10n.openInBrowser),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.close),

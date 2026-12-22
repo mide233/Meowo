@@ -4561,6 +4561,8 @@ class EditorController extends ChangeNotifier {
   void _loadInkGesturePrefsFromStorage() {
     var scribble = true;
     var straightHl = true;
+    var multiFinger = true;
+    var quickShape = true;
     try {
       scribble = decodeBoolSetting(
         repository.getSetting(editorScribbleToEraseKey),
@@ -4570,10 +4572,20 @@ class EditorController extends ChangeNotifier {
         repository.getSetting(editorSmartStraightHighlighterKey),
         fallback: true,
       );
+      multiFinger = decodeBoolSetting(
+        repository.getSetting(editorMultiFingerGesturesKey),
+        fallback: true,
+      );
+      quickShape = decodeBoolSetting(
+        repository.getSetting(editorQuickShapeKey),
+        fallback: true,
+      );
     } catch (_) {}
     brushState.hydrateInkGesturePrefs(
       scribbleToErase: scribble,
       smartStraightHighlighter: straightHl,
+      multiFingerGestures: multiFinger,
+      quickShape: quickShape,
     );
   }
 
@@ -4593,6 +4605,30 @@ class EditorController extends ChangeNotifier {
     try {
       repository.setSetting(
         editorSmartStraightHighlighterKey,
+        encodeBoolSetting(enabled),
+      );
+    } catch (_) {}
+  }
+
+  void setMultiFingerGestures(bool enabled) {
+    if (_disposed) return;
+    brushState.setMultiFingerGestures(enabled);
+    if (readOnly) return;
+    try {
+      repository.setSetting(
+        editorMultiFingerGesturesKey,
+        encodeBoolSetting(enabled),
+      );
+    } catch (_) {}
+  }
+
+  void setQuickShape(bool enabled) {
+    if (_disposed) return;
+    brushState.setQuickShape(enabled);
+    if (readOnly) return;
+    try {
+      repository.setSetting(
+        editorQuickShapeKey,
         encodeBoolSetting(enabled),
       );
     } catch (_) {}

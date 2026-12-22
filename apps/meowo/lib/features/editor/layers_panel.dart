@@ -6,13 +6,18 @@ class LayersPanel extends StatelessWidget {
   final EditorController controller;
   final VoidCallback? onClose;
 
+  static bool _usesDefaultLayerName(PageLayer layer) {
+    final trimmed = layer.name.trim();
+    return trimmed.isEmpty || (layer.index == 0 && trimmed == 'Layer 1');
+  }
+
   Future<void> _rename(BuildContext context, PageLayer layer) async {
     final l10n = context.l10n;
     final pageId = controller.page?.id;
     final result = await showTextInputDialog(
       context,
       title: l10n.layerRename,
-      initialValue: layer.name,
+      initialValue: _usesDefaultLayerName(layer) ? '' : layer.name,
       labelText: l10n.layerNameHint,
       hintText: l10n.layerDefault(layer.index + 1),
       maxLength: 60,
@@ -90,7 +95,7 @@ class LayersPanel extends StatelessWidget {
                     final canMoveUp = index > 0;
                     final canMoveDown = index < ordered.length - 1;
                     final canDelete = ordered.length > 1;
-                    final displayName = layer.name.isEmpty
+                    final displayName = _usesDefaultLayerName(layer)
                         ? l10n.layerDefault(layer.index + 1)
                         : layer.name;
                     return AnimatedContainer(

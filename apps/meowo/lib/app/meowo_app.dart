@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../features/editor/asset_cache.dart';
+import '../features/editor/editor_bars.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/editor/editor_screen.dart';
 import '../features/library/library_screen.dart';
@@ -1779,6 +1780,14 @@ class _TabsBarState extends State<_TabsBar> {
             ),
           ),
         ),
+        if (widget.inline && workspace.activeTab != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 4),
+            child: EditorSaveIndicator(
+              controller: workspace.activeTab!,
+              compact: MediaQuery.sizeOf(context).width < 920,
+            ),
+          ),
         if (widget.showSplitActions &&
             MediaQuery.sizeOf(context).width >= 680 &&
             workspace.activeTab != null &&
@@ -1820,6 +1829,8 @@ class _TabsBarState extends State<_TabsBar> {
               ),
             ),
           ),
+        ] else if (widget.inline && workspace.activeTab != null) ...[
+          const SizedBox(height: 20, child: VerticalDivider(width: 1)),
         ],
       ],
     );

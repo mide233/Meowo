@@ -1516,88 +1516,99 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           ? () => unawaited(_openSourceRef(item.sourceRef!))
           : null,
     );
-    if (todo.readOnly) return tile;
+    if (todo.readOnly) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: tile,
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Dismissible(
-        key: ValueKey('todo-swipe-${item.id}'),
-        dismissThresholds: const {
-          DismissDirection.startToEnd: 0.25,
-          DismissDirection.endToStart: 0.32,
-        },
-        background: Container(
-          alignment: AlignmentDirectional.centerStart,
-          padding: const EdgeInsetsDirectional.only(start: 20),
-          decoration: BoxDecoration(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(MeowoRadius.md),
+        child: Dismissible(
+          key: ValueKey('todo-swipe-${item.id}'),
+          movementDuration: const Duration(milliseconds: 220),
+          dismissThresholds: const {
+            DismissDirection.startToEnd: 0.25,
+            DismissDirection.endToStart: 0.32,
+          },
+          background: ColoredBox(
             color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(MeowoRadius.md),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                item.isInMyDay(today)
-                    ? Icons.star_outline
-                    : Icons.wb_sunny_outlined,
-                size: MeowoIconSize.md,
-                color: scheme.onPrimaryContainer,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                item.isInMyDay(today)
-                    ? l10n.todoImportant
-                    : l10n.todoAddToMyDay,
-                style: MeowoType.labelStyle(
-                  scheme.onPrimaryContainer,
-                  weight: FontWeight.w600,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 20, end: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      item.isInMyDay(today)
+                          ? Icons.star_outline
+                          : Icons.wb_sunny_outlined,
+                      size: MeowoIconSize.md,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      item.isInMyDay(today)
+                          ? l10n.todoImportant
+                          : l10n.todoAddToMyDay,
+                      style: MeowoType.labelStyle(
+                        scheme.onPrimaryContainer,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-        secondaryBackground: Container(
-          alignment: AlignmentDirectional.centerEnd,
-          padding: const EdgeInsetsDirectional.only(end: 20),
-          decoration: BoxDecoration(
+          secondaryBackground: ColoredBox(
             color: scheme.errorContainer,
-            borderRadius: BorderRadius.circular(MeowoRadius.md),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                l10n.delete,
-                style: MeowoType.labelStyle(
-                  scheme.onErrorContainer,
-                  weight: FontWeight.w600,
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 20),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.delete,
+                      style: MeowoType.labelStyle(
+                        scheme.onErrorContainer,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.delete_outline,
+                      size: MeowoIconSize.md,
+                      color: scheme.onErrorContainer,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.delete_outline,
-                size: MeowoIconSize.md,
-                color: scheme.onErrorContainer,
-              ),
-            ],
+            ),
           ),
+          confirmDismiss: (direction) async {
+            if (direction == DismissDirection.startToEnd) {
+              unawaited(HapticFeedback.lightImpact());
+              await _guard(() {
+                if (item.isInMyDay(today)) {
+                  todo.toggleImportant(item);
+                } else {
+                  todo.toggleMyDay(item);
+                }
+              });
+              return false;
+            }
+            unawaited(HapticFeedback.mediumImpact());
+            return _confirmDeleteTask(item);
+          },
+          child: tile,
         ),
-        confirmDismiss: (direction) async {
-          if (direction == DismissDirection.startToEnd) {
-            unawaited(HapticFeedback.lightImpact());
-            await _guard(() {
-              if (item.isInMyDay(today)) {
-                todo.toggleImportant(item);
-              } else {
-                todo.toggleMyDay(item);
-              }
-            });
-            return false;
-          }
-          unawaited(HapticFeedback.mediumImpact());
-          return _confirmDeleteTask(item);
-        },
-        child: tile,
       ),
     );
   }

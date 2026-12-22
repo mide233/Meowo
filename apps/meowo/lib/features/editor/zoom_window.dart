@@ -303,7 +303,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     );
     _points.add(filtered.point);
     _pressures.add(filtered.pressure);
-    if (_lastLocal == null || (event.localPosition - _lastLocal!).distance > 6.0) {
+    if (controller.brushState.quickShape &&
+        (_lastLocal == null || (event.localPosition - _lastLocal!).distance > 6.0)) {
       _lastLocal = event.localPosition;
       _quickShapeTimer?.cancel();
       _quickShapeTimer = Timer(

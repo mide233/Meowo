@@ -634,6 +634,7 @@ void main() {
     await tester.pump();
     expect(state.debugShaping, isTrue);
     await stylus.up();
+    controller.flush();
     await tester.pumpAndSettle();
     expect(controller.page!.layers.first.elements, hasLength(beforeDegenerate + 1));
   });

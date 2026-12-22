@@ -274,7 +274,11 @@ class EditorTopBar extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _SaveIndicator(controller: controller, compact: compact),
+                    if (leadingTabsSlot == null)
+                      EditorSaveIndicator(
+                        controller: controller,
+                        compact: compact,
+                      ),
                     IconButton(
                       tooltip: l10n.undo,
                       visualDensity: VisualDensity.compact,
@@ -750,59 +754,118 @@ class _EditorMenuRow extends StatelessWidget {
   }
 }
 
-class _SaveIndicator extends StatefulWidget {
-  const _SaveIndicator({required this.controller, required this.compact});
+class EditorSaveIndicator extends StatefulWidget {
+  const EditorSaveIndicator({
+    super.key,
+    required this.controller,
+    required this.compact,
+  });
 
   final EditorController controller;
   final bool compact;
 
   @override
-  State<_SaveIndicator> createState() => _SaveIndicatorState();
+  State<EditorSaveIndicator> createState() => _EditorSaveIndicatorState();
 }
 
-class _SaveIndicatorState extends State<_SaveIndicator> {
+class _EditorSaveIndicatorState extends State<EditorSaveIndicator> {
+  static const Duration _kSavingDelay = Duration(milliseconds: 300);
+  static const Duration _kSavedDebounce = Duration(milliseconds: 350);
+  static const Duration _kSavedHold = Duration(milliseconds: 1100);
+
   SaveStatus _lastStatus = SaveStatus.saved;
+  bool _showSaving = false;
   bool _showSavedBrief = false;
+  Timer? _savingDelayTimer;
+  Timer? _savedDebounceTimer;
   Timer? _hideTimer;
 
   @override
   void initState() {
     super.initState();
-    _lastStatus = widget.controller.saveStatus;
+    _lastStatus = widget.controller.saveStatusNotifier.value;
+    _showSaving = _lastStatus == SaveStatus.saving;
     widget.controller.saveStatusNotifier.addListener(_onStatusChanged);
+  }
+
+  void _cancelTimers() {
+    _savingDelayTimer?.cancel();
+    _savingDelayTimer = null;
+    _savedDebounceTimer?.cancel();
+    _savedDebounceTimer = null;
+    _hideTimer?.cancel();
+    _hideTimer = null;
   }
 
   void _onStatusChanged() {
     if (!mounted) return;
-    final next = widget.controller.saveStatus;
+    final next = widget.controller.saveStatusNotifier.value;
     if (next == _lastStatus) return;
-    setState(() {
-      if (_lastStatus == SaveStatus.saving && next == SaveStatus.saved) {
-        _hideTimer?.cancel();
-        _showSavedBrief = true;
-        _hideTimer = Timer(const Duration(milliseconds: 900), () {
-          if (!mounted) return;
-          setState(() => _showSavedBrief = false);
+    final prev = _lastStatus;
+    _lastStatus = next;
+    if (next == SaveStatus.saving) {
+      _savedDebounceTimer?.cancel();
+      _savedDebounceTimer = null;
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _savingDelayTimer?.cancel();
+      if (_showSavedBrief) {
+        setState(() => _showSavedBrief = false);
+      }
+      if (!_showSaving) {
+        _savingDelayTimer = Timer(_kSavingDelay, () {
+          if (!mounted ||
+              widget.controller.saveStatusNotifier.value != SaveStatus.saving) {
+            return;
+          }
+          setState(() => _showSaving = true);
         });
-      } else if (next == SaveStatus.saving || next == SaveStatus.failed) {
+      }
+      return;
+    }
+    if (next == SaveStatus.saved) {
+      _savingDelayTimer?.cancel();
+      _savingDelayTimer = null;
+      if (_showSaving) {
+        setState(() => _showSaving = false);
+      }
+      if (prev == SaveStatus.saving) {
         _hideTimer?.cancel();
         _hideTimer = null;
-        _showSavedBrief = false;
+        _savedDebounceTimer?.cancel();
+        _savedDebounceTimer = Timer(_kSavedDebounce, () {
+          if (!mounted ||
+              widget.controller.saveStatusNotifier.value != SaveStatus.saved) {
+            return;
+          }
+          setState(() => _showSavedBrief = true);
+          _hideTimer?.cancel();
+          _hideTimer = Timer(_kSavedHold, () {
+            if (!mounted) return;
+            setState(() => _showSavedBrief = false);
+          });
+        });
       }
-      _lastStatus = next;
+      return;
+    }
+    // SaveStatus.failed: show immediately with zero debounce.
+    _cancelTimers();
+    setState(() {
+      _showSaving = false;
+      _showSavedBrief = false;
     });
   }
 
   @override
-  void didUpdateWidget(covariant _SaveIndicator oldWidget) {
+  void didUpdateWidget(covariant EditorSaveIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.saveStatusNotifier.removeListener(_onStatusChanged);
       widget.controller.saveStatusNotifier.addListener(_onStatusChanged);
-      _hideTimer?.cancel();
-      _hideTimer = null;
+      _cancelTimers();
+      _lastStatus = widget.controller.saveStatusNotifier.value;
+      _showSaving = _lastStatus == SaveStatus.saving;
       _showSavedBrief = false;
-      _lastStatus = widget.controller.saveStatus;
       return;
     }
     _onStatusChanged();
@@ -811,7 +874,7 @@ class _SaveIndicatorState extends State<_SaveIndicator> {
   @override
   void dispose() {
     widget.controller.saveStatusNotifier.removeListener(_onStatusChanged);
-    _hideTimer?.cancel();
+    _cancelTimers();
     super.dispose();
   }
 
@@ -819,7 +882,7 @@ class _SaveIndicatorState extends State<_SaveIndicator> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final status = widget.controller.saveStatus;
+    final status = widget.controller.saveStatusNotifier.value;
     final compact = widget.compact;
     final Widget content = switch (status) {
       SaveStatus.saved =>
@@ -861,32 +924,37 @@ class _SaveIndicatorState extends State<_SaveIndicator> {
                     ))
             : const SizedBox.shrink(key: ValueKey('save-idle')),
       SaveStatus.saving =>
-        compact
-            ? const Padding(
-                key: ValueKey('save-saving-compact'),
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(strokeWidth: 1.8),
-                ),
-              )
-            : Padding(
-                key: const ValueKey('save-saving'),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 1.6),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(l10n.saveSaving, style: const TextStyle(fontSize: 11)),
-                  ],
-                ),
-              ),
+        _showSaving
+            ? (compact
+                  ? const Padding(
+                      key: ValueKey('save-saving-compact'),
+                      padding: EdgeInsets.symmetric(horizontal: 6),
+                      child: SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      ),
+                    )
+                  : Padding(
+                      key: const ValueKey('save-saving'),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 1.6),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            l10n.saveSaving,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ))
+            : const SizedBox.shrink(key: ValueKey('save-idle')),
       SaveStatus.failed => IconButton(
         key: const ValueKey('save-failed'),
         tooltip: l10n.saveFailedBody,
@@ -1360,7 +1428,6 @@ class TextSelectionBar extends StatelessWidget {
     required this.onClear,
     this.onHighlight,
     this.onHighlightColor,
-    this.onQuote,
     this.onSaveToMemo,
     this.onAddToTodo,
     this.onPinToStudyBoard,
@@ -1371,7 +1438,6 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback onClear;
   final VoidCallback? onHighlight;
   final ValueChanged<Color>? onHighlightColor;
-  final VoidCallback? onQuote;
   final VoidCallback? onSaveToMemo;
   final VoidCallback? onAddToTodo;
   final VoidCallback? onPinToStudyBoard;
@@ -1458,13 +1524,6 @@ class TextSelectionBar extends StatelessWidget {
                   tooltip: l10n.readerHighlightSelection,
                   onPressed: canHighlight ? onHighlight : null,
                   icon: const Icon(Icons.border_color_outlined, size: 19),
-                ),
-              if (!controller.readOnly && onQuote != null)
-                IconButton(
-                  key: const ValueKey('text-selection-quote'),
-                  tooltip: l10n.readerQuoteSelection,
-                  onPressed: hasText ? onQuote : null,
-                  icon: const Icon(Icons.format_quote_outlined, size: 20),
                 ),
               if (!controller.readOnly && onSaveToMemo != null)
                 IconButton(
@@ -3312,6 +3371,36 @@ Future<void> _showQuickBrushSheet(
                   ),
                   value: controller.brushState.smartStraightHighlighter,
                   onChanged: controller.setSmartStraightHighlighter,
+                ),
+                SwitchListTile.adaptive(
+                  key: const ValueKey('multi-finger-gestures-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    l10n.multiFingerGestures,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  subtitle: Text(
+                    l10n.multiFingerGesturesSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: controller.brushState.multiFingerGestures,
+                  onChanged: controller.setMultiFingerGestures,
+                ),
+                SwitchListTile.adaptive(
+                  key: const ValueKey('quick-shape-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    l10n.quickShapeGesture,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  subtitle: Text(
+                    l10n.quickShapeGestureSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: controller.brushState.quickShape,
+                  onChanged: controller.setQuickShape,
                 ),
               ],
             ),

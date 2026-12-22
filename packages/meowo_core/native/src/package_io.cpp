@@ -701,7 +701,7 @@ json import_document_package(
       const json def_layer{{"id", new_uuidv7()},
                            {"pageId", new_pid},
                            {"index", 0},
-                           {"name", "Layer 1"},
+                           {"name", ""},
                            {"visible", true},
                            {"locked", false},
                            {"opacity", 1.0}};

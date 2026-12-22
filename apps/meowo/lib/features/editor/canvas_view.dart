@@ -1203,6 +1203,7 @@ class CanvasViewState extends State<CanvasView>
 
   void _scheduleQuickShapeTimer() {
     _cancelQuickShapeTimer();
+    if (!controller.brushState.quickShape) return;
     if (_rulerStrokeEdgeSign != 0) return;
     _quickShapeTimer = Timer(const Duration(milliseconds: 420), _trySnapQuickShape);
   }
@@ -1629,6 +1630,13 @@ class CanvasViewState extends State<CanvasView>
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _buildCanvas(context),
+    );
+  }
+
+  Widget _buildCanvas(BuildContext context) {
     final page = controller.page;
     if (page == null) return const SizedBox.expand();
     if (_fittedPageId != null && _fittedPageId != page.id) {
@@ -4159,7 +4167,8 @@ class CanvasViewState extends State<CanvasView>
     _touchTapMoved = false;
     _touchTapStarts.clear();
     if (moved || downAt == null || maxCount < 2 || maxCount > 3) return;
-    if (!_interactionPolicy.allowsMultiFingerUndo ||
+    if (!controller.brushState.multiFingerGestures ||
+        !_interactionPolicy.allowsMultiFingerUndo ||
         controller.isDisposed ||
         controller.readOnly) {
       return;

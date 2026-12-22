@@ -1341,7 +1341,6 @@ class EditorScreenState extends State<EditorScreen>
           onHighlightColor: controller.readOnly
               ? null
               : _highlightSelectedTextWithColor,
-          onQuote: controller.readOnly ? null : _quoteSelectedText,
           onSaveToMemo: controller.readOnly
               ? null
               : () => unawaited(_saveSelectedTextToMemo()),
@@ -2225,33 +2224,6 @@ class EditorScreenState extends State<EditorScreen>
     if (!mounted || !ok) return;
     _showSnack(
       context.l10n.readerHighlightedNotice,
-      bottomMargin: controller.readerMode ? 118.0 : null,
-    );
-  }
-
-  void _quoteSelectedText() {
-    if (controller.isDisposed) return;
-    final companion = widget.workspace.companionTabFor(controller);
-    if (companion != null && !companion.isDisposed && !companion.readOnly) {
-      final raw = controller.selectedText;
-      final sourceLabel =
-          '${controller.meta.title} · p.${controller.pageLabelOrNumber(controller.pageIndex)}';
-      final ok = companion.appendQuotedText(raw, sourceLabel: sourceLabel);
-      if (ok) {
-        controller.clearTextSelection();
-        if (!mounted) return;
-        _showSnack(
-          context.l10n.splitScreenQuotedNotice(companion.meta.title),
-          bottomMargin: controller.readerMode ? 118.0 : null,
-        );
-        return;
-      }
-    }
-    if (controller.readOnly) return;
-    final ok = controller.quoteSelectedTextToNote();
-    if (!mounted || !ok) return;
-    _showSnack(
-      context.l10n.readerQuotedNotice,
       bottomMargin: controller.readerMode ? 118.0 : null,
     );
   }

@@ -1269,6 +1269,13 @@
   "insightsDailyGoalPreset": "Daily goal",
   "splitEmptyPickerTitle": "Open in split view",
   "splitCreateCompanionNote": "New companion note",
+  "settingsGestures": "Gestures",
+  "multiFingerGestures": "Multi-finger undo & redo",
+  "multiFingerGesturesSubtitle": "Two-finger tap to undo, three-finger tap to redo",
+  "quickShapeGesture": "QuickShape",
+  "quickShapeGestureSubtitle": "Pause at the end of a stroke to snap into a clean shape",
+  "openInBrowser": "Open",
+  "openExternalLinkFailed": "Could not open link in browser.",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

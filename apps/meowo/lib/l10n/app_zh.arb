@@ -1269,6 +1269,13 @@
   "insightsDailyGoalPreset": "每日目标",
   "splitEmptyPickerTitle": "选择分屏文档",
   "splitCreateCompanionNote": "新建伴读笔记",
+  "settingsGestures": "手势",
+  "multiFingerGestures": "多指轻点撤销 / 重做",
+  "multiFingerGesturesSubtitle": "双指轻点撤销，三指轻点重做",
+  "quickShapeGesture": "一笔成形",
+  "quickShapeGestureSubtitle": "画完线条或图形后停顿片刻，自动吸附为标准几何图形",
+  "openInBrowser": "打开",
+  "openExternalLinkFailed": "无法在浏览器中打开此链接。",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

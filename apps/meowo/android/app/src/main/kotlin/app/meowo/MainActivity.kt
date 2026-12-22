@@ -99,6 +99,10 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("mime"),
                         result,
                     )
+                    "openUrl" -> openUrl(
+                        call.argument<String>("url"),
+                        result,
+                    )
                     "getDynamicPalette" -> getDynamicPalette(result)
                     else -> result.notImplemented()
                 }
@@ -597,6 +601,41 @@ class MainActivity : FlutterActivity() {
             activeCopyFutures[uriText]?.cancel(true)
         }
         result.success(true)
+    }
+
+    private fun openUrl(rawUrl: String?, result: MethodChannel.Result) {
+        val trimmed = rawUrl?.trim()
+        if (trimmed.isNullOrEmpty()) {
+            result.error("invalid_argument", "Missing URL.", null)
+            return
+        }
+        val uri = try {
+            Uri.parse(trimmed)
+        } catch (error: Exception) {
+            result.error("invalid_url", error.message ?: "Invalid URL.", null)
+            return
+        }
+        val scheme = uri.scheme?.lowercase()
+        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrEmpty()) {
+            result.error("invalid_url", "Only http/https URLs are supported.", null)
+            return
+        }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            result.success(null)
+        } catch (error: ActivityNotFoundException) {
+            result.error("no_handler", error.message ?: "No browser installed.", null)
+        } catch (error: Exception) {
+            result.error("open_failed", error.message ?: "Unable to open URL.", null)
+        }
     }
 
     private fun openFile(path: String?, mime: String?, result: MethodChannel.Result) {

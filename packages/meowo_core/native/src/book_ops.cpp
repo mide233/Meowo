@@ -420,7 +420,7 @@ json Workspace::import_book(const json& request) {
       *db_,
       "INSERT INTO layers(id, page_id, document_id, sort_key, layer_index, "
       "name, visible, locked, opacity, updated_at, hlc, local_seq, deleted_at) "
-      "VALUES(?, ?, ?, 'a00000', 0, 'Layer 1', 1, 0, 1.0, ?, ?, ?, NULL);");
+      "VALUES(?, ?, ?, 'a00000', 0, '', 1, 0, 1.0, ?, ?, ?, NULL);");
 
   for (int i = 0; i < inspected.pageCount; ++i) {
     const std::string pid = new_uuidv7();

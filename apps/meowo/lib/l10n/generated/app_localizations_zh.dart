@@ -3091,4 +3091,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get splitCreateCompanionNote => '新建伴读笔记';
+
+  @override
+  String get settingsGestures => '手势';
+
+  @override
+  String get multiFingerGestures => '多指轻点撤销 / 重做';
+
+  @override
+  String get multiFingerGesturesSubtitle => '双指轻点撤销，三指轻点重做';
+
+  @override
+  String get quickShapeGesture => '一笔成形';
+
+  @override
+  String get quickShapeGestureSubtitle => '画完线条或图形后停顿片刻，自动吸附为标准几何图形';
+
+  @override
+  String get openInBrowser => '打开';
+
+  @override
+  String get openExternalLinkFailed => '无法在浏览器中打开此链接。';
 }

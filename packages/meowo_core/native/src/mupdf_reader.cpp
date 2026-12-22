@@ -249,6 +249,38 @@ bool is_page_label_control(uint32_t cp) {
   return cp == 0x2028u || cp == 0x2029u;
 }
 
+bool page_label_looks_like_filename(const std::string& label) {
+  if (label.find('\\') != std::string::npos) return true;
+  const size_t dot = label.rfind('.');
+  if (dot == std::string::npos || dot == 0 || dot + 1 >= label.size()) {
+    return false;
+  }
+  const size_t ext_len = label.size() - dot - 1;
+  if (ext_len < 2 || ext_len > 5) return false;
+  std::string ext;
+  ext.reserve(ext_len);
+  for (size_t i = dot + 1; i < label.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(label[i]);
+    if (c >= 'A' && c <= 'Z') {
+      ext.push_back(static_cast<char>(c - 'A' + 'a'));
+    } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+      ext.push_back(static_cast<char>(c));
+    } else {
+      return false;
+    }
+  }
+  static const char* const kFilenameExts[] = {
+      "pdg",  "jpg",  "jpeg", "png",  "tif",  "tiff", "bmp",  "gif",  "webp",
+      "jp2",  "j2k",  "pdf",  "djvu", "svg",  "eps",  "ps",   "html", "xhtml",
+      "xml",  "txt",  "doc",  "docx", "rtf",  "odt",  "jfif", "heic", "avif",
+      "ppm",  "pgm",  "pbm",  "raw",
+  };
+  for (const char* known : kFilenameExts) {
+    if (ext == known) return true;
+  }
+  return false;
+}
+
 bool page_label_is_valid(const std::string& label) {
   if (label.empty() || label.size() > kMaxPageLabelBytes) return false;
   if (!is_valid_utf8(label)) return false;
@@ -258,6 +290,7 @@ bool page_label_is_valid(const std::string& label) {
     decode_scalar(label, label.size(), index, cp);
     if (cp == 0 || is_page_label_control(cp)) return false;
   }
+  if (page_label_looks_like_filename(label)) return false;
   return true;
 }
 

@@ -5821,6 +5821,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'New companion note'**
   String get splitCreateCompanionNote;
+
+  /// No description provided for @settingsGestures.
+  ///
+  /// In en, this message translates to:
+  /// **'Gestures'**
+  String get settingsGestures;
+
+  /// No description provided for @multiFingerGestures.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-finger undo & redo'**
+  String get multiFingerGestures;
+
+  /// No description provided for @multiFingerGesturesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Two-finger tap to undo, three-finger tap to redo'**
+  String get multiFingerGesturesSubtitle;
+
+  /// No description provided for @quickShapeGesture.
+  ///
+  /// In en, this message translates to:
+  /// **'QuickShape'**
+  String get quickShapeGesture;
+
+  /// No description provided for @quickShapeGestureSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause at the end of a stroke to snap into a clean shape'**
+  String get quickShapeGestureSubtitle;
+
+  /// No description provided for @openInBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get openInBrowser;
+
+  /// No description provided for @openExternalLinkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open link in browser.'**
+  String get openExternalLinkFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -8,11 +8,56 @@ const int maxReaderPageLabels = 5000;
 /// Maximum UTF-8 byte length of a single custom page label.
 const int maxPageLabelBytes = 128;
 
+const Set<String> _kFilenamePageLabelExtensions = {
+  'pdg',
+  'jpg',
+  'jpeg',
+  'png',
+  'tif',
+  'tiff',
+  'bmp',
+  'gif',
+  'webp',
+  'jp2',
+  'j2k',
+  'pdf',
+  'djvu',
+  'svg',
+  'eps',
+  'ps',
+  'html',
+  'xhtml',
+  'xml',
+  'txt',
+  'doc',
+  'docx',
+  'rtf',
+  'odt',
+  'jfif',
+  'heic',
+  'avif',
+  'ppm',
+  'pgm',
+  'pbm',
+  'raw',
+};
+
+/// Rejects scanner/converter artifact page labels such as `leg001.pdg`,
+/// `cov001.jpg`, or Windows paths accidentally written into PDF `/PageLabels`.
+bool _looksLikeFilenamePageLabel(String value) {
+  if (value.contains('\\')) return true;
+  final dot = value.lastIndexOf('.');
+  if (dot <= 0 || dot + 1 >= value.length) return false;
+  final ext = value.substring(dot + 1).toLowerCase();
+  return _kFilenamePageLabelExtensions.contains(ext);
+}
+
 /// Normalizes a custom PDF page label for display.
 ///
 /// Returns `null` when the label is unusable: malformed UTF-16 (unpaired
 /// surrogates), contains C0/C1 control characters (including newline, tab and
-/// DEL), is empty after trimming surrounding whitespace, or exceeds
+/// DEL), is empty after trimming surrounding whitespace, looks like a raw
+/// scanned source filename (e.g. `leg001.pdg`), or exceeds
 /// [maxPageLabelBytes] UTF-8 bytes. Content after trimming is preserved as-is,
 /// including internal whitespace.
 String? normalizeReaderPageLabel(String raw) {
@@ -23,6 +68,7 @@ String? normalizeReaderPageLabel(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
   if (!_hasVisibleLabelRune(trimmed)) return null;
+  if (_looksLikeFilenamePageLabel(trimmed)) return null;
   if (utf8.encode(trimmed).length > maxPageLabelBytes) return null;
   return trimmed;
 }

@@ -1192,6 +1192,10 @@ class _MemoScreenState extends State<MemoScreen> {
                               (nextEntry!.memo!.createdAt - memo.createdAt)
                                       .abs() <
                                   180000;
+                          final bottomGap = groupedWithNext ? 5.0 : 12.0;
+                          final maxBubbleW =
+                              (MediaQuery.sizeOf(context).width * 0.84)
+                                  .clamp(240.0, 560.0);
                           final bubbleCard = _MemoBubbleCard(
                             key: ValueKey('memo-bubble-${memo.id}'),
                             memo: memo,
@@ -1199,7 +1203,6 @@ class _MemoScreenState extends State<MemoScreen> {
                             styleSheet: bubbleStyleSheet,
                             timeLabel: _timeLabel(memo.createdAt),
                             readOnly: memoController.readOnly,
-                            bottomGap: groupedWithNext ? 5.0 : 12.0,
                             onTap: () => _openDetail(memo),
                             onWikiLinkTap: (target) => unawaited(
                               openOrCreateWikiLink(
@@ -1246,110 +1249,130 @@ class _MemoScreenState extends State<MemoScreen> {
                             onPromoteToNote: () => _promoteMemo(memo),
                             onDelete: () => _confirmDeleteMemo(memo),
                           );
-                          return Dismissible(
-                            key: ValueKey('memo-swipe-${memo.id}'),
-                            direction: memoController.readOnly
-                                ? DismissDirection.endToStart
-                                : DismissDirection.horizontal,
-                            dismissThresholds: const {
-                              DismissDirection.startToEnd: 0.22,
-                              DismissDirection.endToStart: 0.22,
-                            },
-                            background: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  start: 14,
-                                  bottom: 10,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(
-                                      MeowoRadius.pill,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        memo.pinned
-                                            ? Icons.push_pin_outlined
-                                            : Icons.push_pin,
-                                        size: MeowoIconSize.xs,
-                                        color: scheme.onPrimaryContainer,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        memo.pinned
-                                            ? l10n.memoUnpin
-                                            : l10n.memoPin,
-                                        style: MeowoType.captionStyle(
-                                          scheme.onPrimaryContainer,
-                                          weight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            secondaryBackground: Align(
+                          return Padding(
+                            padding: EdgeInsets.only(bottom: bottomGap),
+                            child: Align(
                               alignment: AlignmentDirectional.centerEnd,
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: 14,
-                                  bottom: 10,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: 148,
+                                  maxWidth: maxBubbleW,
                                 ),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.secondaryContainer,
-                                    borderRadius: BorderRadius.circular(
-                                      MeowoRadius.pill,
+                                child: ClipRRect(
+                                  borderRadius: _kMemoBubbleRadius,
+                                  child: Dismissible(
+                                    key: ValueKey('memo-swipe-${memo.id}'),
+                                    movementDuration: const Duration(
+                                      milliseconds: 220,
                                     ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.edit_note_rounded,
-                                        size: MeowoIconSize.sm,
-                                        color: scheme.onSecondaryContainer,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        l10n.memoDetailTitle,
-                                        style: MeowoType.captionStyle(
-                                          scheme.onSecondaryContainer,
-                                          weight: FontWeight.w600,
+                                    direction: memoController.readOnly
+                                        ? DismissDirection.endToStart
+                                        : DismissDirection.horizontal,
+                                    dismissThresholds: const {
+                                      DismissDirection.startToEnd: 0.22,
+                                      DismissDirection.endToStart: 0.22,
+                                    },
+                                    background: ColoredBox(
+                                      color: scheme.primaryContainer,
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: Padding(
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                start: 16,
+                                                end: 12,
+                                              ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: AlignmentDirectional
+                                                .centerStart,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  memo.pinned
+                                                      ? Icons.push_pin_outlined
+                                                      : Icons.push_pin,
+                                                  size: MeowoIconSize.sm,
+                                                  color:
+                                                      scheme.onPrimaryContainer,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  memo.pinned
+                                                      ? l10n.memoUnpin
+                                                      : l10n.memoPin,
+                                                  style: MeowoType.labelStyle(
+                                                    scheme.onPrimaryContainer,
+                                                    weight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ),
-                                    ],
+                                    ),
+                                    secondaryBackground: ColoredBox(
+                                      color: scheme.secondaryContainer,
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerEnd,
+                                        child: Padding(
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                start: 12,
+                                                end: 16,
+                                              ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment:
+                                                AlignmentDirectional.centerEnd,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.edit_note_rounded,
+                                                  size: MeowoIconSize.sm,
+                                                  color: scheme
+                                                      .onSecondaryContainer,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  l10n.memoDetailTitle,
+                                                  style: MeowoType.labelStyle(
+                                                    scheme.onSecondaryContainer,
+                                                    weight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    confirmDismiss: (direction) async {
+                                      if (direction ==
+                                          DismissDirection.endToStart) {
+                                        unawaited(HapticFeedback.lightImpact());
+                                        unawaited(_openDetail(memo));
+                                      } else if (!memoController.readOnly) {
+                                        unawaited(
+                                          HapticFeedback.selectionClick(),
+                                        );
+                                        await _guard(
+                                          () =>
+                                              memoController.togglePinned(memo),
+                                        );
+                                      }
+                                      return false;
+                                    },
+                                    child: bubbleCard,
                                   ),
                                 ),
                               ),
                             ),
-                            confirmDismiss: (direction) async {
-                              if (direction == DismissDirection.endToStart) {
-                                unawaited(HapticFeedback.lightImpact());
-                                unawaited(_openDetail(memo));
-                              } else if (!memoController.readOnly) {
-                                unawaited(HapticFeedback.selectionClick());
-                                await _guard(
-                                  () => memoController.togglePinned(memo),
-                                );
-                              }
-                              return false;
-                            },
-                            child: bubbleCard,
                           );
                         },
                       ),
@@ -1410,6 +1433,13 @@ class _MiniMdChip extends StatelessWidget {
   }
 }
 
+const BorderRadiusDirectional _kMemoBubbleRadius = BorderRadiusDirectional.only(
+  topStart: Radius.circular(MeowoRadius.lg),
+  topEnd: Radius.circular(MeowoRadius.lg),
+  bottomStart: Radius.circular(MeowoRadius.lg),
+  bottomEnd: Radius.circular(6),
+);
+
 class _MemoBubbleCard extends StatelessWidget {
   const _MemoBubbleCard({
     super.key,
@@ -1428,7 +1458,6 @@ class _MemoBubbleCard extends StatelessWidget {
     this.onOpenSourceRef,
     required this.onPromoteToNote,
     required this.onDelete,
-    this.bottomGap = 10.0,
   });
 
   static final RegExp _kHeadingPrefixRe = RegExp(r'^#{1,6}\s+');
@@ -1448,7 +1477,6 @@ class _MemoBubbleCard extends StatelessWidget {
   final VoidCallback? onOpenSourceRef;
   final VoidCallback onPromoteToNote;
   final VoidCallback onDelete;
-  final double bottomGap;
 
   String _detailPreviewLine(AppLocalizations l10n) {
     final trimmed = memo.detailMarkdown.trim();
@@ -1474,10 +1502,6 @@ class _MemoBubbleCard extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    final maxBubbleW = (MediaQuery.sizeOf(context).width * 0.84).clamp(
-      240.0,
-      560.0,
-    );
     final bubbleColor = memo.pinned
         ? Color.alphaBlend(
             scheme.primaryContainer.withValues(alpha: isLight ? 0.36 : 0.26),
@@ -1491,31 +1515,20 @@ class _MemoBubbleCard extends StatelessWidget {
     final basicImages = memo.basicImages;
     final basicFiles = memo.basicFiles;
 
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxBubbleW),
-        child: Padding(
-          padding: EdgeInsets.only(bottom: bottomGap),
-          child: MeowoPressScale(
-            child: Material(
-              color: bubbleColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: const BorderRadiusDirectional.only(
-                  topStart: Radius.circular(MeowoRadius.lg),
-                  topEnd: Radius.circular(MeowoRadius.lg),
-                  bottomStart: Radius.circular(MeowoRadius.lg),
-                  bottomEnd: Radius.circular(6),
-                ),
-                side: BorderSide(
-                  color: memo.pinned
-                      ? scheme.primary.withValues(alpha: 0.42)
-                      : MeowoSurface.dividerColor(scheme),
-                  width: memo.pinned ? 1.15 : 0.75,
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
+    return MeowoPressScale(
+      child: Material(
+        color: bubbleColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: _kMemoBubbleRadius,
+          side: BorderSide(
+            color: memo.pinned
+                ? scheme.primary.withValues(alpha: 0.42)
+                : MeowoSurface.dividerColor(scheme),
+            width: memo.pinned ? 1.15 : 0.75,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
                 onTap: onTap,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 10, 12, 8),
@@ -1803,10 +1816,7 @@ class _MemoBubbleCard extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-        ),
-      ),
-    );
+          );
   }
 }
 
