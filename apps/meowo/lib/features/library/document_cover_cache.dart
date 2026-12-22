@@ -200,11 +200,9 @@ class DocumentCoverCache extends ChangeNotifier {
           image = await _loadBookSnapshotCover(doc);
         }
       } else {
-        final page = await _scheduleIdle(
-          () => (_disposed || epoch != _epoch)
-              ? null
-              : repository.getPage(doc.id, pageIndex: 0),
-        );
+        final page = (_disposed || epoch != _epoch)
+            ? null
+            : await repository.getPageAsync(doc.id, pageIndex: 0);
         if (page != null && !_disposed && epoch == _epoch) {
           final picture = await _scheduleIdle(
             () => (_disposed || epoch != _epoch)
@@ -264,10 +262,9 @@ class DocumentCoverCache extends ChangeNotifier {
   }
 
   Future<ui.Image?> _loadBookSnapshotCover(DocumentSummary doc) async {
-    final page = await _scheduleIdle(
-      () => _disposed ? null : repository.getPage(doc.id, pageIndex: 0),
-    );
-    if (page == null || _disposed) return null;
+    if (_disposed) return null;
+    final page = await repository.getPageAsync(doc.id, pageIndex: 0);
+    if (_disposed) return null;
     final assetId = page.sourceAssetId;
     if (assetId == null || assetId.isEmpty) return null;
     Directory? tempDir;

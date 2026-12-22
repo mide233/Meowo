@@ -124,7 +124,11 @@ class PdfExportJob {
         if (_cancelRequested) return cancelledResult();
         final pageIndex = pageIndexes[i];
         final summary = pages[pageIndex];
-        final page = repository.getPage(documentId, pageId: summary.id);
+        final page = await repository.getPageAsync(
+          documentId,
+          pageId: summary.id,
+        );
+        if (_cancelRequested) return cancelledResult();
         final region = meta.isInfinite ? infiniteContentBounds(page) : null;
         infiniteRegion = region;
         final needsOverlay = pageNeedsOverlay(meta, page);
