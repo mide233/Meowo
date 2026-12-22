@@ -977,6 +977,9 @@ class CanvasViewState extends State<CanvasView>
     _clearStaticBacking();
   }
 
+  @visibleForTesting
+  String? get debugInfiniteHeaderTitle => _staticKey?.infiniteHeaderTitle;
+
   final List<ui.Image> _retiredBackingImages = <ui.Image>[];
   bool _backingDisposeScheduled = false;
 
@@ -1154,6 +1157,7 @@ class CanvasViewState extends State<CanvasView>
         prevKey.hiddenElementsVersion != nextKey.hiddenElementsVersion ||
         prevKey.revealedTapeVersion != nextKey.revealedTapeVersion ||
         prevKey.audioDimmedVersion != nextKey.audioDimmedVersion ||
+        prevKey.infiniteHeaderTitle != nextKey.infiniteHeaderTitle ||
         prevKey.infiniteCullRect != nextKey.infiniteCullRect ||
         prevKey.pagedCullRect != nextKey.pagedCullRect ||
         !identical(prevKey.paper, nextKey.paper) ||
@@ -2408,6 +2412,11 @@ class CanvasViewState extends State<CanvasView>
       _cachedPagedCullWorld = null;
       _cachedPagedCullPageId = null;
     }
+    final infiniteHeaderTitle = _isInfinite
+        ? (page.title.trim().isNotEmpty
+            ? page.title.trim()
+            : context.l10n.infiniteSheetDefaultName(controller.pageIndex + 1))
+        : '';
     final key = _StaticSceneKey(
       kind: kind,
       paper: paper,
@@ -2422,6 +2431,7 @@ class CanvasViewState extends State<CanvasView>
       hiddenElementsVersion: hiddenMindmapVersion,
       revealedTapeVersion: revealedTapeVersion,
       audioDimmedVersion: audioDimmedVersion,
+      infiniteHeaderTitle: infiniteHeaderTitle,
       infiniteCullRect: infiniteCullWorld,
       pagedCullRect: pagedCullWorld,
     );
@@ -2465,9 +2475,7 @@ class CanvasViewState extends State<CanvasView>
     if (_isInfinite) {
       _paintOneNotePageHeader(
         canvas,
-        title: controller.pages.length > 1
-            ? '${controller.meta.title} · #${controller.pageIndex + 1}'
-            : controller.meta.title,
+        title: infiniteHeaderTitle,
         createdAtMs: controller.meta.createdAt,
         page: page,
         darkSurface: controller.paperTone.isDark,
@@ -4981,6 +4989,7 @@ class _StaticSceneKey {
     this.hiddenElementsVersion = 0,
     this.revealedTapeVersion = 0,
     this.audioDimmedVersion = 0,
+    this.infiniteHeaderTitle = '',
     this.infiniteCullRect,
     this.pagedCullRect,
   });
@@ -4998,6 +5007,7 @@ class _StaticSceneKey {
   final int hiddenElementsVersion;
   final int revealedTapeVersion;
   final int audioDimmedVersion;
+  final String infiniteHeaderTitle;
   final Rect? infiniteCullRect;
   final Rect? pagedCullRect;
 
@@ -5012,6 +5022,7 @@ class _StaticSceneKey {
         hiddenElementsVersion != other.hiddenElementsVersion ||
         revealedTapeVersion != other.revealedTapeVersion ||
         audioDimmedVersion != other.audioDimmedVersion ||
+        infiniteHeaderTitle != other.infiniteHeaderTitle ||
         infiniteCullRect != other.infiniteCullRect ||
         pagedCullRect != other.pagedCullRect ||
         !identical(paper, other.paper) ||
@@ -5043,6 +5054,7 @@ class _StaticSceneKey {
     hiddenElementsVersion,
     revealedTapeVersion,
     audioDimmedVersion,
+    infiniteHeaderTitle,
     infiniteCullRect,
     pagedCullRect,
   );

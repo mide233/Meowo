@@ -2664,78 +2664,6 @@ class EditorBottomBar extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 compactIcon(
-                                  tooltip: l10n.previousPage,
-                                  icon: Icons.chevron_left,
-                                  onPressed: controller.previousSummary != null
-                                      ? () => controller.turnPage(-1)
-                                      : null,
-                                ),
-                                Tooltip(
-                                  message: l10n.pageOverview,
-                                  child: TextButton(
-                                    key: const ValueKey('page-count-button'),
-                                    onPressed: actions.onOpenPagePicker,
-                                    style: TextButton.styleFrom(
-                                      minimumSize: Size.zero,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 4,
-                                      ),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 168,
-                                      ),
-                                      child: Text(
-                                        (controller.page?.title.isNotEmpty ??
-                                                false)
-                                            ? '${controller.page!.title} · ${controller.pageIndex + 1}/${controller.pages.length}'
-                                            : l10n.infiniteSheetLabel(
-                                                controller.pageIndex + 1,
-                                                controller.pages.length,
-                                              ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                compactIcon(
-                                  tooltip: l10n.nextPage,
-                                  icon: Icons.chevron_right,
-                                  onPressed: controller.nextSummary != null
-                                      ? () => controller.turnPage(1)
-                                      : null,
-                                ),
-                                if (!controller.readOnly &&
-                                    actions.onRenameCurrentSheet != null)
-                                  compactIcon(
-                                    key: const ValueKey(
-                                      'infinite-rename-sheet-button',
-                                    ),
-                                    tooltip: l10n.renameSheet,
-                                    icon: Icons.drive_file_rename_outline,
-                                    onPressed: actions.onRenameCurrentSheet,
-                                  ),
-                                if (!controller.readOnly)
-                                  compactIcon(
-                                    key: const ValueKey(
-                                      'infinite-add-sheet-button',
-                                    ),
-                                    tooltip: l10n.infiniteAddSheet,
-                                    icon: Icons.note_add_outlined,
-                                    onPressed: controller.addPageAfterCurrent,
-                                  ),
-                                compactIcon(
                                   tooltip: l10n.infiniteResetOrigin,
                                   icon: Icons.my_location_outlined,
                                   onPressed: actions.onResetInfiniteOrigin,
@@ -3588,200 +3516,63 @@ class EditorFloatingCornerPills extends StatelessWidget {
       );
     }
 
-    final leadingPill = _EditorGlassPill(
-      child: infinite
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                compactIcon(
-                  tooltip: l10n.previousPage,
-                  icon: Icons.chevron_left,
-                  onPressed: controller.previousSummary != null
-                      ? () => controller.turnPage(-1)
-                      : null,
-                ),
-                Tooltip(
-                  message: l10n.pageOverview,
-                  child: TextButton(
-                    key: const ValueKey('page-count-button'),
-                    onPressed: actions.onOpenPagePicker,
-                    style: TextButton.styleFrom(
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: MeowoDirectionalTicker(
-                      valueKey:
-                          '${controller.pageIndex}-${controller.pages.length}-${controller.page?.title ?? ''}',
-                      numericOrder: controller.pageIndex,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 168),
-                        child: Text(
-                          (controller.page?.title.isNotEmpty ?? false)
-                              ? '${controller.page!.title} · ${controller.pageIndex + 1}/${controller.pages.length}'
-                              : l10n.infiniteSheetLabel(
-                                  controller.pageIndex + 1,
-                                  controller.pages.length,
-                                ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                compactIcon(
-                  tooltip: l10n.nextPage,
-                  icon: Icons.chevron_right,
-                  onPressed: controller.nextSummary != null
-                      ? () => controller.turnPage(1)
-                      : null,
-                ),
-                if (!controller.readOnly &&
-                    actions.onRenameCurrentSheet != null)
-                  compactIcon(
-                    key: const ValueKey('infinite-rename-sheet-button'),
-                    tooltip: l10n.renameSheet,
-                    icon: Icons.drive_file_rename_outline,
-                    onPressed: actions.onRenameCurrentSheet,
-                  ),
-                if (!controller.readOnly)
-                  compactIcon(
-                    key: const ValueKey('infinite-add-sheet-button'),
-                    tooltip: l10n.infiniteAddSheet,
-                    icon: Icons.note_add_outlined,
-                    onPressed: controller.addPageAfterCurrent,
-                  ),
-                SizedBox(
-                  height: 16,
-                  child: VerticalDivider(
-                    width: 8,
-                    thickness: 0.8,
-                    color: MeowoSurface.dividerColor(scheme),
-                  ),
-                ),
-                compactIcon(
-                  tooltip: l10n.infiniteResetOrigin,
-                  icon: Icons.my_location_outlined,
-                  onPressed: actions.onResetInfiniteOrigin,
-                ),
-                compactIcon(
-                  tooltip: l10n.fitContent,
-                  icon: Icons.fit_screen_outlined,
-                  onPressed: actions.onFitInfiniteContent,
-                ),
-                if (controller.pageHasMindmapConnectors &&
-                    !controller.readOnly &&
-                    actions.onRelayoutMindmap != null)
-                  compactIcon(
-                    key: const ValueKey('infinite-relayout-mindmap'),
-                    tooltip: l10n.mindmapRelayoutTree,
-                    icon: Icons.account_tree_outlined,
-                    onPressed: actions.onRelayoutMindmap,
-                  ),
-                if (controller.pageHasMindmapConnectors &&
-                    actions.onStartMindmapPresentation != null)
-                  compactIcon(
-                    key: const ValueKey('infinite-present-mindmap'),
-                    tooltip: l10n.mindmapPresent,
-                    icon: Icons.slideshow_outlined,
-                    onPressed: actions.onStartMindmapPresentation,
-                  ),
-                if (actions.onToggleMinimap != null)
-                  compactIcon(
-                    key: const ValueKey('infinite-toggle-minimap'),
-                    tooltip: l10n.spatialMinimap,
-                    icon: actions.minimapVisible
-                        ? Icons.map
-                        : Icons.map_outlined,
-                    color: actions.minimapVisible ? scheme.primary : null,
-                    onPressed: actions.onToggleMinimap,
-                  ),
-                compactIcon(
-                  key: const ValueKey('page-background-button'),
-                  tooltip: l10n.pageBackground,
-                  icon: Icons.wallpaper_outlined,
-                  onPressed: controller.readOnly
-                      ? null
-                      : actions.onPickPageBackground,
-                ),
-              ],
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                compactIcon(
-                  tooltip: l10n.previousPage,
-                  icon: Icons.chevron_left,
-                  onPressed: controller.previousSummary != null
-                      ? () => controller.turnPage(-1)
-                      : null,
-                ),
-                Tooltip(
-                  message: l10n.pageOverview,
-                  child: TextButton(
-                    key: const ValueKey('page-count-button'),
-                    onPressed: actions.onOpenPagePicker,
-                    style: TextButton.styleFrom(
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: MeowoDirectionalTicker(
-                      valueKey:
-                          '${controller.pageIndex}-${controller.pages.length}',
-                      numericOrder: controller.pageIndex,
-                      child: Text(
-                        l10n.pageIndicator(
-                          controller.pageLabelOrNumber(controller.pageIndex),
-                          controller.pages.length,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        softWrap: false,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                compactIcon(
-                  tooltip: l10n.nextPage,
-                  icon: Icons.chevron_right,
-                  onPressed: controller.nextSummary != null
-                      ? () => controller.turnPage(1)
-                      : null,
-                ),
-                compactIcon(
-                  key: const ValueKey('editor-doc-details-button'),
-                  tooltip: l10n.documentDetails,
-                  icon: Icons.info_outline,
-                  onPressed: () =>
-                      showDocumentDetailsDialog(context, controller),
-                ),
-              ],
-            ),
-    );
-
-    final trailingPill = _EditorGlassPill(
+    final Widget trailingPill = _EditorGlassPill(
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!infinite) ...[
+          if (infinite) ...[
+            compactIcon(
+              tooltip: l10n.infiniteResetOrigin,
+              icon: Icons.my_location_outlined,
+              onPressed: actions.onResetInfiniteOrigin,
+            ),
+            compactIcon(
+              tooltip: l10n.fitContent,
+              icon: Icons.fit_screen_outlined,
+              onPressed: actions.onFitInfiniteContent,
+            ),
+            if (controller.pageHasMindmapConnectors &&
+                !controller.readOnly &&
+                actions.onRelayoutMindmap != null)
+              compactIcon(
+                key: const ValueKey('infinite-relayout-mindmap'),
+                tooltip: l10n.mindmapRelayoutTree,
+                icon: Icons.account_tree_outlined,
+                onPressed: actions.onRelayoutMindmap,
+              ),
+            if (controller.pageHasMindmapConnectors &&
+                actions.onStartMindmapPresentation != null)
+              compactIcon(
+                key: const ValueKey('infinite-present-mindmap'),
+                tooltip: l10n.mindmapPresent,
+                icon: Icons.slideshow_outlined,
+                onPressed: actions.onStartMindmapPresentation,
+              ),
+            if (actions.onToggleMinimap != null)
+              compactIcon(
+                key: const ValueKey('infinite-toggle-minimap'),
+                tooltip: l10n.spatialMinimap,
+                icon: actions.minimapVisible ? Icons.map : Icons.map_outlined,
+                color: actions.minimapVisible ? scheme.primary : null,
+                onPressed: actions.onToggleMinimap,
+              ),
+            compactIcon(
+              key: const ValueKey('page-background-button'),
+              tooltip: l10n.pageBackground,
+              icon: Icons.wallpaper_outlined,
+              onPressed: controller.readOnly
+                  ? null
+                  : actions.onPickPageBackground,
+            ),
+            SizedBox(
+              height: 16,
+              child: VerticalDivider(
+                width: 8,
+                thickness: 0.8,
+                color: MeowoSurface.dividerColor(scheme),
+              ),
+            ),
+          ] else ...[
             MeowoAnchoredMenuButton<String>(
               tooltip: l10n.more,
               icon: const Icon(Icons.more_horiz, size: MeowoIconSize.sm),
@@ -3844,6 +3635,79 @@ class EditorFloatingCornerPills extends StatelessWidget {
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(2, 0, 8, 0),
             child: _ZoomLabel(notifier: zoomNotifier),
+          ),
+        ],
+      ),
+    );
+
+    if (infinite) {
+      return Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: trailingPill,
+        ),
+      );
+    }
+
+    final leadingPill = _EditorGlassPill(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          compactIcon(
+            tooltip: l10n.previousPage,
+            icon: Icons.chevron_left,
+            onPressed: controller.previousSummary != null
+                ? () => controller.turnPage(-1)
+                : null,
+          ),
+          Tooltip(
+            message: l10n.pageOverview,
+            child: TextButton(
+              key: const ValueKey('page-count-button'),
+              onPressed: actions.onOpenPagePicker,
+              style: TextButton.styleFrom(
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 4,
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: MeowoDirectionalTicker(
+                valueKey:
+                    '${controller.pageIndex}-${controller.pages.length}',
+                numericOrder: controller.pageIndex,
+                child: Text(
+                  l10n.pageIndicator(
+                    controller.pageLabelOrNumber(controller.pageIndex),
+                    controller.pages.length,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          compactIcon(
+            tooltip: l10n.nextPage,
+            icon: Icons.chevron_right,
+            onPressed: controller.nextSummary != null
+                ? () => controller.turnPage(1)
+                : null,
+          ),
+          compactIcon(
+            key: const ValueKey('editor-doc-details-button'),
+            tooltip: l10n.documentDetails,
+            icon: Icons.info_outline,
+            onPressed: () =>
+                showDocumentDetailsDialog(context, controller),
           ),
         ],
       ),

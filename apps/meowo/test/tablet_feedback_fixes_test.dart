@@ -337,7 +337,7 @@ void main() {
     });
 
     testWidgets(
-      'infinite canvas switches sheets via arrows and sheet list, and renames from both',
+      'infinite canvas merges controls into top-right zoom pill, manages sheets in sidebar & syncs canvas header title',
       (tester) async {
         setTestSurface(tester, const Size(1280, 900));
         final harness = await tester.runAsync(createHarness);
@@ -354,28 +354,49 @@ void main() {
         final l10n = l10nOf(tester);
         final tab = harness.workspace.activeTab!;
         final sheet1Id = tab.pages[0].id;
+        final canvasState = tester.state<CanvasViewState>(
+          find.byType(CanvasView),
+        );
 
-        // Add a second sheet using the bottom bar button.
-        await tester.tap(find.byKey(const ValueKey('infinite-add-sheet-button')));
+        // Top-right corner pill merges infinite actions with zoom indicator and
+        // has NO page counter, page-turn arrows, or add-sheet button.
+        expect(find.byKey(const ValueKey('page-count-button')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('infinite-add-sheet-button')),
+          findsNothing,
+        );
+        expect(find.byTooltip(l10n.previousPage), findsNothing);
+        expect(find.byTooltip(l10n.nextPage), findsNothing);
+        expect(find.byTooltip(l10n.infiniteResetOrigin), findsOneWidget);
+        expect(find.byKey(const ValueKey('page-background-button')), findsOneWidget);
+        // Merged pill lives on the trailing (right) half of the canvas.
+        final resetRect = tester.getRect(
+          find.byTooltip(l10n.infiniteResetOrigin),
+        );
+        expect(resetRect.left, greaterThan(640));
+
+        // Canvas top-left header follows default sheet name when untitled.
+        expect(
+          canvasState.debugInfiniteHeaderTitle,
+          l10n.infiniteSheetDefaultName(1),
+        );
+
+        // Add a second sheet from the docked left sheet list.
+        expect(find.byKey(const ValueKey('page-picker-list')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('page-picker-add-note')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('insert-note-confirm')));
         await tester.pumpAndSettle();
         expect(tab.pages.length, 2);
         expect(tab.pageIndex, 1);
         final sheet2Id = tab.pages[1].id;
-
-        // Switch back to Sheet 1 using the previous chevron button.
-        await tester.tap(find.byTooltip(l10n.previousPage));
-        await tester.pumpAndSettle();
-        expect(tab.pageIndex, 0);
-
-        // Switch forward to Sheet 2 using the next chevron button.
-        await tester.tap(find.byTooltip(l10n.nextPage));
-        await tester.pumpAndSettle();
-        expect(tab.pageIndex, 1);
-
-        // Rename current sheet (Sheet 2) from the bottom bar rename button.
-        await tester.tap(
-          find.byKey(const ValueKey('infinite-rename-sheet-button')),
+        expect(
+          canvasState.debugInfiniteHeaderTitle,
+          l10n.infiniteSheetDefaultName(2),
         );
+
+        // Rename Sheet 2 from the sheet list -> canvas header follows sheet name!
+        await tester.tap(find.byKey(ValueKey('page-rename-$sheet2Id')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.descendant(
@@ -387,10 +408,9 @@ void main() {
         await tester.tap(find.widgetWithText(FilledButton, l10n.save));
         await tester.pumpAndSettle();
         expect(tab.page!.title, 'Brainstorm');
-        expect(find.textContaining('Brainstorm'), findsWidgets);
+        expect(canvasState.debugInfiniteHeaderTitle, 'Brainstorm');
 
-        // Sheet list panel is docked & visible on wide tablet; rename Sheet 1 from list.
-        expect(find.byKey(const ValueKey('page-picker-list')), findsOneWidget);
+        // Rename Sheet 1 from the list and switch to it by tapping the list row.
         await tester.tap(find.byKey(ValueKey('page-rename-$sheet1Id')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -404,15 +424,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(tab.pages[0].title, 'Index Sheet');
 
-        // Tap Sheet 1 inside the list to switch to it.
         await tester.tap(find.text('Index Sheet').first);
         await tester.pumpAndSettle();
         expect(tab.pageIndex, 0);
         expect(tab.page!.id, sheet1Id);
+        expect(canvasState.debugInfiniteHeaderTitle, 'Index Sheet');
 
         // Flush pending edits cleanly before teardown.
         await tester.runAsync(tab.flush);
-        expect(tab.pages[1].id, sheet2Id);
         expect(tester.takeException(), isNull);
       },
     );
