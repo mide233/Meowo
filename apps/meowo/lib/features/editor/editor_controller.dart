@@ -894,6 +894,8 @@ class EditorController extends ChangeNotifier {
   int get debugReaderPagedVectorCachedCount => _vectors.cachedCount;
   @visibleForTesting
   List<int> get debugReaderWindow => List.unmodifiable(_scrollWindow);
+  int get scrollAnchorIndex => _scrollAnchorIndex;
+
   @visibleForTesting
   int get debugReaderAnchorIndex => _scrollAnchorIndex;
   @visibleForTesting

@@ -2192,7 +2192,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoRediscoverShuffle => 'Another memo';
 
   @override
-  String get commandPaletteTitle => 'Command palette';
+  String get commandPaletteTitle => 'Quick Jump & Commands';
 
   @override
   String get commandPaletteHint =>
@@ -2954,4 +2954,46 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get strokeStyleAction => 'Ink color & width';
+
+  @override
+  String get paletteModeAll => 'All';
+
+  @override
+  String get paletteModeActions => '> Actions';
+
+  @override
+  String get paletteModeOutline => '# Outline';
+
+  @override
+  String get paletteModeCards => '? Cards';
+
+  @override
+  String get paletteModeTasks => '@ Tasks';
+
+  @override
+  String get paletteSectionRecent => 'Recent';
+
+  @override
+  String get paletteSectionActiveDoc => 'Current document';
+
+  @override
+  String get paletteSectionBookmarks => 'Bookmark';
+
+  @override
+  String get paletteSectionFlashcards => 'Flashcard';
+
+  @override
+  String get paletteNoMatches => 'No matching commands, notes, or tasks';
+
+  @override
+  String get paletteCycleTheme => 'Cycle reading theme';
+
+  @override
+  String get paletteToggleReaderLayout => 'Switch reading layout';
+
+  @override
+  String get paletteFitContent => 'Fit canvas to content';
+
+  @override
+  String get paletteImageOcclusionCard => 'Image occlusion card';
 }

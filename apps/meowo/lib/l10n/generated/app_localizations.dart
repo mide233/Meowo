@@ -4145,7 +4145,7 @@ abstract class AppLocalizations {
   /// No description provided for @commandPaletteTitle.
   ///
   /// In en, this message translates to:
-  /// **'Command palette'**
+  /// **'Quick Jump & Commands'**
   String get commandPaletteTitle;
 
   /// No description provided for @commandPaletteHint.
@@ -5449,6 +5449,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ink color & width'**
   String get strokeStyleAction;
+
+  /// No description provided for @paletteModeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get paletteModeAll;
+
+  /// No description provided for @paletteModeActions.
+  ///
+  /// In en, this message translates to:
+  /// **'> Actions'**
+  String get paletteModeActions;
+
+  /// No description provided for @paletteModeOutline.
+  ///
+  /// In en, this message translates to:
+  /// **'# Outline'**
+  String get paletteModeOutline;
+
+  /// No description provided for @paletteModeCards.
+  ///
+  /// In en, this message translates to:
+  /// **'? Cards'**
+  String get paletteModeCards;
+
+  /// No description provided for @paletteModeTasks.
+  ///
+  /// In en, this message translates to:
+  /// **'@ Tasks'**
+  String get paletteModeTasks;
+
+  /// No description provided for @paletteSectionRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent'**
+  String get paletteSectionRecent;
+
+  /// No description provided for @paletteSectionActiveDoc.
+  ///
+  /// In en, this message translates to:
+  /// **'Current document'**
+  String get paletteSectionActiveDoc;
+
+  /// No description provided for @paletteSectionBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmark'**
+  String get paletteSectionBookmarks;
+
+  /// No description provided for @paletteSectionFlashcards.
+  ///
+  /// In en, this message translates to:
+  /// **'Flashcard'**
+  String get paletteSectionFlashcards;
+
+  /// No description provided for @paletteNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching commands, notes, or tasks'**
+  String get paletteNoMatches;
+
+  /// No description provided for @paletteCycleTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Cycle reading theme'**
+  String get paletteCycleTheme;
+
+  /// No description provided for @paletteToggleReaderLayout.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch reading layout'**
+  String get paletteToggleReaderLayout;
+
+  /// No description provided for @paletteFitContent.
+  ///
+  /// In en, this message translates to:
+  /// **'Fit canvas to content'**
+  String get paletteFitContent;
+
+  /// No description provided for @paletteImageOcclusionCard.
+  ///
+  /// In en, this message translates to:
+  /// **'Image occlusion card'**
+  String get paletteImageOcclusionCard;
 }
 
 class _AppLocalizationsDelegate

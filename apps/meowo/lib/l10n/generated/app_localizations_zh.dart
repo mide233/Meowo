@@ -2149,7 +2149,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoRediscoverShuffle => '换一条';
 
   @override
-  String get commandPaletteTitle => '命令面板';
+  String get commandPaletteTitle => '闪电跳转与命令面板';
 
   @override
   String get commandPaletteHint => '输入命令或搜索文档、便签、待办…';
@@ -2885,4 +2885,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get strokeStyleAction => '笔迹颜色与粗细';
+
+  @override
+  String get paletteModeAll => '全部';
+
+  @override
+  String get paletteModeActions => '> 命令';
+
+  @override
+  String get paletteModeOutline => '# 目录';
+
+  @override
+  String get paletteModeCards => '? 卡片';
+
+  @override
+  String get paletteModeTasks => '@ 待办';
+
+  @override
+  String get paletteSectionRecent => '最近打开';
+
+  @override
+  String get paletteSectionActiveDoc => '当前文档';
+
+  @override
+  String get paletteSectionBookmarks => '书签';
+
+  @override
+  String get paletteSectionFlashcards => '记忆卡';
+
+  @override
+  String get paletteNoMatches => '未找到匹配的命令、文档或待办';
+
+  @override
+  String get paletteCycleTheme => '切换阅读主题';
+
+  @override
+  String get paletteToggleReaderLayout => '切换阅读排版';
+
+  @override
+  String get paletteFitContent => '画布适应全部内容';
+
+  @override
+  String get paletteImageOcclusionCard => '图像遮挡记忆卡';
 }

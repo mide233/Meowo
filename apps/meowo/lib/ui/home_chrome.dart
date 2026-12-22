@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../features/library/workspace_health_dialog.dart';
 import '../l10n/l10n.dart';
+import 'command_palette.dart';
 import 'motion.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
@@ -59,6 +60,10 @@ class MeowoHomeTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final compactTap = MediaQuery.sizeOf(context).width < 420;
+    final btnStyle = compactTap
+        ? IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap)
+        : null;
     return Padding(
       padding: EdgeInsets.fromLTRB(onOpenDrawer != null ? 8 : 14, 8, 8, 2),
       child: Row(
@@ -67,28 +72,59 @@ class MeowoHomeTopBar extends StatelessWidget {
             IconButton(
               key: drawerButtonKey,
               tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+              visualDensity: VisualDensity.compact,
+              constraints: MeowoControl.toolbarIconConstraints,
+              padding: EdgeInsets.zero,
+              style: btnStyle,
               onPressed: onOpenDrawer,
-              icon: const Icon(Icons.menu),
+              icon: const Icon(Icons.menu, size: MeowoIconSize.md),
             ),
             const SizedBox(width: 2),
           ],
           const MeowoLogo(size: 32),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              l10n.appTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.45,
+              child: Text(
+                l10n.appTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              ),
             ),
           ),
           ...trailingActions,
           IconButton(
+            key: const ValueKey('home-command-palette-btn'),
+            tooltip: l10n.commandPaletteTitle,
+            visualDensity: VisualDensity.compact,
+            constraints: MeowoControl.toolbarIconConstraints,
+            padding: EdgeInsets.zero,
+            style: btnStyle,
+            onPressed: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              unawaited(
+                showMeowoCommandPalette(
+                  context,
+                  workspace: workspace,
+                  onOpenSettings: () =>
+                      unawaited(showMeowoSettingsDialog(context, workspace)),
+                ),
+              );
+            },
+            icon: const Icon(Icons.bolt_rounded, size: MeowoIconSize.md),
+          ),
+          IconButton(
             tooltip: l10n.settings,
+            visualDensity: VisualDensity.compact,
+            constraints: MeowoControl.toolbarIconConstraints,
+            padding: EdgeInsets.zero,
+            style: btnStyle,
             onPressed: () => showMeowoSettingsDialog(context, workspace),
-            icon: const Icon(Icons.settings_outlined),
+            icon: const Icon(Icons.settings_outlined, size: MeowoIconSize.md),
           ),
         ],
       ),

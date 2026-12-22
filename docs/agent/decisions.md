@@ -267,3 +267,17 @@
   - Android `arm64-v8a` Release APK **36.6 MB**（`< 50 MB`）；
   - **Pixel 3 XL（Android 15）真机实测**：冷启动 **453–646 ms**，实拍验证 FSRS-5、Cloze、草稿板、Book-to-Mindmap、分支折叠（`+1`）、7 色卡片底色浮窗与持久化、空间缩略地图及 `NoteSearchBar` 全键输入定位，Logcat 零异常。
 - 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-21-27.md`。
+
+## D-061 · Flagship Evolution（Sprints 28–31：统一行动知识引擎 / 导图主动回忆演示 / Pro Ink 2.0 / 闪电命令面板 2.0）
+
+- 状态：`Delivered / Real-Device Verified（2026-12-22；分支 feat/flagship-evolution，文档与工作区 Schema v3；本地提交，未 push、未发布）`
+- 决策与实现：
+  1. **统一行动知识引擎（Sprint 28）**：只读安全的跨文档/便签内嵌 `- [ ]` 待办收割器与共享 O(1) `EmbeddedTaskHarvestCache`（挂载于 `WorkspaceController`）、经过校验的双向勾选同步（`syncExternalPage`）与一键源码定位、以及 My Day 学习驾驶舱与「来自笔记」专属过滤视图。
+  2. **导图主动回忆演示工作室与一键 FSRS-5 刷题（Sprint 29）**：环路安全 DFS 导图导览 + Impeller O(1) `PathFillType.evenOdd` 聚光灯遮罩 + 100% 不透明费曼主动回忆卡片遮罩 + 严格手势隔离与首次 `Escape`/返回退出，支持从分支与 `**关键词**`（代码/公式安全保护）一键幂等生成 FSRS-5 记忆卡。
+  3. **Pro Ink Studio 2.0 流体书写引擎（Sprint 30）**：PCA 任意角度涂抹擦除（带发卡弯角/紧凑度/自交防护，严格排除荧光笔、Study Tape 与思维导图连线且单步撤销）、荧光笔自动拉直（含快速 2 点轻扫）、钢笔/毛笔笔锋速度收尖（统一覆盖主画布、放大书写窗与连续滚动阅读器），新增 4 种 Schema v2 折线流程图形状（双向箭头/圆角矩形/菱形/等边三角形）、选区浮窗 1 键笔迹调色与粗细、以及声明式 `CanvasInteractionPolicy`。
+  4. **Universal Command & Jump Studio（Sprint 31）**：Unicode/CJK 安全模糊排序与 `>`/`#`/`?`/`@` 前缀路由引擎，共享顶栏 1 键 `⚡` 闪电入口直达上下文文档动作、懒加载书籍目录/书签、FSRS-5 记忆卡（直达对应卡组）与统一待办（含笔记内嵌待办）。
+- 验证结果：
+  - `scripts/verify.sh --bench` **exit 0**：C++23 Linux & Android `arm64-v8a` **0 警告**，GTest **159/159 PASS**；`flutter analyze` **0 issues**；Flutter **721/721 PASS**；`open_500_page_doc_ms` **3.96 ms**，`load_20k_strokes_packed_ms` **75.69 ms**，`rss_after_500_pages_mib` **12.20 MiB**；
+  - Android `arm64-v8a` Release APK **36.8 MB**（`< 50 MB`）；
+  - **Pixel 3 XL（Android 15）真机实测**：冷启动 **582–643 ms**，完整实拍验证 Sprints 28–31 全套特性，Logcat 零异常。
+- 详情见 `docs/agent/reports/2026-12-22-flagship-evolution-sprints-28-31.md`。

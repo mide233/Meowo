@@ -62,7 +62,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   late String _lastObservedDay;
   bool _showEmbeddedView = false;
   List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
-  final EmbeddedTaskHarvestCache _harvestCache = EmbeddedTaskHarvestCache();
+  EmbeddedTaskHarvestCache get _harvestCache =>
+      widget.workspace.embeddedTaskCache;
   int _dueFlashcards = 0;
   int _streakDays = 0;
   DocumentSummary? _recentBook;
