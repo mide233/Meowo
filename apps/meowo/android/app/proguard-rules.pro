@@ -25,3 +25,6 @@
     @androidx.annotation.Keep *;
 }
 -keep @androidx.annotation.Keep class * { *; }
+
+# Flutter's PlayStoreDeferredComponentManager references optional Play Core APIs.
+-dontwarn com.google.android.play.core.**

@@ -321,6 +321,43 @@ class NativeRenderWorker {
     _cleanupLocal();
   }
 
+  /// Disposes the render worker and waits until the background isolate has
+  /// cleanly closed its native `MeowoCore` / MuPDF handles (bounded timeout).
+  Future<void> disposeAndWait({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    _disposed = true;
+    _busy = false;
+    final closedErr = MeowoException('invalid_handle', 'Render worker was closed.');
+    _failAllQueued(closedErr);
+    for (final completer in _inflight.values) {
+      if (!completer.isCompleted) {
+        completer.completeError(closedErr);
+      }
+    }
+    _inflight.clear();
+    final starting = _starting;
+    if (starting != null) {
+      try {
+        await starting.timeout(timeout);
+      } catch (_) {}
+    }
+    final port = _sendPort;
+    _sendPort = null;
+    _receivePort?.close();
+    _receivePort = null;
+    if (port != null) {
+      final ackPort = ReceivePort();
+      try {
+        port.send(<String, dynamic>{'cmd': 'close', 'ackPort': ackPort.sendPort});
+        await ackPort.first.timeout(timeout);
+      } catch (_) {
+      } finally {
+        ackPort.close();
+      }
+    }
+  }
+
   void _cleanupLocal() {
     _receivePort?.close();
     _receivePort = null;
@@ -348,10 +385,14 @@ class NativeRenderWorker {
     final inbox = ReceivePort();
     init.readyPort.send({'ok': true, 'port': inbox.sendPort});
 
+    SendPort? closeAckPort;
     await for (final dynamic raw in inbox) {
       if (raw is! Map) continue;
       final cmd = raw['cmd'];
       if (cmd == 'close') {
+        if (raw['ackPort'] is SendPort) {
+          closeAckPort = raw['ackPort'] as SendPort;
+        }
         break;
       }
       final id = raw['id'];
@@ -406,5 +447,10 @@ class NativeRenderWorker {
 
     inbox.close();
     core.close();
+    if (closeAckPort != null) {
+      try {
+        closeAckPort.send(true);
+      } catch (_) {}
+    }
   }
 }

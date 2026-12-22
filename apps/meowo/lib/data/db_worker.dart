@@ -145,6 +145,43 @@ class NativeDbWorker {
     _cleanupLocal();
   }
 
+  /// Disposes the worker and waits until the background isolate has cleanly
+  /// closed its native `MeowoCore` handle (bounded by a safety timeout).
+  Future<void> disposeAndWait({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    _disposed = true;
+    final pending = _inflight.values.toList();
+    _inflight.clear();
+    for (final c in pending) {
+      if (!c.isCompleted) {
+        c.completeError(
+          MeowoException('invalid_handle', 'DB worker was disposed.'),
+        );
+      }
+    }
+    final starting = _starting;
+    if (starting != null) {
+      try {
+        await starting.timeout(timeout);
+      } catch (_) {}
+    }
+    final port = _sendPort;
+    _sendPort = null;
+    _receivePort?.close();
+    _receivePort = null;
+    if (port != null) {
+      final ackPort = ReceivePort();
+      try {
+        port.send(<String, dynamic>{'cmd': 'close', 'ackPort': ackPort.sendPort});
+        await ackPort.first.timeout(timeout);
+      } catch (_) {
+      } finally {
+        ackPort.close();
+      }
+    }
+  }
+
   void _cleanupLocal() {
     final port = _sendPort;
     _sendPort = null;
@@ -188,6 +225,12 @@ Future<void> _dbWorkerMain(
         core?.close();
       } catch (_) {}
       core = null;
+      final ackPort = raw['ackPort'];
+      if (ackPort is SendPort) {
+        try {
+          ackPort.send(true);
+        } catch (_) {}
+      }
       cmdPort.close();
       return;
     }

@@ -137,19 +137,64 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     }
   }
 
+  final List<ui.Picture> _retiredPictures = <ui.Picture>[];
+  final List<ui.Image> _retiredZoomImages = <ui.Image>[];
+  bool _spreadDisposeScheduled = false;
+
+  void _scheduleRetiredFlush() {
+    if (_spreadDisposeScheduled) return;
+    _spreadDisposeScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _spreadDisposeScheduled = false;
+      _flushRetiredResources();
+    });
+  }
+
+  void _retirePicture(ui.Picture? picture, {bool immediate = false}) {
+    if (picture == null) return;
+    if (immediate) {
+      picture.dispose();
+      return;
+    }
+    _retiredPictures.add(picture);
+    _scheduleRetiredFlush();
+  }
+
+  void _retireZoomTile(BookRasterTile? tile, {bool immediate = false}) {
+    if (tile == null) return;
+    if (immediate) {
+      tile.dispose();
+      return;
+    }
+    _retiredZoomImages.add(tile.image);
+    _scheduleRetiredFlush();
+  }
+
+  void _flushRetiredResources() {
+    for (final p in _retiredPictures) {
+      p.dispose();
+    }
+    _retiredPictures.clear();
+    for (final img in _retiredZoomImages) {
+      img.dispose();
+    }
+    _retiredZoomImages.clear();
+  }
+
   @override
   void dispose() {
     controller.removeListener(_onControllerChanged);
     _transform.removeListener(_onTransformChanged);
     _transform.dispose();
-    _disposeAllPictures();
-    _clearZoomTiles();
+    _disposeAllPictures(immediate: true);
+    _clearZoomTiles(immediate: true);
+    _flushRetiredResources();
     super.dispose();
   }
 
-  void _disposeAllPictures() {
+  void _disposeAllPictures({bool immediate = false}) {
     for (final entry in _pictureCache.values) {
-      entry.picture.dispose();
+      _retirePicture(entry.picture, immediate: immediate);
     }
     _pictureCache.clear();
   }
@@ -160,17 +205,17 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         if (!keepIds.contains(id)) id,
     ];
     for (final id in toRemove) {
-      _pictureCache.remove(id)?.picture.dispose();
+      _retirePicture(_pictureCache.remove(id)?.picture);
     }
   }
 
-  void _clearZoomTiles({bool notify = false}) {
+  void _clearZoomTiles({bool notify = false, bool immediate = false}) {
     _zoomTileTimer?.cancel();
     _zoomTileTimer = null;
     _zoomTileGeneration++;
     final had = _zoomTiles.isNotEmpty;
     for (final tile in _zoomTiles.values) {
-      tile.dispose();
+      _retireZoomTile(tile, immediate: immediate);
     }
     _zoomTiles.clear();
     if (notify && had && mounted) {
@@ -445,7 +490,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         if (!activeIds.contains(id)) id,
     ];
     for (final id in staleTiles) {
-      _zoomTiles.remove(id)?.dispose();
+      _retireZoomTile(_zoomTiles.remove(id));
     }
     if (_loadedById.length > 8) {
       _loadedById.removeWhere((id, _) => !keepIds.contains(id));

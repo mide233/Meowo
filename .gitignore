@@ -34,3 +34,4 @@ Thumbs.db
 # Local release artifacts (checksums are tracked)
 dist/*.apk
 dist/*.tar.gz
+dist/android-symbols/

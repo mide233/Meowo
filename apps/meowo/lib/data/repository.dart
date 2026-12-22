@@ -324,18 +324,18 @@ class MeowoRepository {
     _dbWorker = null;
   }
 
-  /// Shuts down any persistent background workers so no cached SQLite or
-  /// MuPDF handles remain attached to pre-restore files before a workspace
-  /// backup swap. Fresh workers are spawned lazily on the next call.
+  /// Shuts down any persistent background workers and awaits clean native
+  /// SQLite/MuPDF handle closure before a workspace backup swap. Fresh workers
+  /// are spawned lazily on the next call.
   Future<void> resetRenderWorker() async {
     final rw = _renderWorker;
     _renderWorker = null;
-    rw?.dispose();
     final dw = _dbWorker;
     _dbWorker = null;
-    dw?.dispose();
-    // Yield a microtask so isolate termination propagates cleanly.
-    await Future<void>.delayed(Duration.zero);
+    await Future.wait([
+      if (rw != null) rw.disposeAndWait(),
+      if (dw != null) dw.disposeAndWait(),
+    ]);
   }
 
   static const Set<String> _workerWriteOps = {

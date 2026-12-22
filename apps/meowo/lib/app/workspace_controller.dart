@@ -464,7 +464,6 @@ class WorkspaceController extends ChangeNotifier {
         hook();
       } catch (_) {}
     }
-    _backgroundFlushHooks.clear();
     for (final tab in _tabs) {
       if (tab.isDisposed) continue;
       if (!includeAll &&
@@ -2059,13 +2058,9 @@ class WorkspaceController extends ChangeNotifier {
       }
     }
 
-    // 2. Shut down persistent render isolate so no pre-restore file handles survive.
-    await repository.resetRenderWorker();
-    if (_disposed) {
-      throw MeowoException('invalid_handle', 'Workspace has been disposed.');
-    }
-
-    // 3. Dispose and clear open tabs + stale session caches.
+    // 2. Dispose and clear open tabs + stale session caches FIRST so no live
+    //    tab callback/timer can lazily respawn worker isolates while shutting
+    //    down pre-restore handles.
     for (final tab in List<EditorController>.of(_tabs)) {
       tab.dispose();
     }
@@ -2077,6 +2072,13 @@ class WorkspaceController extends ChangeNotifier {
     _purgedDocumentIds.clear();
     _knownActiveDocs.clear();
     _readingProgressGeneration++;
+
+    // 3. Shut down persistent worker isolates and await clean native handle
+    //    closure before swapping workspace.sqlite + blobs/.
+    await repository.resetRenderWorker();
+    if (_disposed) {
+      throw MeowoException('invalid_handle', 'Workspace has been disposed.');
+    }
 
     final result = repository.restoreWorkspaceBackup(sourcePath);
     if (_disposed) return result;

@@ -126,11 +126,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       oldWidget.openLocationsSignal?.removeListener(_onExternalOpenLocations);
       widget.openLocationsSignal?.addListener(_onExternalOpenLocations);
     }
-    if (oldWidget.workspace.repository != workspace.repository ||
-        _lastWorkspaceEpoch != workspace.workspaceEpoch) {
+    if (oldWidget.workspace.repository != workspace.repository) {
       _lastWorkspaceEpoch = workspace.workspaceEpoch;
-      _coverCache.dispose();
+      final oldCache = _coverCache;
       _coverCache = DocumentCoverCache(repository: workspace.repository);
+      _customCovers.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) => oldCache.dispose());
+    } else if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
+      _lastWorkspaceEpoch = workspace.workspaceEpoch;
+      _coverCache.reset();
       _customCovers.clear();
     }
   }
@@ -235,6 +239,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return ListenableBuilder(
       listenable: workspace.catalogListenable,
       builder: (context, _) {
+        if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
+          _lastWorkspaceEpoch = workspace.workspaceEpoch;
+          _coverCache.reset();
+          _customCovers.clear();
+        }
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 900;
@@ -1041,12 +1050,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   DocumentCoverTheme? _coverThemeFor(DocumentSummary doc) {
-    if (_lastWorkspaceEpoch != workspace.workspaceEpoch) {
-      _lastWorkspaceEpoch = workspace.workspaceEpoch;
-      _coverCache.dispose();
-      _coverCache = DocumentCoverCache(repository: workspace.repository);
-      _customCovers.clear();
-    }
     if (doc.kind == DocumentKind.book) return null;
     if (_customCovers.length > 256) {
       final liveIds = workspace.documents.map((d) => d.id).toSet();

@@ -329,6 +329,26 @@ class DocumentCoverCache extends ChangeNotifier {
     return (picture: recorder.endRecording(), width: outW, height: outH);
   }
 
+  /// Clears cached cover entries cleanly after a workspace epoch change (e.g.
+  /// vault restore), retiring GPU images safely across the grace period and
+  /// resetting live per-document notifiers without disposing them mid-frame.
+  void reset() {
+    if (_disposed) return;
+    _queue.clear();
+    _failed.clear();
+    _inFlight.clear();
+    _activeKeyByDocId.clear();
+    final oldImages = _cache.values.toList();
+    _cache.clear();
+    for (final img in oldImages) {
+      _retireImage(img);
+    }
+    for (final notifier in _notifiers.values) {
+      notifier.value = null;
+    }
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     if (_disposed) return;

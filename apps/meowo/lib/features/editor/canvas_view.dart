@@ -943,16 +943,43 @@ class CanvasViewState extends State<CanvasView>
     _clearStaticBacking();
   }
 
-  void _clearStaticBacking() {
+  final List<ui.Image> _retiredBackingImages = <ui.Image>[];
+  bool _backingDisposeScheduled = false;
+
+  void _retireStaticBackingImage(ui.Image? image, {bool immediate = false}) {
+    if (image == null) return;
+    if (immediate) {
+      image.dispose();
+      return;
+    }
+    _retiredBackingImages.add(image);
+    if (!_backingDisposeScheduled) {
+      _backingDisposeScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _backingDisposeScheduled = false;
+        _flushRetiredBackingImages();
+      });
+    }
+  }
+
+  void _flushRetiredBackingImages() {
+    for (final img in _retiredBackingImages) {
+      img.dispose();
+    }
+    _retiredBackingImages.clear();
+  }
+
+  void _clearStaticBacking({bool immediate = false}) {
     _staticBakeGeneration++;
     _staticBakePending = false;
     _staticBakeTimer?.cancel();
     _staticBakeTimer = null;
-    _staticBackingImage?.dispose();
+    final old = _staticBackingImage;
     _staticBackingImage = null;
     _staticBackingImageKey = null;
     _staticPendingBakeKey = null;
     _staticBackingScale = 0;
+    _retireStaticBackingImage(old, immediate: immediate);
   }
 
   void _maybeBakeStaticBacking(
@@ -1064,10 +1091,11 @@ class CanvasViewState extends State<CanvasView>
         _staticBakePending = false;
         _staticPendingBakeKey = null;
         if (baked == null) return;
-        _staticBackingImage?.dispose();
+        final previous = _staticBackingImage;
         _staticBackingImage = baked;
         _staticBackingImageKey = key;
         _staticBackingScale = bakeScale;
+        _retireStaticBackingImage(previous);
         setState(() {});
       }());
     });
@@ -1542,7 +1570,8 @@ class CanvasViewState extends State<CanvasView>
     _drawingNotifier.dispose();
     _liveInk.dispose();
     _staticPicture?.dispose();
-    _clearStaticBacking();
+    _clearStaticBacking(immediate: true);
+    _flushRetiredBackingImages();
     controller.removeListener(_onControllerChanged);
     controller.brushState.removeListener(_onBrushStateChanged);
     _clearPendingSearchReveal();
