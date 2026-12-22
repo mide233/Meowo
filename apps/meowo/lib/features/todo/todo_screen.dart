@@ -48,10 +48,10 @@ class TodoScreen extends StatefulWidget {
   final Listenable? openListsSignal;
 
   @override
-  State<TodoScreen> createState() => _TodoScreenState();
+  State<TodoScreen> createState() => TodoScreenState();
 }
 
-class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
+class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   final TextEditingController _quickAdd = TextEditingController();
   final FocusNode _quickAddFocus = FocusNode();
   final TextEditingController _search = TextEditingController();
@@ -73,6 +73,18 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   bool _togglingEmbedded = false;
 
   TodoController get todo => widget.workspace.todoController;
+
+  bool handleBack() {
+    if (_selectionMode) {
+      _exitSelectionMode();
+      return true;
+    }
+    if (_selectedTaskId != null) {
+      setState(() => _selectedTaskId = null);
+      return true;
+    }
+    return false;
+  }
 
   bool get _isTodoSurfaceVisible {
     final ws = widget.workspace;
@@ -2182,13 +2194,19 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           _buildCompactFilterStrip(context),
           const SizedBox(height: 6),
         ],
-        if (effectiveSelectionMode)
-          _buildSelectionHeaderBar(
-            context,
-            allVisible: allVisibleTasks,
-            selectedItems: selectedTasks,
-            wide: wide,
-          ),
+        MeowoReveal(
+          visible: effectiveSelectionMode,
+          slideOffset: const Offset(0, -0.2),
+          alignment: Alignment.topCenter,
+          child: effectiveSelectionMode
+              ? _buildSelectionHeaderBar(
+                  context,
+                  allVisible: allVisibleTasks,
+                  selectedItems: selectedTasks,
+                  wide: wide,
+                )
+              : const SizedBox.shrink(),
+        ),
         Expanded(
           child: _showEmbeddedView
               ? _buildEmbeddedTasksBody(
@@ -2251,10 +2269,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         ),
                         sliver: SliverReorderableList(
                           itemCount: active.length,
-                          proxyDecorator: (child, index, animation) => Material(
-                            elevation: 4,
-                            color: Colors.transparent,
-                            child: child,
+                          proxyDecorator: (child, index, animation) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Material(
+                              elevation: 4,
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(MeowoRadius.md),
+                              clipBehavior: Clip.antiAlias,
+                              child: child,
+                            ),
                           ),
                           onReorderItem: (oldIndex, newIndex) {
                             unawaited(HapticFeedback.mediumImpact());
@@ -3603,7 +3626,34 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                         size: MeowoIconSize.md,
                         color: scheme.error,
                       ),
-                      onPressed: () {
+                      onPressed: () async {
+                        final ok = await showMeowoDialog<bool>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: Text(l10n.todoDeleteTask),
+                            content: Text(item.title),
+                            actions: [
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, false),
+                                child: Text(l10n.cancel),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor:
+                                      Theme.of(dialogContext).colorScheme.error,
+                                  foregroundColor: Theme.of(dialogContext)
+                                      .colorScheme
+                                      .onError,
+                                ),
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, true),
+                                child: Text(l10n.delete),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok != true || !mounted) return;
                         _runSafely(() {
                           _saveDebounce?.cancel();
                           _deleted = true;

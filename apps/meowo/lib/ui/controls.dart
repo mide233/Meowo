@@ -252,8 +252,13 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
         ? scheme.primary
         : MeowoSurface.cardColor(scheme);
 
+    final textScaler = MediaQuery.textScalerOf(context);
+    final effectiveHeight = math.max(
+      widget.height,
+      textScaler.scale(MeowoType.label) * 1.35 + _inset * 2 + 8.0,
+    );
     return SizedBox(
-      height: widget.height,
+      height: effectiveHeight,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
@@ -841,7 +846,7 @@ class MeowoPillSearchField extends StatelessWidget {
           fontSize: fontSize,
           color: scheme.onSurfaceVariant,
         ),
-        constraints: BoxConstraints(minHeight: height, maxHeight: height + 4),
+        constraints: BoxConstraints(minHeight: height),
         contentPadding: const EdgeInsetsDirectional.only(
           start: 4,
           end: 10,

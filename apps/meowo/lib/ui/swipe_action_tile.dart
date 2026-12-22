@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import 'motion.dart';
@@ -247,42 +248,57 @@ class _MeowoSwipeActionTileState extends State<MeowoSwipeActionTile>
     final revealStart = _dx > widget.gap && widget.startAction != null;
     final revealEnd = _dx < -widget.gap && widget.endAction != null;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: _onDragStart,
-      onHorizontalDragUpdate: _onDragUpdate,
-      onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: _onDragCancel,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          if (revealStart)
-            PositionedDirectional(
-              start: 0,
-              top: 0,
-              bottom: 0,
-              child: _buildActionPill(
-                widget.startAction!,
-                availableWidth: _dx - widget.gap,
-                isStart: true,
+    final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (widget.startAction != null)
+        CustomSemanticsAction(label: widget.startAction!.label): () =>
+            unawaited(Future<void>.sync(widget.startAction!.onTriggered)),
+      if (widget.endAction != null)
+        CustomSemanticsAction(label: widget.endAction!.label): () =>
+            unawaited(Future<void>.sync(widget.endAction!.onTriggered)),
+    };
+
+    return Semantics(
+      customSemanticsActions: customActions.isEmpty ? null : customActions,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: _onDragStart,
+        onHorizontalDragUpdate: _onDragUpdate,
+        onHorizontalDragEnd: _onDragEnd,
+        onHorizontalDragCancel: _onDragCancel,
+        child: ClipRect(
+          clipBehavior: _dx.abs() > 0.5 ? Clip.hardEdge : Clip.none,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (revealStart)
+                PositionedDirectional(
+                  start: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: _buildActionPill(
+                    widget.startAction!,
+                    availableWidth: _dx - widget.gap,
+                    isStart: true,
+                  ),
+                ),
+              if (revealEnd)
+                PositionedDirectional(
+                  end: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: _buildActionPill(
+                    widget.endAction!,
+                    availableWidth: -_dx - widget.gap,
+                    isStart: false,
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset(visualDx, 0),
+                child: widget.child,
               ),
-            ),
-          if (revealEnd)
-            PositionedDirectional(
-              end: 0,
-              top: 0,
-              bottom: 0,
-              child: _buildActionPill(
-                widget.endAction!,
-                availableWidth: -_dx - widget.gap,
-                isStart: false,
-              ),
-            ),
-          Transform.translate(
-            offset: Offset(visualDx, 0),
-            child: widget.child,
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

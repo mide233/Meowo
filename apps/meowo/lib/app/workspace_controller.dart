@@ -365,38 +365,47 @@ class WorkspaceController extends ChangeNotifier {
       _notifyShell();
       return;
     }
-    final prevSecondary = secondaryTab;
-    if (prevSecondary != null && !prevSecondary.isDisposed) {
-      final saved = await prevSecondary.flush();
-      if (!saved) {
-        throw MeowoException('save_failed', 'Unable to save the secondary document.');
+    if (!_openingDocumentIds.add(documentId)) return;
+    try {
+      final prevSecondary = secondaryTab;
+      if (prevSecondary != null && !prevSecondary.isDisposed) {
+        final saved = await prevSecondary.flush();
+        if (!saved) {
+          throw MeowoException(
+            'save_failed',
+            'Unable to save the secondary document.',
+          );
+        }
       }
-    }
-    final existing = _tabs
-        .where((t) => !t.isDisposed && t.documentId == documentId)
-        .firstOrNull;
-    if (existing != null) {
+      if (_disposed || activeTab == null) return;
+      final existing = _tabs
+          .where((t) => !t.isDisposed && t.documentId == documentId)
+          .firstOrNull;
+      if (existing != null) {
+        splitScreenOpen = true;
+        secondaryTab = existing;
+        existing.ensureForegroundResources();
+        splitFocusSecondary = true;
+        _notifyShell();
+        return;
+      }
+      final opened = repository.openDocument(documentId);
+      if (_disposed) return;
+      final controller = _makeController(opened);
+      await controller.initialize();
+      if (_disposed) {
+        controller.dispose();
+        return;
+      }
+      _tabs.add(controller);
       splitScreenOpen = true;
-      secondaryTab = existing;
-      existing.ensureForegroundResources();
+      secondaryTab = controller;
+      controller.ensureForegroundResources();
       splitFocusSecondary = true;
       _notifyShell();
-      return;
+    } finally {
+      _openingDocumentIds.remove(documentId);
     }
-    final opened = repository.openDocument(documentId);
-    if (_disposed) return;
-    final controller = _makeController(opened);
-    await controller.initialize();
-    if (_disposed) {
-      controller.dispose();
-      return;
-    }
-    _tabs.add(controller);
-    splitScreenOpen = true;
-    secondaryTab = controller;
-    controller.ensureForegroundResources();
-    splitFocusSecondary = true;
-    _notifyShell();
   }
 
   /// Explicitly creates a new document requested by the user inside the empty
@@ -1303,11 +1312,19 @@ class WorkspaceController extends ChangeNotifier {
       );
     }
     if (activeTab == controller) {
-      if (identical(secondaryTab, controller)) secondaryTab = null;
+      if (identical(secondaryTab, controller)) {
+        secondaryTab = null;
+        splitScreenOpen = false;
+        splitFocusSecondary = false;
+      }
       controller.ensureForegroundResources();
       return;
     }
-    if (identical(secondaryTab, controller)) secondaryTab = null;
+    if (identical(secondaryTab, controller)) {
+      secondaryTab = null;
+      splitScreenOpen = false;
+      splitFocusSecondary = false;
+    }
     activeTab = controller;
     controller.ensureForegroundResources();
     _notifyShell();
@@ -2311,15 +2328,23 @@ class WorkspaceController extends ChangeNotifier {
     _tabs.removeAt(index);
     if (identical(secondaryTab, tab)) {
       secondaryTab = null;
+      splitScreenOpen = false;
+      splitFocusSecondary = false;
     }
     if (activeTab == tab) {
       if (secondaryTab != null && _tabs.contains(secondaryTab)) {
         activeTab = secondaryTab;
         secondaryTab = null;
+        splitScreenOpen = false;
+        splitFocusSecondary = false;
       } else {
         activeTab = _tabs.isEmpty
             ? null
             : _tabs[(index - 1).clamp(0, _tabs.length - 1).toInt()];
+        if (activeTab == null) {
+          splitScreenOpen = false;
+          splitFocusSecondary = false;
+        }
       }
     }
     if (!tab.isDisposed) {
@@ -2348,7 +2373,13 @@ class WorkspaceController extends ChangeNotifier {
         'The library is open read-only in another instance',
       );
     }
-    // 1. Flush ALL open tabs before disposing any of them or touching disk.
+    // 1. Flush background hooks (e.g. MemoDetailScreen debounced edits) and
+    //    ALL open tabs before disposing any of them or touching disk.
+    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
+      try {
+        hook();
+      } catch (_) {}
+    }
     final tabsSnapshot = List<EditorController>.of(_tabs);
     for (final tab in tabsSnapshot) {
       final saved = await tab.flush();
@@ -2372,10 +2403,13 @@ class WorkspaceController extends ChangeNotifier {
     _tabs.clear();
     activeTab = null;
     secondaryTab = null;
+    splitScreenOpen = false;
+    splitFocusSecondary = false;
     _readingPositions.clear();
     _coverSettings.clear();
     _purgedDocumentIds.clear();
     _knownActiveDocs.clear();
+    embeddedTaskCache.clear();
     _readingProgressGeneration++;
 
     // 3. Shut down persistent worker isolates and await clean native handle
@@ -2432,10 +2466,20 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (secondaryTab != null && !_tabs.contains(secondaryTab)) {
       secondaryTab = null;
+      splitScreenOpen = false;
+      splitFocusSecondary = false;
     }
     if (activeTab != null && !_tabs.contains(activeTab)) {
       activeTab = secondaryTab ?? (_tabs.isEmpty ? null : _tabs.last);
-      if (identical(activeTab, secondaryTab)) secondaryTab = null;
+      if (identical(activeTab, secondaryTab)) {
+        secondaryTab = null;
+        splitScreenOpen = false;
+        splitFocusSecondary = false;
+      }
+      if (activeTab == null) {
+        splitScreenOpen = false;
+        splitFocusSecondary = false;
+      }
     }
     _notifyShell();
     if (activeTab == null) {

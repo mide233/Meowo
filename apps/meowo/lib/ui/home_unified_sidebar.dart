@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -159,10 +160,12 @@ class _PrimarySectionSwitcher extends StatelessWidget {
     ];
 
     final alignmentX = -1.0 + section.index * 1.0;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final barHeight = math.max(36.0, textScaler.scale(13.0) * 1.35 + 14.0);
 
     return Container(
       key: const ValueKey('home-nav-rail'),
-      height: 36,
+      height: barHeight,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
@@ -171,7 +174,7 @@ class _PrimarySectionSwitcher extends StatelessWidget {
       child: Stack(
         children: [
           AnimatedAlign(
-            alignment: Alignment(alignmentX, 0),
+            alignment: AlignmentDirectional(alignmentX, 0),
             duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
             child: FractionallySizedBox(
@@ -455,7 +458,7 @@ class _MemoContextPane extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Text(
-                  '# Tags',
+                  l10n.memoTagsTitle,
                   style: MeowoType.captionStyle(
                     scheme.onSurfaceVariant,
                     weight: FontWeight.w600,

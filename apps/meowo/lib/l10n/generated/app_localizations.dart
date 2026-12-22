@@ -3593,7 +3593,7 @@ abstract class AppLocalizations {
   /// No description provided for @memoComposerHint.
   ///
   /// In en, this message translates to:
-  /// **'Send a memo to yourself (Markdown supported)…'**
+  /// **'Jot a memo (Markdown supported)…'**
   String get memoComposerHint;
 
   /// No description provided for @memoSend.
@@ -3811,6 +3811,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All tags'**
   String get memoTagsAll;
+
+  /// No description provided for @memoTagsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tags'**
+  String get memoTagsTitle;
 
   /// No description provided for @memoInsertTag.
   ///
@@ -4339,6 +4345,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Index & WAL'**
   String get workspaceHealthCatalog;
+
+  /// No description provided for @workspaceHealthOrphanFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Orphan files: {count}'**
+  String workspaceHealthOrphanFiles(int count);
 
   /// No description provided for @workspaceHealthOptimize.
   ///

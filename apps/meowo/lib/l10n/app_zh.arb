@@ -619,7 +619,7 @@
   "memoTitle": "便签",
   "memoSearchHint": "搜索便签",
   "memoPinnedOnly": "置顶",
-  "memoComposerHint": "像发消息给自己一样记录便签（支持 Markdown）…",
+  "memoComposerHint": "记录想法（支持 Markdown）…",
   "memoSend": "发送",
   "memoAddImage": "添加图片",
   "memoAddAttachment": "添加附件",
@@ -677,6 +677,7 @@
   "memoCreateTodo": "转为待办",
   "memoCreatedTodoNotice": "已创建待办任务",
   "memoTagsAll": "全部标签",
+  "memoTagsTitle": "标签",
   "memoInsertTag": "插入 #标签",
   "memoLoadEarlier": "加载更早便签",
   "searchScopeThisTab": "当前页",
@@ -796,6 +797,14 @@
   "workspaceHealthBooks": "书籍",
   "workspaceHealthNotes": "笔记",
   "workspaceHealthCatalog": "索引与日志",
+  "workspaceHealthOrphanFiles": "孤立文件：{count}",
+  "@workspaceHealthOrphanFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceHealthOptimize": "优化并压缩存储",
   "workspaceHealthOptimized": "存储已优化（释放 {saved}）",
   "@workspaceHealthOptimized": {

@@ -131,7 +131,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   void didUpdateWidget(covariant MemoDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.memoController.removeListener(_onControllerUpdated);
       oldWidget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
+      widget.workspace.memoController.addListener(_onControllerUpdated);
       widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
     }
   }

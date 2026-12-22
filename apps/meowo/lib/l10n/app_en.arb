@@ -619,7 +619,7 @@
   "memoTitle": "Memos",
   "memoSearchHint": "Search memos",
   "memoPinnedOnly": "Pinned",
-  "memoComposerHint": "Send a memo to yourself (Markdown supported)…",
+  "memoComposerHint": "Jot a memo (Markdown supported)…",
   "memoSend": "Send",
   "memoAddImage": "Add image",
   "memoAddAttachment": "Add attachment",
@@ -677,6 +677,7 @@
   "memoCreateTodo": "Create To Do",
   "memoCreatedTodoNotice": "Created To Do task",
   "memoTagsAll": "All tags",
+  "memoTagsTitle": "Tags",
   "memoInsertTag": "Insert #tag",
   "memoLoadEarlier": "Load earlier memos",
   "searchScopeThisTab": "This tab",
@@ -796,6 +797,14 @@
   "workspaceHealthBooks": "Books",
   "workspaceHealthNotes": "Notes",
   "workspaceHealthCatalog": "Index & WAL",
+  "workspaceHealthOrphanFiles": "Orphan files: {count}",
+  "@workspaceHealthOrphanFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "workspaceHealthOptimize": "Optimize storage",
   "workspaceHealthOptimized": "Storage optimized ({saved} reclaimed)",
   "@workspaceHealthOptimized": {

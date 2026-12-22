@@ -42,10 +42,10 @@ class MemoScreen extends StatefulWidget {
   final bool showWideSidebar;
 
   @override
-  State<MemoScreen> createState() => _MemoScreenState();
+  State<MemoScreen> createState() => MemoScreenState();
 }
 
-class _MemoScreenState extends State<MemoScreen> {
+class MemoScreenState extends State<MemoScreen> {
   final TextEditingController _composer = TextEditingController();
   final FocusNode _composerFocus = FocusNode();
   final TextEditingController _search = TextEditingController();
@@ -76,6 +76,14 @@ class _MemoScreenState extends State<MemoScreen> {
   static final RegExp _kRediscoverSpaceRe = RegExp(r'\s+');
 
   MemoController get memoController => widget.workspace.memoController;
+
+  bool handleBack() {
+    if (_selectionMode) {
+      _exitSelectionMode();
+      return true;
+    }
+    return false;
+  }
 
   GlobalKey _keyForMemo(String id) =>
       _memoItemKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'memo-$id'));
@@ -1295,7 +1303,9 @@ class _MemoScreenState extends State<MemoScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${l10n.navMemo} · ${memoCountText(l10n, memos.length)}',
+                          memoController.pinnedOnly
+                              ? '${l10n.memoPinnedOnly} · ${memoCountText(l10n, memos.length)}'
+                              : memoCountText(l10n, memos.length),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: MeowoType.labelStyle(
@@ -1328,13 +1338,19 @@ class _MemoScreenState extends State<MemoScreen> {
                   ),
                 ),
               ],
-              if (_selectionMode)
-                _buildSelectionHeaderBar(
-                  context,
-                  memos: memos,
-                  selectedMemos: selectedMemos,
-                  wide: wide,
-                ),
+              MeowoReveal(
+                visible: _selectionMode,
+                slideOffset: const Offset(0, -0.2),
+                alignment: Alignment.topCenter,
+                child: _selectionMode
+                    ? _buildSelectionHeaderBar(
+                        context,
+                        memos: memos,
+                        selectedMemos: selectedMemos,
+                        wide: wide,
+                      )
+                    : const SizedBox.shrink(),
+              ),
               _buildTagFilterStrip(context, wide: wide),
               if (memoController.tags.isNotEmpty ||
                   memoController.selectedTag != null)
@@ -1886,12 +1902,18 @@ class _MemoBubbleCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      IgnorePointer(
+                        ignoring: selectionMode,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                       if (memo.basicMarkdown.trim().isNotEmpty)
                         MeowoRichMarkdownView(
                           data: memo.basicMarkdown,
                           shrinkWrap: true,
-                          onWikiLinkTap: onWikiLinkTap,
-                          onMarkdownChanged: controller.readOnly
+                          onWikiLinkTap: selectionMode ? null : onWikiLinkTap,
+                          onMarkdownChanged: (controller.readOnly || selectionMode)
                               ? null
                               : (next) {
                                   unawaited(HapticFeedback.selectionClick());
@@ -2046,6 +2068,9 @@ class _MemoBubbleCard extends StatelessWidget {
                           ],
                         ),
                       ],
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 6),
                       Row(
                         children: [
@@ -2079,18 +2104,16 @@ class _MemoBubbleCard extends StatelessWidget {
                             ),
                           ),
                           const Spacer(),
-                          MeowoAnchoredMenuButton<String>(
-                            icon: Icon(
-                              Icons.more_horiz,
-                              size: MeowoIconSize.xs,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            iconConstraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 24,
-                            ),
+                          if (!selectionMode)
+                            MeowoAnchoredMenuButton<String>(
+                              icon: Icon(
+                                Icons.more_horiz,
+                                size: MeowoIconSize.sm,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              iconConstraints: MeowoControl.toolbarIconConstraints,
                             onSelected: (v) {
                               switch (v) {
                                 case 'detail':

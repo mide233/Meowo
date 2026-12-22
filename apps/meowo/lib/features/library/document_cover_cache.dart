@@ -40,6 +40,7 @@ class DocumentCoverCache extends ChangeNotifier {
   final Map<String, ValueNotifier<ui.Image?>> _notifiers = {};
   final List<ui.Image> _retired = [];
   final List<Timer> _retireTimers = [];
+  final List<({Timer timer, VoidCallback cancel})> _idleJobs = [];
   final Set<String> _inFlight = {};
   final LinkedHashSet<String> _failed = LinkedHashSet();
   final Queue<DocumentSummary> _queue = Queue();
@@ -128,11 +129,46 @@ class DocumentCoverCache extends ChangeNotifier {
     }
   }
 
-  Future<T> _scheduleIdle<T>(T Function() task) {
+  Future<T?> _scheduleIdle<T>(T? Function() task) {
+    if (_disposed) return Future<T?>.value(null);
     // Yield to the macrotask event loop so cover decoding runs AFTER the
-    // current frame finishes painting (never synchronously in microtasks
-    // between scroll frames), while still completing cleanly in widget tests.
-    return Future<T>.delayed(Duration.zero, task);
+    // current frame finishes painting, while remaining cancellable on reset()
+    // or dispose() so zero dangling timers survive teardown.
+    final completer = Completer<T?>();
+    late final ({Timer timer, VoidCallback cancel}) job;
+    void cancel() {
+      if (!completer.isCompleted) {
+        completer.complete(null);
+      }
+    }
+
+    final timer = Timer(Duration.zero, () {
+      _idleJobs.remove(job);
+      if (_disposed) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+      try {
+        if (!completer.isCompleted) completer.complete(task());
+      } catch (error, stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      }
+    });
+    job = (timer: timer, cancel: cancel);
+    _idleJobs.add(job);
+    return completer.future;
+  }
+
+  void _cancelIdleJobs() {
+    if (_idleJobs.isEmpty) return;
+    final jobs = _idleJobs.toList();
+    _idleJobs.clear();
+    for (final job in jobs) {
+      job.timer.cancel();
+      job.cancel();
+    }
   }
 
   Future<void> _loadOne(DocumentSummary doc, String key) async {
@@ -349,6 +385,7 @@ class DocumentCoverCache extends ChangeNotifier {
   void reset() {
     if (_disposed) return;
     _epoch++;
+    _cancelIdleJobs();
     _queue.clear();
     _failed.clear();
     _inFlight.clear();
@@ -369,6 +406,7 @@ class DocumentCoverCache extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _epoch++;
+    _cancelIdleJobs();
     _queue.clear();
     for (final timer in _retireTimers) {
       timer.cancel();

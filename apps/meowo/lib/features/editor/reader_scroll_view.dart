@@ -2316,6 +2316,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                 controller.tool == EditorTool.eraser);
         final showZoomPill =
             !showInkBar &&
+            !controller.hasTextSelection &&
             (widget.readerChromeVisible || (effectiveZoom - 1.0).abs() > 0.015);
         final showOverlayBar = showInkBar || showZoomPill;
         final scheme = Theme.of(context).colorScheme;

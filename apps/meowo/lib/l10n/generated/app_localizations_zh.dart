@@ -1868,7 +1868,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoPinnedOnly => '置顶';
 
   @override
-  String get memoComposerHint => '像发消息给自己一样记录便签（支持 Markdown）…';
+  String get memoComposerHint => '记录想法（支持 Markdown）…';
 
   @override
   String get memoSend => '发送';
@@ -1984,6 +1984,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoTagsAll => '全部标签';
+
+  @override
+  String get memoTagsTitle => '标签';
 
   @override
   String get memoInsertTag => '插入 #标签';
@@ -2256,6 +2259,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get workspaceHealthCatalog => '索引与日志';
+
+  @override
+  String workspaceHealthOrphanFiles(int count) {
+    return '孤立文件：$count';
+  }
 
   @override
   String get workspaceHealthOptimize => '优化并压缩存储';

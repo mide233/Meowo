@@ -43,10 +43,10 @@ class LibraryScreen extends StatefulWidget {
   final Listenable? openLocationsSignal;
 
   @override
-  State<LibraryScreen> createState() => _LibraryScreenState();
+  State<LibraryScreen> createState() => LibraryScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class LibraryScreenState extends State<LibraryScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
   bool _selecting = false;
@@ -63,6 +63,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   DateTime? _destEntranceCutoff;
 
   WorkspaceController get workspace => widget.workspace;
+
+  bool handleBack() {
+    if (_selecting) {
+      setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+      return true;
+    }
+    return false;
+  }
 
   String get _loadedDestKey =>
       '${workspace.loadedFilter.name}:${workspace.loadedFolderId ?? ''}';
@@ -254,7 +265,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final width = MediaQuery.sizeOf(context).width;
         final wide = width >= 900;
         final reduced = MeowoMotion.reduce(context);
-        final content = Stack(
+        final content = PopScope(
+          canPop: !_selecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _selecting) handleBack();
+          },
+          child: Stack(
           children: [
             ExcludeFocus(
               excluding: workspace.importing,
@@ -278,6 +294,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
             ),
           ],
+          ),
         );
         return content;
       },

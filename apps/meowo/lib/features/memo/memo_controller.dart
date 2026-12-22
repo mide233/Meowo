@@ -352,13 +352,22 @@ class MemoController extends ChangeNotifier {
 
     final excludedByPin = pinnedOnly && !updated.pinned;
     final excludedByTag =
-        selectedTag != null && !updated.tags.contains(selectedTag);
+        selectedTag != null &&
+        !updated.tags.any(
+          (t) => t == selectedTag || t.startsWith('$selectedTag/'),
+        );
     final trimmedQuery = query.trim().toLowerCase();
     final excludedByQuery =
         trimmedQuery.isNotEmpty &&
         !updated.basicMarkdown.toLowerCase().contains(trimmedQuery) &&
         !updated.detailMarkdown.toLowerCase().contains(trimmedQuery) &&
-        !updated.tags.any((t) => t.toLowerCase().contains(trimmedQuery));
+        !updated.tags.any((t) => t.toLowerCase().contains(trimmedQuery)) &&
+        !updated.basicAssets.any(
+          (a) => a.name.toLowerCase().contains(trimmedQuery),
+        ) &&
+        !updated.detailAssets.any(
+          (a) => a.name.toLowerCase().contains(trimmedQuery),
+        );
 
     if (excludedByPin || excludedByTag || excludedByQuery) {
       if (idx >= 0) {
@@ -419,6 +428,7 @@ class MemoController extends ChangeNotifier {
       name: picked.name,
       mime: picked.mime,
     );
+    if (_disposed) return memo;
     final ref = MemoAssetRef(
       assetId: meta.id,
       name: meta.name.isNotEmpty ? meta.name : picked.name,
@@ -452,14 +462,15 @@ class MemoController extends ChangeNotifier {
     String assetId, {
     required bool fromDetail,
   }) async {
+    final latest = memoById(memo.id) ?? memo;
     final nextBasic = fromDetail
-        ? memo.basicAssets
-        : memo.basicAssets.where((a) => a.assetId != assetId).toList();
+        ? latest.basicAssets
+        : latest.basicAssets.where((a) => a.assetId != assetId).toList();
     final nextDetail = fromDetail
-        ? memo.detailAssets.where((a) => a.assetId != assetId).toList()
-        : memo.detailAssets;
+        ? latest.detailAssets.where((a) => a.assetId != assetId).toList()
+        : latest.detailAssets;
     final updated = updateMemo(
-      id: memo.id,
+      id: latest.id,
       basicAssets: nextBasic,
       detailAssets: nextDetail,
     );

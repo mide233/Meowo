@@ -445,6 +445,18 @@ class EditorScreenState extends State<EditorScreen>
       _closeNoteSearch();
       return true;
     }
+    if (_layersPanelOpen) {
+      setState(() => _layersPanelOpen = false);
+      return true;
+    }
+    if (controller.brushState.zoomWindowOpen) {
+      controller.brushState.setZoomWindowOpen(false);
+      return true;
+    }
+    if (controller.selectedIds.isNotEmpty) {
+      controller.clearSelection();
+      return true;
+    }
     if (_effectiveNavPanelOpen()) {
       setState(() {
         _navPanelUserToggled = true;
@@ -1219,7 +1231,8 @@ class EditorScreenState extends State<EditorScreen>
       } else {
         final searchExtra = _readerSearchBarVisible ? 56.0 : 0.0;
         final jumpBackExtra = hasJumpBack ? 40.0 : 0.0;
-        scrollOverlayBottom = safeBottom + 104.0 + searchExtra + jumpBackExtra;
+        scrollOverlayBottom =
+            safeBottom + 104.0 + searchExtra + jumpBackExtra;
       }
 
       final scheme = Theme.of(context).colorScheme;
@@ -1599,7 +1612,9 @@ class EditorScreenState extends State<EditorScreen>
                             valueListenable: _zoomNotifier,
                             builder: (context, zoom, _) {
                               final showZoomPill =
-                                  readerVisible || (zoom - 1.0).abs() > 0.015;
+                                  !hasTextSelectionNow &&
+                                  (readerVisible ||
+                                      (zoom - 1.0).abs() > 0.015);
                               final zoomPercentLabel =
                                   '${(zoom * 100).round()}%';
                               return AnimatedSwitcher(
@@ -1916,15 +1931,12 @@ class EditorScreenState extends State<EditorScreen>
                                 ),
                                 child: Center(child: textSelectionReveal),
                               ),
-                            MeowoReveal(
-                              visible: isReader && readerVisible,
-                              animateSize: true,
-                              slideOffset: const Offset(0, 0.35),
-                              alignment: Alignment.bottomCenter,
-                              enterDuration: const Duration(milliseconds: 210),
-                              exitDuration: const Duration(milliseconds: 150),
-                              child: readerBottomWidgets,
-                            ),
+                            if (isReader)
+                              _chromeVisibility(
+                                visible: readerVisible,
+                                hiddenOffset: const Offset(0, 0.35),
+                                child: readerBottomWidgets,
+                              ),
                           ],
                         ),
                       ),

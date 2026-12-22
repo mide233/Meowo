@@ -363,7 +363,9 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                       [
                         if (h.trashCount > 0) '${l10n.trash}: ${h.trashCount}',
                         if (h.orphanDocumentFiles > 0)
-                          'Orphan files: ${h.orphanDocumentFiles}',
+                          l10n.workspaceHealthOrphanFiles(
+                            h.orphanDocumentFiles,
+                          ),
                       ].join(' · '),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,

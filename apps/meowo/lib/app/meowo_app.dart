@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import '../platform/dynamic_color.dart';
 import '../platform/open_temp_cleanup.dart';
+import '../ui/anchored_menu.dart';
 import '../ui/controls.dart';
 import '../ui/home_chrome.dart';
 import '../ui/home_unified_sidebar.dart';
@@ -200,6 +202,8 @@ class _MeowoShellState extends State<MeowoShell>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AppLifecycleListener _lifecycle;
   final GlobalKey<EditorScreenState> _editorKey = GlobalKey<EditorScreenState>();
+  final GlobalKey<_HomeWorkspaceHostState> _homeHostKey =
+      GlobalKey<_HomeWorkspaceHostState>();
   final GlobalKey _libraryRootKey = GlobalKey();
   final GlobalKey _editorRootKey = GlobalKey();
   final GlobalKey _editorRepaintKey = GlobalKey();
@@ -1127,16 +1131,9 @@ class _MeowoShellState extends State<MeowoShell>
                                       ),
                                     ),
                                     const SizedBox(height: 10),
-                                    PopupMenuButton<String>(
+                                    MeowoAnchoredMenuButton<String>(
                                       key: const ValueKey('split-divider-menu'),
                                       tooltip: l10n.splitScreenOpen,
-                                      padding: EdgeInsets.zero,
-                                      iconSize: 14,
-                                      icon: Icon(
-                                        Icons.more_horiz,
-                                        size: 14,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
                                       onSelected: (action) {
                                         switch (action) {
                                           case 'pick':
@@ -1183,6 +1180,17 @@ class _MeowoShellState extends State<MeowoShell>
                                           ),
                                         ),
                                       ],
+                                      child: SizedBox(
+                                        width: 14,
+                                        height: 28,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.more_horiz,
+                                            size: 14,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1287,6 +1295,7 @@ class _MeowoShellState extends State<MeowoShell>
             child: KeyedSubtree(
               key: _libraryRootKey,
               child: _HomeWorkspaceHost(
+                key: _homeHostKey,
                 workspace: workspace,
                 topTabsBar: libTabs,
                 wide: viewportWidth >= 760,
@@ -1373,6 +1382,9 @@ class _MeowoShellState extends State<MeowoShell>
                 return;
               }
               if (workspace.homeSection != HomeSection.library) {
+                if (_homeHostKey.currentState?.handleBack() ?? false) {
+                  return;
+                }
                 workspace.setHomeSection(HomeSection.library);
               }
             },
@@ -2434,6 +2446,7 @@ class _LeadingStripClipper extends CustomClipper<Rect> {
 /// positions or decoded cover/memo thumbnails.
 class _HomeWorkspaceHost extends StatefulWidget {
   const _HomeWorkspaceHost({
+    super.key,
     required this.workspace,
     required this.wide,
     required this.keyboardOpen,
@@ -2451,9 +2464,45 @@ class _HomeWorkspaceHost extends StatefulWidget {
 
 class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     with SingleTickerProviderStateMixin {
+  final GlobalKey<LibraryScreenState> _libraryKey =
+      GlobalKey<LibraryScreenState>();
+  final GlobalKey<TodoScreenState> _todoKey = GlobalKey<TodoScreenState>();
+  final GlobalKey<MemoScreenState> _memoKey = GlobalKey<MemoScreenState>();
   bool _visitedTodo = false;
   bool _visitedMemo = false;
   bool _globalSearchScope = false;
+
+  bool handleBack() {
+    if (_globalSearchScope) {
+      setState(() {
+        _globalSearchScope = false;
+        _globalQuery = '';
+      });
+      return true;
+    }
+    return switch (widget.workspace.homeSection) {
+      HomeSection.library => _libraryKey.currentState?.handleBack() ?? false,
+      HomeSection.todo => _todoKey.currentState?.handleBack() ?? false,
+      HomeSection.memo => _memoKey.currentState?.handleBack() ?? false,
+    };
+  }
+
+  void _dismissGlobalSearchPreservingQuery(String query) {
+    _searchDebounce?.cancel();
+    _hasSearchText = query.trim().isNotEmpty;
+    if (_sharedSearch.text != query) {
+      _sharedSearch.value = TextEditingValue(
+        text: query,
+        selection: TextSelection.collapsed(offset: query.length),
+      );
+    }
+    if (_globalSearchScope) {
+      setState(() {
+        _globalSearchScope = false;
+        _globalQuery = '';
+      });
+    }
+  }
   String _globalQuery = '';
   late HomeSection _lastSection;
   int _switchDir = 1;
@@ -2598,6 +2647,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         TickerMode(
           enabled: section == HomeSection.library,
           child: LibraryScreen(
+            key: _libraryKey,
             workspace: widget.workspace,
             showPortraitChrome: !sharedPortraitChrome,
             showWideSidebar: !widget.wide,
@@ -2608,6 +2658,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           TickerMode(
             enabled: section == HomeSection.todo,
             child: TodoScreen(
+              key: _todoKey,
               workspace: widget.workspace,
               showPortraitChrome: !sharedPortraitChrome,
               showWideSidebar: !widget.wide,
@@ -2620,6 +2671,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           TickerMode(
             enabled: section == HomeSection.memo,
             child: MemoScreen(
+              key: _memoKey,
               workspace: widget.workspace,
               showPortraitChrome: !sharedPortraitChrome,
               showWideSidebar: !widget.wide,
@@ -2699,7 +2751,17 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       HomeSection.memo => l10n.memoSearchHint,
     };
 
-    return ColoredBox(
+    return PopScope(
+      canPop: !_globalSearchScope,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _globalSearchScope) {
+          setState(() {
+            _globalSearchScope = false;
+            _globalQuery = '';
+          });
+        }
+      },
+      child: ColoredBox(
       color: MeowoSurface.pageColor(scheme),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2729,6 +2791,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                   HomeSection.todo => IconButton(
                     key: const ValueKey('todo-lists-sheet-btn'),
                     tooltip: l10n.todoLists,
+                    visualDensity: VisualDensity.compact,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    padding: EdgeInsets.zero,
                     onPressed: () => _todoListsSignal.value++,
                     icon: const Icon(
                       Icons.format_list_bulleted_rounded,
@@ -2738,7 +2803,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                   HomeSection.memo => const SizedBox(
                     key: ValueKey('memo-top-action-empty'),
                     width: 0,
-                    height: 40,
+                    height: 36,
                   ),
                 },
               ),
@@ -2756,50 +2821,66 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               onClear: () => _onSharedSearchClear(section),
             ),
           ),
-          if (_sharedSearch.text.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 176,
-                    child: MeowoSegmentedControl<bool>(
-                      height: 30,
-                      value: _globalSearchScope,
-                      onChanged: (all) {
-                        setState(() {
-                          _globalSearchScope = all;
-                          _globalQuery = _sharedSearch.text.trim();
-                        });
-                        if (!all) {
-                          _onSharedSearchChanged(section, _sharedSearch.text);
-                        }
-                      },
-                      segments: [
-                        MeowoSegment(
-                          key: const ValueKey('search-scope-tab'),
-                          value: false,
-                          label: l10n.searchScopeThisTab,
-                        ),
-                        MeowoSegment(
-                          key: const ValueKey('search-scope-all'),
-                          value: true,
-                          label: l10n.searchScopeAll,
+          MeowoReveal(
+            visible: _hasSearchText,
+            slideOffset: const Offset(0, -0.2),
+            alignment: Alignment.topCenter,
+            child: _hasSearchText
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: math.min(
+                            math.max(120.0, MediaQuery.sizeOf(context).width - 28),
+                            MediaQuery.textScalerOf(context)
+                                .scale(184.0)
+                                .clamp(184.0, 280.0),
+                          ),
+                          child: MeowoSegmentedControl<bool>(
+                            height: 30,
+                            value: _globalSearchScope,
+                            onChanged: (all) {
+                              setState(() {
+                                _globalSearchScope = all;
+                                _globalQuery = _sharedSearch.text.trim();
+                              });
+                              if (!all) {
+                                _onSharedSearchChanged(
+                                  section,
+                                  _sharedSearch.text,
+                                );
+                              }
+                            },
+                            segments: [
+                              MeowoSegment(
+                                key: const ValueKey('search-scope-tab'),
+                                value: false,
+                                label: l10n.searchScopeThisTab,
+                              ),
+                              MeowoSegment(
+                                key: const ValueKey('search-scope-all'),
+                                value: true,
+                                label: l10n.searchScopeAll,
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           Expanded(
-            child: _globalSearchScope && _sharedSearch.text.trim().isNotEmpty
+            child: _globalSearchScope && _hasSearchText
                 ? WorkspaceGlobalSearchView(
                     workspace: widget.workspace,
                     query: _globalQuery.isNotEmpty
                         ? _globalQuery
                         : _sharedSearch.text.trim(),
                     onDismissSearch: () => _onSharedSearchClear(section),
+                    onDismissPreservingQuery:
+                        _dismissGlobalSearchPreservingQuery,
                   )
                 : body,
           ),
@@ -2830,6 +2911,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ],
             ),
         ],
+      ),
       ),
     );
   }

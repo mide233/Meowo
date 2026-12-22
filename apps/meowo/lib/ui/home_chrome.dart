@@ -629,27 +629,30 @@ class _FloatingNavItem extends StatelessWidget {
           splashFactory: NoSplash.splashFactory,
           highlightColor: scheme.onSurface.withValues(alpha: 0.05),
           child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  selected ? item.selectedIcon : item.icon,
-                  size: MeowoIconSize.md,
-                  color: color,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: MeowoType.labelStyle(
-                      color,
-                      weight: selected ? FontWeight.w600 : FontWeight.w500,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    selected ? item.selectedIcon : item.icon,
+                    size: MeowoIconSize.md,
+                    color: color,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: MeowoType.labelStyle(
+                        color,
+                        weight: selected ? FontWeight.w600 : FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

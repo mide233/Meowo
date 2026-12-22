@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../core/models.dart';
 import '../features/memo/memo_detail_screen.dart';
+import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import 'surfaces.dart';
 import 'tokens.dart';
@@ -18,11 +19,13 @@ class WorkspaceGlobalSearchView extends StatefulWidget {
     required this.workspace,
     required this.query,
     required this.onDismissSearch,
+    this.onDismissPreservingQuery,
   });
 
   final WorkspaceController workspace;
   final String query;
   final VoidCallback onDismissSearch;
+  final ValueChanged<String>? onDismissPreservingQuery;
 
   @override
   State<WorkspaceGlobalSearchView> createState() =>
@@ -32,6 +35,7 @@ class WorkspaceGlobalSearchView extends StatefulWidget {
 class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
   int _gen = 0;
   bool _loading = false;
+  Object? _error;
   List<DocumentSummary> _docs = const [];
   List<TodoItemModel> _todos = const [];
   List<MemoItemModel> _memos = const [];
@@ -84,14 +88,16 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
           results[2] as ({List<MemoItemModel> memos, int total, bool hasMore});
       setState(() {
         _loading = false;
+        _error = null;
         _docs = docs.take(20).toList(growable: false);
         _todos = todos.items.take(20).toList(growable: false);
         _memos = memos.memos.reversed.take(20).toList(growable: false);
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || gen != _gen) return;
       setState(() {
         _loading = false;
+        _error = error;
         _docs = const [];
         _todos = const [];
         _memos = const [];
@@ -107,6 +113,31 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
 
     if (_loading && total == 0) {
       return const Center(child: CircularProgressIndicator.adaptive());
+    }
+    if (_error != null && total == 0) {
+      return Center(
+        key: const ValueKey('global-search-error'),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline_rounded, size: 40, color: scheme.error),
+              const SizedBox(height: 10),
+              Text(
+                describeError(l10n, _error!),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              FilledButton.tonal(
+                onPressed: _runSearch,
+                child: Text(l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     if (total == 0) {
       return Center(
@@ -188,7 +219,11 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
                   TodoSmartFilter.all,
                 );
                 widget.workspace.todoController.setQuery(widget.query);
-                widget.onDismissSearch();
+                if (widget.onDismissPreservingQuery != null) {
+                  widget.onDismissPreservingQuery!(widget.query);
+                } else {
+                  widget.onDismissSearch();
+                }
               },
             ),
           const SizedBox(height: 12),

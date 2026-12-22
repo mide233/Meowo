@@ -1907,8 +1907,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoPinnedOnly => 'Pinned';
 
   @override
-  String get memoComposerHint =>
-      'Send a memo to yourself (Markdown supported)…';
+  String get memoComposerHint => 'Jot a memo (Markdown supported)…';
 
   @override
   String get memoSend => 'Send';
@@ -2025,6 +2024,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoTagsAll => 'All tags';
+
+  @override
+  String get memoTagsTitle => 'Tags';
 
   @override
   String get memoInsertTag => 'Insert #tag';
@@ -2300,6 +2302,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get workspaceHealthCatalog => 'Index & WAL';
+
+  @override
+  String workspaceHealthOrphanFiles(int count) {
+    return 'Orphan files: $count';
+  }
 
   @override
   String get workspaceHealthOptimize => 'Optimize storage';
