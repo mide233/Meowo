@@ -500,6 +500,11 @@ class LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  double _paneHPad(BuildContext context, {required bool wide}) {
+    if (!wide) return 14;
+    return MediaQuery.sizeOf(context).width < 960 ? 16 : 28;
+  }
+
   Widget _buildTrashAction(BuildContext context, {required bool wide}) {
     final l10n = context.l10n;
     if (workspace.loadedFilter != LibraryFilter.trash ||
@@ -508,8 +513,9 @@ class LibraryScreenState extends State<LibraryScreen> {
         workspace.documents.isEmpty) {
       return const SizedBox.shrink();
     }
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 0),
+      padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 0),
       child: Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
@@ -523,8 +529,9 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   Widget _buildSelectionSection(BuildContext context, {required bool wide}) {
     if (!_selecting) return const SizedBox.shrink();
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 8, wide ? 28 : 14, 0),
+      padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 0),
       child: _selectionBar(context),
     );
   }
@@ -533,8 +540,9 @@ class LibraryScreenState extends State<LibraryScreen> {
     if (workspace.error == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 10, wide ? 28 : 14, 0),
+      padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 0),
       child: Material(
         color: scheme.errorContainer,
         borderRadius: BorderRadius.circular(12),
@@ -572,13 +580,15 @@ class LibraryScreenState extends State<LibraryScreen> {
     final body = searching
         ? l10n.noSearchResultsBody
         : (trash ? l10n.noTrashBody : l10n.noDocumentsBody);
-    final icon = trash
-        ? Icons.delete_outline
-        : (favorites
-              ? Icons.star_outline
-              : (inFolder
-                    ? Icons.folder_open_outlined
-                    : Icons.auto_stories_outlined));
+    final icon = searching
+        ? Icons.search_off_rounded
+        : (trash
+              ? Icons.delete_outline
+              : (favorites
+                    ? Icons.star_outline
+                    : (inFolder
+                          ? Icons.folder_open_outlined
+                          : Icons.auto_stories_outlined)));
     return _LibraryEmptyEntrance(
       direction: _destDirection,
       child: Column(
@@ -623,10 +633,11 @@ class LibraryScreenState extends State<LibraryScreen> {
     final scheme = Theme.of(context).colorScheme;
     final ancestors = workspace.folderAncestors(folder.id);
     final depth = ancestors.length;
+    final hPad = _paneHPad(context, wide: wide);
     return Padding(
       key: const ValueKey('folder-header-bar'),
       padding: wide
-          ? const EdgeInsets.fromLTRB(28, 0, 28, 8)
+          ? EdgeInsets.fromLTRB(hPad, 0, hPad, 8)
           : const EdgeInsets.fromLTRB(14, 4, 14, 4),
       child: Wrap(
         spacing: 6,
@@ -740,15 +751,16 @@ class LibraryScreenState extends State<LibraryScreen> {
     final count = workspace.documents.length;
     final destKey = _loadedDestKey;
     final compactWide = MediaQuery.sizeOf(context).width < 960;
+    final hPad = _paneHPad(context, wide: wide);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (workspace.readOnly) _buildReadOnlyBanner(context, l10n, scheme),
         Padding(
           padding: EdgeInsets.fromLTRB(
-            compactWide ? 16 : 28,
+            hPad,
             compactWide ? 12 : 22,
-            compactWide ? 16 : 28,
+            hPad,
             compactWide ? 6 : 10,
           ),
           child: Row(
@@ -1222,9 +1234,10 @@ class LibraryScreenState extends State<LibraryScreen> {
         ),
       );
     } else if (_listView) {
+      final hPad = _paneHPad(context, wide: wide);
       content = ListView.separated(
         key: viewKey,
-        padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
+        padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 28),
         itemCount: workspace.documents.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (context, index) => _wrapCardEntrance(
@@ -1237,15 +1250,16 @@ class LibraryScreenState extends State<LibraryScreen> {
         ),
       );
     } else {
+      final hPad = _paneHPad(context, wide: wide);
       content = LayoutBuilder(
         key: viewKey,
         builder: (context, constraints) {
           final delegate = _gridDelegate(
             context,
-            availableWidth: constraints.maxWidth - (wide ? 56 : 28),
+            availableWidth: constraints.maxWidth - (hPad * 2),
           );
           return GridView.builder(
-            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 6, wide ? 28 : 14, 28),
+            padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 28),
             gridDelegate: delegate,
             itemCount: workspace.documents.length,
             itemBuilder: (context, index) => _wrapCardEntrance(
@@ -2134,25 +2148,43 @@ class LibraryLocationList extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.folders,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
+        if (folders.isNotEmpty || showCreateButton) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.folders,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-            if (showCreateButton)
-              IconButton(
-                tooltip: l10n.newFolder,
-                visualDensity: VisualDensity.compact,
-                onPressed: workspace.readOnly
+              if (showCreateButton)
+                IconButton(
+                  tooltip: l10n.newFolder,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: workspace.readOnly
+                      ? null
+                      : () => _showFolderDialog(
+                          context,
+                          workspace,
+                          parentId: null,
+                          existing: null,
+                        ),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+                ),
+            ],
+          ),
+          if (folders.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                onTap: workspace.readOnly
                     ? null
                     : () => _showFolderDialog(
                         context,
@@ -2160,26 +2192,42 @@ class LibraryLocationList extends StatelessWidget {
                         parentId: null,
                         existing: null,
                       ),
-                icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.add_circle_outline,
+                        size: MeowoIconSize.xs,
+                        color: workspace.readOnly
+                            ? scheme.onSurfaceVariant
+                            : scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.newFolder,
+                        style: MeowoType.captionStyle(
+                          workspace.readOnly
+                              ? scheme.onSurfaceVariant
+                              : scheme.primary,
+                          weight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-          ],
-        ),
-        if (folders.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
-            child: Text(
-              l10n.newFolder,
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          )
-        else
-          for (final entry in folders)
-            _FolderTile(
-              workspace: workspace,
-              folder: entry.folder,
-              depth: entry.depth,
-              onChanged: onChanged,
-            ),
+            )
+          else
+            for (final entry in folders)
+              _FolderTile(
+                workspace: workspace,
+                folder: entry.folder,
+                depth: entry.depth,
+                onChanged: onChanged,
+              ),
+        ],
       ],
     );
       },

@@ -808,126 +808,131 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                l10n.todoLists,
-                style: TextStyle(
-                  fontSize: MeowoType.badge,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
+        if (todo.lists.isNotEmpty || showCreateButton) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.todoLists,
+                  style: TextStyle(
+                    fontSize: MeowoType.badge,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-            if (!todo.readOnly && showCreateButton)
-              IconButton(
-                tooltip: l10n.todoNewList,
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  onAfterSelect?.call();
-                  unawaited(_showCreateListDialog());
-                },
-                icon: const Icon(
-                  Icons.playlist_add,
-                  size: MeowoIconSize.md,
+              if (!todo.readOnly && showCreateButton)
+                IconButton(
+                  tooltip: l10n.todoNewList,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    onAfterSelect?.call();
+                    unawaited(_showCreateListDialog());
+                  },
+                  icon: const Icon(
+                    Icons.playlist_add,
+                    size: MeowoIconSize.md,
+                  ),
                 ),
-              ),
-          ],
-        ),
-        if (todo.lists.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 8, 12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(MeowoRadius.sm),
-              onTap: todo.readOnly
-                  ? null
-                  : () {
-                      onAfterSelect?.call();
-                      unawaited(_showCreateListDialog());
-                    },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.add_circle_outline,
-                      size: MeowoIconSize.xs,
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      l10n.todoNewList,
-                      style: MeowoType.captionStyle(
-                        scheme.primary,
-                        weight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          )
-        else
-          for (final list in todo.lists)
-            _TodoNavTile(
-              icon: Icons.format_list_bulleted,
-              activeIcon: Icons.format_list_bulleted,
-              dotColor: list.color != null ? Color(list.color!) : scheme.primary,
-              label: list.name,
-              count: list.activeCount,
-              selected:
-                  !_showEmbeddedView &&
-                  todo.filter == TodoSmartFilter.list &&
-                  todo.selectedListId == list.id,
-              height: stride,
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                if (_showEmbeddedView) {
-                  setState(() => _showEmbeddedView = false);
-                }
-                todo.selectList(list.id);
-                onAfterSelect?.call();
-              },
-              trailing: todo.readOnly
-                  ? null
-                  : MeowoAnchoredMenuButton<String>(
-                      icon: Icon(
-                        Icons.more_horiz,
-                        size: MeowoIconSize.sm,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      iconConstraints: MeowoControl.cardIconConstraints,
-                      padding: EdgeInsets.zero,
-                      onSelected: (v) {
-                        if (v == 'rename') {
-                          unawaited(_showCreateListDialog(existing: list));
-                        } else if (v == 'delete') {
-                          unawaited(_confirmDeleteList(list));
-                        }
+            ],
+          ),
+          if (todo.lists.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 8, 12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                onTap: todo.readOnly
+                    ? null
+                    : () {
+                        onAfterSelect?.call();
+                        unawaited(_showCreateListDialog());
                       },
-                      itemBuilder: (context) => [
-                        PopupMenuItem(
-                          value: 'rename',
-                          child: MeowoMenuRow(
-                            icon: Icons.drive_file_rename_outline,
-                            label: l10n.todoRenameList,
-                          ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.add_circle_outline,
+                        size: MeowoIconSize.xs,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.todoNewList,
+                        style: MeowoType.captionStyle(
+                          scheme.primary,
+                          weight: FontWeight.w500,
                         ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: MeowoMenuRow(
-                            icon: Icons.delete_outline,
-                            label: l10n.todoDeleteList,
-                            destructive: true,
-                          ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            for (final list in todo.lists)
+              _TodoNavTile(
+                icon: Icons.format_list_bulleted,
+                activeIcon: Icons.format_list_bulleted,
+                dotColor: list.color != null
+                    ? Color(list.color!)
+                    : scheme.primary,
+                label: list.name,
+                count: list.activeCount,
+                selected:
+                    !_showEmbeddedView &&
+                    todo.filter == TodoSmartFilter.list &&
+                    todo.selectedListId == list.id,
+                height: stride,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  if (_showEmbeddedView) {
+                    setState(() => _showEmbeddedView = false);
+                  }
+                  todo.selectList(list.id);
+                  onAfterSelect?.call();
+                },
+                trailing: todo.readOnly
+                    ? null
+                    : MeowoAnchoredMenuButton<String>(
+                        tooltip: l10n.more,
+                        icon: Icon(
+                          Icons.more_horiz,
+                          size: MeowoIconSize.sm,
+                          color: scheme.onSurfaceVariant,
                         ),
-                      ],
-                    ),
-            ),
+                        iconConstraints: MeowoControl.cardIconConstraints,
+                        padding: EdgeInsets.zero,
+                        onSelected: (v) {
+                          if (v == 'rename') {
+                            unawaited(_showCreateListDialog(existing: list));
+                          } else if (v == 'delete') {
+                            unawaited(_confirmDeleteList(list));
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'rename',
+                            child: MeowoMenuRow(
+                              icon: Icons.drive_file_rename_outline,
+                              label: l10n.todoRenameList,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: MeowoMenuRow(
+                              icon: Icons.delete_outline,
+                              label: l10n.todoDeleteList,
+                              destructive: true,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+        ],
       ],
     );
   }
