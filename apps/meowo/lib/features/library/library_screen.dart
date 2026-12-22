@@ -2877,145 +2877,148 @@ class _DocumentCard extends StatelessWidget {
       Widget? trailingActions,
       double bodyEndInset = 0.0,
     }) {
-      final allowTwoLineTitle =
-          trailingActions != null &&
-          MediaQuery.textScalerOf(context).scale(1.0) < 1.65;
       return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          crossAxisAlignment: allowTwoLineTitle
-              ? CrossAxisAlignment.start
-              : CrossAxisAlignment.center,
-          children: [
-            Expanded(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: EdgeInsetsDirectional.only(end: bodyEndInset),
+            child: Text(
+              document.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          if (author.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: bodyEndInset),
               child: Text(
-                document.title,
-                maxLines: allowTwoLineTitle ? 2 : 1,
+                author,
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall,
+                style: MeowoType.captionStyle(
+                  scheme.onSurfaceVariant,
+                  weight: FontWeight.w400,
+                ),
               ),
             ),
-            ?trailingActions,
           ],
-        ),
-        Padding(
-          padding: EdgeInsetsDirectional.only(end: bodyEndInset),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (author.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(
-                  author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MeowoType.captionStyle(
-                    scheme.onSurfaceVariant,
-                    weight: FontWeight.w400,
-                  ),
-                ),
-              ],
-              if (activeSnippet != null) ...[
-                const SizedBox(height: 4),
-                Semantics(
-                  container: true,
-                  label: l10n.searchMatchContext(activeSnippet.text),
-                  child: ExcludeSemantics(
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(text: activeSnippet.before),
-                          TextSpan(
-                            text: activeSnippet.match,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              backgroundColor: scheme.tertiaryContainer,
-                              color: scheme.onTertiaryContainer,
-                            ),
-                          ),
-                          TextSpan(text: activeSnippet.after),
-                        ],
-                      ),
-                      key: ValueKey('document-snippet-${document.id}'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.3,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 2,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
-                    style: MeowoType.captionStyle(
-                      scheme.onSurfaceVariant,
-                      weight: FontWeight.w400,
-                    ),
-                  ),
-                  Text(
-                    dateText,
-                    style: MeowoType.captionStyle(
-                      scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                      weight: FontWeight.w400,
-                      tabularFigures: true,
-                    ),
-                  ),
-                  if (folderName != null && folderName!.isNotEmpty)
-                    _buildFolderChip(context),
-                ],
-              ),
-              if (hasProgress) ...[
-                const SizedBox(height: 6),
-                Semantics(
-                  key: ValueKey('document-progress-${document.id}'),
-                  container: true,
-                  label: '${l10n.continueReading}: $progressLabel',
-                  child: ExcludeSemantics(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+          if (activeSnippet != null) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: bodyEndInset),
+              child: Semantics(
+                container: true,
+                label: l10n.searchMatchContext(activeSnippet.text),
+                child: ExcludeSemantics(
+                  child: Text.rich(
+                    TextSpan(
                       children: [
-                        Text(
-                          progressLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: MeowoType.captionStyle(
-                            scheme.primary,
-                            weight: FontWeight.w600,
-                            tabularFigures: true,
+                        TextSpan(text: activeSnippet.before),
+                        TextSpan(
+                          text: activeSnippet.match,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            backgroundColor: scheme.tertiaryContainer,
+                            color: scheme.onTertiaryContainer,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: currentPage / pageCount,
-                            minHeight: 3.5,
-                            backgroundColor: scheme.surfaceContainerHigh,
-                          ),
-                        ),
+                        TextSpan(text: activeSnippet.after),
                       ],
                     ),
+                    key: ValueKey('document-snippet-${document.id}'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.3,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Padding(
+            padding: EdgeInsetsDirectional.only(
+              end: trailingActions == null ? bodyEndInset : 0.0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '$kindLabel · ${pageCountText(l10n, document.pageCount)}',
+                        style: MeowoType.captionStyle(
+                          scheme.onSurfaceVariant,
+                          weight: FontWeight.w400,
+                        ),
+                      ),
+                      Text(
+                        dateText,
+                        style: MeowoType.captionStyle(
+                          scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                          weight: FontWeight.w400,
+                          tabularFigures: true,
+                        ),
+                      ),
+                      if (folderName != null && folderName!.isNotEmpty)
+                        _buildFolderChip(context),
+                    ],
+                  ),
+                ),
+                ?trailingActions,
               ],
-            ],
+            ),
           ),
-        ),
-      ],
-    );
+          if (hasProgress) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: bodyEndInset),
+              child: Semantics(
+                key: ValueKey('document-progress-${document.id}'),
+                container: true,
+                label: '${l10n.continueReading}: $progressLabel',
+                child: ExcludeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        progressLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: MeowoType.captionStyle(
+                          scheme.primary,
+                          weight: FontWeight.w600,
+                          tabularFigures: true,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: currentPage / pageCount,
+                          minHeight: 3.5,
+                          backgroundColor: scheme.surfaceContainerHigh,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
     }
 
     if (heroSpotlight) {

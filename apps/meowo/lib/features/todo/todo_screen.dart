@@ -104,7 +104,22 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     widget.openListsSignal?.addListener(_onExternalOpenLists);
     widget.workspace.addListener(_onWorkspaceChanged);
     widget.workspace.memoController.addListener(_onMemoChanged);
+    _lastShowEmbeddedTasks = todo.showEmbeddedTasks;
+    todo.addListener(_onTodoControllerChanged);
     _refreshEmbeddedTasks();
+  }
+
+  bool _lastShowEmbeddedTasks = false;
+
+  void _onTodoControllerChanged() {
+    if (!mounted) return;
+    final show = todo.showEmbeddedTasks;
+    if (show && !_lastShowEmbeddedTasks) {
+      _lastShowEmbeddedTasks = true;
+      _refreshEmbeddedTasks();
+    } else {
+      _lastShowEmbeddedTasks = show;
+    }
   }
 
   void _onWorkspaceChanged() {
@@ -147,6 +162,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       setState(() {
         _allEmbeddedTasks = harvested;
       });
+      todo.setOpenEmbeddedTasksCount(_openEmbeddedCount);
     }());
   }
 
@@ -228,10 +244,13 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       widget.openListsSignal?.addListener(_onExternalOpenLists);
     }
       if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.todoController.removeListener(_onTodoControllerChanged);
       oldWidget.workspace.removeListener(_onWorkspaceChanged);
       oldWidget.workspace.memoController.removeListener(_onMemoChanged);
       widget.workspace.addListener(_onWorkspaceChanged);
       widget.workspace.memoController.addListener(_onMemoChanged);
+      _lastShowEmbeddedTasks = todo.showEmbeddedTasks;
+      todo.addListener(_onTodoControllerChanged);
       _harvestCache.clear();
       if (!todo.initialized) todo.refresh();
       _search.text = todo.query;
@@ -243,6 +262,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    todo.removeListener(_onTodoControllerChanged);
     widget.workspace.removeListener(_onWorkspaceChanged);
     widget.workspace.memoController.removeListener(_onMemoChanged);
     widget.openListsSignal?.removeListener(_onExternalOpenLists);
@@ -2003,6 +2023,19 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         ],
                       ),
                     ),
+                    if (!todo.readOnly && isMyDayView) ...[
+                      IconButton(
+                        key: const ValueKey('todo-myday-suggestions-btn'),
+                        tooltip: l10n.todoSuggestions,
+                        onPressed: _openMyDaySuggestions,
+                        icon: Icon(
+                          Icons.lightbulb_outline_rounded,
+                          size: MeowoIconSize.md,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     if (!todo.readOnly &&
                         !_showEmbeddedView &&
                         displayTotalCount > 0) ...[

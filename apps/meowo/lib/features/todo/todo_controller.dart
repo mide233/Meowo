@@ -50,6 +50,15 @@ class TodoController extends ChangeNotifier {
 
   bool get initialized => _initialized;
   String get today => formatIsoDate(DateTime.now());
+  int _openEmbeddedTasksCount = 0;
+  int get openEmbeddedTasksCount => _openEmbeddedTasksCount;
+
+  void setOpenEmbeddedTasksCount(int count) {
+    final safe = count < 0 ? 0 : count;
+    if (_openEmbeddedTasksCount == safe) return;
+    _openEmbeddedTasksCount = safe;
+    _notify();
+  }
 
   List<TodoItemModel> get activeItems {
     _ensureSplitItems();

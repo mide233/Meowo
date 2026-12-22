@@ -320,7 +320,7 @@ class _TodoContextPane extends StatelessWidget {
                       icon: Icons.checklist_rtl_outlined,
                       activeIcon: Icons.checklist_rtl_rounded,
                       label: l10n.todoFromNotes,
-                      count: 0,
+                      count: todo.openEmbeddedTasksCount,
                       selected: selectedIdx == 5,
                       height: stride,
                       onTap: () => todo.setShowEmbeddedTasks(true),
