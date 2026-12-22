@@ -2791,30 +2791,11 @@ class EditorBottomBar extends StatelessWidget {
             if (!wideDock)
               ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 58),
-                child: Stack(
-                  children: [
-                    buildToolRow(),
-                    PositionedDirectional(
-                      top: 0,
-                      bottom: 0,
-                      end: 0,
-                      width: 28,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: AlignmentDirectional.centerStart,
-                              end: AlignmentDirectional.centerEnd,
-                              colors: [
-                                scheme.surface.withValues(alpha: 0.0),
-                                scheme.surface,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: MeowoHorizontalFade(
+                  fadeColor: scheme.surface,
+                  leadingWidth: 16,
+                  trailingWidth: 28,
+                  child: buildToolRow(),
                 ),
               )
             else

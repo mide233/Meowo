@@ -34,27 +34,11 @@ class _MathComposerBarState extends State<MathComposerBar> {
       };
 
   Widget _fadedHorizontalRow(Color bg, Widget scrollView) {
-    return Stack(
-      children: [
-        scrollView,
-        PositionedDirectional(
-          end: 0,
-          top: 0,
-          bottom: 0,
-          width: 18,
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: AlignmentDirectional.centerStart,
-                  end: AlignmentDirectional.centerEnd,
-                  colors: [bg.withValues(alpha: 0), bg],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
+    return MeowoHorizontalFade(
+      fadeColor: bg,
+      leadingWidth: 14,
+      trailingWidth: 20,
+      child: scrollView,
     );
   }
 

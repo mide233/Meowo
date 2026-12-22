@@ -153,9 +153,10 @@ abstract final class MeowoSurface {
   }
 }
 
-/// Zero-FBO edge fade overlay for horizontal scroll strips so clipped chips
-/// or buttons never terminate abruptly against a container or screen edge.
-class MeowoHorizontalFade extends StatelessWidget {
+/// Zero-FBO, scroll-aware edge fade overlay for horizontal scroll strips so
+/// clipped chips or buttons fade gracefully without washing out items already
+/// seated flush against the start or end boundary.
+class MeowoHorizontalFade extends StatefulWidget {
   const MeowoHorizontalFade({
     super.key,
     required this.fadeColor,
@@ -170,41 +171,88 @@ class MeowoHorizontalFade extends StatelessWidget {
   final double trailingWidth;
 
   @override
+  State<MeowoHorizontalFade> createState() => _MeowoHorizontalFadeState();
+}
+
+class _MeowoHorizontalFadeState extends State<MeowoHorizontalFade> {
+  bool _canScrollStart = false;
+  bool _canScrollEnd = true;
+
+  void _updateMetrics(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.horizontal) return;
+    final nextStart = metrics.pixels > 1.0;
+    final nextEnd = (metrics.maxScrollExtent - metrics.pixels) > 1.0;
+    if (nextStart != _canScrollStart || nextEnd != _canScrollEnd) {
+      if (mounted) {
+        setState(() {
+          _canScrollStart = nextStart;
+          _canScrollEnd = nextEnd;
+        });
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final duration = reduced ? Duration.zero : const Duration(milliseconds: 140);
+    final transparent = widget.fadeColor.withValues(alpha: 0);
     return Stack(
       children: [
-        child,
-        if (leadingWidth > 0)
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (notification) {
+            _updateMetrics(notification.metrics);
+            return false;
+          },
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              _updateMetrics(notification.metrics);
+              return false;
+            },
+            child: widget.child,
+          ),
+        ),
+        if (widget.leadingWidth > 0)
           PositionedDirectional(
             start: 0,
             top: 0,
             bottom: 0,
-            width: leadingWidth,
+            width: widget.leadingWidth,
             child: IgnorePointer(
-              child: DecoratedBox(
+              child: AnimatedContainer(
+                duration: duration,
+                curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerStart,
                     end: AlignmentDirectional.centerEnd,
-                    colors: [fadeColor, fadeColor.withValues(alpha: 0)],
+                    colors: [
+                      _canScrollStart ? widget.fadeColor : transparent,
+                      transparent,
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-        if (trailingWidth > 0)
+        if (widget.trailingWidth > 0)
           PositionedDirectional(
             end: 0,
             top: 0,
             bottom: 0,
-            width: trailingWidth,
+            width: widget.trailingWidth,
             child: IgnorePointer(
-              child: DecoratedBox(
+              child: AnimatedContainer(
+                duration: duration,
+                curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerStart,
                     end: AlignmentDirectional.centerEnd,
-                    colors: [fadeColor.withValues(alpha: 0), fadeColor],
+                    colors: [
+                      transparent,
+                      _canScrollEnd ? widget.fadeColor : transparent,
+                    ],
                   ),
                 ),
               ),

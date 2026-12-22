@@ -1071,6 +1071,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       height: chipStripHeight,
       child: MeowoHorizontalFade(
         fadeColor: MeowoSurface.pageColor(scheme),
+        leadingWidth: 20,
         trailingWidth: 26,
         child: ListView(
           scrollDirection: Axis.horizontal,
@@ -3357,26 +3358,36 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                     ),
                                   ),
                                 ),
-                                IconButton(
-                                  key: const ValueKey('todo-add-step-btn'),
-                                  tooltip: l10n.todoAddStepHint,
-                                  constraints: MeowoControl.cardIconConstraints,
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(
-                                    Icons.check,
-                                    size: MeowoIconSize.sm,
-                                    color: scheme.primary,
-                                  ),
-                                  onPressed: () {
-                                    final val = _newStep.text.trim();
-                                    if (val.isEmpty) return;
-                                    _runSafely(() {
-                                      _cachedItem = widget.controller.addStep(
-                                        item,
-                                        val,
-                                      );
-                                      _newStep.clear();
-                                    });
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _newStep,
+                                  builder: (context, value, _) {
+                                    final canAdd = value.text.trim().isNotEmpty;
+                                    return IconButton(
+                                      key: const ValueKey('todo-add-step-btn'),
+                                      tooltip: l10n.todoAddStepHint,
+                                      constraints:
+                                          MeowoControl.cardIconConstraints,
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(
+                                        Icons.check,
+                                        size: MeowoIconSize.sm,
+                                        color: canAdd
+                                            ? scheme.primary
+                                            : scheme.onSurfaceVariant
+                                                  .withValues(alpha: 0.40),
+                                      ),
+                                      onPressed: canAdd
+                                          ? () {
+                                              final val = _newStep.text.trim();
+                                              if (val.isEmpty) return;
+                                              _runSafely(() {
+                                                _cachedItem = widget.controller
+                                                    .addStep(item, val);
+                                                _newStep.clear();
+                                              });
+                                            }
+                                          : null,
+                                    );
                                   },
                                 ),
                               ],

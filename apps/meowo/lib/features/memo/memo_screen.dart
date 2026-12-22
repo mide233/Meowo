@@ -695,6 +695,7 @@ class MemoScreenState extends State<MemoScreen> {
       height: tagStripHeight,
       child: MeowoHorizontalFade(
         fadeColor: MeowoSurface.pageColor(scheme),
+        leadingWidth: 20,
         trailingWidth: 26,
         child: ListView(
           key: const ValueKey('memo-tag-filter-strip'),
