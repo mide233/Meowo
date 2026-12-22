@@ -1645,46 +1645,63 @@ class LibraryScreenState extends State<LibraryScreen> {
       color: scheme.secondaryContainer,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              Text(l10n.selectedCount(_selected.length), style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(width: 8),
-              TextButton(onPressed: _selectAll, child: Text(l10n.selectAll)),
-              TextButton(onPressed: _clearSelection, child: Text(l10n.clearSelection)),
-              if (trash) ...[
-                OutlinedButton.icon(
-                  onPressed: empty ? null : () => _guard(_bulkRestore),
-                  icon: const Icon(Icons.restore, size: 18),
-                  label: Text(l10n.restore),
+        child: MeowoHorizontalFade(
+          fadeColor: scheme.secondaryContainer,
+          leadingWidth: 14,
+          trailingWidth: 22,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsetsDirectional.only(end: 14),
+            child: Row(
+              children: [
+                Text(
+                  l10n.selectedCount(_selected.length),
+                  style: Theme.of(context).textTheme.labelLarge,
                 ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: empty ? null : () => _guard(_bulkPurge),
-                  icon: const Icon(Icons.delete_forever_outlined, size: 18),
-                  label: Text(l10n.deleteForever),
+                const SizedBox(width: 8),
+                TextButton(onPressed: _selectAll, child: Text(l10n.selectAll)),
+                TextButton(
+                  onPressed: _clearSelection,
+                  child: Text(l10n.clearSelection),
                 ),
-              ] else ...[
-                OutlinedButton.icon(
-                  onPressed: empty ? null : () => _guard(() => _bulkFavorite(!allFavorite)),
-                  icon: Icon(allFavorite ? Icons.star_outline : Icons.star, size: 18),
-                  label: Text(allFavorite ? l10n.unfavorite : l10n.favorite),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: empty ? null : () => _guard(_bulkMove),
-                  icon: const Icon(Icons.drive_file_move_outline, size: 18),
-                  label: Text(l10n.move),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: empty ? null : () => _guard(_bulkTrash),
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  label: Text(l10n.moveToTrash),
-                ),
+                if (trash) ...[
+                  OutlinedButton.icon(
+                    onPressed: empty ? null : () => _guard(_bulkRestore),
+                    icon: const Icon(Icons.restore, size: 18),
+                    label: Text(l10n.restore),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: empty ? null : () => _guard(_bulkPurge),
+                    icon: const Icon(Icons.delete_forever_outlined, size: 18),
+                    label: Text(l10n.deleteForever),
+                  ),
+                ] else ...[
+                  OutlinedButton.icon(
+                    onPressed: empty
+                        ? null
+                        : () => _guard(() => _bulkFavorite(!allFavorite)),
+                    icon: Icon(
+                      allFavorite ? Icons.star_outline : Icons.star,
+                      size: 18,
+                    ),
+                    label: Text(allFavorite ? l10n.unfavorite : l10n.favorite),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: empty ? null : () => _guard(_bulkMove),
+                    icon: const Icon(Icons.drive_file_move_outline, size: 18),
+                    label: Text(l10n.move),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: empty ? null : () => _guard(_bulkTrash),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: Text(l10n.moveToTrash),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

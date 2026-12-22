@@ -872,10 +872,25 @@ class MemoScreenState extends State<MemoScreen> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final hPad = _paneHPad(context, wide: wide);
+    final shortViewport = MediaQuery.sizeOf(context).height < 520;
+    final btnConstraints = BoxConstraints(
+      minWidth: 38,
+      minHeight: shortViewport ? 28 : 34,
+    );
     return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
+      padding: EdgeInsets.fromLTRB(
+        hPad,
+        shortViewport ? 2 : 4,
+        hPad,
+        shortViewport ? 4 : 8,
+      ),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
+        padding: EdgeInsets.fromLTRB(
+          6,
+          shortViewport ? 5 : 8,
+          8,
+          shortViewport ? 4 : 8,
+        ),
         decoration: BoxDecoration(
           color: MeowoSurface.cardColor(scheme),
           borderRadius: BorderRadius.circular(22),
@@ -1003,22 +1018,31 @@ class MemoScreenState extends State<MemoScreen> {
               alignment: Alignment.bottomCenter,
               child: SizedBox(
                 height: 36,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.only(bottom: 8, left: 6, right: 6),
-                  children: [
-                    _MiniMdChip('H1', () => _prefixComposerLine('# ')),
-                    _MiniMdChip('B', () => _wrapComposer('**', '**', 'bold')),
-                    _MiniMdChip('I', () => _wrapComposer('*', '*', 'italic')),
-                    _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
-                    _MiniMdChip('>', () => _prefixComposerLine('> ')),
-                    _MiniMdChip('•', () => _prefixComposerLine('- ')),
-                    _MiniMdChip.icon(
-                      icon: Icons.check_box_outlined,
-                      onTap: () => _prefixComposerLine('- [ ] '),
+                child: MeowoHorizontalFade(
+                  fadeColor: MeowoSurface.cardColor(scheme),
+                  leadingWidth: 12,
+                  trailingWidth: 18,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(
+                      bottom: 8,
+                      left: 6,
+                      right: 14,
                     ),
-                    _MiniMdChip('#tag', () => _insertTagIntoComposer('')),
-                  ],
+                    children: [
+                      _MiniMdChip('H1', () => _prefixComposerLine('# ')),
+                      _MiniMdChip('B', () => _wrapComposer('**', '**', 'bold')),
+                      _MiniMdChip('I', () => _wrapComposer('*', '*', 'italic')),
+                      _MiniMdChip('</>', () => _wrapComposer('`', '`', 'code')),
+                      _MiniMdChip('>', () => _prefixComposerLine('> ')),
+                      _MiniMdChip('•', () => _prefixComposerLine('- ')),
+                      _MiniMdChip.icon(
+                        icon: Icons.check_box_outlined,
+                        onTap: () => _prefixComposerLine('- [ ] '),
+                      ),
+                      _MiniMdChip('#tag', () => _insertTagIntoComposer('')),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1043,7 +1067,7 @@ class MemoScreenState extends State<MemoScreen> {
                       focusNode: _composerFocus,
                       enabled: !memoController.readOnly,
                       minLines: 1,
-                      maxLines: 5,
+                      maxLines: shortViewport ? 3 : 5,
                       keyboardType: TextInputType.multiline,
                       style: MeowoType.bodyStyle(scheme.onSurface),
                       decoration: InputDecoration(
@@ -1055,7 +1079,9 @@ class MemoScreenState extends State<MemoScreen> {
                         focusedBorder: InputBorder.none,
                         filled: false,
                         isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          vertical: shortViewport ? 7 : 10,
+                        ),
                       ),
                     ),
                   ),
@@ -1097,16 +1123,13 @@ class MemoScreenState extends State<MemoScreen> {
               ],
             ),
             if (!memoController.readOnly) ...[
-              const SizedBox(height: 2),
+              if (!shortViewport) const SizedBox(height: 2),
               Row(
                 children: [
                   IconButton(
                     key: const ValueKey('memo-composer-image-btn'),
                     tooltip: l10n.memoAddImage,
-                    constraints: const BoxConstraints(
-                      minWidth: 38,
-                      minHeight: 34,
-                    ),
+                    constraints: btnConstraints,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _pickAttachment(imageOnly: true),
@@ -1118,10 +1141,7 @@ class MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-sketch-btn'),
                     tooltip: l10n.memoSketchAction,
-                    constraints: const BoxConstraints(
-                      minWidth: 38,
-                      minHeight: 34,
-                    ),
+                    constraints: btnConstraints,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: _openSketchPad,
@@ -1133,10 +1153,7 @@ class MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-file-btn'),
                     tooltip: l10n.memoAddAttachment,
-                    constraints: const BoxConstraints(
-                      minWidth: 38,
-                      minHeight: 34,
-                    ),
+                    constraints: btnConstraints,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _pickAttachment(imageOnly: false),
@@ -1150,10 +1167,7 @@ class MemoScreenState extends State<MemoScreen> {
                       key: const ValueKey('memo-composer-tag-btn'),
                       tooltip: l10n.memoInsertTag,
                       visualDensity: VisualDensity.compact,
-                      iconConstraints: const BoxConstraints(
-                        minWidth: 38,
-                        minHeight: 34,
-                      ),
+                      iconConstraints: btnConstraints,
                       icon: const Icon(
                         Icons.tag_rounded,
                         size: MeowoIconSize.md,
@@ -1179,10 +1193,7 @@ class MemoScreenState extends State<MemoScreen> {
                     IconButton(
                       key: const ValueKey('memo-composer-tag-btn'),
                       tooltip: l10n.memoInsertTag,
-                      constraints: const BoxConstraints(
-                        minWidth: 38,
-                        minHeight: 34,
-                      ),
+                      constraints: btnConstraints,
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _insertTagIntoComposer(''),
@@ -1194,10 +1205,7 @@ class MemoScreenState extends State<MemoScreen> {
                   IconButton(
                     key: const ValueKey('memo-composer-md-toggle'),
                     tooltip: l10n.memoMarkdownBar,
-                    constraints: const BoxConstraints(
-                      minWidth: 38,
-                      minHeight: 34,
-                    ),
+                    constraints: btnConstraints,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     onPressed: () =>
@@ -1227,6 +1235,7 @@ class MemoScreenState extends State<MemoScreen> {
     final wide = !widget.showWideSidebar ||
         (widget.showPortraitChrome && width >= 900);
     final compactWide = width < 960;
+    final shortViewport = MediaQuery.sizeOf(context).height < 520;
     final hPad = _paneHPad(context, wide: wide);
 
     return ListenableBuilder(
@@ -1262,9 +1271,9 @@ class MemoScreenState extends State<MemoScreen> {
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     hPad,
-                    compactWide ? 12 : 22,
+                    shortViewport ? 8 : (compactWide ? 12 : 22),
                     hPad,
-                    compactWide ? 6 : 10,
+                    shortViewport ? 4 : (compactWide ? 6 : 10),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -1575,7 +1584,12 @@ class MemoScreenState extends State<MemoScreen> {
                       )
                     : ListView.builder(
                         controller: _scroll,
-                        padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 16),
+                        padding: EdgeInsets.fromLTRB(
+                          hPad,
+                          shortViewport ? 2 : 4,
+                          hPad,
+                          shortViewport ? 8 : 16,
+                        ),
                         itemCount:
                             entries.length + (memoController.hasMore ? 1 : 0),
                         itemBuilder: (context, rawIndex) {
@@ -1612,7 +1626,9 @@ class MemoScreenState extends State<MemoScreen> {
                           final entry = entries[index];
                           if (entry.dayLabel != null) {
                             return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              padding: EdgeInsets.symmetric(
+                                vertical: shortViewport ? 5 : 10,
+                              ),
                               child: Center(
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(

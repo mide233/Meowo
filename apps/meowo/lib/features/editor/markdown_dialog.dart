@@ -7,6 +7,7 @@ import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
+import '../../ui/surfaces.dart';
 import 'markdown_stats.dart';
 import 'math_composer_bar.dart';
 import 'wiki_link_helper.dart';
@@ -111,42 +112,52 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
       );
     }
 
-    return SingleChildScrollView(
-      key: const ValueKey('markdown-format-bar'),
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          btn('h1', 'H1', () => _prefixLine('# ')),
-          btn('h2', 'H2', () => _prefixLine('## ')),
-          btn('bold', 'B', () => _wrapSelection('**', '**', 'bold')),
-          btn('italic', 'I', () => _wrapSelection('*', '*', 'italic')),
-          btn('code', '</>', () => _wrapSelection('`', '`', 'code')),
-          btn('quote', '>', () => _prefixLine('> ')),
-          btn('list', '•', () => _prefixLine('- ')),
-          btn('task', '☑', () => _prefixLine('- [ ] ')),
-          btn('math', r'$x^2$', () => _wrapSelection(r'$', r'$', r'E = mc^2')),
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: FilterChip(
-              key: const ValueKey('md-fmt-math-bar'),
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              showCheckmark: false,
-              selected: _showMathBar,
-              label: Text(
-                '∑ ${context.l10n.mathComposerToggle}',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+    return MeowoHorizontalFade(
+      fadeColor: MeowoSurface.floatingColor(scheme),
+      leadingWidth: 14,
+      trailingWidth: 20,
+      child: SingleChildScrollView(
+        key: const ValueKey('markdown-format-bar'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsetsDirectional.fromSTEB(0, 0, 14, 8),
+        child: Row(
+          children: [
+            btn('h1', 'H1', () => _prefixLine('# ')),
+            btn('h2', 'H2', () => _prefixLine('## ')),
+            btn('bold', 'B', () => _wrapSelection('**', '**', 'bold')),
+            btn('italic', 'I', () => _wrapSelection('*', '*', 'italic')),
+            btn('code', '</>', () => _wrapSelection('`', '`', 'code')),
+            btn('quote', '>', () => _prefixLine('> ')),
+            btn('list', '•', () => _prefixLine('- ')),
+            btn('task', '☑', () => _prefixLine('- [ ] ')),
+            btn('math', r'$x^2$', () => _wrapSelection(r'$', r'$', r'E = mc^2')),
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilterChip(
+                key: const ValueKey('md-fmt-math-bar'),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                showCheckmark: false,
+                selected: _showMathBar,
+                label: Text(
+                  '∑ ${context.l10n.mathComposerToggle}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onSelected: (v) => setState(() => _showMathBar = v),
               ),
-              onSelected: (v) => setState(() => _showMathBar = v),
             ),
-          ),
-          btn(
-            'table',
-            '⊞',
-            () => _prefixLine('| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n'),
-          ),
-        ],
+            btn(
+              'table',
+              '⊞',
+              () => _prefixLine(
+                '| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n',
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
