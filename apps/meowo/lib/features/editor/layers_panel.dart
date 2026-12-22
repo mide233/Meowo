@@ -212,22 +212,38 @@ class LayersPanel extends StatelessWidget {
                                     }
                                   },
                                   itemBuilder: (context) => [
-                                    PopupMenuItem(value: 'rename', child: Text(l10n.layerRename)),
+                                    PopupMenuItem(
+                                      value: 'rename',
+                                      child: MeowoMenuRow(
+                                        icon: Icons.drive_file_rename_outline,
+                                        label: l10n.layerRename,
+                                      ),
+                                    ),
                                     PopupMenuItem(
                                       value: 'up',
                                       enabled: canMoveUp,
-                                      child: Text(l10n.layerMoveUp),
+                                      child: MeowoMenuRow(
+                                        icon: Icons.arrow_upward_rounded,
+                                        label: l10n.layerMoveUp,
+                                      ),
                                     ),
                                     PopupMenuItem(
                                       value: 'down',
                                       enabled: canMoveDown,
-                                      child: Text(l10n.layerMoveDown),
+                                      child: MeowoMenuRow(
+                                        icon: Icons.arrow_downward_rounded,
+                                        label: l10n.layerMoveDown,
+                                      ),
                                     ),
                                     const PopupMenuDivider(),
                                     PopupMenuItem(
                                       value: 'delete',
                                       enabled: canDelete,
-                                      child: Text(l10n.layerDelete),
+                                      child: MeowoMenuRow(
+                                        icon: Icons.delete_outline,
+                                        label: l10n.layerDelete,
+                                        destructive: true,
+                                      ),
                                     ),
                                   ],
                                 ),

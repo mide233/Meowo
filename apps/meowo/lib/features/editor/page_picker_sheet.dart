@@ -297,6 +297,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
       initialBackground: controller.meta.isBook
           ? PageBackground.blank
           : controller.meta.paper.background,
+      isInfinite: controller.meta.isInfinite,
     );
     if (choice == null || !mounted) return;
     setState(() => _errorText = null);
@@ -464,6 +465,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         final result = await showPageBackgroundDialog(
           context,
           initial: initial,
+          isInfinite: controller.meta.isInfinite,
         );
         if (result == null ||
             !mounted ||

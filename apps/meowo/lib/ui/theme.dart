@@ -378,6 +378,7 @@ abstract final class MeowoTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
       chipTheme: ChipThemeData(
+        showCheckmark: false,
         backgroundColor: scheme.surfaceContainerHigh,
         selectedColor: scheme.primaryContainer,
         checkmarkColor: scheme.onPrimaryContainer,

@@ -35,7 +35,7 @@ class AudioNotesBar extends StatelessWidget {
 
         return Material(
           key: const ValueKey('audio-notes-bar'),
-          color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.97),
+          color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
           elevation: 6,
           shadowColor: scheme.shadow.withValues(alpha: 0.22),
           shape: RoundedRectangleBorder(
@@ -234,9 +234,12 @@ class AudioNotesBar extends StatelessWidget {
       tooltip: audio.isPlaying ? l10n.audioPause : l10n.audioPlay,
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       onPressed: () => unawaited(audio.togglePlayPause()),
-      icon: Icon(
-        audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        size: 20,
+      icon: MeowoIconSwap(
+        child: Icon(
+          audio.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          key: ValueKey(audio.isPlaying),
+          size: 20,
+        ),
       ),
     );
 

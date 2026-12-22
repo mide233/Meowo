@@ -4,6 +4,15 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
 
+/// Paper backgrounds natively rendered by `paintInfiniteBackdrop`.
+const List<PageBackground> kInfinitePageBackgrounds = <PageBackground>[
+  PageBackground.blank,
+  PageBackground.ruled,
+  PageBackground.grid,
+  PageBackground.dotted,
+  PageBackground.isometric,
+];
+
 String pageBackgroundLabel(AppLocalizations l10n, PageBackground background) {
   return switch (background) {
     PageBackground.blank => l10n.bgBlank,
@@ -22,6 +31,7 @@ Future<PageBackground?> showPageBackgroundDialog(
   required PageBackground initial,
   PaperTone? initialTone,
   ValueChanged<PaperTone>? onToneChanged,
+  bool isInfinite = false,
 }) {
   return showMeowoDialog<PageBackground>(
     context: context,
@@ -29,6 +39,7 @@ Future<PageBackground?> showPageBackgroundDialog(
       initial: initial,
       initialTone: initialTone,
       onToneChanged: onToneChanged,
+      isInfinite: isInfinite,
     ),
   );
 }
@@ -38,18 +49,23 @@ class _PageBackgroundDialog extends StatefulWidget {
     required this.initial,
     this.initialTone,
     this.onToneChanged,
+    this.isInfinite = false,
   });
 
   final PageBackground initial;
   final PaperTone? initialTone;
   final ValueChanged<PaperTone>? onToneChanged;
+  final bool isInfinite;
 
   @override
   State<_PageBackgroundDialog> createState() => _PageBackgroundDialogState();
 }
 
 class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
-  late PageBackground _background = widget.initial;
+  late PageBackground _background =
+      widget.isInfinite && !kInfinitePageBackgrounds.contains(widget.initial)
+          ? PageBackground.blank
+          : widget.initial;
   late PaperTone _tone = widget.initialTone ?? PaperTone.paper;
 
   String _toneLabel(AppLocalizations l10n, PaperTone tone) => switch (tone) {
@@ -134,7 +150,10 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final background in PageBackground.values)
+                for (final background
+                    in widget.isInfinite
+                        ? kInfinitePageBackgrounds
+                        : PageBackground.values)
                   ChoiceChip(
                     key: ValueKey('page-bg-${background.name}'),
                     label: Text(pageBackgroundLabel(l10n, background)),

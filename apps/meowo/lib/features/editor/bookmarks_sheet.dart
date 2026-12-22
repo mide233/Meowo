@@ -404,17 +404,25 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
 Future<({String placement, PageBackground background})?> showInsertNotePageDialog(
   BuildContext context, {
   PageBackground initialBackground = PageBackground.blank,
+  bool isInfinite = false,
 }) {
   return showMeowoDialog<({String placement, PageBackground background})>(
     context: context,
-    builder: (context) => _InsertNotePageDialog(initialBackground: initialBackground),
+    builder: (context) => _InsertNotePageDialog(
+      initialBackground: initialBackground,
+      isInfinite: isInfinite,
+    ),
   );
 }
 
 class _InsertNotePageDialog extends StatefulWidget {
-  const _InsertNotePageDialog({required this.initialBackground});
+  const _InsertNotePageDialog({
+    required this.initialBackground,
+    this.isInfinite = false,
+  });
 
   final PageBackground initialBackground;
+  final bool isInfinite;
 
   @override
   State<_InsertNotePageDialog> createState() => _InsertNotePageDialogState();
@@ -422,13 +430,20 @@ class _InsertNotePageDialog extends StatefulWidget {
 
 class _InsertNotePageDialogState extends State<_InsertNotePageDialog> {
   String _placement = 'afterCurrent';
-  late PageBackground _background = widget.initialBackground;
+  late PageBackground _background =
+      widget.isInfinite &&
+              !kInfinitePageBackgrounds.contains(widget.initialBackground)
+          ? PageBackground.blank
+          : widget.initialBackground;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final backgrounds = widget.isInfinite
+        ? kInfinitePageBackgrounds
+        : PageBackground.values;
     return AlertDialog(
-      title: Text(l10n.addNotePage),
+      title: Text(widget.isInfinite ? l10n.infiniteAddSheet : l10n.addNotePage),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -440,7 +455,7 @@ class _InsertNotePageDialogState extends State<_InsertNotePageDialog> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final background in PageBackground.values)
+                for (final background in backgrounds)
                   ChoiceChip(
                     key: ValueKey('insert-bg-${background.name}'),
                     label: Text(pageBackgroundLabel(l10n, background)),
@@ -449,8 +464,10 @@ class _InsertNotePageDialogState extends State<_InsertNotePageDialog> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(l10n.insertNotePageBody),
+            if (!widget.isInfinite) ...[
+              const SizedBox(height: 12),
+              Text(l10n.insertNotePageBody),
+            ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -483,7 +500,7 @@ class _InsertNotePageDialogState extends State<_InsertNotePageDialog> {
           onPressed: () => Navigator.of(context).pop(
             (placement: _placement, background: _background),
           ),
-          child: Text(l10n.addPage),
+          child: Text(widget.isInfinite ? l10n.create : l10n.addPage),
         ),
       ],
     );

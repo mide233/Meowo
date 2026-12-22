@@ -3607,6 +3607,7 @@ class EditorScreenState extends State<EditorScreen>
       initial: page.background,
       initialTone: controller.paperTone,
       onToneChanged: controller.setPaperTone,
+      isInfinite: controller.meta.isInfinite,
     );
     if (result == null ||
         !mounted ||
