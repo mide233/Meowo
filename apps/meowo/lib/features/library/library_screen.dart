@@ -415,8 +415,10 @@ class LibraryScreenState extends State<LibraryScreen> {
           final scheme = Theme.of(context).colorScheme;
           return Column(
             children: [
-              SizedBox(
-                height: MeowoControl.inspectorHeaderHeight,
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: MeowoControl.inspectorHeaderHeight,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
                   child: Row(
@@ -449,6 +451,7 @@ class LibraryScreenState extends State<LibraryScreen> {
                           label: Text(l10n.newFolder),
                         ),
                       IconButton(
+                        tooltip: l10n.close,
                         constraints: MeowoControl.toolbarIconConstraints,
                         icon: const Icon(Icons.close, size: MeowoIconSize.md),
                         onPressed: () => Navigator.of(sheetContext).pop(),
@@ -1521,10 +1524,12 @@ class LibraryScreenState extends State<LibraryScreen> {
         ],
       ],
       child: Container(
-        height: MeowoControl.compactHeight,
+        constraints: const BoxConstraints(
+          minHeight: MeowoControl.compactHeight,
+        ),
         padding: compact
-            ? const EdgeInsets.symmetric(horizontal: 9)
-            : const EdgeInsetsDirectional.fromSTEB(10, 0, 14, 0),
+            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 6)
+            : const EdgeInsetsDirectional.fromSTEB(10, 6, 14, 6),
         decoration: ShapeDecoration(
           color: workspace.readOnly
               ? Theme.of(context).colorScheme.surfaceContainerHighest
@@ -1725,7 +1730,7 @@ class LibraryScreenState extends State<LibraryScreen> {
 
   Future<String?> _pickFolderDialog({String? title}) async {
     final l10n = context.l10n;
-    final result = await showDialog<String>(
+    final result = await showMeowoDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(title ?? l10n.moveToFolder),
@@ -1836,7 +1841,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         if (!mounted) return;
         final exists = destination.exists;
         if (exists) {
-          final overwrite = await showDialog<bool>(
+          final overwrite = await showMeowoDialog<bool>(
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: Text(l10n.exportOverwriteTitle),
@@ -1927,7 +1932,7 @@ class LibraryScreenState extends State<LibraryScreen> {
   Future<void> _createDialog(DocumentKind kind) async {
     if (workspace.readOnly) return;
     final l10n = context.l10n;
-    final spec = await showDialog<_NewDocumentSpec>(
+    final spec = await showMeowoDialog<_NewDocumentSpec>(
       context: context,
       builder: (context) => _CreateDocumentDialog(kind: kind),
     );
@@ -1991,7 +1996,7 @@ class LibraryScreenState extends State<LibraryScreen> {
         if (probe == null || !mounted) return;
         final pageCount = probe.pageCount;
         if (pageCount > 500) {
-          final proceed = await showDialog<bool>(
+          final proceed = await showMeowoDialog<bool>(
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: Text(l10n.importManyPagesTitle),
@@ -2478,7 +2483,7 @@ class _FolderTile extends StatelessWidget {
 
   Future<void> _deleteFolder(BuildContext context) async {
     final l10n = context.l10n;
-    final result = await showDialog<bool>(
+    final result = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.deleteFolder),
@@ -3956,6 +3961,7 @@ class _PaperTemplateCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Tooltip(
       message: label,
+      excludeFromSemantics: true,
       child: ChoiceChip(
         key: ValueKey('paper-template-${background.name}'),
         selected: selected,
@@ -3988,7 +3994,10 @@ class _PaperTemplateCard extends StatelessWidget {
                         width: 54,
                         height: 66,
                         child: CustomPaint(
-                          painter: _PaperTemplatePreviewPainter(background),
+                          painter: _PaperTemplatePreviewPainter(
+                            background,
+                            borderColor: MeowoSurface.dividerColor(scheme),
+                          ),
                         ),
                       ),
                     ),
@@ -4034,9 +4043,13 @@ class _PaperTemplateCard extends StatelessWidget {
 }
 
 class _PaperTemplatePreviewPainter extends CustomPainter {
-  const _PaperTemplatePreviewPainter(this.background);
+  const _PaperTemplatePreviewPainter(
+    this.background, {
+    required this.borderColor,
+  });
 
   final PageBackground background;
+  final Color borderColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -4054,7 +4067,7 @@ class _PaperTemplatePreviewPainter extends CustomPainter {
     canvas.drawRect(
       Offset.zero & size,
       Paint()
-        ..color = const Color(0x22000000)
+        ..color = borderColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.75,
     );
@@ -4062,5 +4075,6 @@ class _PaperTemplatePreviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PaperTemplatePreviewPainter oldDelegate) =>
-      oldDelegate.background != background;
+      oldDelegate.background != background ||
+      oldDelegate.borderColor != borderColor;
 }

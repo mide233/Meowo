@@ -390,7 +390,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   Future<void> _confirmDeletePage(PageSummary page, int index) async {
     if (controller.readOnly) return;
     final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.deletePage),
@@ -1585,13 +1585,13 @@ class _PageTileState extends State<_PageTile> {
     }
 
     Widget buildActionMenu() {
-      return PopupMenuButton<String>(
+      return MeowoAnchoredMenuButton<String>(
         key: ValueKey('page-actions-${summary.id}'),
         tooltip: l10n.pageActions,
         padding: EdgeInsets.zero,
+        icon: const Icon(Icons.more_vert),
         iconSize: 18,
-        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-        popUpAnimationStyle: MeowoMotion.menuAnimationStyle,
+        iconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
         onSelected: widget.onAction,
         itemBuilder: (context) {
           final isBook = widget.controller.meta.isBook;

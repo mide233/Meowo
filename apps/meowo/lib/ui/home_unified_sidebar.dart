@@ -205,19 +205,21 @@ class _PrimarySectionSwitcher extends StatelessWidget {
                         onSelected(item.section);
                       },
                       child: Center(
-                        child: Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                fontWeight: section == item.section
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: section == item.section
-                                    ? scheme.onSurface
-                                    : scheme.onSurfaceVariant,
-                              ),
+                        child: ExcludeSemantics(
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  fontWeight: section == item.section
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: section == item.section
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant,
+                                ),
+                          ),
                         ),
                       ),
                     ),
@@ -511,8 +513,8 @@ class _SidebarRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final fg = selected ? scheme.onSecondaryContainer : scheme.onSurface;
-    return SizedBox(
-      height: height,
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: height),
       child: Material(
         color: selected
             ? scheme.secondaryContainer.withValues(alpha: 0.72)

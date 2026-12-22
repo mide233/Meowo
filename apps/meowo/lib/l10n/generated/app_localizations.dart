@@ -5275,6 +5275,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Back to top-left origin'**
   String get infiniteResetOrigin;
+
+  /// No description provided for @outlineExpand.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand section'**
+  String get outlineExpand;
+
+  /// No description provided for @outlineCollapse.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse section'**
+  String get outlineCollapse;
 }
 
 class _AppLocalizationsDelegate

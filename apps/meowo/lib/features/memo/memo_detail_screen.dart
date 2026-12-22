@@ -796,7 +796,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
             children: [
               // Unified 48dp Editor-style top chrome bar
               Container(
-                height: MeowoControl.topBarHeight,
+                constraints: const BoxConstraints(
+                  minHeight: MeowoControl.topBarHeight,
+                ),
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 decoration: BoxDecoration(
                   color: MeowoSurface.chromeColor(scheme),
@@ -810,6 +812,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 child: Row(
                   children: [
                     IconButton(
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).backButtonTooltip,
                       constraints: MeowoControl.toolbarIconConstraints,
                       icon: const Icon(
                         Icons.arrow_back,

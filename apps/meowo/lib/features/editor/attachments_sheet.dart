@@ -165,7 +165,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
     final assetId = asset.id;
     final assetName = asset.name;
     final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.delete),

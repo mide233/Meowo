@@ -638,7 +638,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                             key: const ValueKey(
                                               'zoom-window-zoom-out',
                                             ),
-                                            tooltip: '-',
+                                            tooltip: '${l10n.zoom} -',
                                             icon: Icons.remove,
                                             size: 16,
                                             onPressed: zoomScale > 1.5
@@ -671,7 +671,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                             key: const ValueKey(
                                               'zoom-window-zoom-in',
                                             ),
-                                            tooltip: '+',
+                                            tooltip: '${l10n.zoom} +',
                                             icon: Icons.add,
                                             size: 16,
                                             onPressed: zoomScale < 6.0

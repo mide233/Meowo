@@ -2591,7 +2591,9 @@ class CanvasViewState extends State<CanvasView>
                   ),
                   child: Center(
                     child: AnimatedContainer(
-                      duration: MeowoMotion.exitFast,
+                      duration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.exitFast,
                       constraints: BoxConstraints(
                         minWidth: isFolded ? 22 : 16,
                         minHeight: isFolded ? 18 : 16,

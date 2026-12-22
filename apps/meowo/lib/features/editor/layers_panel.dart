@@ -43,8 +43,10 @@ class LayersPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: MeowoControl.inspectorHeaderHeight,
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: MeowoControl.inspectorHeaderHeight,
+                ),
                 child: Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 6, 0),
                   child: Row(

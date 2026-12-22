@@ -3,6 +3,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
@@ -215,7 +216,7 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
               ),
             ),
             if (stats.headings.isNotEmpty)
-              PopupMenuButton<int>(
+              MeowoAnchoredMenuButton<int>(
                 key: const ValueKey('markdown-headings-menu'),
                 tooltip: l10n.markdownHeadingsCount(stats.headings.length),
                 onSelected: (offset) {

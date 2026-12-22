@@ -315,20 +315,30 @@ abstract final class MeowoTheme {
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: isLight
-            ? scheme.surfaceContainer
-            : scheme.surfaceContainer,
+        backgroundColor: floatingFill,
         surfaceTintColor: Colors.transparent,
-        dragHandleColor: scheme.onSurface.withValues(alpha: 0.22),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        dragHandleColor: scheme.onSurface.withValues(alpha: 0.26),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          side: isLight
+              ? BorderSide.none
+              : BorderSide(
+                  color: Colors.white.withValues(alpha: 0.09),
+                  width: 0.85,
+                ),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: floatingFill,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(24)),
+          side: isLight
+              ? BorderSide.none
+              : BorderSide(
+                  color: Colors.white.withValues(alpha: 0.09),
+                  width: 0.85,
+                ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(

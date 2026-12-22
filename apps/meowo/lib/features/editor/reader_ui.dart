@@ -957,6 +957,7 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                       decoration: BoxDecoration(
                         color: MeowoSurface.floatingColor(scheme),
                         borderRadius: BorderRadius.circular(16),
+                        border: MeowoSurface.hairlineBorder(context),
                         boxShadow: MeowoSurface.elevatedShadows(
                           context,
                           floating: true,
@@ -974,7 +975,11 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                 fit: StackFit.expand,
                                 children: [
                                   ColoredBox(
-                                    color: Colors.white,
+                                    color: scrubThumb != null
+                                        ? controller
+                                              .readingTheme
+                                              .pageBackdropColor
+                                        : MeowoSurface.blockColor(scheme),
                                     child: scrubThumb != null
                                         ? RawImage(
                                             image: scrubThumb,
@@ -1454,7 +1459,7 @@ class _MeowoExpressiveScrubberTrackState
 }
 
 Future<void> showExternalLinkDialog(BuildContext context, String url) {
-  return showDialog<void>(
+  return showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => _ExternalLinkDialog(url: url),
   );
@@ -1616,6 +1621,7 @@ class _ReaderThemeSwatchRow extends StatelessWidget {
         : scheme.primary;
     return Tooltip(
       message: label,
+      excludeFromSemantics: true,
       child: Semantics(
         button: true,
         selected: selected,
@@ -1627,20 +1633,28 @@ class _ReaderThemeSwatchRow extends StatelessWidget {
             unawaited(HapticFeedback.selectionClick());
             onSelect(theme);
           },
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: fill,
-              border: Border.all(
-                color: selected ? scheme.primary : scheme.outlineVariant,
-                width: selected ? 2.2 : 1.0,
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: fill,
+                  border: Border.all(
+                    color: selected
+                        ? scheme.primary
+                        : MeowoSurface.dividerColor(scheme),
+                    width: selected ? 2.2 : 1.0,
+                  ),
+                ),
+                child: selected
+                    ? Icon(Icons.check, size: 15, color: checkColor)
+                    : null,
               ),
             ),
-            child: selected
-                ? Icon(Icons.check, size: 15, color: checkColor)
-                : null,
           ),
         ),
       ),
@@ -1715,42 +1729,45 @@ class _ReaderLayoutSelectorRow extends StatelessWidget {
                       unawaited(HapticFeedback.selectionClick());
                       onSelect(item.layout);
                     },
-                    child: Opacity(
-                      opacity: item.dimmed ? 0.55 : 1.0,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 7,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              item.icon,
-                              size: 15,
-                              color: current == item.layout
-                                  ? scheme.onPrimaryContainer
-                                  : scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            item.icon,
+                            size: 15,
+                            color: (current == item.layout
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurfaceVariant)
+                                .withValues(alpha: item.dimmed ? 0.55 : 1.0),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: ExcludeSemantics(
                               child: Text(
                                 item.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: MeowoType.captionStyle(
-                                  current == item.layout
-                                      ? scheme.onPrimaryContainer
-                                      : scheme.onSurface,
+                                  (current == item.layout
+                                          ? scheme.onPrimaryContainer
+                                          : scheme.onSurface)
+                                      .withValues(
+                                        alpha: item.dimmed ? 0.55 : 1.0,
+                                      ),
                                   weight: current == item.layout
                                       ? FontWeight.w600
                                       : FontWeight.w500,
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

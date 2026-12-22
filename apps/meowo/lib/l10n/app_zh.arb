@@ -1152,6 +1152,8 @@
   "renamePage": "重命名页面",
   "sheetNameHint": "画纸名称（留空使用默认名称）",
   "infiniteResetOrigin": "回到左上角原点",
+  "outlineExpand": "展开章节",
+  "outlineCollapse": "折叠章节",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

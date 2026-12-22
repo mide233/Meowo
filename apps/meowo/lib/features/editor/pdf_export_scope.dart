@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/export_models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 
 /// Stable key for a scope choice chip in [PdfExportScopeDialog].
 ValueKey<String> pdfExportScopeChipKey(PdfExportScope scope) =>
@@ -70,7 +71,7 @@ Future<PdfExportOptionsResult?> showPdfExportOptionsDialog(
 }) {
   final pageSnapshot = List<PdfExportPageSnapshot>.unmodifiable(pages);
   final bookmarkSnapshot = Set<String>.unmodifiable(bookmarkedPageIds);
-  return showDialog<PdfExportOptionsResult>(
+  return showMeowoDialog<PdfExportOptionsResult>(
     context: context,
     builder: (context) => PdfExportScopeDialog(
       pages: pageSnapshot,

@@ -1152,6 +1152,8 @@
   "renamePage": "Rename page",
   "sheetNameHint": "Sheet name (leave empty for default)",
   "infiniteResetOrigin": "Back to top-left origin",
+  "outlineExpand": "Expand section",
+  "outlineCollapse": "Collapse section",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

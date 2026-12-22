@@ -1175,7 +1175,7 @@ class SelectionBar extends StatelessWidget {
                       icon: const Icon(Icons.open_in_new, size: 19),
                     ),
                   if (controller.hasSelectedStroke && canEdit) ...[
-                    PopupMenuButton<Color>(
+                    MeowoAnchoredMenuButton<Color>(
                       key: const ValueKey('selection-stroke-color'),
                       tooltip: l10n.recolorStrokes,
                       padding: EdgeInsets.zero,
@@ -1211,7 +1211,7 @@ class SelectionBar extends StatelessWidget {
                           ),
                       ],
                     ),
-                    PopupMenuButton<String>(
+                    MeowoAnchoredMenuButton<String>(
                       key: const ValueKey('selection-stroke-style'),
                       tooltip: l10n.strokeStyle,
                       padding: EdgeInsets.zero,
@@ -1333,7 +1333,7 @@ class SelectionBar extends StatelessWidget {
                         size: 19,
                       ),
                     ),
-                  PopupMenuButton<String>(
+                  MeowoAnchoredMenuButton<String>(
                     key: const ValueKey('selection-arrange'),
                     tooltip: l10n.arrangeSelection,
                     padding: EdgeInsets.zero,
@@ -1511,19 +1511,19 @@ class TextSelectionBar extends StatelessWidget {
                                         : null,
                                     child: Padding(
                                       padding: const EdgeInsets.all(6),
-                                      child: Opacity(
-                                        opacity: canHighlight ? 1.0 : 0.35,
-                                        child: Container(
-                                          width: 20,
-                                          height: 20,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: quickColors[i],
-                                            border: Border.all(
-                                              color: scheme.onSurface
-                                                  .withValues(alpha: 0.25),
-                                              width: 1.2,
+                                      child: Container(
+                                        width: 20,
+                                        height: 20,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: quickColors[i].withValues(
+                                            alpha: canHighlight ? 1.0 : 0.35,
+                                          ),
+                                          border: Border.all(
+                                            color: scheme.onSurface.withValues(
+                                              alpha: canHighlight ? 0.25 : 0.12,
                                             ),
+                                            width: 1.2,
                                           ),
                                         ),
                                       ),
@@ -1671,11 +1671,11 @@ class EditorBottomBar extends StatelessWidget {
     }
 
     Widget buildPageMoreMenu() {
-      return PopupMenuButton<String>(
+      return MeowoAnchoredMenuButton<String>(
         tooltip: l10n.more,
         icon: const Icon(Icons.more_horiz, size: 19),
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        iconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
         onSelected: (value) {
           switch (value) {
             case 'add':
@@ -2022,7 +2022,7 @@ class EditorBottomBar extends StatelessWidget {
                           icon: const Icon(Icons.straighten_rounded, size: 20),
                         ),
                       ),
-                      PopupMenuButton<String>(
+                      MeowoAnchoredMenuButton<String>(
                         key: const ValueKey('shape-kind-menu'),
                         tooltip: l10n.shapeKind,
                         padding: EdgeInsets.zero,
@@ -2181,7 +2181,7 @@ class EditorBottomBar extends StatelessWidget {
                           listenable: controller.brushState,
                           builder: (context, _) {
                             final currentBrush = controller.brushState.penBrush;
-                            return PopupMenuButton<BrushKind>(
+                            return MeowoAnchoredMenuButton<BrushKind>(
                               key: const ValueKey('pen-brush-kind'),
                               tooltip: l10n.brushKind,
                               padding: EdgeInsets.zero,
@@ -2316,7 +2316,7 @@ class EditorBottomBar extends StatelessWidget {
                       ),
                     ],
                     if (controller.tool == EditorTool.eraser)
-                      PopupMenuButton<String>(
+                      MeowoAnchoredMenuButton<String>(
                         key: const ValueKey('eraser-options-menu'),
                         tooltip: l10n.toolEraser,
                         icon: const Icon(Icons.tune, size: 20),
@@ -2460,7 +2460,7 @@ class EditorBottomBar extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 22, child: VerticalDivider(width: 18)),
-                    PopupMenuButton<String>(
+                    MeowoAnchoredMenuButton<String>(
                       tooltip: l10n.insertMenu,
                       onSelected: (value) {
                         switch (value) {
@@ -3798,7 +3798,7 @@ Future<void> showDocumentDetailsDialog(
     );
   }
 
-  return showDialog<void>(
+  return showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Row(

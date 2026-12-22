@@ -2778,4 +2778,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get infiniteResetOrigin => '回到左上角原点';
+
+  @override
+  String get outlineExpand => '展开章节';
+
+  @override
+  String get outlineCollapse => '折叠章节';
 }

@@ -406,7 +406,9 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
                             border: Border.all(
                               color: _color == _palette[idx]
                                   ? scheme.primary
-                                  : scheme.outlineVariant,
+                                  : (scheme.brightness == Brightness.dark
+                                        ? Colors.white.withValues(alpha: 0.24)
+                                        : scheme.outlineVariant),
                               width: _color == _palette[idx] ? 2.5 : 1,
                             ),
                           ),

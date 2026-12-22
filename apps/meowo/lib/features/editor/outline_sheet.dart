@@ -162,6 +162,9 @@ class _OutlineSheetState extends State<OutlineSheet> {
                   if (hasChildren)
                     IconButton(
                       key: ValueKey('outline-toggle-$path'),
+                      tooltip: expanded
+                          ? l10n.outlineCollapse
+                          : l10n.outlineExpand,
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _toggleExpanded(path),
                       icon: AnimatedRotation(
@@ -185,17 +188,19 @@ class _OutlineSheetState extends State<OutlineSheet> {
                       label: title,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 9),
-                        child: Text(
-                          title,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: MeowoType.labelStyle(
-                            selected
-                                ? scheme.onPrimaryContainer
-                                : scheme.onSurface,
-                            weight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            title,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeowoType.labelStyle(
+                              selected
+                                  ? scheme.onPrimaryContainer
+                                  : scheme.onSurface,
+                              weight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
                       ),

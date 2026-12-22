@@ -169,71 +169,75 @@ class _MeowoSwipeActionTileState extends State<MeowoSwipeActionTile>
     // never a half-rounded / half-square clipping edge.
     final effectiveRadius = math.min(widget.actionRadius, width / 2.0);
     final showLabel = width >= 82.0;
+    final reduced = MeowoMotion.reduce(context);
+    final bgColor = action.backgroundColor.withValues(
+      alpha: action.backgroundColor.a * opacity,
+    );
+    final fgColor = action.foregroundColor.withValues(
+      alpha: action.foregroundColor.a * opacity,
+    );
 
-    return Opacity(
-      opacity: opacity,
-      child: AnimatedScale(
-        scale: _armed ? 1.04 : 1.0,
-        duration: MeowoMotion.exitFast,
-        curve: Curves.easeOut,
-        child: Container(
-          width: width,
-          decoration: BoxDecoration(
-            color: action.backgroundColor,
-            borderRadius: BorderRadius.circular(effectiveRadius),
-          ),
-          clipBehavior: Clip.antiAlias,
-          alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(horizontal: showLabel ? 10 : 4),
-          child: showLabel
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: isStart
-                      ? [
-                          Icon(
-                            action.icon,
-                            size: MeowoIconSize.sm,
-                            color: action.foregroundColor,
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              action.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: MeowoType.captionStyle(
-                                action.foregroundColor,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ]
-                      : [
-                          Flexible(
-                            child: Text(
-                              action.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: MeowoType.captionStyle(
-                                action.foregroundColor,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Icon(
-                            action.icon,
-                            size: MeowoIconSize.sm,
-                            color: action.foregroundColor,
-                          ),
-                        ],
-                )
-              : Icon(
-                  action.icon,
-                  size: MeowoIconSize.sm,
-                  color: action.foregroundColor,
-                ),
+    return AnimatedScale(
+      scale: (_armed && !reduced) ? 1.04 : 1.0,
+      duration: reduced ? Duration.zero : MeowoMotion.exitFast,
+      curve: Curves.easeOut,
+      child: Container(
+        width: width,
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(effectiveRadius),
         ),
+        clipBehavior: Clip.antiAlias,
+        alignment: Alignment.center,
+        padding: EdgeInsets.symmetric(horizontal: showLabel ? 10 : 4),
+        child: showLabel
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: isStart
+                    ? [
+                        Icon(
+                          action.icon,
+                          size: MeowoIconSize.sm,
+                          color: fgColor,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            action.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeowoType.captionStyle(
+                              fgColor,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ]
+                    : [
+                        Flexible(
+                          child: Text(
+                            action.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: MeowoType.captionStyle(
+                              fgColor,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Icon(
+                          action.icon,
+                          size: MeowoIconSize.sm,
+                          color: fgColor,
+                        ),
+                      ],
+              )
+            : Icon(
+                action.icon,
+                size: MeowoIconSize.sm,
+                color: fgColor,
+              ),
       ),
     );
   }

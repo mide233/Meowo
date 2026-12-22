@@ -517,6 +517,7 @@ Future<T?> showMeowoDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   bool useRootNavigator = true,
+  Color? barrierColor,
 }) {
   final reduced = MeowoMotion.reduce(context);
   return showGeneralDialog<T>(
@@ -526,7 +527,7 @@ Future<T?> showMeowoDialog<T>({
     barrierLabel: barrierDismissible
         ? MaterialLocalizations.of(context).modalBarrierDismissLabel
         : null,
-    barrierColor: Colors.black.withValues(alpha: 0.36),
+    barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.36),
     transitionDuration: reduced
         ? MeowoMotion.exitFast
         : const Duration(milliseconds: 200),

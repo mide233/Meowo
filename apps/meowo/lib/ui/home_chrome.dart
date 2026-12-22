@@ -436,13 +436,15 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
     _repaint.notify();
   }
 
+  double _effectiveBarHeight = _barHeight;
+
   Rect get _thumbRect {
     final stretch = _stretch.clamp(0.90, 1.16);
-    final h = _barHeight - _inset * 2;
+    final h = _effectiveBarHeight - _inset * 2;
     final w = math.max(24.0, _slotW * stretch);
     final effH = h / math.sqrt(stretch);
     return Rect.fromCenter(
-      center: Offset(_x, _barHeight / 2),
+      center: Offset(_x, _effectiveBarHeight / 2),
       width: w,
       height: effH,
     );
@@ -501,6 +503,11 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
         ? scheme.primaryContainer
         : scheme.primaryContainer.withValues(alpha: 0.72);
 
+    final textScaler = MediaQuery.textScalerOf(context);
+    _effectiveBarHeight = math
+        .max(_barHeight, textScaler.scale(MeowoType.label) * 1.45 + 26.0)
+        .clamp(_barHeight, 76.0);
+
     return ColoredBox(
       color: MeowoSurface.pageColor(scheme),
       child: Padding(
@@ -509,7 +516,7 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: SizedBox(
-              height: _barHeight,
+              height: _effectiveBarHeight,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;

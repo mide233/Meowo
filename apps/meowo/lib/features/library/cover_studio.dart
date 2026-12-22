@@ -297,6 +297,7 @@ Future<DocumentCoverTheme?> showCoverStudioSheet(
   return showModalBottomSheet<DocumentCoverTheme>(
     context: context,
     showDragHandle: true,
+    useSafeArea: true,
     isScrollControlled: true,
     builder: (_) => _CoverStudioSheet(
       documentTitle: documentTitle,
@@ -447,7 +448,13 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
                                 border: Border.all(
                                   color: _colorArgb == kCoverStudioPalette[i]
                                       ? scheme.primary
-                                      : Colors.black.withValues(alpha: 0.18),
+                                      : (scheme.brightness == Brightness.light
+                                            ? Colors.black.withValues(
+                                                alpha: 0.18,
+                                              )
+                                            : Colors.white.withValues(
+                                                alpha: 0.24,
+                                              )),
                                   width: _colorArgb == kCoverStudioPalette[i]
                                       ? 3.0
                                       : 1.0,

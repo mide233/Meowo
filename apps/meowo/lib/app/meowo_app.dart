@@ -2521,9 +2521,17 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   );
   bool _hasSearchText = false;
 
+  void _onSharedSearchControllerChanged() {
+    final hasText = _sharedSearch.text.trim().isNotEmpty;
+    if (hasText != _hasSearchText && mounted) {
+      setState(() => _hasSearchText = hasText);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _sharedSearch.addListener(_onSharedSearchControllerChanged);
     _lastSection = widget.workspace.homeSection;
     if (_lastSection == HomeSection.todo) _visitedTodo = true;
     if (_lastSection == HomeSection.memo) _visitedMemo = true;
@@ -2542,6 +2550,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _sharedSearch.removeListener(_onSharedSearchControllerChanged);
     _sharedSearch.dispose();
     _libraryLocationsSignal.dispose();
     _todoListsSignal.dispose();
@@ -2602,8 +2611,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   void _onSharedSearchClear(HomeSection section) {
     _searchDebounce?.cancel();
     _sharedSearch.clear();
-    if (_globalSearchScope) {
+    if (_globalSearchScope || _hasSearchText) {
       setState(() {
+        _hasSearchText = false;
         _globalSearchScope = false;
         _globalQuery = '';
       });

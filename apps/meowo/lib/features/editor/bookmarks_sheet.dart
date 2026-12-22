@@ -7,7 +7,7 @@ Future<String?> showBookmarkLabelDialog(
   BuildContext context, {
   String initialValue = '',
 }) {
-  return showDialog<String>(
+  return showMeowoDialog<String>(
     context: context,
     builder: (context) => _BookmarkLabelDialog(initialValue: initialValue),
   );
@@ -405,7 +405,7 @@ Future<({String placement, PageBackground background})?> showInsertNotePageDialo
   BuildContext context, {
   PageBackground initialBackground = PageBackground.blank,
 }) {
-  return showDialog<({String placement, PageBackground background})>(
+  return showMeowoDialog<({String placement, PageBackground background})>(
     context: context,
     builder: (context) => _InsertNotePageDialog(initialBackground: initialBackground),
   );

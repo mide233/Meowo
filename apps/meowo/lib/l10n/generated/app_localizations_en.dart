@@ -2849,4 +2849,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get infiniteResetOrigin => 'Back to top-left origin';
+
+  @override
+  String get outlineExpand => 'Expand section';
+
+  @override
+  String get outlineCollapse => 'Collapse section';
 }

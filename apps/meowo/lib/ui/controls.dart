@@ -247,10 +247,12 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
 
     final trackColor = isLight
         ? scheme.surfaceContainerHigh
-        : scheme.surfaceContainerHigh;
+        : scheme.surfaceContainerLow;
     final thumbColor = widget.solidPrimaryThumb
         ? scheme.primary
-        : MeowoSurface.cardColor(scheme);
+        : (isLight
+              ? MeowoSurface.cardColor(scheme)
+              : scheme.surfaceContainerHighest);
 
     final textScaler = MediaQuery.textScalerOf(context);
     final effectiveHeight = math.max(
@@ -302,6 +304,9 @@ class _MeowoSegmentedControlState<T> extends State<MeowoSegmentedControl<T>>
                           decoration: BoxDecoration(
                             color: thumbColor,
                             borderRadius: BorderRadius.circular(100),
+                            border: (!isLight && !widget.solidPrimaryThumb)
+                                ? MeowoSurface.hairlineBorder(context)
+                                : null,
                             boxShadow: isLight && !widget.solidPrimaryThumb
                                 ? [
                                     BoxShadow(
@@ -411,19 +416,22 @@ class _SegmentItem<T> extends StatelessWidget {
                           const SizedBox(width: 5),
                         ],
                         Flexible(
-                          child: AnimatedDefaultTextStyle(
-                            duration: reduced
-                                ? Duration.zero
-                                : MeowoMotion.exitFast,
-                            style: MeowoType.labelStyle(
-                              textColor,
-                              weight:
-                                  selected ? FontWeight.w600 : FontWeight.w500,
-                            ),
-                            child: Text(
-                              segment.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          child: ExcludeSemantics(
+                            child: AnimatedDefaultTextStyle(
+                              duration: reduced
+                                  ? Duration.zero
+                                  : MeowoMotion.exitFast,
+                              style: MeowoType.labelStyle(
+                                textColor,
+                                weight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                              child: Text(
+                                segment.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ),

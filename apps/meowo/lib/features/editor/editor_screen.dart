@@ -1812,91 +1812,46 @@ class EditorScreenState extends State<EditorScreen>
                       PositionedDirectional(
                         top: 12,
                         end: 14,
-                        child: ExcludeFocus(
-                          excluding: isReader || !_focusMode || presenting,
-                          child: ExcludeSemantics(
-                            excluding: isReader || !_focusMode || presenting,
-                            child: IgnorePointer(
-                              ignoring: isReader || !_focusMode || presenting,
-                              child: AnimatedOpacity(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : ((!isReader && _focusMode && !presenting)
-                                          ? MeowoMotion.enterFast
-                                          : MeowoMotion.exitFast),
-                                opacity:
-                                    (!isReader && _focusMode && !presenting)
-                                    ? 1.0
-                                    : 0.0,
-                                child: AnimatedScale(
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : ((!isReader &&
-                                                _focusMode &&
-                                                !presenting)
-                                            ? MeowoMotion.enterFast
-                                            : MeowoMotion.exitFast),
-                                  curve:
-                                      (!isReader && _focusMode && !presenting)
-                                      ? MeowoMotion.standard
-                                      : MeowoMotion.exit,
-                                  alignment: AlignmentDirectional.topEnd
-                                      .resolve(Directionality.of(context)),
-                                  scale:
-                                      ((!isReader &&
-                                              _focusMode &&
-                                              !presenting) ||
-                                          reduced)
-                                      ? 1.0
-                                      : 0.94,
-                                  child: SafeArea(
-                                    bottom: false,
-                                    child: Tooltip(
-                                      message: l10n.exitFocusMode,
-                                      excludeFromSemantics: true,
-                                      child: Semantics(
-                                        button: true,
-                                        label: l10n.exitFocusMode,
-                                        child:
-                                            (!isReader &&
-                                                _focusMode &&
-                                                !presenting)
-                                            ? Container(
-                                                key: const ValueKey(
-                                                  'editor-focus-exit',
-                                                ),
-                                                decoration:
-                                                    MeowoSurface.floatingGlassDecoration(
-                                                      context,
-                                                      radius: 999,
-                                                    ),
-                                                child: Material(
-                                                  type: MaterialType
-                                                      .transparency,
-                                                  shape: const StadiumBorder(),
-                                                  clipBehavior: Clip.antiAlias,
-                                                  child: InkWell(
-                                                    customBorder:
-                                                        const StadiumBorder(),
-                                                    onTap: () => setState(
-                                                      () => _focusMode = false,
-                                                    ),
-                                                    child: Padding(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 12,
-                                                            vertical: 8,
-                                                          ),
-                                                      child: Icon(
-                                                        Icons.fullscreen_exit,
-                                                        size: MeowoIconSize.md,
-                                                        color: scheme.onSurface,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              )
-                                            : const SizedBox.shrink(),
+                        child: MeowoReveal(
+                          visible: !isReader && _focusMode && !presenting,
+                          animateSize: false,
+                          slideOffset: const Offset(0, -0.18),
+                          alignment: AlignmentDirectional.topEnd,
+                          enterDuration: MeowoMotion.enterFast,
+                          exitDuration: MeowoMotion.exitFast,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Tooltip(
+                              message: l10n.exitFocusMode,
+                              excludeFromSemantics: true,
+                              child: Semantics(
+                                button: true,
+                                label: l10n.exitFocusMode,
+                                child: Container(
+                                  key: const ValueKey('editor-focus-exit'),
+                                  decoration:
+                                      MeowoSurface.floatingGlassDecoration(
+                                        context,
+                                        radius: 999,
+                                      ),
+                                  child: Material(
+                                    type: MaterialType.transparency,
+                                    shape: const StadiumBorder(),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      customBorder: const StadiumBorder(),
+                                      onTap: () =>
+                                          setState(() => _focusMode = false),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 8,
+                                        ),
+                                        child: Icon(
+                                          Icons.fullscreen_exit,
+                                          size: MeowoIconSize.md,
+                                          color: scheme.onSurface,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1956,13 +1911,20 @@ class EditorScreenState extends State<EditorScreen>
                             ),
                           ),
                         ),
-                      if (_noteSearchOpen &&
-                          !controller.meta.isBook &&
-                          _mindmapPresentation == null)
-                        Positioned(
-                          top: annotateContentTopInset + 10,
-                          left: 12,
-                          right: 12,
+                      Positioned(
+                        top: annotateContentTopInset + 10,
+                        left: 12,
+                        right: 12,
+                        child: MeowoReveal(
+                          visible:
+                              _noteSearchOpen &&
+                              !controller.meta.isBook &&
+                              _mindmapPresentation == null,
+                          animateSize: false,
+                          slideOffset: const Offset(0, -0.18),
+                          alignment: Alignment.topCenter,
+                          enterDuration: MeowoMotion.enterFast,
+                          exitDuration: MeowoMotion.exitFast,
                           child: Align(
                             alignment: Alignment.topCenter,
                             child: NoteSearchBar(
@@ -1978,6 +1940,7 @@ class EditorScreenState extends State<EditorScreen>
                             ),
                           ),
                         ),
+                      ),
                     ],
                   );
 
@@ -3295,7 +3258,7 @@ class EditorScreenState extends State<EditorScreen>
     final presets = highlighter ? highlighterBrushPresets : penBrushPresets;
     final current = activeController.activeColor;
     final recentColors = activeController.recentColors;
-    final result = await showDialog<Object>(
+    final result = await showMeowoDialog<Object>(
       context: context,
       builder: (dialogContext) {
         final dialogL10n = dialogContext.l10n;
@@ -3737,7 +3700,7 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _deletePage() async {
     final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.deletePage),
@@ -3998,7 +3961,7 @@ class EditorScreenState extends State<EditorScreen>
   Future<bool> _confirmOverwriteIfNeeded(String path, {required bool exists}) async {
     if (!exists) return true;
     final l10n = context.l10n;
-    final result = await showDialog<bool>(
+    final result = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.exportOverwriteTitle),
@@ -4277,7 +4240,7 @@ class EditorScreenState extends State<EditorScreen>
         sourceBytes: sourceBytes,
       );
       if (estimate.warns) {
-        final proceed = await showDialog<bool>(
+        final proceed = await showMeowoDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text(l10n.pdfExportEstimateTitle),
@@ -4315,7 +4278,7 @@ class EditorScreenState extends State<EditorScreen>
         assetCache: controller.assetCache,
       );
       final contextReady = Completer<BuildContext>();
-      final dialogFuture = showDialog<void>(
+      final dialogFuture = showMeowoDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
@@ -4382,7 +4345,7 @@ class EditorScreenState extends State<EditorScreen>
 
   Future<void> _showPdfReport(PdfExportResult result, String path) async {
     final l10n = context.l10n;
-    await showDialog<void>(
+    await showMeowoDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.exportPdfSuccessTitle),

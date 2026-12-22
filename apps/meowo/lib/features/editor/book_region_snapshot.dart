@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 
 /// Encodes raw RGBA8888 pixels returned by native MuPDF `renderBookPageRgba`
 /// into PNG bytes while guaranteeing immediate GPU/image disposal.
@@ -50,7 +51,7 @@ Future<Rect?> showBookRegionSnapshotDialog(
   required String pageLabel,
 }) {
   final ownedClone = pageImage.clone();
-  return showDialog<Rect>(
+  return showMeowoDialog<Rect>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.78),
     builder: (ctx) => _BookRegionSnapshotDialog(

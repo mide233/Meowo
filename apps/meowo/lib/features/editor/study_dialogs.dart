@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 
 String pageBackgroundLabel(AppLocalizations l10n, PageBackground background) {
   return switch (background) {
@@ -22,7 +23,7 @@ Future<PageBackground?> showPageBackgroundDialog(
   PaperTone? initialTone,
   ValueChanged<PaperTone>? onToneChanged,
 }) {
-  return showDialog<PageBackground>(
+  return showMeowoDialog<PageBackground>(
     context: context,
     builder: (dialogContext) => _PageBackgroundDialog(
       initial: initial,

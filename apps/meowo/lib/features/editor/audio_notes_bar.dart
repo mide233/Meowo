@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'audio_notes.dart';
@@ -365,7 +366,7 @@ class AudioNotesBar extends StatelessWidget {
     AppLocalizations l10n,
     AudioNoteSession session,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMeowoDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(session.title),

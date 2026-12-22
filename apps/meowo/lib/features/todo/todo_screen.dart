@@ -398,8 +398,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           final scheme = Theme.of(context).colorScheme;
           return Column(
             children: [
-              SizedBox(
-                height: MeowoControl.inspectorHeaderHeight,
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: MeowoControl.inspectorHeaderHeight,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
                   child: Row(
@@ -425,6 +427,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                           label: Text(l10n.todoNewList),
                         ),
                       IconButton(
+                        tooltip: l10n.close,
                         constraints: MeowoControl.toolbarIconConstraints,
                         icon: const Icon(Icons.close, size: MeowoIconSize.md),
                         onPressed: () => Navigator.of(sheetContext).pop(),
@@ -466,8 +469,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           return Column(
             key: const ValueKey('todo-suggestions-sheet'),
             children: [
-              SizedBox(
-                height: MeowoControl.inspectorHeaderHeight,
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: MeowoControl.inspectorHeaderHeight,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
                   child: Row(
@@ -486,6 +491,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         ),
                       ),
                       IconButton(
+                        tooltip: l10n.close,
                         constraints: MeowoControl.toolbarIconConstraints,
                         icon: const Icon(Icons.close, size: MeowoIconSize.md),
                         onPressed: () => Navigator.of(sheetContext).pop(),
@@ -1291,7 +1297,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             height: 14,
             child: TweenAnimationBuilder<double>(
               tween: Tween<double>(end: progress),
-              duration: MeowoMotion.enterMedium,
+              duration: MeowoMotion.reduce(context)
+                  ? Duration.zero
+                  : MeowoMotion.enterMedium,
               curve: MeowoMotion.standard,
               builder: (context, val, _) => CircularProgressIndicator(
                 value: val,
@@ -1406,16 +1414,17 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     child: SizedBox(
                       width: 44,
                       height: 44,
-                      child: Opacity(
-                        opacity: todo.readOnly ? 0.55 : 1.0,
+                      child: MeowoIconSwap(
                         child: Icon(
                           task.completed
                               ? Icons.check_circle
                               : Icons.radio_button_unchecked,
+                          key: ValueKey(task.completed),
                           size: 22,
-                          color: task.completed
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
+                          color: (task.completed
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant)
+                              .withValues(alpha: todo.readOnly ? 0.55 : 1.0),
                         ),
                       ),
                     ),
@@ -3079,8 +3088,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
 
         return Column(
           children: [
-            SizedBox(
-              height: MeowoControl.inspectorHeaderHeight,
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: MeowoControl.inspectorHeaderHeight,
+              ),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
                 child: Row(
@@ -3093,6 +3104,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                       ),
                     ),
                     IconButton(
+                      tooltip: l10n.close,
                       constraints: MeowoControl.toolbarIconConstraints,
                       icon: const Icon(Icons.close, size: MeowoIconSize.md),
                       onPressed: () {
@@ -3120,6 +3132,9 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                           Row(
                             children: [
                               IconButton(
+                                tooltip: item.completed
+                                    ? l10n.todoMarkIncomplete
+                                    : l10n.todoMarkComplete,
                                 constraints:
                                     MeowoControl.toolbarIconConstraints,
                                 visualDensity: VisualDensity.compact,
@@ -3166,6 +3181,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 ),
                               ),
                               IconButton(
+                                tooltip: l10n.todoImportant,
                                 constraints:
                                     MeowoControl.toolbarIconConstraints,
                                 visualDensity: VisualDensity.compact,
@@ -3225,6 +3241,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   ),
                                   if (!readOnly)
                                     IconButton(
+                                      tooltip: l10n.delete,
                                       constraints:
                                           MeowoControl.cardIconConstraints,
                                       visualDensity: VisualDensity.compact,
@@ -3282,6 +3299,7 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 ),
                                 IconButton(
                                   key: const ValueKey('todo-add-step-btn'),
+                                  tooltip: l10n.todoAddStepHint,
                                   constraints: MeowoControl.cardIconConstraints,
                                   visualDensity: VisualDensity.compact,
                                   icon: Icon(

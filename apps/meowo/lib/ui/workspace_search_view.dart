@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../core/models.dart';
 import '../features/memo/memo_detail_screen.dart';
+import '../l10n/count_text.dart';
 import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import 'surfaces.dart';
@@ -185,7 +186,7 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
               title: doc.title.isEmpty ? l10n.untitled : doc.title,
               subtitle: doc.snippets.isNotEmpty
                   ? doc.snippets.first.text
-                  : '${doc.pageCount}p',
+                  : pageCountText(l10n, doc.pageCount),
               onTap: () {
                 unawaited(HapticFeedback.selectionClick());
                 widget.onDismissSearch();
