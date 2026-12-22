@@ -815,13 +815,12 @@ class _MeowoShellState extends State<MeowoShell>
               }
             } else if (enteringDoc) {
               _shellTransitionController.duration = Duration(
-                milliseconds: viewportWidth < 760 ? 220 : 210,
+                milliseconds: viewportWidth < 760 ? 220 : 200,
               );
               if (_shellTransitionController.isDismissed) {
-                // Let Frame 0 mount, lay out, and paint EditorScreen inside its
-                // RepaintBoundary while still offscreen at Offset(1, 0), then
-                // start the GPU slide cleanly on the next vsync so Frame 0 work
-                // never eats half the animation clock.
+                // Let Frame 0 mount & lay out EditorScreen offscreen so its
+                // initial widget tree build never eats the first 80ms of the
+                // animation clock, then kick the GPU transition cleanly.
                 _pendingEnterForward = true;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted || !_pendingEnterForward) return;
@@ -849,7 +848,7 @@ class _MeowoShellState extends State<MeowoShell>
                   milliseconds:
                       _shellTransition == _ShellTransitionKind.closeDocument
                           ? 170
-                          : (viewportWidth < 760 ? 200 : 190),
+                          : (viewportWidth < 760 ? 200 : 180),
                 );
                 _shellTransitionController.reverse();
               }
@@ -906,25 +905,35 @@ class _MeowoShellState extends State<MeowoShell>
               !_shellTransitionController.isDismissed;
           Widget? editorSurface;
           if (useExitSnapshot) {
-            // Zero-FBO GPU snapshot dismiss: modulates alpha directly in the
-            // RawImage shader instead of allocating a full-screen offscreen FBO.
-            editorSurface = AnimatedBuilder(
-              animation: isCloseTransition ? _editorFadeClose : _editorFadeEnter,
-              builder: (context, _) {
-                final alpha = (isCloseTransition
-                        ? _editorFadeClose.value
-                        : _editorFadeEnter.value)
-                    .clamp(0.0, 1.0);
-                return RawImage(
-                  image: _closingEditorSnapshot,
-                  fit: BoxFit.cover,
-                  alignment: Alignment.topCenter,
-                  filterQuality: FilterQuality.low,
-                  color: Colors.white.withValues(alpha: alpha),
-                  colorBlendMode: BlendMode.modulate,
-                );
-              },
-            );
+            if (viewportWidth >= 760) {
+              // On tablet, the unified zero-FBO surface veil handles fade-through.
+              editorSurface = RawImage(
+                image: _closingEditorSnapshot,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                filterQuality: FilterQuality.low,
+              );
+            } else {
+              // Zero-FBO GPU snapshot dismiss on phone: modulates alpha directly
+              // in the RawImage shader without allocating an offscreen FBO.
+              editorSurface = AnimatedBuilder(
+                animation: isCloseTransition ? _editorFadeClose : _editorFadeEnter,
+                builder: (context, _) {
+                  final alpha = (isCloseTransition
+                          ? _editorFadeClose.value
+                          : _editorFadeEnter.value)
+                      .clamp(0.0, 1.0);
+                  return RawImage(
+                    image: _closingEditorSnapshot,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                    filterQuality: FilterQuality.low,
+                    color: Colors.white.withValues(alpha: alpha),
+                    colorBlendMode: BlendMode.modulate,
+                  );
+                },
+              );
+            }
           } else if (displayTab != null && !displayTab.isDisposed) {
             if (displaySplitActive) {
               final scheme = Theme.of(context).colorScheme;
@@ -1245,13 +1254,16 @@ class _MeowoShellState extends State<MeowoShell>
               editorSurface != null &&
               (currentTab != null || !_shellTransitionController.isDismissed);
 
-          // Use zero-FBO opaque horizontal parallax slide + hardware scissor
-          // clipping across BOTH phones and tablets (except Close-Last-Tab
-          // snapshot dismiss). This avoids full-screen OpacityLayer FBOs and
-          // cuts QHD+ tablet overdraw from ~3.5x down to 1.0x per frame.
-          final useOpaqueParallaxSlide =
-              !isCloseTransition && !useExitSnapshot;
+          // Narrow phones (< 760dp) use classic zero-FBO horizontal parallax
+          // push/pop. Wide tablets (>= 760dp) use zero-FBO Material 3
+          // Fade-Through + gentle spatial zoom (never draws Library & Editor
+          // on the same frame and never allocates a full-screen OpacityLayer
+          // FBO, while keeping the shared tab bar rock-solid above the veil).
+          final usePhoneParallaxSlide =
+              viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
+          final useTabletFadeThrough = viewportWidth >= 760;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+          final pageColor = MeowoSurface.pageColor(Theme.of(context).colorScheme);
           final libraryContent = RepaintBoundary(
             child: KeyedSubtree(
               key: _libraryRootKey,
@@ -1263,20 +1275,17 @@ class _MeowoShellState extends State<MeowoShell>
               ),
             ),
           );
-          final Widget animatedLibrary = useOpaqueParallaxSlide
+          final Widget animatedLibrary = usePhoneParallaxSlide
               ? AnimatedBuilder(
                   animation: _shellCurve,
                   child: SlideTransition(
                     position: Tween<Offset>(
                       begin: Offset.zero,
-                      end: Offset(viewportWidth < 760 ? -0.18 : -0.10, 0),
+                      end: const Offset(-0.18, 0),
                     ).animate(_shellCurve),
                     child: libraryContent,
                   ),
                   builder: (context, child) {
-                    // Hardware scissor-clip Library to the exact strip not yet
-                    // covered by the opaque sliding Editor (0ms GPU cost,
-                    // eliminates double-screen QHD+ overdraw on Enter/Return).
                     final exposedFraction =
                         (1.0 - _shellCurve.value).clamp(0.0, 1.0);
                     return ClipRect(
@@ -1284,6 +1293,39 @@ class _MeowoShellState extends State<MeowoShell>
                           ? Clip.none
                           : Clip.hardEdge,
                       clipper: _LeadingStripClipper(exposedFraction),
+                      child: child,
+                    );
+                  },
+                )
+              : useTabletFadeThrough
+              ? AnimatedBuilder(
+                  animation: _shellTransitionController,
+                  child: libraryContent,
+                  builder: (context, child) {
+                    final t = _shellTransitionController.value;
+                    if (_shellTransitionController.isDismissed) {
+                      return child!;
+                    }
+                    final entering =
+                        _shellTransition == _ShellTransitionKind.enterDocument;
+                    final showLib = entering ? (t < 0.30) : (t < 0.70);
+                    if (!showLib) {
+                      return Offstage(offstage: true, child: child);
+                    }
+                    final double scale;
+                    if (entering) {
+                      final e = Curves.easeInCubic.transform(
+                        (t / 0.30).clamp(0.0, 1.0),
+                      );
+                      scale = 1.0 - 0.015 * e;
+                    } else {
+                      final inP = (((1.0 - t) - 0.30) / 0.70).clamp(0.0, 1.0);
+                      final e = Curves.easeOutCubic.transform(inP);
+                      scale = 0.984 + 0.016 * e;
+                    }
+                    return Transform.scale(
+                      scale: scale,
+                      alignment: Alignment.center,
                       child: child,
                     );
                   },
@@ -1347,7 +1389,83 @@ class _MeowoShellState extends State<MeowoShell>
                                 excluding: currentTab == null,
                                 child: IgnorePointer(
                                   ignoring: currentTab == null,
-                                  child: useExitSnapshot
+                                  child: useTabletFadeThrough
+                                      ? AnimatedBuilder(
+                                          animation: _shellTransitionController,
+                                          child: useExitSnapshot
+                                              ? editorSurface
+                                              : RepaintBoundary(
+                                                  key: _editorRepaintKey,
+                                                  child: editorSurface,
+                                                ),
+                                          builder: (context, child) {
+                                            final t =
+                                                _shellTransitionController.value;
+                                            if (_shellTransitionController
+                                                .isCompleted) {
+                                              return child!;
+                                            }
+                                            // Frame 0 warm-up: let EditorScreen
+                                            // lay out cleanly offscreen without
+                                            // flashing over Library before
+                                            // forward() begins on the next frame.
+                                            if (_pendingEnterForward &&
+                                                t <= 0.0001) {
+                                              return Transform.translate(
+                                                offset: Offset(
+                                                  viewportWidth + 64.0,
+                                                  0,
+                                                ),
+                                                child: child,
+                                              );
+                                            }
+                                            final entering =
+                                                _shellTransition ==
+                                                    _ShellTransitionKind
+                                                        .enterDocument;
+                                            final showEd = entering
+                                                ? (t >= 0.30)
+                                                : (t >= 0.70);
+                                            if (!showEd) {
+                                              return Offstage(
+                                                offstage: true,
+                                                child: child,
+                                              );
+                                            }
+                                            final double scale;
+                                            final double dy;
+                                            if (entering) {
+                                              final inP =
+                                                  ((t - 0.30) / 0.70).clamp(
+                                                    0.0,
+                                                    1.0,
+                                                  );
+                                              final e = Curves.easeOutCubic
+                                                  .transform(inP);
+                                              scale = 0.974 + 0.026 * e;
+                                              dy = (1.0 - e) * 14.0;
+                                            } else {
+                                              final outP =
+                                                  ((1.0 - t) / 0.30).clamp(
+                                                    0.0,
+                                                    1.0,
+                                                  );
+                                              final e = Curves.easeInCubic
+                                                  .transform(outP);
+                                              scale = 1.0 - 0.022 * e;
+                                              dy = e * 12.0;
+                                            }
+                                            return Transform.translate(
+                                              offset: Offset(0, dy),
+                                              child: Transform.scale(
+                                                scale: scale,
+                                                alignment: Alignment.center,
+                                                child: child,
+                                              ),
+                                            );
+                                          },
+                                        )
+                                      : useExitSnapshot
                                       ? SlideTransition(
                                           position: Tween<Offset>(
                                             begin: Offset(
@@ -1376,6 +1494,66 @@ class _MeowoShellState extends State<MeowoShell>
                                             child: editorSurface,
                                           ),
                                         ),
+                                ),
+                              ),
+                            ),
+                          if (useTabletFadeThrough)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: AnimatedBuilder(
+                                  animation: _shellTransitionController,
+                                  builder: (context, _) {
+                                    if (_shellTransitionController.isDismissed ||
+                                        _shellTransitionController.isCompleted) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final t = _shellTransitionController.value;
+                                    final entering =
+                                        _shellTransition ==
+                                            _ShellTransitionKind.enterDocument;
+                                    final double veilAlpha;
+                                    if (entering) {
+                                      if (t < 0.30) {
+                                        veilAlpha = Curves.easeInCubic.transform(
+                                          (t / 0.30).clamp(0.0, 1.0),
+                                        );
+                                      } else {
+                                        veilAlpha =
+                                            1.0 -
+                                            Curves.easeOutCubic.transform(
+                                              ((t - 0.30) / 0.70).clamp(
+                                                0.0,
+                                                1.0,
+                                              ),
+                                            );
+                                      }
+                                    } else {
+                                      final p = 1.0 - t;
+                                      if (p < 0.30) {
+                                        veilAlpha = Curves.easeInCubic.transform(
+                                          (p / 0.30).clamp(0.0, 1.0),
+                                        );
+                                      } else {
+                                        veilAlpha =
+                                            1.0 -
+                                            Curves.easeOutCubic.transform(
+                                              ((p - 0.30) / 0.70).clamp(
+                                                0.0,
+                                                1.0,
+                                              ),
+                                            );
+                                      }
+                                    }
+                                    final clamped = veilAlpha.clamp(0.0, 1.0);
+                                    if (clamped <= 0.002) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return ColoredBox(
+                                      color: pageColor.withValues(
+                                        alpha: clamped,
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                             ),
