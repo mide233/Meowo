@@ -2996,4 +2996,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get paletteImageOcclusionCard => 'Image occlusion card';
+
+  @override
+  String get citationStudioTitle => 'Citation & Obsidian Export';
+
+  @override
+  String get citationAuthor => 'Author';
+
+  @override
+  String get citationYear => 'Year';
+
+  @override
+  String get citationPage => 'Page';
+
+  @override
+  String get copyCitation => 'Copy citation';
+
+  @override
+  String get copyObsidianBundle => 'Copy Obsidian Markdown';
+
+  @override
+  String get companionPeekTitle => 'Companion Notes';
+
+  @override
+  String get companionPeekOpenFull => 'Open board';
+
+  @override
+  String get companionPeekEmpty =>
+      'Jot a quick note or - [ ] task below — it automatically links back to this exact page.';
+
+  @override
+  String companionPeekInputHint(String page) {
+    return 'Note for p. $page…';
+  }
+
+  @override
+  String get companionPeekSave => 'Pin to companion board';
 }

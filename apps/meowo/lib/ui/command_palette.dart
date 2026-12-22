@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app/workspace_controller.dart';
 import '../core/errors.dart';
 import '../core/models.dart';
+import '../features/editor/citation_sheet.dart';
 import '../features/editor/editor_controller.dart';
 import '../features/study/knowledge_graph_screen.dart';
 import '../features/study/study_review_screen.dart';
@@ -427,7 +428,46 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
           },
         ),
       );
+      actions.add(
+        _PaletteAction(
+          id: 'ctx-companion-peek',
+          title: l10n.companionPeekTitle,
+          subtitle: l10n.paletteSectionActiveDoc,
+          keywords: 'companion note peek split study board',
+          icon: Icons.sticky_note_2_outlined,
+          category: PaletteFilterMode.commands,
+          priorityBoost: 208,
+          onRun: (ctx) async {
+            if (tab.isDisposed) return;
+            await showMobileCompanionPeekSheet(
+              ctx,
+              workspace: widget.workspace,
+              bookController: tab,
+            );
+          },
+        ),
+      );
     }
+
+    actions.add(
+      _PaletteAction(
+        id: 'ctx-citation-studio',
+        title: l10n.citationStudioTitle,
+        subtitle: l10n.paletteSectionActiveDoc,
+        keywords: 'citation bibtex apa mla ieee chicago obsidian export quote',
+        icon: Icons.format_quote_rounded,
+        category: PaletteFilterMode.commands,
+        priorityBoost: 205,
+        onRun: (ctx) async {
+          if (tab.isDisposed) return;
+          await showCitationSheet(
+            ctx,
+            controller: tab,
+            quotedText: tab.hasTextSelection ? tab.selectedText : null,
+          );
+        },
+      ),
+    );
 
     if (tab.meta.isInfinite) {
       if (!tab.readOnly && tab.pageHasMindmapConnectors) {

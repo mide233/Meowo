@@ -438,6 +438,10 @@ class ReaderTopChrome extends StatelessWidget {
                       actions.onCopyPageLink?.call();
                     case 'clipRegion':
                       actions.onClipRegionToStudyBoard?.call();
+                    case 'citation':
+                      actions.onOpenCitation?.call();
+                    case 'companionPeek':
+                      actions.onPeekCompanionNote?.call();
                     case 'annotate':
                       onExitReadingMode();
                   }
@@ -587,6 +591,25 @@ class ReaderTopChrome extends StatelessWidget {
                         child: _ReaderMenuRow(
                           icon: Icons.link_rounded,
                           label: l10n.copyPageLink,
+                        ),
+                      ),
+                    if (actions.onPeekCompanionNote != null &&
+                        controller.meta.isBook)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-companion-peek'),
+                        value: 'companionPeek',
+                        child: _ReaderMenuRow(
+                          icon: Icons.sticky_note_2_outlined,
+                          label: l10n.companionPeekTitle,
+                        ),
+                      ),
+                    if (actions.onOpenCitation != null)
+                      PopupMenuItem(
+                        key: const ValueKey('reader-citation-studio'),
+                        value: 'citation',
+                        child: _ReaderMenuRow(
+                          icon: Icons.format_quote_rounded,
+                          label: l10n.citationStudioTitle,
                         ),
                       ),
                     PopupMenuItem(

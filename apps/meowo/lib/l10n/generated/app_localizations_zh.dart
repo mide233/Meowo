@@ -2927,4 +2927,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get paletteImageOcclusionCard => '图像遮挡记忆卡';
+
+  @override
+  String get citationStudioTitle => '学术引用与 Obsidian 导出';
+
+  @override
+  String get citationAuthor => '作者';
+
+  @override
+  String get citationYear => '年份';
+
+  @override
+  String get citationPage => '页码';
+
+  @override
+  String get copyCitation => '复制引用';
+
+  @override
+  String get copyObsidianBundle => '复制 Obsidian 笔记包';
+
+  @override
+  String get companionPeekTitle => '伴读笔记速览';
+
+  @override
+  String get companionPeekOpenFull => '全屏打开白板';
+
+  @override
+  String get companionPeekEmpty => '在下方随时记录灵感或 - [ ] 待办，自动附加当前页双向锚点链接。';
+
+  @override
+  String companionPeekInputHint(String page) {
+    return '记录第 $page 页笔记…';
+  }
+
+  @override
+  String get companionPeekSave => '固定到伴随白板';
 }

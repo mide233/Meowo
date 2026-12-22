@@ -32,6 +32,8 @@ class EditorScreenActions {
     required this.onExportMarkdown,
     this.onCopyPageLink,
     this.onClipRegionToStudyBoard,
+    this.onOpenCitation,
+    this.onPeekCompanionNote,
     required this.onOpenAttachments,
     required this.onPickColor,
     required this.onPickWidth,
@@ -76,6 +78,8 @@ class EditorScreenActions {
   final VoidCallback onExportMarkdown;
   final VoidCallback? onCopyPageLink;
   final VoidCallback? onClipRegionToStudyBoard;
+  final VoidCallback? onOpenCitation;
+  final VoidCallback? onPeekCompanionNote;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
   final VoidCallback onPickWidth;
@@ -146,6 +150,10 @@ class EditorTopBar extends StatelessWidget {
         actions.onCopyPageLink?.call();
       case 'clipRegion':
         actions.onClipRegionToStudyBoard?.call();
+      case 'citation':
+        actions.onOpenCitation?.call();
+      case 'companionPeek':
+        actions.onPeekCompanionNote?.call();
       case 'png':
         actions.onExportPng();
       case 'pdf':
@@ -442,6 +450,27 @@ class EditorTopBar extends StatelessWidget {
                       child: _EditorMenuRow(
                         icon: Icons.show_chart,
                         label: l10n.pressureCurve,
+                      ),
+                    ),
+                  if (actions.onPeekCompanionNote != null &&
+                      controller.meta.isBook)
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('menu-companion-peek'),
+                      value: 'companionPeek',
+                      child: _EditorMenuRow(
+                        icon: Icons.sticky_note_2_outlined,
+                        label: l10n.companionPeekTitle,
+                      ),
+                    ),
+                  if (actions.onOpenCitation != null)
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('menu-citation-studio'),
+                      value: 'citation',
+                      child: _EditorMenuRow(
+                        icon: Icons.format_quote_rounded,
+                        label: l10n.citationStudioTitle,
                       ),
                     ),
                   const PopupMenuDivider(height: 10),
@@ -1299,6 +1328,7 @@ class TextSelectionBar extends StatelessWidget {
     this.onAddToTodo,
     this.onMakeFlashcard,
     this.onPinToStudyBoard,
+    this.onCite,
   });
 
   final EditorController controller;
@@ -1311,6 +1341,7 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback? onAddToTodo;
   final VoidCallback? onMakeFlashcard;
   final VoidCallback? onPinToStudyBoard;
+  final VoidCallback? onCite;
 
   @override
   Widget build(BuildContext context) {
@@ -1429,6 +1460,13 @@ class TextSelectionBar extends StatelessWidget {
                   tooltip: l10n.pinToStudyBoard,
                   onPressed: hasText ? onPinToStudyBoard : null,
                   icon: const Icon(Icons.dashboard_customize_outlined, size: 19),
+                ),
+              if (onCite != null)
+                IconButton(
+                  key: const ValueKey('text-selection-cite'),
+                  tooltip: l10n.copyCitation,
+                  onPressed: hasText ? onCite : null,
+                  icon: const Icon(Icons.menu_book_outlined, size: 19),
                 ),
               IconButton(
                 key: const ValueKey('text-selection-copy'),

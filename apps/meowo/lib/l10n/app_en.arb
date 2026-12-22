@@ -1184,6 +1184,22 @@
   "paletteToggleReaderLayout": "Switch reading layout",
   "paletteFitContent": "Fit canvas to content",
   "paletteImageOcclusionCard": "Image occlusion card",
+  "citationStudioTitle": "Citation & Obsidian Export",
+  "citationAuthor": "Author",
+  "citationYear": "Year",
+  "citationPage": "Page",
+  "copyCitation": "Copy citation",
+  "copyObsidianBundle": "Copy Obsidian Markdown",
+  "companionPeekTitle": "Companion Notes",
+  "companionPeekOpenFull": "Open board",
+  "companionPeekEmpty": "Jot a quick note or - [ ] task below — it automatically links back to this exact page.",
+  "companionPeekInputHint": "Note for p. {page}…",
+  "@companionPeekInputHint": {
+    "placeholders": {
+      "page": { "type": "String" }
+    }
+  },
+  "companionPeekSave": "Pin to companion board",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -1184,6 +1184,22 @@
   "paletteToggleReaderLayout": "切换阅读排版",
   "paletteFitContent": "画布适应全部内容",
   "paletteImageOcclusionCard": "图像遮挡记忆卡",
+  "citationStudioTitle": "学术引用与 Obsidian 导出",
+  "citationAuthor": "作者",
+  "citationYear": "年份",
+  "citationPage": "页码",
+  "copyCitation": "复制引用",
+  "copyObsidianBundle": "复制 Obsidian 笔记包",
+  "companionPeekTitle": "伴读笔记速览",
+  "companionPeekOpenFull": "全屏打开白板",
+  "companionPeekEmpty": "在下方随时记录灵感或 - [ ] 待办，自动附加当前页双向锚点链接。",
+  "companionPeekInputHint": "记录第 {page} 页笔记…",
+  "@companionPeekInputHint": {
+    "placeholders": {
+      "page": { "type": "String" }
+    }
+  },
+  "companionPeekSave": "固定到伴随白板",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

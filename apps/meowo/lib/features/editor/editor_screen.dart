@@ -16,6 +16,7 @@ import '../../platform/export_target.dart';
 import 'canvas_view.dart';
 import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
+import 'citation_sheet.dart';
 import 'document_nav_sheet.dart';
 import 'document_text_search.dart';
 import 'editor_bars.dart';
@@ -440,6 +441,40 @@ class EditorScreenState extends State<EditorScreen>
       onExportMarkdown: _exportMarkdown,
       onCopyPageLink: () => unawaited(_copyPageLink()),
       onClipRegionToStudyBoard: () => unawaited(_clipRegionToStudyBoard()),
+      onOpenCitation: () {
+        final liveIndex = _readerScrollActive
+            ? (_readerScrollKey.currentState?.currentAnchorIndex ??
+                  controller.scrollAnchorIndex)
+            : controller.pageIndex;
+        unawaited(
+          showCitationSheet(
+            context,
+            controller: controller,
+            quotedText: controller.hasTextSelection
+                ? controller.selectedText
+                : null,
+            pageIndexOverride: controller.hasTextSelection
+                ? controller.pageIndex
+                : liveIndex,
+          ),
+        );
+      },
+      onPeekCompanionNote: controller.meta.isBook
+          ? () {
+              final liveIndex = _readerScrollActive
+                  ? (_readerScrollKey.currentState?.currentAnchorIndex ??
+                        controller.scrollAnchorIndex)
+                  : controller.pageIndex;
+              unawaited(
+                showMobileCompanionPeekSheet(
+                  context,
+                  workspace: widget.workspace,
+                  bookController: controller,
+                  pageIndexOverride: liveIndex,
+                ),
+              );
+            }
+          : null,
       onOpenAttachments: _openAttachments,
       onPickColor: _pickColor,
       onPickWidth: _pickWidth,
@@ -1174,6 +1209,14 @@ class EditorScreenState extends State<EditorScreen>
           onPinToStudyBoard: controller.readOnly
               ? null
               : () => unawaited(_pinSelectedTextToStudyBoard()),
+          onCite: () => unawaited(
+            showCitationSheet(
+              context,
+              controller: controller,
+              quotedText: controller.selectedText,
+              pageIndexOverride: controller.pageIndex,
+            ),
+          ),
         ),
       );
 

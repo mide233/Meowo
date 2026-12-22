@@ -5533,6 +5533,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Image occlusion card'**
   String get paletteImageOcclusionCard;
+
+  /// No description provided for @citationStudioTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Citation & Obsidian Export'**
+  String get citationStudioTitle;
+
+  /// No description provided for @citationAuthor.
+  ///
+  /// In en, this message translates to:
+  /// **'Author'**
+  String get citationAuthor;
+
+  /// No description provided for @citationYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Year'**
+  String get citationYear;
+
+  /// No description provided for @citationPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page'**
+  String get citationPage;
+
+  /// No description provided for @copyCitation.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy citation'**
+  String get copyCitation;
+
+  /// No description provided for @copyObsidianBundle.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Obsidian Markdown'**
+  String get copyObsidianBundle;
+
+  /// No description provided for @companionPeekTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Companion Notes'**
+  String get companionPeekTitle;
+
+  /// No description provided for @companionPeekOpenFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Open board'**
+  String get companionPeekOpenFull;
+
+  /// No description provided for @companionPeekEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Jot a quick note or - [ ] task below — it automatically links back to this exact page.'**
+  String get companionPeekEmpty;
+
+  /// No description provided for @companionPeekInputHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Note for p. {page}…'**
+  String companionPeekInputHint(String page);
+
+  /// No description provided for @companionPeekSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin to companion board'**
+  String get companionPeekSave;
 }
 
 class _AppLocalizationsDelegate
