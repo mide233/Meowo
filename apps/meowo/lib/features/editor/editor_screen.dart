@@ -14,6 +14,8 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import 'canvas_view.dart';
+import 'audio_notes.dart';
+import 'audio_notes_bar.dart';
 import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
 import 'citation_sheet.dart';
@@ -162,6 +164,8 @@ class EditorScreenState extends State<EditorScreen>
   MindmapPresentationController? _mindmapPresentation;
   String? _presentationPageId;
   bool _quizBusy = false;
+  AudioNoteController? _audioNotes;
+  bool _audioBarOpen = false;
   EditorController get controller => widget.controller;
 
   bool get _readerSearchBarVisible =>
@@ -201,6 +205,64 @@ class EditorScreenState extends State<EditorScreen>
     );
     controller.ensureForegroundResources();
     controller.notice.addListener(_onNotice);
+    _attachAudioController(controller);
+  }
+
+  VoidCallback? _audioPageListener;
+
+  void _syncAudioObservedPage(EditorController target) {
+    final audio = _audioNotes;
+    if (audio == null || target.isDisposed) return;
+    audio.setObservedPageIndex(target.pageIndex, pageId: target.page?.id);
+  }
+
+  void _attachAudioController(EditorController target) {
+    final oldAudio = _audioNotes;
+    if (oldAudio != null) {
+      if (oldAudio.isRecording) {
+        // Never silently lose an active lecture recording on tab switch!
+        final l10n = mounted ? context.l10n : null;
+        unawaited(
+          oldAudio
+              .stopAndSaveRecording(
+                defaultTitleBuilder: (n) =>
+                    l10n?.audioDefaultTitle(n) ?? 'Voice Note $n',
+                allowWhenDisposing: true,
+              )
+              .whenComplete(oldAudio.dispose),
+        );
+      } else {
+        oldAudio.dispose();
+      }
+    }
+    final audio = AudioNoteController(
+      repository: target.repository,
+      documentId: target.documentId,
+      readOnly: target.readOnly,
+      onDimmedElementsChanged: (dimmed) {
+        if (!target.isDisposed) target.setAudioDimmedElementIds(dimmed);
+      },
+    );
+    audio.setObservedPageIndex(target.pageIndex, pageId: target.page?.id);
+    target.onElementCommitted = (pageIdx, elementId) {
+      audio.recordElementCue(
+        pageIndex: pageIdx,
+        elementId: elementId,
+        pageId: target.page?.id,
+      );
+    };
+    void onPageChange() => _syncAudioObservedPage(target);
+    _audioPageListener = onPageChange;
+    target.addListener(onPageChange);
+    _audioNotes = audio;
+  }
+
+  void _detachAudioListener(EditorController target) {
+    final listener = _audioPageListener;
+    if (listener != null) {
+      target.removeListener(listener);
+      _audioPageListener = null;
+    }
   }
 
   @override
@@ -208,8 +270,13 @@ class EditorScreenState extends State<EditorScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.notice.removeListener(_onNotice);
+      _detachAudioListener(oldWidget.controller);
+      oldWidget.controller.onElementCommitted = null;
+      oldWidget.controller.setAudioDimmedElementIds(const {});
       widget.controller.ensureForegroundResources();
       widget.controller.notice.addListener(_onNotice);
+      _audioBarOpen = false;
+      _attachAudioController(widget.controller);
       _readerChromeVisible = true;
       _searchSheetOpen = false;
       _noteSearchOpen = false;
@@ -270,6 +337,25 @@ class EditorScreenState extends State<EditorScreen>
     _noteSearchFocus.dispose();
     _mindmapPresentation?.dispose();
     _mindmapPresentation = null;
+    _detachAudioListener(controller);
+    controller.onElementCommitted = null;
+    if (!controller.isDisposed) controller.setAudioDimmedElementIds(const {});
+    final audio = _audioNotes;
+    _audioNotes = null;
+    if (audio != null) {
+      if (audio.isRecording) {
+        unawaited(
+          audio
+              .stopAndSaveRecording(
+                defaultTitleBuilder: (n) => 'Voice Note $n',
+                allowWhenDisposing: true,
+              )
+              .whenComplete(audio.dispose),
+        );
+      } else {
+        audio.dispose();
+      }
+    }
     _zoomNotifier.dispose();
     super.dispose();
   }
@@ -284,6 +370,11 @@ class EditorScreenState extends State<EditorScreen>
   /// hidden reader chrome, or coordinating the async scroll-anchor commit
   /// before leaving) so the shell should not leave the document.
   bool handleBack() {
+    final audio = _audioNotes;
+    if (audio != null && audio.isRecording) {
+      unawaited(_stopAudioAndLeaveIfNeeded(leaveAfter: false));
+      return true;
+    }
     if (_epubReflowActive) {
       setState(() => _epubReflowActive = false);
       return true;
@@ -315,6 +406,10 @@ class EditorScreenState extends State<EditorScreen>
     }
     if (controller.readerMode && !_readerChromeVisible) {
       setState(() => _readerChromeVisible = true);
+      return true;
+    }
+    if (_audioBarOpen && (_audioNotes == null || !_audioNotes!.isRecording)) {
+      setState(() => _audioBarOpen = false);
       return true;
     }
     if (_readerScrollActive) {
@@ -475,6 +570,9 @@ class EditorScreenState extends State<EditorScreen>
               );
             }
           : null,
+      onToggleAudioNotes: () {
+        setState(() => _audioBarOpen = !_audioBarOpen);
+      },
       onOpenAttachments: _openAttachments,
       onPickColor: _pickColor,
       onPickWidth: _pickWidth,
@@ -1159,6 +1257,20 @@ class EditorScreenState extends State<EditorScreen>
                   }
                 },
                 presentation: _mindmapPresentation,
+                onAudioSeekElementTap: (elementId) {
+                  final audio = _audioNotes;
+                  if (audio == null || audio.isRecording) return false;
+                  if (!_audioBarOpen && audio.activeSession == null) {
+                    return false;
+                  }
+                  final cue = audio.findCueForElement(elementId);
+                  if (cue == null) return false;
+                  if (!_audioBarOpen) setState(() => _audioBarOpen = true);
+                  unawaited(
+                    audio.playSession(cue.session, startAtMs: cue.offsetMs),
+                  );
+                  return true;
+                },
               ),
             );
 
@@ -1352,6 +1464,31 @@ class EditorScreenState extends State<EditorScreen>
                             child: ZoomWindowPanel(controller: controller),
                           ),
                         ),
+                      if (_audioNotes != null && !presenting)
+                        ListenableBuilder(
+                          listenable: _audioNotes!,
+                          builder: (context, _) {
+                            final audio = _audioNotes!;
+                            final showBar =
+                                _audioBarOpen ||
+                                audio.isRecording ||
+                                audio.activeSession != null;
+                            if (!showBar) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 560,
+                                ),
+                                child: AudioNotesBar(
+                                  audio: audio,
+                                  onClose: () =>
+                                      setState(() => _audioBarOpen = false),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       EditorBottomBar(
                         controller: controller,
                         actions: actions,
@@ -1365,6 +1502,30 @@ class EditorScreenState extends State<EditorScreen>
                     key: _readerBottomStackKey,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (_audioNotes != null)
+                        ListenableBuilder(
+                          listenable: _audioNotes!,
+                          builder: (context, _) {
+                            final audio = _audioNotes!;
+                            final showBar =
+                                audio.isRecording ||
+                                audio.activeSession != null;
+                            if (!showBar) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 560,
+                                ),
+                                child: AudioNotesBar(
+                                  audio: audio,
+                                  onClose: () =>
+                                      setState(() => _audioBarOpen = false),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       MeowoReveal(
                         visible: _readerSearchBarVisible,
                         enterDuration: MeowoMotion.enterFast,
@@ -1833,6 +1994,10 @@ class EditorScreenState extends State<EditorScreen>
     if (controller.bookSearchStatus != BookSearchStatus.idle ||
         controller.bookSearchQuery.isNotEmpty) {
       controller.clearBookSearch();
+      return;
+    }
+    if (_audioBarOpen && (_audioNotes == null || !_audioNotes!.isRecording)) {
+      setState(() => _audioBarOpen = false);
       return;
     }
     if (controller.readerMode && !_readerChromeVisible) {
@@ -2882,7 +3047,26 @@ class EditorScreenState extends State<EditorScreen>
   // Navigation / metadata
   // ---------------------------------------------------------------------------
 
+  Future<void> _stopAudioAndLeaveIfNeeded({required bool leaveAfter}) async {
+    final audio = _audioNotes;
+    if (audio != null && audio.isRecording) {
+      final l10n = context.l10n;
+      await audio.stopAndSaveRecording(
+        defaultTitleBuilder: (n) => l10n.audioDefaultTitle(n),
+      );
+      if (!mounted) return;
+      _showSnack(l10n.audioNotesTitle);
+    }
+    if (leaveAfter && mounted) {
+      await widget.workspace.showLibrary();
+    }
+  }
+
   Future<void> _back() async {
+    if (_audioNotes?.isRecording == true) {
+      await _stopAudioAndLeaveIfNeeded(leaveAfter: true);
+      return;
+    }
     if (_readerScrollActive) {
       final committed = await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;

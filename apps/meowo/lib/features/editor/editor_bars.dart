@@ -34,6 +34,7 @@ class EditorScreenActions {
     this.onClipRegionToStudyBoard,
     this.onOpenCitation,
     this.onPeekCompanionNote,
+    this.onToggleAudioNotes,
     required this.onOpenAttachments,
     required this.onPickColor,
     required this.onPickWidth,
@@ -80,6 +81,7 @@ class EditorScreenActions {
   final VoidCallback? onClipRegionToStudyBoard;
   final VoidCallback? onOpenCitation;
   final VoidCallback? onPeekCompanionNote;
+  final VoidCallback? onToggleAudioNotes;
   final VoidCallback onOpenAttachments;
   final VoidCallback onPickColor;
   final VoidCallback onPickWidth;
@@ -154,6 +156,8 @@ class EditorTopBar extends StatelessWidget {
         actions.onOpenCitation?.call();
       case 'companionPeek':
         actions.onPeekCompanionNote?.call();
+      case 'audioNotes':
+        actions.onToggleAudioNotes?.call();
       case 'png':
         actions.onExportPng();
       case 'pdf':
@@ -461,6 +465,16 @@ class EditorTopBar extends StatelessWidget {
                       child: _EditorMenuRow(
                         icon: Icons.sticky_note_2_outlined,
                         label: l10n.companionPeekTitle,
+                      ),
+                    ),
+                  if (actions.onToggleAudioNotes != null)
+                    PopupMenuItem(
+                      height: 40,
+                      key: const ValueKey('menu-audio-notes'),
+                      value: 'audioNotes',
+                      child: _EditorMenuRow(
+                        icon: Icons.mic_none_rounded,
+                        label: l10n.audioNotesTitle,
                       ),
                     ),
                   if (actions.onOpenCitation != null)

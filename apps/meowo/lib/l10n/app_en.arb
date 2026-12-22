@@ -1209,6 +1209,28 @@
   "digestCockpitSubtitle": "Highlights & #tags",
   "digestFlashcardPrompt": "Recall this note",
   "digestFlashcardCreated": "Added to FSRS-5 review deck",
+  "audioNotesTitle": "Audio Notes",
+  "audioRecord": "Record",
+  "audioStopSave": "Stop & save",
+  "audioPlay": "Play",
+  "audioPause": "Pause",
+  "audioSpeed": "Playback speed",
+  "audioSyncedStrokes": "{count, plural, =1{1 synced note} other{{count} synced notes}}",
+  "@audioSyncedStrokes": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "audioEmpty": "Record voice notes while writing — tap any stroke during playback to jump straight to that moment.",
+  "audioUnsupported": "Audio recording is supported on Android devices.",
+  "audioPermissionDenied": "Microphone permission is required to record audio notes.",
+  "audioDefaultTitle": "Recording {number}",
+  "@audioDefaultTitle": {
+    "placeholders": {
+      "number": { "type": "int" }
+    }
+  },
+  "audioDeleteConfirm": "Delete this recording?",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

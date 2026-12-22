@@ -50,6 +50,7 @@ class MainActivity : FlutterActivity() {
     private val cancelledCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val stagedCleanupInFlight = AtomicBoolean(false)
     private var filesChannel: MethodChannel? = null
+    private val audioBridge: AudioNoteBridge by lazy { AudioNoteBridge(this) }
 
     private var pendingCreateResult: MethodChannel.Result? = null
     private var pendingOpenResult: MethodChannel.Result? = null
@@ -101,6 +102,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        audioBridge.attach(flutterEngine)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (audioBridge.onRequestPermissionsResult(requestCode, grantResults)) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun getDynamicPalette(result: MethodChannel.Result) {
@@ -159,6 +172,7 @@ class MainActivity : FlutterActivity() {
         for (future in activeCopyFutures.values) {
             future.cancel(true)
         }
+        audioBridge.dispose()
         activeCopyFutures.clear()
         cancelledCopyUris.clear()
         // Detach this Activity from the process-wide FlutterEngine MethodChannel

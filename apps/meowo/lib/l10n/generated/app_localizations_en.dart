@@ -3059,4 +3059,53 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get digestFlashcardCreated => 'Added to FSRS-5 review deck';
+
+  @override
+  String get audioNotesTitle => 'Audio Notes';
+
+  @override
+  String get audioRecord => 'Record';
+
+  @override
+  String get audioStopSave => 'Stop & save';
+
+  @override
+  String get audioPlay => 'Play';
+
+  @override
+  String get audioPause => 'Pause';
+
+  @override
+  String get audioSpeed => 'Playback speed';
+
+  @override
+  String audioSyncedStrokes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count synced notes',
+      one: '1 synced note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get audioEmpty =>
+      'Record voice notes while writing — tap any stroke during playback to jump straight to that moment.';
+
+  @override
+  String get audioUnsupported =>
+      'Audio recording is supported on Android devices.';
+
+  @override
+  String get audioPermissionDenied =>
+      'Microphone permission is required to record audio notes.';
+
+  @override
+  String audioDefaultTitle(int number) {
+    return 'Recording $number';
+  }
+
+  @override
+  String get audioDeleteConfirm => 'Delete this recording?';
 }

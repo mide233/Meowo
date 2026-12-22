@@ -823,6 +823,7 @@ void paintPageLayers(
   String? hiddenElementId,
   Set<String> hiddenElementIds = const {},
   Set<String> revealedTapeIds = const {},
+  Set<String> audioDimmedElementIds = const {},
 }) {
   if (!document.isInfinite) paintBody(canvas, page, document);
   for (final layer in page.layers) {
@@ -837,13 +838,18 @@ void paintPageLayers(
         final bounds = visualElementBounds(element);
         if (!bounds.inflate(24).overlaps(visibleWorld)) continue;
       }
+      final dimFactor =
+          audioDimmedElementIds.isNotEmpty &&
+              audioDimmedElementIds.contains(element.id)
+          ? 0.22
+          : 1.0;
       switch (element) {
         case StrokeElement():
           if (paintStrokes) {
             paintStroke(
               canvas,
               element,
-              layer.opacity,
+              layer.opacity * dimFactor,
               document.brushes,
               darkSurface: darkSurface,
               tapeRevealed:
@@ -866,7 +872,7 @@ void paintPageLayers(
               lineHeight: element.lineHeight,
               color: element.color,
               align: element.align,
-              opacity: layer.opacity * element.opacity,
+              opacity: layer.opacity * element.opacity * dimFactor,
               cardTint: element.cardTint,
               darkSurface: darkSurface,
             );
@@ -880,7 +886,7 @@ void paintPageLayers(
               lineHeight: element.lineHeight,
               color: element.color,
               align: element.align,
-              opacity: layer.opacity * element.opacity,
+              opacity: layer.opacity * element.opacity * dimFactor,
               cardTint: element.cardTint,
               darkSurface: darkSurface,
             );
@@ -910,6 +916,7 @@ void paintPagedContent(
   String? hiddenElementId,
   Set<String> hiddenElementIds = const {},
   Set<String> revealedTapeIds = const {},
+  Set<String> audioDimmedElementIds = const {},
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
   final expandedRect = page.expandedRect;
@@ -993,6 +1000,7 @@ void paintPagedContent(
     hiddenElementId: hiddenElementId,
     hiddenElementIds: hiddenElementIds,
     revealedTapeIds: revealedTapeIds,
+    audioDimmedElementIds: audioDimmedElementIds,
   );
   canvas.restore();
 }

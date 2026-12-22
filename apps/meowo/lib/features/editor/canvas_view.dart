@@ -91,6 +91,7 @@ class CanvasView extends StatefulWidget {
     this.minimapBottomInset = 12.0,
     this.onMinimapVisibilityChanged,
     this.presentation,
+    this.onAudioSeekElementTap,
   });
 
   final EditorController controller;
@@ -104,6 +105,7 @@ class CanvasView extends StatefulWidget {
   final double minimapBottomInset;
   final ValueChanged<bool>? onMinimapVisibilityChanged;
   final MindmapPresentationController? presentation;
+  final bool Function(String elementId)? onAudioSeekElementTap;
 
   @override
   State<CanvasView> createState() => CanvasViewState();
@@ -2125,6 +2127,10 @@ class CanvasViewState extends State<CanvasView>
     final revealedTapeIds = controller.revealedTapeIds;
     final revealedTapeList = revealedTapeIds.toList()..sort();
     final revealedTapeToken = revealedTapeList.join(',');
+    final audioDimmedIds = controller.audioDimmedElementIds;
+    final audioDimmedToken = audioDimmedIds.isEmpty
+        ? ''
+        : (audioDimmedIds.toList()..sort()).join(',');
     // 120Hz viewport-culled static picture on mega Infinite Boards (>48 items):
     // records a generous padded chunk around the visible world so panning stays
     // 120Hz with zero pop-in while folding/editing avoids re-rasterizing offscreen
@@ -2175,6 +2181,7 @@ class CanvasViewState extends State<CanvasView>
       hiddenElementId: hiddenElementId,
       hiddenElementsToken: hiddenMindmapToken,
       revealedTapeToken: revealedTapeToken,
+      audioDimmedToken: audioDimmedToken,
       infiniteCullToken: infiniteCullToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
@@ -2205,6 +2212,7 @@ class CanvasViewState extends State<CanvasView>
         hiddenElementId: hiddenElementId,
         hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
+        audioDimmedElementIds: audioDimmedIds,
         darkSurface: controller.paperTone.isDark,
       );
     } else {
@@ -2223,6 +2231,7 @@ class CanvasViewState extends State<CanvasView>
         hiddenElementId: hiddenElementId,
         hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
+        audioDimmedElementIds: audioDimmedIds,
       );
     }
     _staticPicture = recorder.endRecording();
@@ -3998,12 +4007,40 @@ class CanvasViewState extends State<CanvasView>
         return;
       }
     }
-    if (!controller.readerMode) {
-      if (!controller.readOnly &&
-          controller.tryToggleTaskCheckboxAt(pagePoint)) {
-        unawaited(HapticFeedback.selectionClick());
-        return;
+    if (!controller.readerMode &&
+        !controller.readOnly &&
+        controller.tryToggleTaskCheckboxAt(pagePoint)) {
+      unawaited(HapticFeedback.selectionClick());
+      return;
+    }
+    // Tap-Stroke-to-Seek during active Audio Note playback/review!
+    if (widget.onAudioSeekElementTap != null) {
+      final page = controller.page;
+      if (page != null) {
+        final hiddenIds = controller.hiddenMindmapElementIds;
+        final hitTol = math.max(10.0, 14.0 / math.max(_lastScale, 0.25));
+        for (final layer in page.layers.reversed) {
+          if (!layer.visible) continue;
+          for (final el in layer.elements.reversed) {
+            if (hiddenIds.isNotEmpty && hiddenIds.contains(el.id)) continue;
+            if (el is StrokeElement &&
+                strokeTouches(el, pagePoint, hitTol + el.width * 0.5)) {
+              if (widget.onAudioSeekElementTap!(el.id)) {
+                unawaited(HapticFeedback.selectionClick());
+                return;
+              }
+            } else if (el is TextElement &&
+                rotatedRectContains(el.bounds, el.rotation, pagePoint)) {
+              if (widget.onAudioSeekElementTap!(el.id)) {
+                unawaited(HapticFeedback.selectionClick());
+                return;
+              }
+            }
+          }
+        }
       }
+    }
+    if (!controller.readerMode) {
       final now = DateTime.now();
       final prevTime = _lastHandTapTime;
       final prevPos = _lastHandTapPos;
@@ -4662,6 +4699,7 @@ class _StaticSceneKey {
     this.hiddenElementId,
     this.hiddenElementsToken = '',
     this.revealedTapeToken = '',
+    this.audioDimmedToken = '',
     this.infiniteCullToken = '',
   });
 
@@ -4678,6 +4716,7 @@ class _StaticSceneKey {
   final String? hiddenElementId;
   final String hiddenElementsToken;
   final String revealedTapeToken;
+  final String audioDimmedToken;
   final String infiniteCullToken;
 
   @override
@@ -4690,6 +4729,7 @@ class _StaticSceneKey {
         hiddenElementId != other.hiddenElementId ||
         hiddenElementsToken != other.hiddenElementsToken ||
         revealedTapeToken != other.revealedTapeToken ||
+        audioDimmedToken != other.audioDimmedToken ||
         infiniteCullToken != other.infiniteCullToken ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
@@ -4719,7 +4759,10 @@ class _StaticSceneKey {
     readingTheme,
     paperTone,
     hiddenElementId,
+    hiddenElementsToken,
     revealedTapeToken,
+    audioDimmedToken,
+    infiniteCullToken,
   );
 }
 

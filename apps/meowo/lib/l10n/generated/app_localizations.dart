@@ -5653,6 +5653,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Added to FSRS-5 review deck'**
   String get digestFlashcardCreated;
+
+  /// No description provided for @audioNotesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio Notes'**
+  String get audioNotesTitle;
+
+  /// No description provided for @audioRecord.
+  ///
+  /// In en, this message translates to:
+  /// **'Record'**
+  String get audioRecord;
+
+  /// No description provided for @audioStopSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop & save'**
+  String get audioStopSave;
+
+  /// No description provided for @audioPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get audioPlay;
+
+  /// No description provided for @audioPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get audioPause;
+
+  /// No description provided for @audioSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback speed'**
+  String get audioSpeed;
+
+  /// No description provided for @audioSyncedStrokes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 synced note} other{{count} synced notes}}'**
+  String audioSyncedStrokes(int count);
+
+  /// No description provided for @audioEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Record voice notes while writing — tap any stroke during playback to jump straight to that moment.'**
+  String get audioEmpty;
+
+  /// No description provided for @audioUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio recording is supported on Android devices.'**
+  String get audioUnsupported;
+
+  /// No description provided for @audioPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone permission is required to record audio notes.'**
+  String get audioPermissionDenied;
+
+  /// No description provided for @audioDefaultTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording {number}'**
+  String audioDefaultTitle(int number);
+
+  /// No description provided for @audioDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this recording?'**
+  String get audioDeleteConfirm;
 }
 
 class _AppLocalizationsDelegate

@@ -1209,6 +1209,28 @@
   "digestCockpitSubtitle": "跨库摘录与 #标签",
   "digestFlashcardPrompt": "回忆这条笔记要点",
   "digestFlashcardCreated": "已加入 FSRS-5 复习卡组",
+  "audioNotesTitle": "语音笔记",
+  "audioRecord": "开始录音",
+  "audioStopSave": "停止保存",
+  "audioPlay": "播放",
+  "audioPause": "暂停",
+  "audioSpeed": "倍速播放",
+  "audioSyncedStrokes": "已同步 {count} 处笔迹",
+  "@audioSyncedStrokes": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "audioEmpty": "边写笔记边录音，回放时墨迹将随声音逐笔点亮，点选笔迹即可秒跳对应瞬间。",
+  "audioUnsupported": "语音录制当前仅支持 Android 真机。",
+  "audioPermissionDenied": "录制语音笔记需要麦克风权限。",
+  "audioDefaultTitle": "录音 {number}",
+  "@audioDefaultTitle": {
+    "placeholders": {
+      "number": { "type": "int" }
+    }
+  },
+  "audioDeleteConfirm": "确定删除这段录音？",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

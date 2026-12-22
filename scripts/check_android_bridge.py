@@ -264,6 +264,48 @@ def check_open_temp_cleanup_invariants() -> None:
             "staged cleanup must handle interruption")
 
 
+def check_audio_bridge_invariants() -> None:
+    manifest = read("apps/meowo/android/app/src/main/AndroidManifest.xml")
+    require("android.permission.RECORD_AUDIO" in manifest,
+            "AndroidManifest.xml must declare RECORD_AUDIO for Audio Notes")
+    bridge = read("apps/meowo/android/app/src/main/kotlin/app/meowo/AudioNoteBridge.kt")
+    main_kt = read("apps/meowo/android/app/src/main/kotlin/app/meowo/MainActivity.kt")
+    dart = read("apps/meowo/lib/features/editor/audio_notes.dart")
+    require('AUDIO_CHANNEL = "app.meowo/audio"' in bridge,
+            "AudioNoteBridge channel name must be app.meowo/audio")
+    require("MethodChannel('app.meowo/audio')" in dart,
+            "audio_notes.dart channel name must match AudioNoteBridge")
+    for method in (
+        "isSupported",
+        "startRecording",
+        "getRecordingStatus",
+        "stopRecording",
+        "loadAudio",
+        "play",
+        "pause",
+        "seekTo",
+        "setSpeed",
+        "getPlaybackStatus",
+        "stopPlayback",
+    ):
+        require(f'"{method}"' in bridge, f"AudioNoteBridge missing method {method}")
+        require(f"'{method}'" in dart, f"audio_notes.dart missing method {method}")
+    require("prepareAsync()" in bridge,
+            "AudioNoteBridge must use prepareAsync() instead of blocking UI thread")
+    require("setOnErrorListener" in bridge,
+            "AudioNoteBridge must attach OnErrorListener to MediaPlayer")
+    require("requestAudioFocus" in bridge and "abandonAudioFocus" in bridge,
+            "AudioNoteBridge must manage Android AudioFocus")
+    require("p.isPlaying" in bridge and "applyPlaybackSpeed" in bridge,
+            "AudioNoteBridge must guard setSpeed when paused to avoid auto-start")
+    require("audioBridge.attach(flutterEngine)" in main_kt,
+            "MainActivity must attach AudioNoteBridge")
+    require("audioBridge.onRequestPermissionsResult(" in main_kt,
+            "MainActivity must forward permission callbacks to AudioNoteBridge")
+    require("audioBridge.dispose()" in main_kt,
+            "MainActivity must dispose AudioNoteBridge onDestroy")
+
+
 def check_scripts_invariants() -> None:
     build_mupdf = read("scripts/build_mupdf.sh")
     require("/tmp/opencode" not in build_mupdf, "build_mupdf.sh must not use /tmp/opencode")
@@ -288,6 +330,7 @@ def main() -> int:
         check_method_channel_contract,
         check_engine_lifecycle,
         check_open_temp_cleanup_invariants,
+        check_audio_bridge_invariants,
         check_scripts_invariants,
     )
     try:

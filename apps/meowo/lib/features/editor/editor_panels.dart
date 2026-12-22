@@ -16,6 +16,7 @@ import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import 'audio_notes.dart';
 import 'editor_controller.dart';
 import 'reader_sheets.dart';
 import 'reader_ui.dart';

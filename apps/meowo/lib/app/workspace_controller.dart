@@ -10,6 +10,7 @@ import '../core/errors.dart';
 import '../core/ids.dart';
 import '../core/models.dart';
 import '../data/repository.dart';
+import '../features/editor/audio_notes.dart';
 import '../features/editor/book_region_snapshot.dart';
 import '../features/editor/book_mindmap_synthesizer.dart';
 import '../features/editor/editor_controller.dart';
@@ -1790,6 +1791,7 @@ class WorkspaceController extends ChangeNotifier {
         readingSettingKey(id),
         bookmarksSettingKey(id),
         'cover.$id',
+        audioNotesSettingKey(id),
       ]) {
         try {
           repository.setSetting(key, null);

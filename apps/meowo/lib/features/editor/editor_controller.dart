@@ -494,6 +494,22 @@ class EditorController extends ChangeNotifier {
     return hits.length > 200 ? hits.sublist(0, 200) : hits;
   }
 
+  /// Non-destructive set of element IDs dimmed during Audio Note playback
+  /// (written after the current audio playhead timestamp).
+  Set<String> _audioDimmedElementIds = const {};
+  Set<String> get audioDimmedElementIds => _audioDimmedElementIds;
+
+  /// Optional callback fired right when a new stroke, shape, or text card is
+  /// committed so Audio Notes can stamp its live recording timestamp cue.
+  void Function(int pageIndex, String elementId)? onElementCommitted;
+
+  void setAudioDimmedElementIds(Set<String> ids) {
+    if (_disposed) return;
+    if (setEquals(_audioDimmedElementIds, ids)) return;
+    _audioDimmedElementIds = ids.isEmpty ? const {} : Set<String>.unmodifiable(ids);
+    _notify();
+  }
+
   /// True when the active selection includes at least one [StrokeElement]
   /// (for the 1-tap stroke recolor & thickness pill action).
   bool get selectionHasStrokes => firstSelectedStroke != null;
@@ -4858,6 +4874,7 @@ class EditorController extends ChangeNotifier {
       ),
       label: 'stroke',
     );
+    onElementCommitted?.call(_pageIndex, element.id);
   }
 
   bool addShape({
@@ -4899,6 +4916,7 @@ class EditorController extends ChangeNotifier {
       ),
       label: 'shape',
     );
+    onElementCommitted?.call(_pageIndex, element.id);
     return true;
   }
 
@@ -6340,6 +6358,7 @@ class EditorController extends ChangeNotifier {
       ..clear()
       ..add(card.id);
     _applyPageChange(after, label: 'quick_canvas_card');
+    onElementCommitted?.call(_pageIndex, card.id);
     if (startInlineEdit) {
       if (initialMarkdown.trim().isEmpty) {
         _ephemeralNewCardId = card.id;
@@ -6661,6 +6680,7 @@ class EditorController extends ChangeNotifier {
       color: _penColor,
     );
     _addElement(layer, element, label: 'text');
+    onElementCommitted?.call(_pageIndex, element.id);
   }
 
   PageLayer? _layerContainingElement(PageModel page, String id) {

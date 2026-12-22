@@ -2989,4 +2989,44 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get digestFlashcardCreated => '已加入 FSRS-5 复习卡组';
+
+  @override
+  String get audioNotesTitle => '语音笔记';
+
+  @override
+  String get audioRecord => '开始录音';
+
+  @override
+  String get audioStopSave => '停止保存';
+
+  @override
+  String get audioPlay => '播放';
+
+  @override
+  String get audioPause => '暂停';
+
+  @override
+  String get audioSpeed => '倍速播放';
+
+  @override
+  String audioSyncedStrokes(int count) {
+    return '已同步 $count 处笔迹';
+  }
+
+  @override
+  String get audioEmpty => '边写笔记边录音，回放时墨迹将随声音逐笔点亮，点选笔迹即可秒跳对应瞬间。';
+
+  @override
+  String get audioUnsupported => '语音录制当前仅支持 Android 真机。';
+
+  @override
+  String get audioPermissionDenied => '录制语音笔记需要麦克风权限。';
+
+  @override
+  String audioDefaultTitle(int number) {
+    return '录音 $number';
+  }
+
+  @override
+  String get audioDeleteConfirm => '确定删除这段录音？';
 }

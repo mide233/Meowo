@@ -83,8 +83,18 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
     }
     if (!_isCurrent(generation, controller, documentId)) return;
     try {
-      final assets = await controller.repository.listAssetsAsync(documentId);
+      final rawAssets = await controller.repository.listAssetsAsync(documentId);
       if (!_isCurrent(generation, controller, documentId)) return;
+      final audioAssetIds = audioNoteAssetIdsForDocument(
+        controller.repository,
+        documentId,
+      );
+      final assets = audioAssetIds.isEmpty
+          ? rawAssets
+          : [
+              for (final a in rawAssets)
+                if (!audioAssetIds.contains(a.id)) a,
+            ];
       setState(() {
         _assets = assets;
         _loading = false;
