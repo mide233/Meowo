@@ -428,6 +428,18 @@ abstract class AppLocalizations {
   /// **'{n} documents'**
   String docCount(Object n);
 
+  /// No description provided for @memoCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} memos'**
+  String memoCount(Object n);
+
+  /// No description provided for @todoCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} tasks'**
+  String todoCount(Object n);
+
   /// No description provided for @moveToFolder.
   ///
   /// In en, this message translates to:
@@ -2150,6 +2162,18 @@ abstract class AppLocalizations {
   /// **'1 document'**
   String get oneDocument;
 
+  /// No description provided for @oneMemo.
+  ///
+  /// In en, this message translates to:
+  /// **'1 memo'**
+  String get oneMemo;
+
+  /// No description provided for @oneTodo.
+  ///
+  /// In en, this message translates to:
+  /// **'1 task'**
+  String get oneTodo;
+
   /// No description provided for @onePage.
   ///
   /// In en, this message translates to:
@@ -3655,12 +3679,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copy Markdown'**
   String get memoCopyMarkdown;
-
-  /// No description provided for @memoOpenCanvas.
-  ///
-  /// In en, this message translates to:
-  /// **'Open as canvas note'**
-  String get memoOpenCanvas;
 
   /// No description provided for @memoPromoteToNote.
   ///

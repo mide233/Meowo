@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/workspace_controller.dart';
 import '../../core/models.dart';
+import '../../l10n/count_text.dart';
 import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
@@ -1606,8 +1607,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       const SizedBox(height: 2),
                       Text(
                         isMyDayView
-                            ? '$today · $displayTotalCount'
-                            : '$displayTotalCount',
+                            ? '$today · ${todoCountText(l10n, displayTotalCount)}'
+                            : todoCountText(l10n, displayTotalCount),
                         style: MeowoType.captionStyle(
                           scheme.onSurfaceVariant,
                           tabularFigures: true,
@@ -1708,7 +1709,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                                   child: Text(
                                     isMyDayView
                                         ? '$heading · $today'
-                                        : '$heading · $displayTotalCount',
+                                        : '$heading · ${todoCountText(l10n, displayTotalCount)}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: MeowoType.labelStyle(

@@ -27,7 +27,8 @@ Future<PickedFile?> showMemoSketchSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    enableDrag: false,
+    showDragHandle: false,
     builder: (ctx) => const _MemoSketchSheet(),
   );
 }
@@ -283,15 +284,21 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
     final padHeight = (media.height * 0.42).clamp(240.0, 400.0);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.draw_outlined, size: 20, color: scheme.primary),
-              const SizedBox(width: 8),
+              IconButton(
+                key: const ValueKey('memo-sketch-close'),
+                tooltip: l10n.close,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close, size: 20),
+              ),
+              const SizedBox(width: 4),
               Expanded(
                 child: Text(
                   l10n.memoSketchTitle,

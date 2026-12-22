@@ -273,11 +273,29 @@ bool is_tag_stop_ascii(unsigned char c) {
     case '#': case ',': case '.': case '!': case '?': case ':': case ';':
     case '(': case ')': case '[': case ']': case '{': case '}': case '<':
     case '>': case '"': case '\'': case '`': case '*': case '~': case '|':
-    case '\\':
+    case '\\': case '=': case '+': case '$': case '%': case '^': case '&':
+    case '@':
       return true;
     default:
       return false;
   }
+}
+
+bool is_hex_color_tag(const std::string& s) {
+  const size_t len = s.size();
+  if (len != 3 && len != 4 && len != 6 && len != 8) return false;
+  bool has_digit = false;
+  bool all_same = true;
+  for (size_t i = 0; i < len; ++i) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    const bool digit = (c >= '0' && c <= '9');
+    const bool hex_alpha = (c >= 'a' && c <= 'f');
+    if (!digit && !hex_alpha) return false;
+    if (digit) has_digit = true;
+    if (i > 0 && s[i] != s[0]) all_same = false;
+  }
+  if (len == 6 || len == 8) return true;
+  return has_digit || all_same;
 }
 
 std::string normalize_single_tag(const std::string& raw) {
@@ -295,8 +313,24 @@ std::string normalize_single_tag(const std::string& raw) {
     if (c >= 'A' && c <= 'Z') out.push_back(static_cast<char>(c - 'A' + 'a'));
     else out.push_back(static_cast<char>(c));
   }
-  while (!out.empty() && out.back() == '/') out.pop_back();
+  while (!out.empty() &&
+         (out.back() == '/' || out.back() == '-' || out.back() == '_')) {
+    out.pop_back();
+  }
   if (out.empty() || out.size() > kMaxMemoTagBytes) return {};
+  // Reject tags starting with Markdown/punctuation symbols (`#-`, `#_`, `#---`).
+  if (out.front() == '-' || out.front() == '_') return {};
+  // Require at least one letter or non-ASCII (e.g. CJK) byte so pure numeric
+  // hashes like `#1`, `#42`, `#2026`, `#1/2` are never parsed as tags.
+  bool has_letter_or_unicode = false;
+  for (unsigned char c : out) {
+    if ((c >= 'a' && c <= 'z') || c >= 0x80u) {
+      has_letter_or_unicode = true;
+      break;
+    }
+  }
+  if (!has_letter_or_unicode) return {};
+  if (is_hex_color_tag(out)) return {};
   return out;
 }
 
@@ -306,35 +340,188 @@ std::vector<std::string> extract_memo_tags(const std::string& basic_md,
   std::unordered_set<std::string> seen;
   auto scan = [&](const std::string& text) {
     bool in_fenced = false;
-    bool in_inline = false;
+    char fence_char = '\0';
+    size_t fence_len = 0;
+    bool in_display_math = false;
+    bool in_inline_math = false;
     const size_t n = text.size();
+
+    auto skip_to_eol = [&](size_t pos) {
+      while (pos < n && text[pos] != '\n') ++pos;
+      return pos;
+    };
+
     for (size_t i = 0; i < n && out.size() < kMaxMemoTagsPerMemo;) {
-      if ((i == 0 || text[i - 1] == '\n') && i + 2 < n &&
-          text[i] == '`' && text[i + 1] == '`' && text[i + 2] == '`') {
-        in_fenced = !in_fenced;
-        in_inline = false;
-        while (i < n && text[i] != '\n') ++i;
-        continue;
+      const bool at_line_start = (i == 0 || text[i - 1] == '\n');
+      if (at_line_start) {
+        in_inline_math = false;
+        // Count leading spaces/tabs on this line.
+        size_t ls = i;
+        size_t spaces = 0;
+        bool starts_with_tab = false;
+        while (ls < n && (text[ls] == ' ' || text[ls] == '\t')) {
+          if (text[ls] == '\t') {
+            starts_with_tab = true;
+            break;
+          }
+          ++spaces;
+          ++ls;
+        }
+
+        // Check fenced code block open/close (0..3 leading spaces, ``` or ~~~).
+        if (!starts_with_tab && spaces <= 3 && ls < n &&
+            (text[ls] == '`' || text[ls] == '~')) {
+          const char ch = text[ls];
+          size_t run = 0;
+          while (ls + run < n && text[ls + run] == ch) ++run;
+          if (run >= 3) {
+            if (!in_fenced) {
+              in_fenced = true;
+              fence_char = ch;
+              fence_len = run;
+              in_display_math = false;
+              i = skip_to_eol(ls + run);
+              continue;
+            } else if (ch == fence_char && run >= fence_len) {
+              // Closing fence allows only trailing spaces/CR until EOL.
+              size_t tail = ls + run;
+              while (tail < n &&
+                     (text[tail] == ' ' || text[tail] == '\t' ||
+                      text[tail] == '\r')) {
+                ++tail;
+              }
+              if (tail == n || text[tail] == '\n') {
+                in_fenced = false;
+                fence_char = '\0';
+                fence_len = 0;
+                i = tail;
+                continue;
+              }
+            }
+          }
+        }
+
+        if (in_fenced) {
+          i = skip_to_eol(i);
+          if (i < n) ++i;
+          continue;
+        }
+
+        // Skip 4-space or tab indented Markdown code lines (outside math).
+        if (!in_display_math && (starts_with_tab || spaces >= 4)) {
+          i = skip_to_eol(i);
+          if (i < n) ++i;
+          continue;
+        }
+
+        // Skip ATX Markdown heading lines (`^ {0,3}#{1,6}([ \t\r]|$)`).
+        // Preserves Flomo-style `#tag` at line start (no space after `#`).
+        if (!in_display_math && ls < n && text[ls] == '#') {
+          size_t hashes = 0;
+          while (ls + hashes < n && text[ls + hashes] == '#' && hashes < 7) {
+            ++hashes;
+          }
+          const size_t after = ls + hashes;
+          if (hashes >= 1 && hashes <= 6 &&
+              (after == n || text[after] == ' ' || text[after] == '\t' ||
+               text[after] == '\r' || text[after] == '\n')) {
+            i = skip_to_eol(after);
+            if (i < n) ++i;
+            continue;
+          }
+        }
+
+        // Skip Markdown reference link definitions (`^ {0,3}\[[^\]]+\]:`).
+        if (!in_display_math && ls < n && text[ls] == '[' &&
+            !(ls + 1 < n && text[ls + 1] == '[')) {
+          size_t rb = ls + 1;
+          while (rb < n && text[rb] != ']' && text[rb] != '\n') ++rb;
+          if (rb + 1 < n && text[rb] == ']' && text[rb + 1] == ':') {
+            i = skip_to_eol(rb + 2);
+            if (i < n) ++i;
+            continue;
+          }
+        }
       }
+
       if (in_fenced) {
         ++i;
         continue;
       }
+
+      // Skip display math `$$ ... $$` and inline math `$ ... $`.
+      if (text[i] == '$' && (i == 0 || text[i - 1] != '\\')) {
+        if (i + 1 < n && text[i + 1] == '$') {
+          in_display_math = !in_display_math;
+          in_inline_math = false;
+          i += 2;
+          continue;
+        }
+        if (!in_display_math) {
+          in_inline_math = !in_inline_math;
+          ++i;
+          continue;
+        }
+      }
+      if (in_display_math || in_inline_math) {
+        if (text[i] == '\n') in_inline_math = false;
+        ++i;
+        continue;
+      }
+
+      // CommonMark multi-backtick inline code spans (match exact tick count).
       if (text[i] == '`') {
-        in_inline = !in_inline;
-        ++i;
+        size_t ticks = 0;
+        while (i + ticks < n && text[i + ticks] == '`') ++ticks;
+        size_t j = i + ticks;
+        bool closed = false;
+        while (j < n) {
+          if (text[j] == '\n' && j + 1 < n && text[j + 1] == '\n') break;
+          if (text[j] == '`') {
+            size_t close_ticks = 0;
+            while (j + close_ticks < n && text[j + close_ticks] == '`') {
+              ++close_ticks;
+            }
+            if (close_ticks == ticks) {
+              i = j + close_ticks;
+              closed = true;
+              break;
+            }
+            j += close_ticks;
+            continue;
+          }
+          ++j;
+        }
+        if (!closed) i += ticks;
         continue;
       }
-      if (in_inline) {
-        if (text[i] == '\n') in_inline = false;
-        ++i;
-        continue;
-      }
+
       // Skip backslash-escaped characters (e.g. `\#not-a-tag`).
       if (text[i] == '\\' && i + 1 < n) {
         i += 2;
         continue;
       }
+
+      // Skip HTML comments (`<!-- ... -->`).
+      if (text[i] == '<' && i + 3 < n && text[i + 1] == '!' &&
+          text[i + 2] == '-' && text[i + 3] == '-') {
+        const size_t close = text.find("-->", i + 4);
+        if (close != std::string::npos) {
+          i = close + 3;
+          continue;
+        }
+      }
+
+      // Skip autolinks / HTML tags (`<https://...#frag>`, `<span ...>`).
+      if (text[i] == '<') {
+        size_t close = i + 1;
+        while (close < n && text[close] != '>' && text[close] != '\n') ++close;
+        if (close < n && text[close] == '>') {
+          i = close + 1;
+          continue;
+        }
+      }
+
       // Skip `[[...]]` wiki-links so page anchors like `[[Book #p5]]` are
       // never misparsed as Memo tags.
       if (text[i] == '[' && i + 1 < n && text[i + 1] == '[') {
@@ -344,6 +531,26 @@ std::vector<std::string> extract_memo_tags(const std::string& basic_md,
           continue;
         }
       }
+
+      // Skip Markdown inline link destinations `](...)` (including `#anchor`).
+      if (text[i] == ']' && i + 1 < n && text[i + 1] == '(') {
+        size_t j = i + 2;
+        int depth = 1;
+        while (j < n && depth > 0 && text[j] != '\n') {
+          if (text[j] == '\\' && j + 1 < n) {
+            j += 2;
+            continue;
+          }
+          if (text[j] == '(') ++depth;
+          else if (text[j] == ')') --depth;
+          ++j;
+        }
+        if (depth == 0) {
+          i = j;
+          continue;
+        }
+      }
+
       if (text[i] == '#' &&
           (i == 0 || is_ascii_space(static_cast<unsigned char>(text[i - 1]))) &&
           i + 1 < n) {

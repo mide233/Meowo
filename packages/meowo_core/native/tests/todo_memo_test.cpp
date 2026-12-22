@@ -303,6 +303,31 @@ TEST(TodoMemoTest, FlomoTagsExtractionFilteringAndPagination) {
   const json after_del = core.call({{"op", "list_memo_tags"}});
   ASSERT_EQ(after_del["tags"].size(), 1u);
   EXPECT_EQ(after_del["tags"][0]["tag"], "swift");
+
+  // Markdown '#' conflict hardening: headings with inline '#', tilde/indented
+  // fences, 4-space code, multi-backtick code, LaTeX math, HTML comments,
+  // reference links, inline links, hex colors, pure numbers, and punctuation
+  // must NEVER produce false tags, while real tags (including line-start
+  // `#工作`, `#2026计划`, `#v2`, `#add`) continue to extract cleanly.
+  const json m4 = core.call(
+      {{"op", "create_memo"},
+       {"basicMarkdown",
+        "# Heading with #not_a_tag\n"
+        "  ## Subheading #include\n"
+        "~~~python\n#tilde_fence\n~~~\n"
+        "  ```cpp\n#indented_fence\n  ```\n"
+        "    #four_space_code\n"
+        "Multi-tick ``#multi_tick`` and math $#math_arg$ and $$#display_math$$\n"
+        "<!-- #html_comment --> and [ref]( #inline_anchor ) and <https://a.b/#auto>\n"
+        "[ref-id]: #ref_anchor\n"
+        "Colors #fff #FFFFFF #2B2A27 #aabbccdd and numbers #1 #42 #2026 #1/2\n"
+        "Symbols #--- #___ #=eq #+plus #$dollar \\#escaped [[Book #p5]]\n"
+        "#工作 Real tags #2026计划 #v2 #add"}});
+  const std::vector<std::string> expected = {"工作", "2026计划", "v2", "add"};
+  ASSERT_EQ(m4["memo"]["tags"].size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_EQ(m4["memo"]["tags"][i], expected[i]);
+  }
 }
 
 TEST(TodoMemoTest, TodoReorderAndRecurringRollover) {

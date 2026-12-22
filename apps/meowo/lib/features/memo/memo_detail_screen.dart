@@ -422,14 +422,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     }
   }
 
-  Future<void> _openCanvas() async {
-    final current = _memo;
-    if (current == null) return;
-    if (!_saveSync()) return;
-    Navigator.of(context).pop();
-    await widget.workspace.openDocument(current.documentId);
-  }
-
   Future<void> _promoteToNote() async {
     final current = _memo;
     if (current == null || _readOnly) return;
@@ -930,8 +922,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                               );
                           case 'exportMd':
                             unawaited(_exportMarkdown());
-                          case 'canvas':
-                            unawaited(_openCanvas());
                           case 'todo':
                             if (_saveSync()) {
                               final current = _memo;
@@ -983,13 +973,6 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                           child: MeowoMenuRow(
                             icon: Icons.description_outlined,
                             label: l10n.exportMarkdown,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'canvas',
-                          child: MeowoMenuRow(
-                            icon: Icons.draw_outlined,
-                            label: l10n.memoOpenCanvas,
                           ),
                         ),
                         if (!_readOnly) ...[

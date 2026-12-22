@@ -15,3 +15,11 @@ String searchMatchCountText(AppLocalizations l10n, int count) =>
 /// Returns a grammatically correct annotation count label for [count].
 String annotationCountText(AppLocalizations l10n, int count) =>
     count == 1 ? l10n.oneAnnotation : l10n.annotationsCount(count);
+
+/// Returns a grammatically correct memo count label for [count].
+String memoCountText(AppLocalizations l10n, int count) =>
+    count == 1 ? l10n.oneMemo : l10n.memoCount(count);
+
+/// Returns a grammatically correct to-do task count label for [count].
+String todoCountText(AppLocalizations l10n, int count) =>
+    count == 1 ? l10n.oneTodo : l10n.todoCount(count);

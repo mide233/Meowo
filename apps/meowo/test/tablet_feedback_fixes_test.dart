@@ -9,6 +9,9 @@ import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/editor_panels.dart';
 import 'package:meowo/features/editor/excerpt_capture_sheet.dart';
 import 'package:meowo/features/editor/reader_page_labels.dart';
+import 'package:meowo/features/memo/memo_screen.dart';
+import 'package:meowo/features/memo/memo_sketch_sheet.dart';
+import 'package:meowo/l10n/count_text.dart';
 import 'package:meowo/l10n/generated/app_localizations.dart';
 import 'package:meowo/platform/export_target.dart';
 import 'package:meowo/ui/swipe_action_tile.dart';
@@ -487,6 +490,139 @@ void main() {
         expect(workspace.tabs, isEmpty);
         expect(shellTicks, greaterThan(0));
         expect(find.text('Trashable Note'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'memo bubbles span full page width, show localized count subtitles, remove broken canvas menu & unclip delete icon',
+      (tester) async {
+        setTestSurface(tester, const Size(1280, 900));
+        final harness = await tester.runAsync(createHarness);
+        addTearDown(() async => harness!.dispose());
+        final workspace = harness!.workspace;
+        await tester.runAsync(() async {
+          await workspace.memoController.sendMemo(
+            basicMarkdown: 'Short memo #工作 #fff #1',
+          );
+          workspace.todoController.addTask(title: 'Sample task');
+        });
+        workspace.setHomeSection(HomeSection.memo);
+        await tester.pumpWidget(MeowoApp(workspace: workspace));
+        await tester.pumpAndSettle();
+
+        final l10n = l10nOf(tester);
+        // Memo subtitle uses localized count text instead of bare digit "1".
+        expect(find.text(memoCountText(l10n, 1)), findsOneWidget);
+        // Tag extraction only extracted #工作 (not #fff hex color or #1 number).
+        expect(workspace.memoController.memos.single.tags, ['工作']);
+
+        // Memo bubble spans nearly the full main content pane (> 700dp on 1280px tablet).
+        final memoId = workspace.memoController.memos.single.id;
+        final bubbleRect = tester.getRect(
+          find.byKey(ValueKey('memo-bubble-$memoId')),
+        );
+        expect(bubbleRect.width, greaterThan(700));
+
+        // Open bubble overflow menu -> no broken "Open as canvas note" item.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey('memo-bubble-$memoId')),
+            matching: find.byIcon(Icons.more_horiz),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Open as canvas note'), findsNothing);
+        expect(find.text('打开手写画布'), findsNothing);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // Switch to Todo All view -> subtitle shows localized count text, never bare digit.
+        workspace.setHomeSection(HomeSection.todo);
+        workspace.todoController.selectSmartFilter(TodoSmartFilter.all);
+        await tester.pumpAndSettle();
+        expect(find.text(todoCountText(l10n, 1)), findsOneWidget);
+
+        // MemoImageThumbTile with onRemove encloses its top-right close button fully inside its bounds.
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Center(
+                child: ClipRect(
+                  child: MemoImageThumbTile(
+                    documentId: memoId,
+                    asset: const MemoAssetRef(
+                      assetId: '0123456789abcdef',
+                      name: 'pic.png',
+                      mime: 'image/png',
+                      size: 128,
+                      isImage: true,
+                    ),
+                    controller: workspace.memoController,
+                    size: 104,
+                    onRemove: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final tileRect = tester.getRect(find.byType(MemoImageThumbTile));
+        final closeRect = tester.getRect(
+          find.byKey(const ValueKey('memo-image-remove-0123456789abcdef')),
+        );
+        expect(closeRect.top, greaterThanOrEqualTo(tileRect.top - 0.1));
+        expect(closeRect.right, lessThanOrEqualTo(tileRect.right + 0.1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'showMemoSketchSheet downward drawing strokes never dismiss the modal sheet',
+      (tester) async {
+        setTestSurface(tester, const Size(800, 900));
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showMemoSketchSheet(context),
+                  child: const Text('Sketch'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Sketch'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('memo-sketch-canvas')), findsOneWidget);
+
+        // Perform a vigorous downward stroke inside the sketch pad.
+        final canvasRect = tester.getRect(
+          find.byKey(const ValueKey('memo-sketch-canvas')),
+        );
+        await tester.dragFrom(
+          Offset(canvasRect.center.dx, canvasRect.top + 20),
+          const Offset(0, 220),
+        );
+        await tester.pumpAndSettle();
+
+        // Modal sheet must STILL be open and stroke committed (Done button enabled).
+        expect(find.byKey(const ValueKey('memo-sketch-canvas')), findsOneWidget);
+        final doneBtn = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('memo-sketch-done')),
+        );
+        expect(doneBtn.onPressed, isNotNull);
+
+        // Explicit close button dismisses cleanly.
+        await tester.tap(find.byKey(const ValueKey('memo-sketch-close')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('memo-sketch-canvas')), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

@@ -179,6 +179,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String memoCount(Object n) {
+    return '$n 条便签';
+  }
+
+  @override
+  String todoCount(Object n) {
+    return '$n 项待办';
+  }
+
+  @override
   String get moveToFolder => '移动到文件夹';
 
   @override
@@ -1112,6 +1122,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get oneDocument => '1 个文档';
 
   @override
+  String get oneMemo => '1 条便签';
+
+  @override
+  String get oneTodo => '1 项待办';
+
+  @override
   String get onePage => '1 页';
 
   @override
@@ -1894,9 +1910,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoCopyMarkdown => '复制 Markdown';
-
-  @override
-  String get memoOpenCanvas => '打开手写画布';
 
   @override
   String get memoPromoteToNote => '转为资料库笔记';

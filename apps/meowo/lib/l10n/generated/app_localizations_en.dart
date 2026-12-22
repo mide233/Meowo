@@ -181,6 +181,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String memoCount(Object n) {
+    return '$n memos';
+  }
+
+  @override
+  String todoCount(Object n) {
+    return '$n tasks';
+  }
+
+  @override
   String get moveToFolder => 'Move to folder';
 
   @override
@@ -1134,6 +1144,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get oneDocument => '1 document';
 
   @override
+  String get oneMemo => '1 memo';
+
+  @override
+  String get oneTodo => '1 task';
+
+  @override
   String get onePage => '1 page';
 
   @override
@@ -1934,9 +1950,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoCopyMarkdown => 'Copy Markdown';
-
-  @override
-  String get memoOpenCanvas => 'Open as canvas note';
 
   @override
   String get memoPromoteToNote => 'Move to Library notes';

@@ -101,7 +101,10 @@ class _LiteralFootnoteDefinitionSyntax extends md.BlockSyntax {
   }
 }
 
-final RegExp _markdownHeadingPattern = RegExp(r'^#{1,6}\s*', multiLine: true);
+final RegExp _markdownHeadingPattern = RegExp(
+  r'^ {0,3}#{1,6}(?:[ \t]+|$)',
+  multiLine: true,
+);
 final RegExp _markdownFencePattern = RegExp(r'```[^\n]*\n?');
 final RegExp _markdownInlineCodePattern = RegExp(r'`([^`]*)`');
 final RegExp _markdownLinkPattern = RegExp(r'\[([^\]]+)\]\([^)]+\)');
