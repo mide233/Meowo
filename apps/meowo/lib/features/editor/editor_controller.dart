@@ -1848,6 +1848,119 @@ class EditorController extends ChangeNotifier {
     return false;
   }
 
+  /// Toggles an embedded Markdown `- [ ]` / `- [x]` task by exact [taskIndex]
+  /// on the active page (either [BodyText] when [elementId] is `null` or a
+  /// specific [TextElement]), verifying [expectedCompleted] and [expectedText]
+  /// when provided so stale indexes never mutate the wrong line.
+  bool toggleEmbeddedTaskAt({
+    required String pageId,
+    String? elementId,
+    required int taskIndex,
+    bool? expectedCompleted,
+    String? expectedText,
+  }) {
+    if (_disposed || readOnly || taskIndex < 0) return false;
+    final page = _page;
+    if (page == null || page.id != pageId) return false;
+
+    String? verifiedToggle(String markdown) {
+      if (expectedCompleted != null || expectedText != null) {
+        final lines = markdown.split('\n');
+        final regex = RegExp(
+          r'^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?=[ \t]))(.*)$',
+        );
+        var seen = 0;
+        String? fence;
+        for (final line in lines) {
+          final trimmed = line.trimLeft();
+          if (fence == null) {
+            if (trimmed.startsWith('```')) {
+              fence = '```';
+              continue;
+            }
+            if (trimmed.startsWith('~~~')) {
+              fence = '~~~';
+              continue;
+            }
+          } else {
+            if (trimmed.startsWith(fence)) fence = null;
+            continue;
+          }
+          final m = regex.firstMatch(line);
+          if (m == null) continue;
+          if (seen == taskIndex) {
+            final actualDone = m.group(2)!.toLowerCase() == 'x';
+            final actualText = (m.group(4) ?? '').trim();
+            if (expectedCompleted != null && actualDone != expectedCompleted) {
+              return null;
+            }
+            if (expectedText != null && actualText != expectedText.trim()) {
+              return null;
+            }
+            break;
+          }
+          seen++;
+        }
+      }
+      final nextMd = toggleMarkdownTaskAt(markdown, taskIndex);
+      return nextMd == markdown ? null : nextMd;
+    }
+
+    if (elementId == null) {
+      final body = page.body;
+      if (body == null) return false;
+      final nextMd = verifiedToggle(body.markdown);
+      if (nextMd == null) return false;
+      _applyPageChange(
+        page.copyWith(body: body.copyWith(markdown: nextMd)),
+        label: 'toggle_task',
+      );
+      return true;
+    }
+    for (var li = 0; li < page.layers.length; li++) {
+      final layer = page.layers[li];
+      if (!layer.visible || layer.locked) continue;
+      for (var ei = 0; ei < layer.elements.length; ei++) {
+        final el = layer.elements[ei];
+        if (el.id == elementId && el is TextElement) {
+          final nextMd = verifiedToggle(el.markdown);
+          if (nextMd == null) return false;
+          final nextEl = el.copyWith(markdown: nextMd);
+          final nextLayer = layer.copyWith(
+            elements: [
+              for (var k = 0; k < layer.elements.length; k++)
+                k == ei ? nextEl : layer.elements[k],
+            ],
+          );
+          final after = page.copyWith(
+            layers: [
+              for (var k = 0; k < page.layers.length; k++)
+                k == li ? nextLayer : page.layers[k],
+            ],
+          );
+          _applyPageChange(after, label: 'toggle_task');
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Synchronizes an externally persisted [updated] page (e.g., from To Do
+  /// 2-way task toggle on a non-active page) into this controller's cache so
+  /// switching back to that page never serves stale data!
+  void syncExternalPage(PageModel updated) {
+    if (_disposed) return;
+    if (_pageCache.containsKey(updated.id) || _page?.id == updated.id) {
+      _cachePage(updated);
+    }
+    if (_page?.id == updated.id) {
+      _page = updated;
+    }
+    _thumbnails.invalidatePage(updated.id);
+    _notify();
+  }
+
   /// Returns the target document title if [pagePoint] lands on a rendered
   /// `[[Wiki-Link]]` inside any visible [TextElement] (including rotated text
   /// boxes) or the paged [PageBody]. Safe in both writable and read-only modes.

@@ -5269,6 +5269,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Spatial minimap'**
   String get spatialMinimap;
+
+  /// No description provided for @todoFromNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'From Notes'**
+  String get todoFromNotes;
+
+  /// No description provided for @todoFromNotesEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No checklist tasks in notes or memos'**
+  String get todoFromNotesEmpty;
+
+  /// No description provided for @todoFromNotesEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Write - [ ] tasks on any Note, Study Board card, or Memo and they appear here with 2-way sync.'**
+  String get todoFromNotesEmptyBody;
+
+  /// No description provided for @todoJumpToSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Open source'**
+  String get todoJumpToSource;
+
+  /// No description provided for @cockpitDueCards.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} due'**
+  String cockpitDueCards(int count);
+
+  /// No description provided for @cockpitAllCaughtUp.
+  ///
+  /// In en, this message translates to:
+  /// **'All caught up'**
+  String get cockpitAllCaughtUp;
+
+  /// No description provided for @cockpitReviewTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'FSRS-5 Review'**
+  String get cockpitReviewTitle;
+
+  /// No description provided for @cockpitNoteTasksTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Note & Memo Tasks'**
+  String get cockpitNoteTasksTitle;
+
+  /// No description provided for @cockpitOpenCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} open'**
+  String cockpitOpenCount(int count);
+
+  /// No description provided for @cockpitContinueReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Reading'**
+  String get cockpitContinueReading;
 }
 
 class _AppLocalizationsDelegate

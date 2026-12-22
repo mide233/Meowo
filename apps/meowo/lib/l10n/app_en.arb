@@ -1119,6 +1119,26 @@
   "cardTintRose": "Soft rose",
   "noteSearchHint": "Find in document…",
   "spatialMinimap": "Spatial minimap",
+  "todoFromNotes": "From Notes",
+  "todoFromNotesEmpty": "No checklist tasks in notes or memos",
+  "todoFromNotesEmptyBody": "Write - [ ] tasks on any Note, Study Board card, or Memo and they appear here with 2-way sync.",
+  "todoJumpToSource": "Open source",
+  "cockpitDueCards": "{count} due",
+  "@cockpitDueCards": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cockpitAllCaughtUp": "All caught up",
+  "cockpitReviewTitle": "FSRS-5 Review",
+  "cockpitNoteTasksTitle": "Note & Memo Tasks",
+  "cockpitOpenCount": "{count} open",
+  "@cockpitOpenCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cockpitContinueReading": "Continue Reading",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

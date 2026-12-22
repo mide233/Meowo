@@ -1119,6 +1119,26 @@
   "cardTintRose": "柔玫瑰",
   "noteSearchHint": "在文档中查找…",
   "spatialMinimap": "全局缩略地图",
+  "todoFromNotes": "来自笔记",
+  "todoFromNotesEmpty": "笔记与便签中暂无待办清单",
+  "todoFromNotesEmptyBody": "在任意笔记、学习白板卡片或便签中写下 - [ ] 待办，即可在此双向同步管理。",
+  "todoJumpToSource": "定位出处",
+  "cockpitDueCards": "{count} 张待复习",
+  "@cockpitDueCards": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cockpitAllCaughtUp": "今日已清零",
+  "cockpitReviewTitle": "FSRS-5 复习",
+  "cockpitNoteTasksTitle": "笔记/便签待办",
+  "cockpitOpenCount": "{count} 项未完成",
+  "@cockpitOpenCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "cockpitContinueReading": "继续阅读",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

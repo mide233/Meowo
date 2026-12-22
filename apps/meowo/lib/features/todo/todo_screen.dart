@@ -15,6 +15,9 @@ import '../../ui/motion.dart';
 import '../../ui/source_ref_chip.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
+import '../study/study_review_screen.dart';
+import 'embedded_task_harvester.dart';
+import 'study_cockpit_strip.dart';
 import 'todo_controller.dart';
 
 const List<int> _kListDotPalette = [
@@ -57,8 +60,22 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   String? _quickDueDate;
   String? _selectedTaskId;
   late String _lastObservedDay;
+  bool _showEmbeddedView = false;
+  List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
+  final EmbeddedTaskHarvestCache _harvestCache = EmbeddedTaskHarvestCache();
+  int _dueFlashcards = 0;
+  int _streakDays = 0;
+  DocumentSummary? _recentBook;
+  double? _recentBookProgress;
+  bool _cockpitDirty = false;
+  bool _togglingEmbedded = false;
 
   TodoController get todo => widget.workspace.todoController;
+
+  bool get _isTodoSurfaceVisible {
+    final ws = widget.workspace;
+    return ws.activeTab == null && ws.homeSection == HomeSection.todo;
+  }
 
   @override
   void initState() {
@@ -71,6 +88,146 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     _search.text = todo.query;
     _quickAddFocus.addListener(_onQuickAddFocusChanged);
     widget.openListsSignal?.addListener(_onExternalOpenLists);
+    widget.workspace.addListener(_onWorkspaceChanged);
+    widget.workspace.memoController.addListener(_onMemoChanged);
+    _refreshCockpitAndEmbedded();
+  }
+
+  void _onWorkspaceChanged() {
+    if (!mounted) return;
+    // Never run SQLite harvesting while TodoScreen is hidden inside the root
+    // IndexedStack (e.g. while user is drawing in Editor or browsing Library)!
+    if (!_isTodoSurfaceVisible) {
+      _cockpitDirty = true;
+      return;
+    }
+    if (_cockpitDirty || _allEmbeddedTasks.isEmpty) {
+      _cockpitDirty = false;
+      _refreshCockpitAndEmbedded();
+    } else {
+      _refreshCockpitAndEmbedded();
+    }
+  }
+
+  void _onMemoChanged() {
+    if (!mounted) return;
+    if (!_isTodoSurfaceVisible) {
+      _cockpitDirty = true;
+      return;
+    }
+    _cockpitDirty = false;
+    _refreshCockpitAndEmbedded();
+  }
+
+  void _refreshCockpitAndEmbedded() {
+    final ws = widget.workspace;
+    int due = 0;
+    int streak = 0;
+    try {
+      final hm = ws.repository.getStudyHeatmap(
+        days: 84,
+        tzOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
+      );
+      due = hm.dueFlashcards;
+      streak = hm.streakDays;
+    } catch (_) {}
+
+    DocumentSummary? recentBook;
+    double? recentProgress;
+    try {
+      final books = [
+        for (final d in ws.allActiveDocuments)
+          if (!d.isDeleted && d.kind == DocumentKind.book) d,
+      ]..sort((a, b) {
+        final aTs = a.lastOpened ?? a.updatedAt;
+        final bTs = b.lastOpened ?? b.updatedAt;
+        return bTs.compareTo(aTs);
+      });
+      if (books.isNotEmpty) {
+        recentBook = books.first;
+        final prog = ws.readingPositions[recentBook.id];
+        if (prog != null && recentBook.pageCount > 0) {
+          recentProgress =
+              ((prog.pageIndex + 1) / recentBook.pageCount).clamp(0.0, 1.0);
+        }
+      }
+    } catch (_) {}
+
+    final harvested = harvestWorkspaceEmbeddedTasks(
+      workspace: ws,
+      cache: _harvestCache,
+    );
+
+    if (mounted) {
+      setState(() {
+        _dueFlashcards = due;
+        _streakDays = streak;
+        _recentBook = recentBook;
+        _recentBookProgress = recentProgress;
+        _allEmbeddedTasks = harvested;
+      });
+    } else {
+      _dueFlashcards = due;
+      _streakDays = streak;
+      _recentBook = recentBook;
+      _recentBookProgress = recentProgress;
+      _allEmbeddedTasks = harvested;
+    }
+  }
+
+  int get _openEmbeddedCount =>
+      _allEmbeddedTasks.where((t) => !t.completed).length;
+
+  List<EmbeddedMarkdownTask> _visibleEmbeddedTasks(AppLocalizations l10n) =>
+      filterEmbeddedTasks(
+        _allEmbeddedTasks,
+        todo.query,
+        untitledFallback: l10n.untitled,
+        memoFallback: l10n.memoTitle,
+      );
+
+  Future<void> _openStudyReview() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+      ),
+    );
+    if (mounted) _refreshCockpitAndEmbedded();
+  }
+
+  Future<void> _toggleEmbeddedTask(EmbeddedMarkdownTask task) async {
+    if (_togglingEmbedded || todo.readOnly) return;
+    _togglingEmbedded = true;
+    try {
+      await _guard(() async {
+        final ok = await toggleEmbeddedMarkdownTask(
+          workspace: widget.workspace,
+          task: task,
+          cache: _harvestCache,
+        );
+        if (ok) {
+          unawaited(HapticFeedback.selectionClick());
+        }
+        // Always refresh even on stale-index mismatch so UI snaps to latest!
+        _refreshCockpitAndEmbedded();
+      });
+    } finally {
+      _togglingEmbedded = false;
+    }
+  }
+
+  Future<void> _openEmbeddedSource(EmbeddedMarkdownTask task) async {
+    final ok = await openEmbeddedTaskSource(
+      workspace: widget.workspace,
+      task: task,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(context.l10n.sourceLinkOpenFailed)),
+        );
+    }
   }
 
   void _onExternalOpenLists() {
@@ -93,6 +250,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
         _lastObservedDay = nowDay;
         todo.refresh();
       }
+      _refreshCockpitAndEmbedded();
     }
   }
 
@@ -103,15 +261,24 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       oldWidget.openListsSignal?.removeListener(_onExternalOpenLists);
       widget.openListsSignal?.addListener(_onExternalOpenLists);
     }
-    if (oldWidget.workspace != widget.workspace) {
+      if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.removeListener(_onWorkspaceChanged);
+      oldWidget.workspace.memoController.removeListener(_onMemoChanged);
+      widget.workspace.addListener(_onWorkspaceChanged);
+      widget.workspace.memoController.addListener(_onMemoChanged);
+      _harvestCache.clear();
       if (!todo.initialized) todo.refresh();
       _search.text = todo.query;
       _selectedTaskId = null;
+      _showEmbeddedView = false;
+      _refreshCockpitAndEmbedded();
     }
   }
 
   @override
   void dispose() {
+    widget.workspace.removeListener(_onWorkspaceChanged);
+    widget.workspace.memoController.removeListener(_onMemoChanged);
     widget.openListsSignal?.removeListener(_onExternalOpenLists);
     WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
@@ -490,6 +657,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   String _currentHeading(BuildContext context) {
     final l10n = context.l10n;
+    if (_showEmbeddedView) return l10n.todoFromNotes;
     if (todo.filter == TodoSmartFilter.list) {
       return todo.listById(todo.selectedListId)?.name ?? l10n.todoTasks;
     }
@@ -504,6 +672,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   }
 
   IconData _currentHeadingIcon() {
+    if (_showEmbeddedView) return Icons.checklist_rtl_rounded;
     if (todo.filter == TodoSmartFilter.list) return Icons.format_list_bulleted;
     return switch (todo.filter) {
       TodoSmartFilter.myDay => Icons.wb_sunny_outlined,
@@ -516,6 +685,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   }
 
   int _primarySelectedIndex() {
+    if (_showEmbeddedView) return 5;
     if (todo.filter == TodoSmartFilter.list) return -1;
     return switch (todo.filter) {
       TodoSmartFilter.myDay => 0,
@@ -562,6 +732,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
     void selectSmart(TodoSmartFilter filter) {
       unawaited(HapticFeedback.selectionClick());
+      if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
       todo.selectSmartFilter(filter);
       onAfterSelect?.call();
     }
@@ -619,6 +790,20 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   selected: selectedIdx == 4,
                   height: stride,
                   onTap: () => selectSmart(TodoSmartFilter.tasks),
+                ),
+                _TodoNavTile(
+                  icon: Icons.checklist_rtl_outlined,
+                  activeIcon: Icons.checklist_rtl_rounded,
+                  label: l10n.todoFromNotes,
+                  count: _openEmbeddedCount,
+                  selected: selectedIdx == 5,
+                  height: stride,
+                  onTap: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    setState(() => _showEmbeddedView = true);
+                    _refreshCockpitAndEmbedded();
+                    onAfterSelect?.call();
+                  },
                 ),
               ],
             ),
@@ -703,11 +888,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
               label: list.name,
               count: list.activeCount,
               selected:
+                  !_showEmbeddedView &&
                   todo.filter == TodoSmartFilter.list &&
                   todo.selectedListId == list.id,
               height: stride,
               onTap: () {
                 unawaited(HapticFeedback.selectionClick());
+                if (_showEmbeddedView) {
+                  setState(() => _showEmbeddedView = false);
+                }
                 todo.selectList(list.id);
                 onAfterSelect?.call();
               },
@@ -893,36 +1082,64 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
             icon: Icons.wb_sunny_outlined,
             label: l10n.todoMyDay,
             count: counts.myDay,
-            selected: todo.filter == TodoSmartFilter.myDay,
-            onTap: () => todo.selectSmartFilter(TodoSmartFilter.myDay),
+            selected: !_showEmbeddedView && todo.filter == TodoSmartFilter.myDay,
+            onTap: () {
+              if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
+              todo.selectSmartFilter(TodoSmartFilter.myDay);
+            },
+          ),
+          chip(
+            icon: Icons.checklist_rtl_rounded,
+            label: l10n.todoFromNotes,
+            count: _openEmbeddedCount,
+            selected: _showEmbeddedView,
+            onTap: () {
+              setState(() => _showEmbeddedView = true);
+              _refreshCockpitAndEmbedded();
+            },
           ),
           chip(
             icon: Icons.star_outline,
             label: l10n.todoImportant,
             count: counts.important,
-            selected: todo.filter == TodoSmartFilter.important,
-            onTap: () => todo.selectSmartFilter(TodoSmartFilter.important),
+            selected:
+                !_showEmbeddedView && todo.filter == TodoSmartFilter.important,
+            onTap: () {
+              if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
+              todo.selectSmartFilter(TodoSmartFilter.important);
+            },
           ),
           chip(
             icon: Icons.calendar_today_outlined,
             label: l10n.todoPlanned,
             count: counts.planned,
-            selected: todo.filter == TodoSmartFilter.planned,
-            onTap: () => todo.selectSmartFilter(TodoSmartFilter.planned),
+            selected:
+                !_showEmbeddedView && todo.filter == TodoSmartFilter.planned,
+            onTap: () {
+              if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
+              todo.selectSmartFilter(TodoSmartFilter.planned);
+            },
           ),
           chip(
             icon: Icons.all_inbox_outlined,
             label: l10n.todoAll,
             count: counts.all,
-            selected: todo.filter == TodoSmartFilter.all,
-            onTap: () => todo.selectSmartFilter(TodoSmartFilter.all),
+            selected: !_showEmbeddedView && todo.filter == TodoSmartFilter.all,
+            onTap: () {
+              if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
+              todo.selectSmartFilter(TodoSmartFilter.all);
+            },
           ),
           chip(
             icon: Icons.home_outlined,
             label: l10n.todoTasks,
             count: counts.tasks,
-            selected: todo.filter == TodoSmartFilter.tasks,
-            onTap: () => todo.selectSmartFilter(TodoSmartFilter.tasks),
+            selected:
+                !_showEmbeddedView && todo.filter == TodoSmartFilter.tasks,
+            onTap: () {
+              if (_showEmbeddedView) setState(() => _showEmbeddedView = false);
+              todo.selectSmartFilter(TodoSmartFilter.tasks);
+            },
           ),
           for (final list in todo.lists)
             chip(
@@ -931,9 +1148,15 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
               label: list.name,
               count: list.activeCount,
               selected:
+                  !_showEmbeddedView &&
                   todo.filter == TodoSmartFilter.list &&
                   todo.selectedListId == list.id,
-              onTap: () => todo.selectList(list.id),
+              onTap: () {
+                if (_showEmbeddedView) {
+                  setState(() => _showEmbeddedView = false);
+                }
+                todo.selectList(list.id);
+              },
             ),
         ],
       ),
@@ -1123,6 +1346,182 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildEmbeddedTasksBody(
+    BuildContext context, {
+    required bool wide,
+    required List<EmbeddedMarkdownTask> visibleTasks,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    if (visibleTasks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.checklist_rtl_rounded, size: 56, color: scheme.outline),
+              const SizedBox(height: 12),
+              Text(
+                l10n.todoFromNotesEmpty,
+                style: Theme.of(context).textTheme.titleMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                l10n.todoFromNotesEmptyBody,
+                textAlign: TextAlign.center,
+                style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      key: const ValueKey('todo-embedded-list'),
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 18),
+      itemCount: visibleTasks.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final task = visibleTasks[index];
+        final sourceIcon = switch (task.sourceKind) {
+          EmbeddedTaskSourceKind.memoBasic ||
+          EmbeddedTaskSourceKind.memoDetail => Icons.chat_bubble_outline_rounded,
+          EmbeddedTaskSourceKind.canvasCard
+              when task.documentKind == DocumentKind.infinite =>
+            Icons.account_tree_outlined,
+          _ => Icons.description_outlined,
+        };
+        final resolvedTitle = task.sourceTitle.isNotEmpty
+            ? task.sourceTitle
+            : (task.isMemo ? l10n.memoTitle : l10n.untitled);
+        final sourceLabel = (!task.isMemo &&
+                task.documentKind != DocumentKind.infinite &&
+                task.pageIndex != null)
+            ? '$resolvedTitle · p.${task.pageIndex! + 1}'
+            : resolvedTitle;
+
+        return Material(
+          key: ValueKey('todo-embedded-item-${task.key}'),
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(6, 6, 10, 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(MeowoRadius.md),
+              border: MeowoSurface.hairlineBorder(context),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  button: true,
+                  enabled: !todo.readOnly,
+                  checked: task.completed,
+                  label: task.title,
+                  child: InkWell(
+                    key: ValueKey('todo-embedded-toggle-${task.key}'),
+                    customBorder: const CircleBorder(),
+                    onTap: todo.readOnly
+                        ? null
+                        : () => unawaited(_toggleEmbeddedTask(task)),
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Opacity(
+                        opacity: todo.readOnly ? 0.55 : 1.0,
+                        child: Icon(
+                          task.completed
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 22,
+                          color: task.completed
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          task.title,
+                          style: MeowoType.bodyStyle(
+                            task.completed
+                                ? scheme.onSurfaceVariant
+                                : scheme.onSurface,
+                          ).copyWith(
+                            decoration: task.completed
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Semantics(
+                          button: true,
+                          label: '${l10n.todoJumpToSource}: $sourceLabel',
+                          child: InkWell(
+                            key: ValueKey('todo-embedded-open-${task.key}'),
+                            borderRadius: BorderRadius.circular(MeowoRadius.pill),
+                            onTap: () => unawaited(_openEmbeddedSource(task)),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.secondaryContainer.withValues(
+                                  alpha: 0.65,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  MeowoRadius.pill,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    sourceIcon,
+                                    size: 13,
+                                    color: scheme.onSecondaryContainer,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      sourceLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: MeowoType.captionStyle(
+                                        scheme.onSecondaryContainer,
+                                        weight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildTaskItem(
     BuildContext context,
     TodoItemModel item, {
@@ -1248,10 +1647,21 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final completed = todo.completedItems;
     final today = todo.today;
     final heading = _currentHeading(context);
-    final selectedList = todo.filter == TodoSmartFilter.list
+    final isMyDayView =
+        !_showEmbeddedView && todo.filter == TodoSmartFilter.myDay;
+    final selectedList =
+        (!_showEmbeddedView && todo.filter == TodoSmartFilter.list)
         ? todo.listById(todo.selectedListId)
         : null;
-    final totalCount = active.length + completed.length;
+    final visibleEmbedded = _showEmbeddedView
+        ? _visibleEmbeddedTasks(l10n)
+        : const <EmbeddedMarkdownTask>[];
+    final displayCompletedCount = _showEmbeddedView
+        ? visibleEmbedded.where((t) => t.completed).length
+        : completed.length;
+    final displayTotalCount = _showEmbeddedView
+        ? visibleEmbedded.length
+        : (active.length + completed.length);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1276,9 +1686,9 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        todo.filter == TodoSmartFilter.myDay
-                            ? '$today · $totalCount'
-                            : '$totalCount',
+                        isMyDayView
+                            ? '$today · $displayTotalCount'
+                            : '$displayTotalCount',
                         style: MeowoType.captionStyle(
                           scheme.onSurfaceVariant,
                           tabularFigures: true,
@@ -1289,8 +1699,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 ),
                 _buildCompletionRing(
                   context,
-                  completedCount: completed.length,
-                  totalCount: totalCount,
+                  completedCount: displayCompletedCount,
+                  totalCount: displayTotalCount,
                 ),
                 const SizedBox(width: 10),
                 SizedBox(
@@ -1377,9 +1787,9 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    todo.filter == TodoSmartFilter.myDay
+                                    isMyDayView
                                         ? '$heading · $today'
-                                        : '$heading · $totalCount',
+                                        : '$heading · $displayTotalCount',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: MeowoType.labelStyle(
@@ -1404,7 +1814,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (!todo.readOnly && todo.filter == TodoSmartFilter.myDay) ...[
+                if (!todo.readOnly && isMyDayView) ...[
                   IconButton(
                     key: const ValueKey('todo-myday-suggestions-btn'),
                     tooltip: l10n.todoSuggestions,
@@ -1421,8 +1831,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 ],
                 _buildCompletionRing(
                   context,
-                  completedCount: completed.length,
-                  totalCount: totalCount,
+                  completedCount: displayCompletedCount,
+                  totalCount: displayTotalCount,
                 ),
                 if (!todo.readOnly && selectedList != null) ...[
                   const SizedBox(width: 4),
@@ -1462,33 +1872,69 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           const SizedBox(height: 6),
         ],
         Expanded(
-          child: active.isEmpty && completed.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _currentHeadingIcon(),
-                          size: 56,
-                          color: scheme.outline,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          l10n.todoEmptyTitle,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          l10n.todoEmptyBody,
-                          textAlign: TextAlign.center,
-                          style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
+          child: _showEmbeddedView
+              ? _buildEmbeddedTasksBody(
+                  context,
+                  wide: wide,
+                  visibleTasks: visibleEmbedded,
+                )
+              : active.isEmpty && completed.isEmpty
+              ? ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    wide ? 28 : 14,
+                    4,
+                    wide ? 28 : 14,
+                    16,
                   ),
+                  children: [
+                    if (todo.filter == TodoSmartFilter.myDay &&
+                        todo.query.isEmpty)
+                      TodayStudyCockpit(
+                        dueFlashcards: _dueFlashcards,
+                        streakDays: _streakDays,
+                        openEmbeddedTasks: _openEmbeddedCount,
+                        recentBook: _recentBook,
+                        recentBookProgress: _recentBookProgress,
+                        onOpenReview: () => unawaited(_openStudyReview()),
+                        onOpenEmbeddedTasks: () {
+                          setState(() => _showEmbeddedView = true);
+                          _refreshCockpitAndEmbedded();
+                        },
+                        onOpenRecentBook: _recentBook != null
+                            ? () => unawaited(
+                                widget.workspace.openDocument(_recentBook!.id),
+                              )
+                            : null,
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 42,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _currentHeadingIcon(),
+                            size: 56,
+                            color: scheme.outline,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            l10n.todoEmptyTitle,
+                            style: Theme.of(context).textTheme.titleMedium,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            l10n.todoEmptyBody,
+                            textAlign: TextAlign.center,
+                            style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 )
               : ListView(
                   padding: EdgeInsets.fromLTRB(
@@ -1498,6 +1944,25 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     16,
                   ),
                   children: [
+                    if (todo.filter == TodoSmartFilter.myDay &&
+                        todo.query.isEmpty)
+                      TodayStudyCockpit(
+                        dueFlashcards: _dueFlashcards,
+                        streakDays: _streakDays,
+                        openEmbeddedTasks: _openEmbeddedCount,
+                        recentBook: _recentBook,
+                        recentBookProgress: _recentBookProgress,
+                        onOpenReview: () => unawaited(_openStudyReview()),
+                        onOpenEmbeddedTasks: () {
+                          setState(() => _showEmbeddedView = true);
+                          _refreshCockpitAndEmbedded();
+                        },
+                        onOpenRecentBook: _recentBook != null
+                            ? () => unawaited(
+                                widget.workspace.openDocument(_recentBook!.id),
+                              )
+                            : null,
+                      ),
                     if (!todo.readOnly &&
                         todo.query.isEmpty &&
                         todo.filter != TodoSmartFilter.planned &&
@@ -1611,7 +2076,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   ],
                 ),
         ),
-        _buildQuickAddBar(context),
+        if (!_showEmbeddedView) _buildQuickAddBar(context),
       ],
     );
   }
@@ -1645,7 +2110,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                       inlineDetail: inlineDetail,
                     ),
                   ),
-                  if (inlineDetail && selectedTask != null)
+                  if (inlineDetail && !_showEmbeddedView && selectedTask != null)
                     Container(
                       width: 352,
                       decoration: BoxDecoration(

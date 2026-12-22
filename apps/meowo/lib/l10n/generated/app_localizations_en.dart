@@ -2840,4 +2840,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get spatialMinimap => 'Spatial minimap';
+
+  @override
+  String get todoFromNotes => 'From Notes';
+
+  @override
+  String get todoFromNotesEmpty => 'No checklist tasks in notes or memos';
+
+  @override
+  String get todoFromNotesEmptyBody =>
+      'Write - [ ] tasks on any Note, Study Board card, or Memo and they appear here with 2-way sync.';
+
+  @override
+  String get todoJumpToSource => 'Open source';
+
+  @override
+  String cockpitDueCards(int count) {
+    return '$count due';
+  }
+
+  @override
+  String get cockpitAllCaughtUp => 'All caught up';
+
+  @override
+  String get cockpitReviewTitle => 'FSRS-5 Review';
+
+  @override
+  String get cockpitNoteTasksTitle => 'Note & Memo Tasks';
+
+  @override
+  String cockpitOpenCount(int count) {
+    return '$count open';
+  }
+
+  @override
+  String get cockpitContinueReading => 'Continue Reading';
 }

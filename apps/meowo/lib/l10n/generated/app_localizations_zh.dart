@@ -2786,4 +2786,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get spatialMinimap => '全局缩略地图';
+
+  @override
+  String get todoFromNotes => '来自笔记';
+
+  @override
+  String get todoFromNotesEmpty => '笔记与便签中暂无待办清单';
+
+  @override
+  String get todoFromNotesEmptyBody =>
+      '在任意笔记、学习白板卡片或便签中写下 - [ ] 待办，即可在此双向同步管理。';
+
+  @override
+  String get todoJumpToSource => '定位出处';
+
+  @override
+  String cockpitDueCards(int count) {
+    return '$count 张待复习';
+  }
+
+  @override
+  String get cockpitAllCaughtUp => '今日已清零';
+
+  @override
+  String get cockpitReviewTitle => 'FSRS-5 复习';
+
+  @override
+  String get cockpitNoteTasksTitle => '笔记/便签待办';
+
+  @override
+  String cockpitOpenCount(int count) {
+    return '$count 项未完成';
+  }
+
+  @override
+  String get cockpitContinueReading => '继续阅读';
 }
