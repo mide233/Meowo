@@ -525,23 +525,26 @@ class _FakeRepository implements MeowoRepository {
   }) async => const [];
 
   @override
+  Future<void> touchDocumentOpenedAsync(String documentId) async {}
+
+  @override
   Future<Map<String, dynamic>> gcBlobsAsync() async => const {};
 
   @override
   Future<Map<String, dynamic>> evictBlobsLruAsync({
-    int budgetBytes = 512 * 1024 * 1024,
+    int targetFreeBytes = 512 * 1024 * 1024,
   }) async => const {};
 
   @override
   Future<Map<String, dynamic>> syncPackDeltaAsync({
     int sinceSeq = 0,
-    int limit = 500,
   }) async => const {};
 
   @override
   Future<Map<String, dynamic>> syncApplyDeltaAsync(
-    Map<String, dynamic> delta,
-  ) async => const {};
+    Map<String, dynamic> delta, {
+    int lastSyncedLocalSeq = 0,
+  }) async => const {};
 
   @override
   Future<Map<String, dynamic>> syncStatusAsync() async => const {};

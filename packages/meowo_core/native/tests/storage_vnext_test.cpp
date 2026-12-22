@@ -580,3 +580,104 @@ TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
   EXPECT_EQ(page_a["layers"][0]["elements"].size(), 3u);
   EXPECT_EQ(page_b["layers"][0]["elements"].size(), 3u);
 }
+
+TEST(StorageVNextTest, AudioNoteBlobsProtectedFromGcAndDeleteAsset) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc = core.call({{"op", "create_document"}, {"title", "Lecture"}});
+  const std::string doc_id = doc["document"]["id"];
+
+  const fs::path m4a = dir.path / "lecture.m4a";
+  {
+    std::ofstream out(m4a, std::ios::binary);
+    out << "FAKE_M4A_AUDIO_PAYLOAD_1234567890";
+  }
+  const json asset = core.call({{"op", "add_asset_file"},
+                                {"documentId", doc_id},
+                                {"sourcePath", m4a.string()},
+                                {"name", "lecture.m4a"},
+                                {"mime", "audio/mp4"},
+                                {"kind", "audio"}});
+  const std::string sha = asset["id"];
+
+  // Register audio note in settings (matching AudioNoteController.stopAndSaveRecording).
+  const json audio_list = json::array({{{"id", "note-1"},
+                                        {"title", "Voice Note 1"},
+                                        {"assetId", sha},
+                                        {"mime", "audio/mp4"},
+                                        {"durationMs", 4200}}});
+  core.call({{"op", "set_setting"},
+             {"key", "audioNotes." + doc_id},
+             {"value", audio_list.dump()}});
+
+  // Explicit GC with graceMs=0 and delete_asset must both preserve the blob!
+  const json gc = core.call({{"op", "gc_blobs"}, {"graceMs", 0}});
+  EXPECT_EQ(gc["removedCount"], 0);
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "delete_asset"}, {"assetId", sha}}), "asset_in_use");
+
+  // Extraction still succeeds.
+  const fs::path extracted = dir.path / "out.m4a";
+  const json ex = core.call({{"op", "extract_asset"},
+                             {"documentId", doc_id},
+                             {"assetId", sha},
+                             {"targetPath", extracted.string()}});
+  EXPECT_GT(ex["size"].get<int64_t>(), 0);
+}
+
+TEST(StorageVNextTest, MemoMarkdownExportAndEpubAnnotationHexColorAndEmbeddedTasks) {
+  TempDir dir;
+  Core core(dir.path);
+
+  // 1. Memo Markdown export fallback works deterministically.
+  const json memo = core.call({{"op", "create_memo"},
+                               {"basicMarkdown", "Quick thought #idea"},
+                               {"detailMarkdown", "Detailed body\n\n~~~md\n- [ ] fenced\n~~~\n- [ ] \n- [ ] Real task"}});
+  const std::string memo_id = memo["memo"]["id"];
+  const fs::path md_out = dir.path / "memo.md";
+  const json exp = core.call({{"op", "export_markdown"},
+                              {"documentId", memo_id},
+                              {"targetPath", md_out.string()}});
+  EXPECT_GT(exp["size"].get<int64_t>(), 0);
+  std::ifstream in(md_out);
+  const std::string content((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+  EXPECT_NE(content.find("Quick thought #idea"), std::string::npos);
+  EXPECT_NE(content.find("Detailed body"), std::string::npos);
+
+  // 2. Embedded tasks skips ~~~ fence and preserves ordinal across blank checkbox line!
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  ASSERT_EQ(tasks["items"].size(), 1u);
+  EXPECT_EQ(tasks["items"][0]["title"], "Real task");
+  EXPECT_EQ(tasks["items"][0]["taskIndex"], 1);
+
+  // 3. EPUB annotation upsert accepts #RRGGBB hex string color and returns createdAt.
+  const json doc = core.call({{"op", "create_document"}, {"title", "Book"}});
+  const std::string doc_id = doc["document"]["id"];
+  const json ann = core.call({{"op", "upsert_epub_annotation"},
+                              {"documentId", doc_id},
+                              {"chapterIndex", 0},
+                              {"startOffset", 10},
+                              {"endOffset", 25},
+                              {"quoteExact", "highlighted text"},
+                              {"color", "#FFE066"}});
+  EXPECT_GT(ann["annotation"]["createdAt"].get<int64_t>(), 0);
+  EXPECT_EQ(ann["annotation"]["color"].get<int64_t>(), 0xFFFFE066ll);
+
+  const json listed = core.call({{"op", "list_epub_annotations"}, {"documentId", doc_id}});
+  ASSERT_EQ(listed["items"].size(), 1u);
+  EXPECT_EQ(listed["items"][0]["color"].get<int64_t>(), 0xFFFFE066ll);
+
+  // 4. touch_document_opened & workspace_bootstrap honors sort + trashCount.
+  const json doc2 = core.call({{"op", "create_document"}, {"title", "AAA First"}});
+  const std::string doc2_id = doc2["document"]["id"];
+  const json doc3 = core.call({{"op", "create_document"}, {"title", "Trashed Doc"}});
+  core.call({{"op", "delete_document"}, {"id", doc3["document"]["id"].get<std::string>()}});
+  const json touched = core.call({{"op", "touch_document_opened"}, {"id", doc2_id}});
+  EXPECT_GT(touched["lastOpened"].get<int64_t>(), 0);
+  const json boot = core.call({{"op", "workspace_bootstrap"}, {"sort", "title"}});
+  EXPECT_EQ(boot["trashCount"], 1);
+  ASSERT_GE(boot["documents"].size(), 2u);
+  EXPECT_EQ(boot["documents"][0]["title"], "AAA First");
+}

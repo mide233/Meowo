@@ -21,10 +21,11 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'invalid_bookmark_label' => l10n.errorInvalidBookmarkLabel,
     'bookmark_not_found' => l10n.errorBookmarkNotFound,
     'text_layer_too_large' => l10n.errorTextLayerTooLarge,
-    'page_reader_failed' => l10n.errorPageReaderFailed,
+    'page_reader_failed' || 'book_search_failed' => l10n.errorPageReaderFailed,
     'outline_load_failed' => l10n.errorOutlineLoadFailed,
     'document_not_found' || 'page_not_found' || 'invalid_document_format' ||
-    'todo_not_found' || 'todo_list_not_found' || 'memo_not_found' =>
+    'todo_not_found' || 'todo_item_not_found' || 'todo_list_not_found' ||
+    'memo_not_found' =>
       l10n.errorDocumentNotFound,
     'legacy_document_format' || 'unsupported_document_version' => l10n.errorLegacyDocument,
     'out_of_memory' => l10n.errorOutOfMemory,
@@ -50,12 +51,13 @@ String? _mappedErrorCode(AppLocalizations l10n, String code) {
     'target_directory_missing' => l10n.errorTargetDirectoryMissing,
     'workspace_open_failed' || 'workspace_unavailable' || 'workspace_archive_failed' =>
       l10n.errorWorkspaceUnavailable,
-    'asset_not_found' => l10n.errorAssetNotFound,
+    'asset_not_found' || 'blob_not_downloaded' => l10n.errorAssetNotFound,
     'import_in_progress' => l10n.errorImportInProgress,
-    'pdf_export_failed' => l10n.errorPdfExportFailed,
+    'pdf_export_failed' || 'export_pdf_failed' => l10n.errorPdfExportFailed,
+    'invalid_backup' => l10n.vaultBackupInvalid,
     'no_pages' => l10n.exportRangeNoExportPages,
     'image_unavailable' => l10n.imageUnavailable,
-    'page_load_failed' => l10n.errorPageLoadFailed,
+    'page_load_failed' || 'render_failed' => l10n.errorPageLoadFailed,
     _ => null,
   };
 }

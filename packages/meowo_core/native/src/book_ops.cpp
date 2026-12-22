@@ -1161,8 +1161,32 @@ json Workspace::upsert_epub_annotation(const json& request) {
       require_string_field(request, "quoteExact", false);
   const std::string suffix =
       optional_string_field(request, "quoteSuffix").value_or("");
-  const int64_t color =
-      int64_field(request, "color", 0x66FFD54F, 0, 0xFFFFFFFFll);
+  int64_t color = 0x66FFD54F;
+  if (request.contains("color") && !request["color"].is_null()) {
+    if (request["color"].is_string()) {
+      std::string hex = trim(request["color"].get<std::string>());
+      if (!hex.empty() && hex.front() == '#') hex.erase(hex.begin());
+      if (hex.size() == 6 || hex.size() == 8) {
+        bool valid_hex = true;
+        for (char c : hex) {
+          if (!std::isxdigit(static_cast<unsigned char>(c))) {
+            valid_hex = false;
+            break;
+          }
+        }
+        if (!valid_hex) {
+          throw CoreError("bad_request", "Invalid hex color: color");
+        }
+        uint64_t parsed = std::stoull(hex, nullptr, 16);
+        if (hex.size() == 6) parsed |= 0xFF000000ull;
+        color = static_cast<int64_t>(parsed & 0xFFFFFFFFull);
+      } else {
+        throw CoreError("bad_request", "Invalid hex color: color");
+      }
+    } else {
+      color = int64_field(request, "color", 0x66FFD54F, 0, 0xFFFFFFFFll);
+    }
+  }
   const std::string style =
       optional_string_field(request, "style").value_or("highlight");
   if (style != "highlight" && style != "underline") {
@@ -1225,6 +1249,7 @@ json Workspace::upsert_epub_annotation(const json& request) {
                 {"color", color},
                 {"style", style},
                 {"noteMarkdown", note},
+                {"createdAt", now},
                 {"updatedAt", now}}}};
 }
 
@@ -1658,6 +1683,7 @@ json Workspace::export_pdf(const json& request) {
       {"cancelled", false},
       {"path", target},
       {"size", static_cast<int64_t>(res.outputBytes)},
+      {"outputBytes", static_cast<int64_t>(res.outputBytes)},
       {"exportedPages", res.exportedPages},
       {"vectorPages", res.vectorPages},
       {"fallbackPages", std::move(fallbacks)},

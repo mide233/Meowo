@@ -43,8 +43,16 @@ class Database {
   // consistent standalone file at |target|.
   void backup_to(const std::filesystem::path& target);
 
+  std::optional<bool> cached_pages_has_title() const {
+    return pages_has_title_cache_;
+  }
+  void set_cached_pages_has_title(bool value) const {
+    pages_has_title_cache_ = value;
+  }
+
  private:
   sqlite3* db_ = nullptr;
+  mutable std::optional<bool> pages_has_title_cache_;
 };
 
 class Statement {

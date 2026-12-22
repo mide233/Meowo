@@ -98,6 +98,7 @@ class Workspace {
   json search(const json& request);
   json create_document(const json& request);
   json open_document(const json& request);
+  json touch_document_opened(const json& request);
   json get_page(const json& request);
   json save_document(const json& request);
   json rename_document(const json& request);

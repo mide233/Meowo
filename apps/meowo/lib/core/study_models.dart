@@ -81,9 +81,12 @@ class DocumentBacklinks {
       memos: List<MemoItemModel>.unmodifiable(memos),
       todos: List<TodoItemModel>.unmodifiable(todos),
       mentioningDocuments: List<WikiLinkMentionDoc>.unmodifiable(mentions),
-      memoCount: readInt(counts['memos'], memos.length),
-      todoCount: readInt(counts['todos'], todos.length),
-      mentionCount: readInt(counts['mentions'], mentions.length),
+      memoCount: readInt(json['totalMemos'] ?? counts['memos'], memos.length),
+      todoCount: readInt(json['totalTodos'] ?? counts['todos'], todos.length),
+      mentionCount: readInt(
+        json['totalMentions'] ?? counts['mentions'],
+        mentions.length,
+      ),
     );
   }
 }

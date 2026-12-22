@@ -341,6 +341,7 @@ class MeowoRepository {
   static const Set<String> _workerWriteOps = {
     'add_asset_file',
     'delete_asset',
+    'touch_document_opened',
     'import_book',
     'import_document',
     'import_markdown',
@@ -897,13 +898,18 @@ class MeowoRepository {
     return (path: path, size: size);
   }
 
+  Future<void> touchDocumentOpenedAsync(String documentId) async {
+    if (readOnly) return;
+    await _worker('touch_document_opened', {'id': documentId});
+  }
+
   Future<List<EpubAnnotationModel>> listEpubAnnotations(
     String documentId,
   ) async {
     final result = await _worker('list_epub_annotations', {
       'documentId': documentId,
     });
-    return asList(result['annotations'])
+    return asList(result['items'] ?? result['annotations'])
         .map((raw) => EpubAnnotationModel.fromJson(asMap(raw)))
         .toList(growable: false);
   }
@@ -962,16 +968,21 @@ class MeowoRepository {
 
   Future<Map<String, dynamic>> gcBlobsAsync() => _worker('gc_blobs', {});
 
-  Future<Map<String, dynamic>> evictBlobsLruAsync({int budgetBytes = 512 * 1024 * 1024}) =>
-      _worker('evict_blobs_lru', {'budgetBytes': budgetBytes});
+  Future<Map<String, dynamic>> evictBlobsLruAsync({
+    int targetFreeBytes = 512 * 1024 * 1024,
+  }) => _worker('evict_blobs_lru', {'targetFreeBytes': targetFreeBytes});
 
   Future<Map<String, dynamic>> syncPackDeltaAsync({
     int sinceSeq = 0,
-    int limit = 500,
-  }) => _worker('sync_pack_delta', {'sinceSeq': sinceSeq, 'limit': limit});
+  }) => _worker('sync_pack_delta', {'sinceLocalSeq': sinceSeq});
 
-  Future<Map<String, dynamic>> syncApplyDeltaAsync(Map<String, dynamic> delta) =>
-      _worker('sync_apply_delta', {'delta': delta});
+  Future<Map<String, dynamic>> syncApplyDeltaAsync(
+    Map<String, dynamic> delta, {
+    int lastSyncedLocalSeq = 0,
+  }) => _worker('sync_apply_delta', {
+    'delta': delta,
+    'lastSyncedLocalSeq': lastSyncedLocalSeq,
+  });
 
   Future<Map<String, dynamic>> syncStatusAsync() => _worker('sync_status', {});
 

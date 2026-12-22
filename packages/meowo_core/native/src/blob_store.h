@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <vector>
 #include <vector>
 
 namespace meowo {
@@ -88,12 +90,22 @@ class BlobStore {
   // Marks unreferenced blobs and removes their files & DB rows.
   BlobGcStats gc_orphans(Database& db, int64_t grace_ms = 0) const;
 
+  // Reclaims ONLY the specified candidate SHA-256 blobs if they have zero
+  // remaining references (never sweeps unrelated concurrent in-flight uploads).
+  BlobGcStats reclaim_candidates(Database& db,
+                                 const std::vector<std::string>& candidates) const;
+
   // Evicts oldest unpinned synced local blobs until at least |target_free_bytes|
   // are reclaimed. Local files are unlinked and local_state becomes 'evicted'.
   BlobGcStats evict_lru(Database& db, int64_t target_free_bytes) const;
 
   // Cleans orphaned temp files inside <root>/tmp/ (called on writable open).
   void cleanup_tmp_dir() const;
+
+  // Collects all blob SHA-256 hashes referenced by audioNotes.* settings so
+  // orphan GC and delete_asset never destroy recorded voice notes.
+  static std::unordered_set<std::string> collect_audio_note_blob_refs(
+      Database& db);
 
   static bool is_valid_kind(std::string_view kind);
   static int64_t max_bytes_for_kind(std::string_view kind);

@@ -594,6 +594,15 @@ class EpubAnnotationModel {
   final int createdAt;
   final int updatedAt;
 
+  static String _parseEpubColor(dynamic raw) {
+    if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+    if (raw is int) {
+      final rgb = raw & 0xFFFFFF;
+      return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    }
+    return '#FFE066';
+  }
+
   factory EpubAnnotationModel.fromJson(Map<String, dynamic> json) =>
       EpubAnnotationModel(
         id: readString(json['id']),
@@ -604,7 +613,7 @@ class EpubAnnotationModel {
         quoteExact: readString(json['quoteExact']),
         quotePrefix: readString(json['quotePrefix']),
         quoteSuffix: readString(json['quoteSuffix']),
-        color: readString(json['color'], '#FFE066'),
+        color: _parseEpubColor(json['color']),
         noteMarkdown: readString(json['noteMarkdown']),
         createdAt: readInt(json['createdAt']),
         updatedAt: readInt(json['updatedAt']),

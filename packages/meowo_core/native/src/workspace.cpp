@@ -610,6 +610,7 @@ json Workspace::invoke(const json& request) {
   if (op == "search") return search(request);
   if (op == "create_document") return create_document(request);
   if (op == "open_document") return open_document(request);
+  if (op == "touch_document_opened") return touch_document_opened(request);
   if (op == "get_page") return get_page(request);
   if (op == "save_document") return save_document(request);
   if (op == "rename_document") return rename_document(request);
@@ -691,6 +692,10 @@ json Workspace::workspace_bootstrap(const json& request) {
   json doc_req = request.contains("documents") && request["documents"].is_object()
                      ? request["documents"]
                      : json::object();
+  if (request.contains("sort") && request["sort"].is_string() &&
+      !doc_req.contains("sort")) {
+    doc_req["sort"] = request["sort"];
+  }
   json settings_map = json::object();
   {
     Statement stmt(*db_, "SELECT key, value FROM settings ORDER BY key;");
@@ -708,13 +713,38 @@ json Workspace::workspace_bootstrap(const json& request) {
       covers_map[stmt.column_text(0)] = stmt.column_text(1);
     }
   }
+  int64_t trash_count = 0;
+  {
+    Statement stmt(
+        *db_,
+        "SELECT COUNT(*) FROM documents "
+        "WHERE deleted_at IS NULL AND trashed_at IS NOT NULL;");
+    if (stmt.step_row()) trash_count = stmt.column_int64(0);
+  }
   return json{
       {"info", info()},
       {"folders", list_folders()["items"]},
       {"documents", list_documents(doc_req)["items"]},
       {"settings", std::move(settings_map)},
       {"covers", std::move(covers_map)},
+      {"trashCount", trash_count},
   };
+}
+
+json Workspace::touch_document_opened(const json& request) {
+  require_writable();
+  const std::string id = require_string_field(request, "id");
+  if (!safe_id(id) || !document_exists(id)) {
+    throw CoreError("document_not_found", "Document not found");
+  }
+  const int64_t now = now_ms();
+  Statement upd(*db_,
+                "UPDATE documents SET last_opened_at = ? "
+                "WHERE id = ? AND deleted_at IS NULL;");
+  upd.bind_int64(1, now);
+  upd.bind_text_static(2, id);
+  upd.step_done();
+  return json{{"id", id}, {"lastOpened", now}};
 }
 
 json Workspace::list_documents(const json& request) {
@@ -1379,9 +1409,38 @@ json Workspace::purge_document(const json& request) {
   const int64_t now = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, now);
 
+  // Collect blobs owned by this document BEFORE deleting rows so we reclaim
+  // only this document's newly orphaned blobs (never unrelated in-flight uploads).
+  std::vector<std::string> candidate_blobs;
+  {
+    Statement s1(*db_, "SELECT source_blob FROM documents WHERE id = ? AND source_blob IS NOT NULL;");
+    s1.bind_text_static(1, id);
+    if (s1.step_row()) candidate_blobs.push_back(s1.column_text(0));
+    Statement s2(*db_, "SELECT DISTINCT blob_sha256 FROM elements WHERE document_id = ? AND blob_sha256 IS NOT NULL;");
+    s2.bind_text_static(1, id);
+    while (s2.step_row()) candidate_blobs.push_back(s2.column_text(0));
+    Statement s3(*db_, "SELECT value FROM settings WHERE key = ?;");
+    s3.bind_text(1, "audioNotes." + id);
+    if (s3.step_row()) {
+      const std::string raw = s3.column_text(0);
+      const json parsed = json::parse(raw.begin(), raw.end(), nullptr, false);
+      if (parsed.is_array()) {
+        for (const auto& entry : parsed) {
+          if (entry.is_object() && entry.contains("assetId") &&
+              entry["assetId"].is_string()) {
+            candidate_blobs.push_back(entry["assetId"].get<std::string>());
+          }
+        }
+      }
+    }
+    Statement ds(*db_, "DELETE FROM settings WHERE key = ?;");
+    ds.bind_text(1, "audioNotes." + id);
+    ds.step_done();
+  }
+
   // Clean derived local indexes & cascade delete child rows while keeping
   // a lightweight sync tombstone on the document row (source_blob cleared so
-  // BlobStore GC can reclaim unreferenced book files!).
+  // BlobStore can reclaim unreferenced book files!).
   delete_fts_for_document(*db_, id);
   delete_wikilinks_for_document(*db_, id);
   delete_embedded_tasks_for_document(*db_, id);
@@ -1427,7 +1486,7 @@ json Workspace::purge_document(const json& request) {
   tomb.bind_text_static(6, id);
   tomb.step_done();
 
-  blobs_.gc_orphans(*db_, 0);
+  blobs_.reclaim_candidates(*db_, candidate_blobs);
   tx.commit();
   return json{{"id", id}, {"purged", true}};
 }
@@ -2445,7 +2504,9 @@ json Workspace::delete_asset(const json& request) {
   ref_chk.bind_text_static(2, asset_id);
   ref_chk.bind_text_static(3, asset_id);
   ref_chk.step_row();
-  if (ref_chk.column_int64(0) > 0) {
+  const auto audio_refs = BlobStore::collect_audio_note_blob_refs(*db_);
+  if (ref_chk.column_int64(0) > 0 ||
+      audio_refs.find(asset_id) != audio_refs.end()) {
     throw CoreError("asset_in_use",
                     "Asset is still referenced by one or more items");
   }

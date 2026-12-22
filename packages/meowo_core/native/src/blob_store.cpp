@@ -5,6 +5,8 @@
 #include "common/sha256.h"
 #include "common/sync_clock.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -432,9 +434,33 @@ void BlobStore::touch_access(Database& db, std::string_view sha256,
   }
 }
 
+std::unordered_set<std::string> BlobStore::collect_audio_note_blob_refs(
+    Database& db) {
+  std::unordered_set<std::string> refs;
+  Statement stmt(db,
+                 "SELECT value FROM settings WHERE key LIKE 'audioNotes.%';");
+  while (stmt.step_row()) {
+    const std::string raw = stmt.column_text(0);
+    if (raw.empty()) continue;
+    const nlohmann::json parsed =
+        nlohmann::json::parse(raw.begin(), raw.end(), nullptr, false);
+    if (!parsed.is_array()) continue;
+    for (const auto& entry : parsed) {
+      if (!entry.is_object()) continue;
+      auto it = entry.find("assetId");
+      if (it != entry.end() && it->is_string()) {
+        const std::string sha = it->get<std::string>();
+        if (Sha256::is_valid_hex(sha)) refs.insert(sha);
+      }
+    }
+  }
+  return refs;
+}
+
 BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
   BlobGcStats stats;
   const int64_t cutoff = now_ms() - std::max<int64_t>(0, grace_ms);
+  const auto audio_refs = collect_audio_note_blob_refs(db);
 
   // Single SQL mark query across all foreign-key references in workspace.sqlite.
   Statement find_stmt(
@@ -447,12 +473,49 @@ BlobGcStats BlobStore::gc_orphans(Database& db, int64_t grace_ms) const {
   find_stmt.bind_int64(1, cutoff);
   std::vector<std::pair<std::string, int64_t>> orphans;
   while (find_stmt.step_row()) {
-    orphans.emplace_back(find_stmt.column_text(0), find_stmt.column_int64(1));
+    const std::string sha = find_stmt.column_text(0);
+    if (audio_refs.find(sha) != audio_refs.end()) continue;
+    orphans.emplace_back(sha, find_stmt.column_int64(1));
   }
   if (orphans.empty()) return stats;
 
   Statement del_stmt(db, "DELETE FROM blobs WHERE sha256 = ?;");
   for (const auto& [sha, sz] : orphans) {
+    del_stmt.reset();
+    del_stmt.bind_text_static(1, sha);
+    del_stmt.step_done();
+    remove_path_quietly(path_for(sha));
+    ++stats.removed_count;
+    stats.reclaimed_bytes += sz;
+  }
+  return stats;
+}
+
+BlobGcStats BlobStore::reclaim_candidates(
+    Database& db, const std::vector<std::string>& candidates) const {
+  BlobGcStats stats;
+  if (candidates.empty()) return stats;
+  const auto audio_refs = collect_audio_note_blob_refs(db);
+  std::unordered_set<std::string> seen;
+
+  Statement chk_stmt(
+      db,
+      "SELECT b.size, "
+      "  (SELECT COUNT(*) FROM documents d WHERE d.source_blob = b.sha256) + "
+      "  (SELECT COUNT(*) FROM elements e WHERE e.blob_sha256 = b.sha256 AND e.deleted_at IS NULL) + "
+      "  (SELECT COUNT(*) FROM memo_attachments m WHERE m.blob_sha256 = b.sha256) "
+      "FROM blobs b WHERE b.sha256 = ? LIMIT 1;");
+  Statement del_stmt(db, "DELETE FROM blobs WHERE sha256 = ?;");
+
+  for (const auto& sha : candidates) {
+    if (!Sha256::is_valid_hex(sha) || !seen.insert(sha).second) continue;
+    if (audio_refs.find(sha) != audio_refs.end()) continue;
+    chk_stmt.reset();
+    chk_stmt.bind_text_static(1, sha);
+    if (!chk_stmt.step_row()) continue;
+    const int64_t sz = chk_stmt.column_int64(0);
+    const int64_t refs = chk_stmt.column_int64(1);
+    if (refs > 0) continue;
     del_stmt.reset();
     del_stmt.bind_text_static(1, sha);
     del_stmt.step_done();

@@ -137,6 +137,7 @@ CREATE TABLE elements (
 );
 CREATE INDEX elements_layer_idx      ON elements(layer_id, deleted_at, element_index);
 CREATE INDEX elements_layer_active_idx ON elements(layer_id, element_index) WHERE deleted_at IS NULL;
+CREATE INDEX elements_doc_page_active_idx ON elements(document_id, page_id) WHERE deleted_at IS NULL;
 CREATE INDEX elements_non_stroke_idx ON elements(document_id, page_id) WHERE kind != 'stroke' AND deleted_at IS NULL;
 CREATE INDEX elements_blob_idx       ON elements(blob_sha256) WHERE blob_sha256 IS NOT NULL;
 CREATE INDEX elements_sync_idx       ON elements(local_seq);
@@ -245,6 +246,7 @@ CREATE TABLE memos (
   deleted_at      INTEGER
 );
 CREATE INDEX memos_timeline_idx ON memos(deleted_at, pinned DESC, created_at ASC);
+CREATE INDEX memos_created_desc_idx ON memos(deleted_at, created_at DESC, id DESC);
 CREATE INDEX memos_source_idx   ON memos(source_doc_id) WHERE source_doc_id IS NOT NULL AND deleted_at IS NULL;
 CREATE INDEX memos_sync_idx     ON memos(local_seq);
 
@@ -522,13 +524,23 @@ bool validate_workspace_vnext_schema(Database& db) {
 }
 
 bool pages_has_title_column(Database& db) {
-  return table_has_column(db, "pages", "title");
+  if (auto cached = db.cached_pages_has_title()) return *cached;
+  const bool present = table_has_column(db, "pages", "title");
+  db.set_cached_pages_has_title(present);
+  return present;
 }
 
 void ensure_workspace_vnext_additive_columns(Database& db) {
   if (!pages_has_title_column(db)) {
     db.exec("ALTER TABLE pages ADD COLUMN title TEXT NOT NULL DEFAULT '';");
+    db.set_cached_pages_has_title(true);
   }
+  db.exec(
+      "CREATE INDEX IF NOT EXISTS elements_doc_page_active_idx "
+      "ON elements(document_id, page_id) WHERE deleted_at IS NULL;");
+  db.exec(
+      "CREATE INDEX IF NOT EXISTS memos_created_desc_idx "
+      "ON memos(deleted_at, created_at DESC, id DESC);");
 }
 
 SyncMetaState load_sync_meta(Database& db, bool read_only) {
@@ -731,7 +743,7 @@ void delete_wikilinks_for_document(Database& db, std::string_view document_id) {
 std::vector<ParsedEmbeddedTask> extract_markdown_tasks(
     std::string_view markdown) {
   std::vector<ParsedEmbeddedTask> tasks;
-  bool in_fenced = false;
+  char fence_char = '\0';
   int task_index = 0;
   size_t pos = 0;
   const size_t n = markdown.size();
@@ -751,12 +763,17 @@ std::vector<ParsedEmbeddedTask> extract_markdown_tasks(
       while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
     }
 
-    if (i + 2 < line.size() && line[i] == '`' && line[i + 1] == '`' &&
-        line[i + 2] == '`') {
-      in_fenced = !in_fenced;
+    if (i + 2 < line.size() &&
+        ((line[i] == '`' && line[i + 1] == '`' && line[i + 2] == '`') ||
+         (line[i] == '~' && line[i + 1] == '~' && line[i + 2] == '~'))) {
+      if (fence_char == '\0') {
+        fence_char = line[i];
+      } else if (fence_char == line[i]) {
+        fence_char = '\0';
+      }
       continue;
     }
-    if (in_fenced) continue;
+    if (fence_char != '\0') continue;
 
     // Match unordered (`- `, `* `, `+ `) or ordered (`1. `, `1) `) list marker.
     size_t after_marker = std::string_view::npos;
@@ -786,10 +803,13 @@ std::vector<ParsedEmbeddedTask> extract_markdown_tasks(
     if (mark != ' ' && mark != 'x' && mark != 'X') continue;
     if (line[after_marker + 3] != ' ' && line[after_marker + 3] != '\t') continue;
 
+    // Advance ordinal BEFORE skipping blank checkbox titles so native indices
+    // stay 1:1 aligned with Dart's extractIndexedMarkdownTasks/toggleMarkdownTaskAt.
+    const int current_idx = task_index++;
     std::string title = trim(std::string(line.substr(after_marker + 4)));
     if (title.empty()) continue;
     if (title.size() > 500) title = truncate_utf8(title, 500);
-    tasks.push_back(ParsedEmbeddedTask{task_index++, std::move(title),
+    tasks.push_back(ParsedEmbeddedTask{current_idx, std::move(title),
                                        mark == 'x' || mark == 'X'});
   }
   return tasks;

@@ -1574,13 +1574,108 @@ json Workspace::list_memos(const json& request) {
   stmt.bind_int64(bi++, limit);
   stmt.bind_int64(bi++, offset);
 
-  std::vector<json> collected;
-  while (stmt.step_row()) collected.push_back(build_memo_json(*db_, stmt));
-  std::reverse(collected.begin(), collected.end());
+  struct RawMemoRow {
+    std::string id;
+    std::string basic_markdown;
+    std::string detail_markdown;
+    json source_ref = nullptr;
+    bool pinned = false;
+    int64_t created_at = 0;
+    int64_t updated_at = 0;
+  };
+  std::vector<RawMemoRow> rows;
+  while (stmt.step_row()) {
+    RawMemoRow r;
+    r.id = stmt.column_text(0);
+    r.basic_markdown = stmt.column_text(1);
+    r.detail_markdown = stmt.column_text(2);
+    if (!stmt.is_null(3)) {
+      const json parsed = json::parse(stmt.column_text(3), nullptr, false);
+      if (parsed.is_object()) r.source_ref = parsed;
+    }
+    r.pinned = stmt.column_int(4) != 0;
+    r.created_at = stmt.column_int64(5);
+    r.updated_at = stmt.column_int64(6);
+    rows.push_back(std::move(r));
+  }
+  std::reverse(rows.begin(), rows.end());
 
-  const bool has_more = (offset + static_cast<int64_t>(collected.size())) < total;
+  // Bulk-load all memo_attachments and memo_tags for this page in 2 batched
+  // queries instead of 3*N prepared statements (eliminates 600-query N+1 storm).
+  std::unordered_map<std::string, json> basic_assets_by_id;
+  std::unordered_map<std::string, json> detail_assets_by_id;
+  std::unordered_map<std::string, json> tags_by_id;
+  if (!rows.empty()) {
+    std::string placeholders;
+    placeholders.reserve(rows.size() * 2);
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (i > 0) placeholders.push_back(',');
+      placeholders.push_back('?');
+    }
+    {
+      const std::string asql =
+          "SELECT memo_id, slot, blob_sha256, name, mime, size, is_image "
+          "FROM memo_attachments WHERE memo_id IN (" +
+          placeholders + ") ORDER BY sort_order ASC, id ASC;";
+      Statement astmt(*db_, asql.c_str());
+      for (size_t i = 0; i < rows.size(); ++i) {
+        astmt.bind_text_static(static_cast<int>(i + 1), rows[i].id);
+      }
+      while (astmt.step_row()) {
+        const std::string mid = astmt.column_text(0);
+        const std::string slot = astmt.column_text(1);
+        json item{
+            {"assetId", astmt.column_text(2)},
+            {"name", astmt.column_text(3)},
+            {"mime", astmt.column_text(4)},
+            {"size", astmt.column_int64(5)},
+            {"isImage", astmt.column_int(6) != 0},
+        };
+        auto& bucket = (slot == "detail") ? detail_assets_by_id[mid]
+                                          : basic_assets_by_id[mid];
+        if (!bucket.is_array()) bucket = json::array();
+        bucket.push_back(std::move(item));
+      }
+    }
+    {
+      const std::string tsql =
+          "SELECT memo_id, tag FROM memo_tags WHERE memo_id IN (" +
+          placeholders + ") ORDER BY rowid ASC;";
+      Statement tstmt(*db_, tsql.c_str());
+      for (size_t i = 0; i < rows.size(); ++i) {
+        tstmt.bind_text_static(static_cast<int>(i + 1), rows[i].id);
+      }
+      while (tstmt.step_row()) {
+        const std::string mid = tstmt.column_text(0);
+        auto& bucket = tags_by_id[mid];
+        if (!bucket.is_array()) bucket = json::array();
+        bucket.push_back(tstmt.column_text(1));
+      }
+    }
+  }
+
+  const bool has_more = (offset + static_cast<int64_t>(rows.size())) < total;
   json arr = json::array();
-  for (auto& m : collected) arr.push_back(std::move(m));
+  for (auto& r : rows) {
+    auto bit = basic_assets_by_id.find(r.id);
+    auto dit = detail_assets_by_id.find(r.id);
+    auto tit = tags_by_id.find(r.id);
+    arr.push_back(json{
+        {"id", r.id},
+        {"documentId", r.id},
+        {"basicMarkdown", std::move(r.basic_markdown)},
+        {"detailMarkdown", std::move(r.detail_markdown)},
+        {"basicAssets",
+         bit != basic_assets_by_id.end() ? std::move(bit->second) : json::array()},
+        {"detailAssets",
+         dit != detail_assets_by_id.end() ? std::move(dit->second) : json::array()},
+        {"sourceRef", std::move(r.source_ref)},
+        {"tags", tit != tags_by_id.end() ? std::move(tit->second) : json::array()},
+        {"pinned", r.pinned},
+        {"createdAt", r.created_at},
+        {"updatedAt", r.updated_at},
+    });
+  }
   return json{{"memos", std::move(arr)}, {"total", total}, {"hasMore", has_more}};
 }
 
@@ -1759,6 +1854,12 @@ json Workspace::delete_memo(const json& request) {
   Transaction tx(*db_);
   const int64_t ts = now_ms();
   const SyncStamp stamp = next_sync_stamp(*db_, sync_, ts);
+  std::vector<std::string> candidate_blobs;
+  {
+    Statement s(*db_, "SELECT DISTINCT blob_sha256 FROM memo_attachments WHERE memo_id = ?;");
+    s.bind_text_static(1, id);
+    while (s.step_row()) candidate_blobs.push_back(s.column_text(0));
+  }
   {
     Statement d(*db_, "DELETE FROM memo_attachments WHERE memo_id = ?;");
     d.bind_text_static(1, id);
@@ -1783,7 +1884,7 @@ json Workspace::delete_memo(const json& request) {
   delete_fts_row(*db_, "memo", id);
   delete_wikilinks_for_source(*db_, "memo", id);
   delete_embedded_tasks_for_source(*db_, "memo", id);
-  blobs_.gc_orphans(*db_, 0);
+  blobs_.reclaim_candidates(*db_, candidate_blobs);
   tx.commit();
   return json{{"deleted", true}, {"id", id}};
 }

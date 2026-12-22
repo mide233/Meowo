@@ -163,7 +163,36 @@ int64_t write_markdown_notes_export(Database& db,
         "WHERE id = ? AND deleted_at IS NULL LIMIT 1;");
     stmt.bind_text_static(1, document_id);
     if (!stmt.step_row()) {
-      throw CoreError("document_not_found", "Document not found");
+      // Fallback: support exporting a first-class Memo via its ID so
+      // MemoDetailScreen._exportMarkdown uses the exact same atomic pipeline.
+      Statement mstmt(
+          db,
+          "SELECT basic_markdown, detail_markdown FROM memos "
+          "WHERE id = ? AND deleted_at IS NULL LIMIT 1;");
+      mstmt.bind_text_static(1, document_id);
+      if (!mstmt.step_row()) {
+        throw CoreError("document_not_found", "Document not found");
+      }
+      const std::string basic = mstmt.column_text(0);
+      const std::string detail = mstmt.column_text(1);
+      MarkdownWriter out(temp_target);
+      const bool has_basic = !trim(basic).empty();
+      const bool has_detail = !trim(detail).empty();
+      if (has_basic) {
+        out.append(basic);
+        if (basic.back() != '\n') out.append("\n");
+      }
+      if (has_basic && has_detail) {
+        out.append("\n---\n\n");
+      }
+      if (has_detail) {
+        out.append(detail);
+        if (detail.back() != '\n') out.append("\n");
+      }
+      if (!has_basic && !has_detail) {
+        out.append("# Memo\n");
+      }
+      return out.finish();
     }
     title = collapse_single_line(stmt.column_text_view(0), "Untitled");
     kind = stmt.column_text(1);

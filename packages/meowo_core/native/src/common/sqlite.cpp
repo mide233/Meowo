@@ -121,15 +121,19 @@ int Database::error_code() const {
 
 std::string Database::error_message() const { return sqlite_message(db_); }
 
-Database::Database(Database&& other) noexcept : db_(other.db_) {
+Database::Database(Database&& other) noexcept
+    : db_(other.db_), pages_has_title_cache_(other.pages_has_title_cache_) {
   other.db_ = nullptr;
+  other.pages_has_title_cache_.reset();
 }
 
 Database& Database::operator=(Database&& other) noexcept {
   if (this == &other) return *this;
   if (db_) sqlite3_close(db_);
   db_ = other.db_;
+  pages_has_title_cache_ = other.pages_has_title_cache_;
   other.db_ = nullptr;
+  other.pages_has_title_cache_.reset();
   return *this;
 }
 

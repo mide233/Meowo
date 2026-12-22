@@ -54,7 +54,7 @@ class PdfExportResult {
         if (raw is Map) PdfExportFallback.fromJson(asMap(raw)),
     ],
     warnings: [for (final raw in asList(json['warnings'])) readString(raw)],
-    outputBytes: readInt(json['outputBytes']),
+    outputBytes: readInt(json['outputBytes'] ?? json['size']),
   );
 }
 

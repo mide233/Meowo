@@ -1293,9 +1293,11 @@ class WorkspaceController extends ChangeNotifier {
       if (!saved) throw MeowoException('save_failed', 'Unable to save the current document.');
     }
     if (touchOpened && !readOnly) {
-      // Opening/activating a tab updates native last_opened, but the loaded
-      // payload is ignored so the live controller state is never replaced.
-      repository.openDocument(controller.documentId);
+      // Lightweight async bump of last_opened_at without scanning elements or
+      // reloading page summaries on the UI thread.
+      unawaited(
+        repository.touchDocumentOpenedAsync(controller.documentId).catchError((_) {}),
+      );
     }
     if (activeTab == controller) {
       if (identical(secondaryTab, controller)) secondaryTab = null;

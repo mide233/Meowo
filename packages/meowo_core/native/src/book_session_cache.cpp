@@ -348,6 +348,41 @@ struct BookSessionCache::Impl {
     return true;
   }
 
+  bool ensure_epub_fixed_layout(BookSession* session, std::string& error_out) {
+    if (!session || session->format != "epub" || !session->ctx || !session->doc) {
+      return true;
+    }
+    if (session->epub_laid_out &&
+        std::abs(session->layout_width - kEpubDefaultWidth) < 0.5 &&
+        std::abs(session->layout_height - kEpubDefaultHeight) < 0.5 &&
+        std::abs(session->layout_font_size - kEpubDefaultFontSize) < 0.05) {
+      return true;
+    }
+    fz_context* ctx = session->ctx;
+    bool ok = false;
+    fz_var(ok);
+    fz_try(ctx) {
+      session->clear_display_lists();
+      session->reader_pages.clear();
+      fz_layout_document(ctx, session->doc,
+                         static_cast<float>(kEpubDefaultWidth),
+                         static_cast<float>(kEpubDefaultHeight),
+                         static_cast<float>(kEpubDefaultFontSize));
+      session->page_count = fz_count_pages(ctx, session->doc);
+      session->epub_laid_out = true;
+      session->layout_width = kEpubDefaultWidth;
+      session->layout_height = kEpubDefaultHeight;
+      session->layout_font_size = kEpubDefaultFontSize;
+      ok = true;
+    }
+    fz_catch(ctx) {
+      const char* msg = fz_caught_message(ctx);
+      error_out = msg ? msg : "Unable to restore EPUB fixed layout";
+      fz_ignore_error(ctx);
+    }
+    return ok;
+  }
+
   // Zero-copy RGBA render directly into malloc output buffer via
   // fz_new_pixmap_with_bbox_and_data!
   RgbaRenderResult render_session_rgba(BookSession* session, int32_t page_index,
@@ -358,6 +393,12 @@ struct BookSessionCache::Impl {
     if (!session || !session->ctx || !session->doc) {
       res.error_code = "render_failed";
       res.error_message = "Book session is not open";
+      return res;
+    }
+    std::string layout_err;
+    if (!ensure_epub_fixed_layout(session, layout_err)) {
+      res.error_code = "render_failed";
+      res.error_message = layout_err;
       return res;
     }
     if (page_index < 0 || page_index >= session->page_count) {
