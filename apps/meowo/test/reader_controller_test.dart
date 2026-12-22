@@ -2219,7 +2219,8 @@ void main() {
     expect(await controller.flush(), isTrue);
     final addUndoBatch = repo.savedBatches.last;
     expect(addUndoBatch.deletePages, contains(addedPageId));
-    expect(addUndoBatch.upsertElements.keys, containsAll(['s1', 's2']));
+    expect(addUndoBatch.upsertElements.keys, contains('s1'));
+    expect(addUndoBatch.elementOrder.values.single, ['s1', 's2']);
     expect(addUndoBatch.pageOrder, ['p0', 'p1']);
 
     // Duplicate page.

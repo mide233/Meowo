@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -52,7 +53,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   final Set<String> _selected = {};
   late DocumentCoverCache _coverCache;
-  final Map<String, DocumentCoverTheme?> _customCovers = {};
+  final Map<String, ({String? raw, DocumentCoverTheme? theme})> _customCovers =
+      {};
   int _lastWorkspaceEpoch = -1;
   String? _lastLoadedDestKey;
   int _lastLoadedDestOrdinal = 0;
@@ -231,7 +233,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: workspace,
+      listenable: workspace.catalogListenable,
       builder: (context, _) {
         _syncDestinationMotion();
         final width = MediaQuery.sizeOf(context).width;
@@ -375,7 +377,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       maxChildSize: 0.88,
       maxDialogHeight: 540,
       builder: (sheetContext, scrollController) => ListenableBuilder(
-        listenable: workspace,
+        listenable: workspace.catalogListenable,
         builder: (context, _) {
           final l10n = context.l10n;
           final scheme = Theme.of(context).colorScheme;
@@ -1050,17 +1052,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final liveIds = workspace.documents.map((d) => d.id).toSet();
       _customCovers.removeWhere((id, _) => !liveIds.contains(id));
     }
-    if (_customCovers.containsKey(doc.id)) return _customCovers[doc.id];
-    try {
-      final parsed = DocumentCoverTheme.decode(
-        workspace.repository.getSetting(coverSettingKey(doc.id)),
-      );
-      _customCovers[doc.id] = parsed;
-      return parsed;
-    } catch (_) {
-      // Do not permanently cache transient read failures.
-      return null;
-    }
+    final raw = workspace.coverSettingFor(doc.id);
+    final cached = _customCovers[doc.id];
+    if (cached != null && cached.raw == raw) return cached.theme;
+    final parsed = DocumentCoverTheme.decode(raw);
+    _customCovers[doc.id] = (raw: raw, theme: parsed);
+    return parsed;
   }
 
   Future<void> _customizeCover(DocumentSummary doc) async {
@@ -1072,12 +1069,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     if (picked == null || !mounted) return;
     try {
-      workspace.repository.setSetting(
-        coverSettingKey(doc.id),
-        picked.isCustom ? picked.encode() : null,
-      );
+      final encoded = picked.isCustom ? picked.encode() : null;
+      workspace.setCoverSetting(doc.id, encoded);
       setState(() {
-        _customCovers[doc.id] = picked.isCustom ? picked : null;
+        _customCovers[doc.id] = (
+          raw: encoded,
+          theme: picked.isCustom ? picked : null,
+        );
       });
     } catch (e) {
       if (!mounted) return;
@@ -1096,6 +1094,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? workspace.folderById(document.folderId)
         : null;
     return _DocumentCard(
+      key: ValueKey('lib-doc-${document.id}'),
       document: document,
       coverCache: _coverCache,
       customCover: _coverThemeFor(document),
@@ -2020,18 +2019,21 @@ class LibraryLocationList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final folders = _flatten(workspace.folders, null, 0);
-    const double primaryStride = MeowoControl.sidebarRowHeight;
-    final int primarySelectedIndex = workspace.selectedFolderId != null
-        ? -1
-        : switch (workspace.filter) {
-            LibraryFilter.all => 0,
-            LibraryFilter.favorites => 1,
-            LibraryFilter.trash => 2,
-          };
-    return ListView(
+    return ListenableBuilder(
+      listenable: workspace.catalogListenable,
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final scheme = Theme.of(context).colorScheme;
+        final folders = _flatten(workspace.folders, null, 0);
+        const double primaryStride = MeowoControl.sidebarRowHeight;
+        final int primarySelectedIndex = workspace.selectedFolderId != null
+            ? -1
+            : switch (workspace.filter) {
+                LibraryFilter.all => 0,
+                LibraryFilter.favorites => 1,
+                LibraryFilter.trash => 2,
+              };
+        return ListView(
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       children: [
@@ -2134,6 +2136,8 @@ class LibraryLocationList extends StatelessWidget {
               onChanged: onChanged,
             ),
       ],
+    );
+      },
     );
   }
 
@@ -2470,6 +2474,7 @@ class _FolderTile extends StatelessWidget {
 
 class _DocumentCard extends StatelessWidget {
   const _DocumentCard({
+    super.key,
     required this.document,
     required this.coverCache,
     this.customCover,
@@ -2654,9 +2659,9 @@ class _DocumentCard extends StatelessWidget {
       );
     }
     coverCache.ensureLoaded(document);
-    return ListenableBuilder(
-      listenable: coverCache,
-      builder: (context, _) {
+    return ValueListenableBuilder<ui.Image?>(
+      valueListenable: coverCache.notifierFor(document.id),
+      builder: (context, _, _) {
         final image = coverCache.peek(document);
         final isBook = document.kind == DocumentKind.book;
         final radius = BorderRadius.circular(isMiniature ? 6 : 8);

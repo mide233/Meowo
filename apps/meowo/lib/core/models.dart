@@ -963,7 +963,9 @@ class StrokeElement extends CanvasElement {
   String get type => 'stroke';
 
   @override
-  Rect get bounds {
+  late final Rect bounds = _computeBounds();
+
+  Rect _computeBounds() {
     if (points.isEmpty) return Rect.zero;
     var minX = double.infinity, minY = double.infinity;
     var maxX = -double.infinity, maxY = -double.infinity;
@@ -1731,14 +1733,19 @@ class PageModel {
     layers: layers ?? this.layers,
   );
 
-  CanvasElement? elementById(String id) {
+  late final Map<String, CanvasElement> _elementsById = _buildElementsById();
+
+  Map<String, CanvasElement> _buildElementsById() {
+    final map = <String, CanvasElement>{};
     for (final layer in layers) {
       for (final element in layer.elements) {
-        if (element.id == id) return element;
+        map.putIfAbsent(element.id, () => element);
       }
     }
-    return null;
+    return map;
   }
+
+  CanvasElement? elementById(String id) => _elementsById[id];
 
   PageLayer? layerById(String id) {
     for (final layer in layers) {

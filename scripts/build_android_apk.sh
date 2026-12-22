@@ -149,6 +149,8 @@ if [ -z "$FLUTTER" ]; then
 fi
 export PATH="$(dirname "$FLUTTER"):$PATH"
 "$ROOT/scripts/build_android_core.sh"
+mkdir -p "$ROOT/dist/android-symbols"
 cd "$ROOT/apps/meowo"
-"$FLUTTER" build apk --release --target-platform android-arm64
+"$FLUTTER" build apk --release --target-platform android-arm64 \
+  --split-debug-info="$ROOT/dist/android-symbols"
 verify_apk "$ROOT/apps/meowo/build/app/outputs/flutter-apk/app-release.apk"

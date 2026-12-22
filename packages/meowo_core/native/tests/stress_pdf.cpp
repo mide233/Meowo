@@ -75,11 +75,22 @@ int main(int argc, char** argv) {
     metrics["vector_fallback_reason"] = book.value("vectorFallbackReason", "");
     metrics["rss_after_import_mib"] = peak_rss_mib();
 
-    const json first_page = call(handle, {{"op", "get_page"},
-                                           {"documentId", id},
-                                           {"pageId", opened["pages"][0]["id"]}});
-    metrics["first_page_ms"] = 0.0;
-    (void)first_page;
+    const auto first_page_start = Clock::now();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    int32_t out_stride = 0;
+    char* render_err = nullptr;
+    uint8_t* pixels = meowo_render_book_page_rgba(
+        handle, id.c_str(), 0, 1.0, 0, 0, 0, 0, &out_w, &out_h, &out_stride,
+        &render_err);
+    if (!pixels) {
+      throw std::runtime_error("first page render failed: " +
+                               error_text(render_err));
+    }
+    metrics["first_page_ms"] = ms_since(first_page_start);
+    metrics["first_page_px"] = json::array({out_w, out_h});
+    meowo_buffer_free(pixels);
+
     const auto page_start = Clock::now();
     call(handle, {{"op", "get_page"}, {"documentId", id},
                   {"pageId", opened["pages"][0]["id"]}});

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD="${MEOWO_STRESS_BUILD:-$ROOT/packages/meowo_core/native/build}"
-BUILD_TYPE="${MEOWO_STRESS_BUILD_TYPE:-Debug}"
+BUILD="${MEOWO_STRESS_BUILD:-$ROOT/packages/meowo_core/native/build-release}"
+BUILD_TYPE="${MEOWO_STRESS_BUILD_TYPE:-Release}"
 MUPDF_ROOT="${MEOWO_MUPDF_ROOT:-$ROOT/.tools/mupdf/mupdf-1.26.3-source}"
 if [ ! -d "$MUPDF_ROOT" ]; then
   echo "MuPDF root not found at $MUPDF_ROOT; run scripts/build_mupdf.sh or set MEOWO_MUPDF_ROOT." >&2

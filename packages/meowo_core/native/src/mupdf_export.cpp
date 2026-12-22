@@ -2,6 +2,7 @@
 
 #include "common/platform_fs.h"
 #include "common/util.h"
+#include "mupdf_sysfont.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -1262,7 +1263,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
   }
 
   constexpr size_t kExportStoreBytes = 48ull * 1024ull * 1024ull;
-  fz_context* ctx = fz_new_context(nullptr, nullptr, kExportStoreBytes);
+  fz_context* ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kExportStoreBytes);
   if (!ctx) {
     result.error = "无法创建 MuPDF 上下文";
     return result;
@@ -1320,6 +1321,7 @@ BookExportResult build_book_pdf(const BookExportRequest& request) {
   fz_var(handlers_ok);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
+    install_meowo_system_fonts(ctx);
     handlers_ok = true;
   }
   fz_catch(ctx) {

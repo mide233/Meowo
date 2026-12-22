@@ -518,6 +518,459 @@ Path _smoothStrokePath(int count, Offset Function(int index) pointAt) {
   return path;
 }
 
+/// Incremental O(1)-per-sample live stroke renderer shared by `_CanvasLiveInk`,
+/// `_ZoomLiveInk`, and `_TileLiveInk`.
+///
+/// Extends committed path / dashed-arc / ribbon geometry from the last synced
+/// sample instead of rebuilding `0..N-1` on every 120Hz `PointerMoveEvent`,
+/// while keeping visual output identical across all brush types (`ballpoint`,
+/// `fountain`, `pencil`, `brush`, `marker`, `highlighter`, `dashed`, `tape`).
+class IncrementalLiveStroke {
+  int _syncedCount = 0;
+  Offset? _firstPoint;
+  Color _color = const Color(0xFF000000);
+  double _width = 0;
+  bool _highlighter = false;
+  BrushKind _brush = BrushKind.ballpoint;
+  List<Offset>? _curveRef;
+  List<Offset> _normalizedCurve = BrushSettings.defaultCurve;
+
+  // Incremental smooth path for uniform strokes (`ballpoint` uniform,
+  // `highlighter`, `dashed`, `tape`).
+  ui.Path _smoothPath = ui.Path();
+  Offset _smoothLastMid = Offset.zero;
+  bool _smoothInitialized = false;
+  double _minWidth = double.infinity;
+  double _maxWidth = -double.infinity;
+  double _firstCurvedPressure = 1.0;
+
+  // Incremental arc-length dashing state for `dashed` and `tape` sheen.
+  ui.Path _dashCommittedPath = ui.Path();
+  ui.Path _dashInProgressPath = ui.Path();
+  bool _dashDrawing = true;
+  double _dashRemaining = 0.0;
+  double _dashLength = 0.0;
+  double _gapLength = 0.0;
+  bool _dashEnabled = false;
+
+  // Incremental variable-width ribbon builder for `fountain`, `brush`,
+  // `marker`, `pencil`, and variable-pressure `ballpoint`.
+  IncrementalRibbonBuilder? _ribbon;
+
+  void reset() {
+    _syncedCount = 0;
+    _firstPoint = null;
+    _smoothPath = ui.Path();
+    _smoothLastMid = Offset.zero;
+    _smoothInitialized = false;
+    _minWidth = double.infinity;
+    _maxWidth = -double.infinity;
+    _firstCurvedPressure = 1.0;
+    _dashCommittedPath = ui.Path();
+    _dashInProgressPath = ui.Path();
+    _dashDrawing = true;
+    _dashRemaining = 0.0;
+    _dashLength = 0.0;
+    _gapLength = 0.0;
+    _dashEnabled = false;
+    _ribbon = null;
+  }
+
+  double _curvedPressureAt(List<double> pressures, int index) {
+    final raw = pressures.length > index ? pressures[index] : 1.0;
+    return _applyNormalizedPressureCurve(raw, _normalizedCurve);
+  }
+
+  void _initDashState(double dashWidth) {
+    _dashLength = math.max(4.0, dashWidth * 2.8);
+    _gapLength = math.max(3.5, dashWidth * 2.0);
+    _dashCommittedPath = ui.Path();
+    _dashInProgressPath = ui.Path();
+    _dashDrawing = true;
+    _dashRemaining = _dashLength;
+    _dashEnabled = true;
+  }
+
+  void _advanceDashAlongSegment(ui.Path segmentPath) {
+    for (final metric in segmentPath.computeMetrics()) {
+      final len = metric.length;
+      if (len <= 1e-6) continue;
+      var cursor = 0.0;
+      while (cursor < len - 1e-6) {
+        final step = math.min(_dashRemaining, len - cursor);
+        if (_dashDrawing) {
+          _dashInProgressPath.addPath(
+            metric.extractPath(cursor, cursor + step),
+            Offset.zero,
+          );
+        }
+        cursor += step;
+        _dashRemaining -= step;
+        if (_dashRemaining <= 1e-5) {
+          if (_dashDrawing) {
+            _dashCommittedPath.addPath(_dashInProgressPath, Offset.zero);
+            _dashInProgressPath = ui.Path();
+            _dashDrawing = false;
+            _dashRemaining = _gapLength;
+          } else {
+            _dashDrawing = true;
+            _dashRemaining = _dashLength;
+          }
+        }
+      }
+    }
+  }
+
+  void _paintDashedTail(
+    Canvas canvas,
+    Offset from,
+    Offset to,
+    Paint paint,
+  ) {
+    if (_dashCommittedPath.getBounds() != Rect.zero ||
+        _syncedCount >= 6) {
+      canvas.drawPath(_dashCommittedPath, paint);
+    }
+    final tailPath = ui.Path.from(_dashInProgressPath);
+    if ((to - from).distanceSquared > 1e-6) {
+      final seg = ui.Path()
+        ..moveTo(from.dx, from.dy)
+        ..lineTo(to.dx, to.dy);
+      var drawing = _dashDrawing;
+      var remaining = _dashRemaining;
+      for (final metric in seg.computeMetrics()) {
+        final len = metric.length;
+        var cursor = 0.0;
+        while (cursor < len - 1e-6) {
+          final step = math.min(remaining, len - cursor);
+          if (drawing) {
+            tailPath.addPath(
+              metric.extractPath(cursor, cursor + step),
+              Offset.zero,
+            );
+          }
+          cursor += step;
+          remaining -= step;
+          if (remaining <= 1e-5) {
+            drawing = !drawing;
+            remaining = drawing ? _dashLength : _gapLength;
+          }
+        }
+      }
+    }
+    canvas.drawPath(tailPath, paint);
+  }
+
+  void _syncSmoothAndDashUpTo(
+    List<Offset> points,
+    List<double> pressures,
+    double width,
+    bool highlighter,
+    BrushKind brush,
+  ) {
+    final count = points.length;
+    final isTape = !highlighter && brush == BrushKind.tape;
+    final isDashed = !highlighter && brush == BrushKind.dashed;
+    final isRibbonBrush =
+        !highlighter &&
+        (brush == BrushKind.fountain ||
+            brush == BrushKind.brush ||
+            brush == BrushKind.marker ||
+            brush == BrushKind.pencil);
+
+    if (isRibbonBrush) {
+      _ribbon ??= IncrementalRibbonBuilder(baseWidth: width, brush: brush);
+      for (var i = _syncedCount; i < count; i++) {
+        _ribbon!.addPoint(points[i], _curvedPressureAt(pressures, i));
+      }
+      _syncedCount = count;
+      return;
+    }
+
+    // Track pressure spread for ballpoint so a variable-pressure stylus stroke
+    // upgrades once to the incremental ribbon builder.
+    if (!highlighter && !isDashed && !isTape) {
+      if (_ribbon != null) {
+        for (var i = _syncedCount; i < count; i++) {
+          _ribbon!.addPoint(points[i], _curvedPressureAt(pressures, i));
+        }
+        _syncedCount = count;
+        return;
+      }
+      for (var i = _syncedCount; i < count; i++) {
+        final p = _curvedPressureAt(pressures, i).clamp(0.05, 1.0).toDouble();
+        if (i == 0) _firstCurvedPressure = p;
+        final w = width * (0.45 + p * 0.85);
+        if (w < _minWidth) _minWidth = w;
+        if (w > _maxWidth) _maxWidth = w;
+      }
+      if (_maxWidth - _minWidth > 0.2) {
+        final rb = IncrementalRibbonBuilder(baseWidth: width, brush: brush);
+        for (var i = 0; i < count; i++) {
+          rb.addPoint(points[i], _curvedPressureAt(pressures, i));
+        }
+        _ribbon = rb;
+        _syncedCount = count;
+        return;
+      }
+    } else if (_syncedCount == 0 && count > 0) {
+      _firstCurvedPressure =
+          _curvedPressureAt(pressures, 0).clamp(0.05, 1.0).toDouble();
+    }
+
+    if (count < 6) {
+      _syncedCount = count;
+      return;
+    }
+
+    if (!_smoothInitialized) {
+      _smoothPath = ui.Path()..moveTo(points[0].dx, points[0].dy);
+      if (isDashed) {
+        final sw = width * (0.45 + _firstCurvedPressure * 0.85);
+        _initDashState(sw);
+      } else if (isTape) {
+        final tapeWidth = math.max(12.0, width * 2.6);
+        _initDashState(math.max(3.0, tapeWidth * 0.25));
+      }
+      var prevAnchor = points[0];
+      for (var i = 1; i < count - 1; i++) {
+        final curr = points[i];
+        final next = points[i + 1];
+        final mid = Offset((curr.dx + next.dx) * 0.5, (curr.dy + next.dy) * 0.5);
+        _smoothPath.quadraticBezierTo(curr.dx, curr.dy, mid.dx, mid.dy);
+        if (_dashEnabled) {
+          final seg = ui.Path()
+            ..moveTo(prevAnchor.dx, prevAnchor.dy)
+            ..quadraticBezierTo(curr.dx, curr.dy, mid.dx, mid.dy);
+          _advanceDashAlongSegment(seg);
+        }
+        prevAnchor = mid;
+      }
+      _smoothLastMid = prevAnchor;
+      _smoothInitialized = true;
+      _syncedCount = count;
+      return;
+    }
+
+    // Incremental O(1) extension: only append newly finalized midpoint curves.
+    var prevAnchor = _smoothLastMid;
+    final startIdx = math.max(1, _syncedCount - 1);
+    for (var i = startIdx; i < count - 1; i++) {
+      final curr = points[i];
+      final next = points[i + 1];
+      final mid = Offset((curr.dx + next.dx) * 0.5, (curr.dy + next.dy) * 0.5);
+      _smoothPath.quadraticBezierTo(curr.dx, curr.dy, mid.dx, mid.dy);
+      if (_dashEnabled) {
+        final seg = ui.Path()
+          ..moveTo(prevAnchor.dx, prevAnchor.dy)
+          ..quadraticBezierTo(curr.dx, curr.dy, mid.dx, mid.dy);
+        _advanceDashAlongSegment(seg);
+      }
+      prevAnchor = mid;
+    }
+    _smoothLastMid = prevAnchor;
+    _syncedCount = count;
+  }
+
+  /// Syncs any newly appended points and paints the live stroke onto [canvas].
+  void paint(
+    Canvas canvas, {
+    required List<Offset> points,
+    required List<double> pressures,
+    required Color color,
+    required double width,
+    required bool highlighter,
+    required double opacity,
+    required List<Offset> curve,
+    BrushKind brush = BrushKind.ballpoint,
+    bool darkSurface = false,
+    bool tapeRevealed = false,
+  }) {
+    final count = points.length;
+    if (count <= 0 || opacity <= 0 || width <= 0) {
+      if (_syncedCount > 0) reset();
+      return;
+    }
+
+    // Detect stroke replacement (new stroke, QuickShape snap, style change).
+    final needsReset =
+        count < _syncedCount ||
+        _firstPoint == null ||
+        points.first != _firstPoint ||
+        _color != color ||
+        _width != width ||
+        _highlighter != highlighter ||
+        _brush != brush ||
+        !identical(_curveRef, curve);
+    if (needsReset) {
+      reset();
+      _firstPoint = points.first;
+      _color = color;
+      _width = width;
+      _highlighter = highlighter;
+      _brush = brush;
+      _curveRef = curve;
+      _normalizedCurve = _normalizeStrokeCurve(curve);
+    }
+
+    // Single-point dot or tiny geometric shape (count <= 5) is already O(1).
+    if (count <= 5) {
+      _syncSmoothAndDashUpTo(points, pressures, width, highlighter, brush);
+      paintStrokeElement(
+        canvas,
+        points: points,
+        pressures: pressures,
+        color: color,
+        width: width,
+        highlighter: highlighter,
+        opacity: opacity,
+        curve: curve,
+        brush: brush,
+        darkSurface: darkSurface,
+        tapeRevealed: tapeRevealed,
+      );
+      return;
+    }
+
+    _syncSmoothAndDashUpTo(points, pressures, width, highlighter, brush);
+
+    final effectiveAlpha = highlighter
+        ? (0.38 * opacity).clamp(0.0, 1.0)
+        : opacity.clamp(0.0, 1.0);
+    if (effectiveAlpha <= 0) return;
+
+    final isTape = !highlighter && brush == BrushKind.tape;
+    final displayColor =
+        (darkSurface &&
+                !highlighter &&
+                !isTape &&
+                color.computeLuminance() < 0.08)
+            ? const Color(0xFFECEAE4)
+            : color;
+
+    // 1. Variable-width ribbon brushes (`fountain`, `brush`, `marker`,
+    //    `pencil`, variable-pressure `ballpoint`).
+    final ribbon = _ribbon;
+    if (ribbon != null) {
+      final paint = Paint()
+        ..color = displayColor.withValues(alpha: effectiveAlpha)
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+      if (brush == BrushKind.pencil) {
+        final grain = PencilGrainCache.shaderFor(displayColor);
+        if (grain != null) {
+          paint
+            ..shader = grain
+            ..colorFilter = ColorFilter.mode(
+              displayColor.withValues(
+                alpha: (effectiveAlpha * 0.88).clamp(0.0, 1.0),
+              ),
+              BlendMode.srcIn,
+            );
+        } else {
+          paint.color = displayColor.withValues(
+            alpha: (effectiveAlpha * 0.78).clamp(0.0, 1.0),
+          );
+        }
+      }
+      ribbon.paint(canvas, paint);
+      return;
+    }
+
+    final last = points.last;
+
+    // 2. Study Tape (`BrushKind.tape`).
+    if (isTape) {
+      final tapeWidth = math.max(12.0, width * 2.6);
+      if (tapeRevealed) {
+        final fullPath = ui.Path.from(_smoothPath)..lineTo(last.dx, last.dy);
+        canvas.drawPath(
+          fullPath,
+          Paint()
+            ..color = displayColor.withValues(
+              alpha: (effectiveAlpha * 0.16).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = tapeWidth
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        canvas.drawPath(
+          _dashPath(fullPath, math.max(2.0, tapeWidth * 0.18)),
+          Paint()
+            ..color = displayColor.withValues(
+              alpha: (effectiveAlpha * 0.65).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4
+            ..strokeCap = StrokeCap.round,
+        );
+      } else {
+        final basePaint = Paint()
+          ..color = displayColor.withValues(alpha: effectiveAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        if (effectiveAlpha >= 0.999) {
+          canvas.drawPath(_smoothPath, basePaint);
+          canvas.drawLine(_smoothLastMid, last, basePaint);
+        } else {
+          final fullPath = ui.Path.from(_smoothPath)..lineTo(last.dx, last.dy);
+          canvas.drawPath(fullPath, basePaint);
+        }
+        final sheenColor = displayColor.computeLuminance() > 0.55
+            ? const Color(0x28000000)
+            : const Color(0x30FFFFFF);
+        final sheenPaint = Paint()
+          ..color = sheenColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tapeWidth * 0.62
+          ..strokeCap = StrokeCap.butt;
+        _paintDashedTail(canvas, _smoothLastMid, last, sheenPaint);
+      }
+      return;
+    }
+
+    // 3. Dashed stroke (`BrushKind.dashed`).
+    final isDashed = !highlighter && brush == BrushKind.dashed;
+    if (isDashed) {
+      final strokeWidth = width * (0.45 + _firstCurvedPressure * 0.85);
+      final paint = Paint()
+        ..color = displayColor.withValues(alpha: effectiveAlpha)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      _paintDashedTail(canvas, _smoothLastMid, last, paint);
+      return;
+    }
+
+    // 4. Uniform smooth stroke (`ballpoint` uniform or `highlighter`).
+    final strokeWidth = highlighter
+        ? width * (0.45 + _firstCurvedPressure * 0.85)
+        : (_minWidth + _maxWidth) * 0.5;
+    final paint = Paint()
+      ..color = displayColor.withValues(alpha: effectiveAlpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (highlighter && !darkSurface) {
+      paint.blendMode = BlendMode.multiply;
+    }
+    if (!highlighter && effectiveAlpha >= 0.999) {
+      // Strictly O(1) with zero path copy for opaque uniform ballpoint ink.
+      canvas.drawPath(_smoothPath, paint);
+      canvas.drawLine(_smoothLastMid, last, paint);
+    } else {
+      // Single-contour path for translucent highlighters -> zero beading at join.
+      final drawPath = ui.Path.from(_smoothPath)..lineTo(last.dx, last.dy);
+      canvas.drawPath(drawPath, paint);
+    }
+  }
+}
+
 void paintStrokeElement(
   Canvas canvas, {
   required List<Offset> points,
@@ -808,6 +1261,7 @@ void paintAttachmentElement(
     canvas,
     Offset(rect.left + 32, rect.top + (rect.height - textPainter.height) / 2),
   );
+  textPainter.dispose();
   if (rotated) canvas.restore();
 }
 
@@ -909,6 +1363,7 @@ void paintPagedContent(
   BookRasterTile? rasterTile,
   required bool paintBackground,
   required bool paintStrokes,
+  Rect? visibleWorld,
   ReadingTheme readingTheme = ReadingTheme.paper,
   PaperTone paperTone = PaperTone.paper,
   String? hiddenElementId,
@@ -986,6 +1441,7 @@ void paintPagedContent(
     page: page,
     images: images,
     paintStrokes: paintStrokes,
+    visibleWorld: visibleWorld,
     darkSurface: isBookSource ? activeTheme.isDark : paperTone.isDark,
     hiddenElementId: hiddenElementId,
     hiddenElementIds: hiddenElementIds,

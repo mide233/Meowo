@@ -2,6 +2,7 @@
 
 #include "common/platform_fs.h"
 #include "common/util.h"
+#include "mupdf_sysfont.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -617,7 +618,7 @@ constexpr size_t kReaderStoreBytes = 48ull * 1024ull * 1024ull;
 void open_pdf_source_impl(PdfSource& source, const std::string& filePath,
                           const std::string& password,
                           const std::string& format) {
-  source.ctx = fz_new_context(nullptr, nullptr, kReaderStoreBytes);
+  source.ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kReaderStoreBytes);
   if (!source.ctx) {
     source.error = "out of memory";
     return;
@@ -633,6 +634,7 @@ void open_pdf_source_impl(PdfSource& source, const std::string& filePath,
   fz_var(opened);
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
+    install_meowo_system_fonts(ctx);
     fz_stream* stm = fz_open_file(ctx, filePath.c_str());
     if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "unable to open source book file");
     fz_try(ctx) {

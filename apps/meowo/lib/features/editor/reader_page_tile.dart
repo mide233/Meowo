@@ -828,25 +828,27 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               ),
             ),
           ),
-          CustomPaint(
-            key: ValueKey(
-              'reader-page-overlay-${controller.documentId}-${widget.summary.id}',
-            ),
-            painter: _ReaderOverlayPainter(
-              liveInk: _liveInk,
-              brushes: document.brushes,
-              scale: scale,
-              margins: model.margins,
-              searchHighlights: highlights,
-              bookLinks: links,
-              showLinkOverlays:
-                  controller.meta.isBook && controller.readerMode,
-              textSelectionQuads: selectionQuads,
-              textSelectionStart: selectionStart,
-              textSelectionEnd: selectionEnd,
-              darkSurface: (controller.meta.isBook && !model.isNotePage)
-                  ? controller.readingTheme.isDark
-                  : controller.paperTone.isDark,
+          RepaintBoundary(
+            child: CustomPaint(
+              key: ValueKey(
+                'reader-page-overlay-${controller.documentId}-${widget.summary.id}',
+              ),
+              painter: _ReaderOverlayPainter(
+                liveInk: _liveInk,
+                brushes: document.brushes,
+                scale: scale,
+                margins: model.margins,
+                searchHighlights: highlights,
+                bookLinks: links,
+                showLinkOverlays:
+                    controller.meta.isBook && controller.readerMode,
+                textSelectionQuads: selectionQuads,
+                textSelectionStart: selectionStart,
+                textSelectionEnd: selectionEnd,
+                darkSurface: (controller.meta.isBook && !model.isNotePage)
+                    ? controller.readingTheme.isDark
+                    : controller.paperTone.isDark,
+              ),
             ),
           ),
         ],
@@ -965,6 +967,7 @@ class _ReaderTileSceneKey {
 }
 
 class _TileLiveInk extends ChangeNotifier {
+  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
   List<Offset> points = const [];
   List<double> pressures = const [];
   Color color = Colors.black;
@@ -974,7 +977,10 @@ class _TileLiveInk extends ChangeNotifier {
   Offset? eraserCursor;
   double eraserRadius = 14.0;
 
-  void bump() => notifyListeners();
+  void bump() {
+    if (points.isEmpty) liveStroke.reset();
+    notifyListeners();
+  }
 }
 
 class _ReaderStaticPagePainter extends CustomPainter {
@@ -1057,7 +1063,7 @@ class _ReaderOverlayPainter extends CustomPainter {
       endHandle: textSelectionEnd,
     );
     if (liveInk.points.isNotEmpty) {
-      paintStrokeElement(
+      liveInk.liveStroke.paint(
         canvas,
         points: liveInk.points,
         pressures: liveInk.pressures,

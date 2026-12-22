@@ -99,17 +99,33 @@ cd "$MUPDF_DIR"
 # headers. Running it unconditionally avoids partially-extracted trees skipping
 # generation just because one directory already exists.
 make generate
+
+# Keep PDF, EPUB, and SVG (used by embedded EPUB SVGs) while trimming unused
+# document handlers, MuJS, Office/DOCX/ODT/OCR writers, and multi-10MB bundled
+# Noto/CJK/SIL fallback fonts (resolved dynamically via mupdf_sysfont.cpp).
+MUPDF_TRIM_CFLAGS="-ffunction-sections -fdata-sections \
+  -DTOFU_NOTO -DTOFU_CJK -DTOFU_SIL \
+  -DFZ_ENABLE_XPS=0 -DFZ_ENABLE_CBZ=0 -DFZ_ENABLE_IMG=0 -DFZ_ENABLE_HTML=0 \
+  -DFZ_ENABLE_FB2=0 -DFZ_ENABLE_MOBI=0 -DFZ_ENABLE_OFFICE=0 -DFZ_ENABLE_TXT=0 \
+  -DFZ_ENABLE_DOCX_OUTPUT=0 -DFZ_ENABLE_ODT_OUTPUT=0 -DFZ_ENABLE_OCR_OUTPUT=0 \
+  -DFZ_ENABLE_JS=0 -DFZ_ENABLE_BARCODE=0"
+MUPDF_TRIM_CXXFLAGS="-ffunction-sections -fdata-sections"
+
 if [ "$SKIP_ANDROID" -eq 0 ]; then
   "$NDK/ndk-build" -j "${JOBS:-4}" \
     APP_BUILD_SCRIPT=platform/java/Android.mk \
     APP_PROJECT_PATH="$MUPDF_DIR/build/android" \
     APP_PLATFORM=android-31 APP_OPTIM=release APP_ABI=arm64-v8a \
+    MUPDF_EXTRA_CFLAGS="$MUPDF_TRIM_CFLAGS" \
+    MUPDF_EXTRA_CPPFLAGS="$MUPDF_TRIM_CXXFLAGS" \
     APP_MODULES="mupdf_core \
       mupdf_thirdparty_freetype mupdf_thirdparty_gumbo \
       mupdf_thirdparty_harfbuzz mupdf_thirdparty_jbig2dec \
       mupdf_thirdparty_lcms2 mupdf_thirdparty_libjpeg \
-      mupdf_thirdparty_mujs mupdf_thirdparty_openjpeg \
-      mupdf_thirdparty_extract mupdf_thirdparty_brotli"
+      mupdf_thirdparty_openjpeg mupdf_thirdparty_brotli"
 fi
-make -j "${JOBS:-4}" build=release XCFLAGS=-fPIC libs
+make -j "${JOBS:-4}" build=release mujs=no extract=no xps=no \
+  XCFLAGS="-fPIC $MUPDF_TRIM_CFLAGS" \
+  XCXXFLAGS="-fPIC $MUPDF_TRIM_CXXFLAGS" \
+  libs
 echo "MuPDF ready at $MUPDF_DIR"

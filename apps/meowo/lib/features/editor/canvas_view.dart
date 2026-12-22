@@ -124,6 +124,7 @@ class CanvasViewState extends State<CanvasView>
   final List<double> _pressures = [];
   final List<Offset> _lasso = [];
   bool _drawing = false;
+  final ValueNotifier<bool> _drawingNotifier = ValueNotifier<bool>(false);
   bool _erasing = false;
   bool _invertedEraser = false;
   Offset? _eraseLast;
@@ -283,6 +284,14 @@ class CanvasViewState extends State<CanvasView>
   bool _strokeStylePickerExpanded = false;
   bool _minimapVisible = false;
   Rect? _cachedInfiniteCullWorld;
+  Rect? _cachedPagedCullWorld;
+  String? _cachedPagedCullPageId;
+  int _hiddenMindmapVersion = 0;
+  Set<String> _lastHiddenMindmapIds = const {};
+  int _revealedTapeVersion = 0;
+  Set<String> _lastRevealedTapeIds = const {};
+  int _audioDimmedVersion = 0;
+  Set<String> _lastAudioDimmedIds = const {};
   bool _searchRevealScheduled = false;
   EditorController? _pendingSearchRevealController;
   String? _pendingSearchRevealPageId;
@@ -341,6 +350,14 @@ class CanvasViewState extends State<CanvasView>
           : raster as BookRasterPage?,
       rasterTile: current.rasterTile,
       imageTokens: imageTokens ?? current.imageTokens,
+      readingTheme: current.readingTheme,
+      paperTone: current.paperTone,
+      hiddenElementId: current.hiddenElementId,
+      hiddenElementsVersion: current.hiddenElementsVersion,
+      revealedTapeVersion: current.revealedTapeVersion,
+      audioDimmedVersion: current.audioDimmedVersion,
+      infiniteCullRect: current.infiniteCullRect,
+      pagedCullRect: current.pagedCullRect,
     );
     return candidate == current;
   }
@@ -886,6 +903,8 @@ class CanvasViewState extends State<CanvasView>
     _tintPickerExpanded = false;
     _strokeStylePickerExpanded = false;
     _cachedInfiniteCullWorld = null;
+    _cachedPagedCullWorld = null;
+    _cachedPagedCullPageId = null;
     _panning = false;
     _middlePan = false;
     _viewGesture = false;
@@ -896,6 +915,7 @@ class CanvasViewState extends State<CanvasView>
     _swipePointer = -1;
     _swipeSamples.clear();
     _drawing = false;
+    _drawingNotifier.value = false;
     _erasing = false;
     _invertedEraser = false;
     _eraserCursor = null;
@@ -988,38 +1008,36 @@ class CanvasViewState extends State<CanvasView>
       final canvas = Canvas(recorder);
       final prevImage = _staticBackingImage;
       final prevKey = _staticBackingImageKey;
-      final appended = _singleAppendedTopStroke(
+      final appended = _appendedTopStrokes(
         prevKey: prevKey,
         nextKey: key,
         prevScale: _staticBackingScale,
         nextScale: bakeScale,
       );
-      if (prevImage != null && appended != null) {
-        // O(1) incremental ink backing update: blit previous backing texture
-        // and paint only the single newly committed stroke on top.
+      if (prevImage != null && appended != null && appended.isNotEmpty) {
+        // O(k) incremental ink backing update: blit previous backing texture
+        // and paint only the newly committed delta strokes on top.
         final isBookSource = controller.meta.isBook && !page.isNotePage;
         final isDarkSurface = isBookSource
             ? controller.readingTheme.isDark
             : controller.paperTone.isDark;
+        final revealedTapeIds = controller.revealedTapeIds;
         canvas.drawImage(prevImage, Offset.zero, Paint());
         canvas.save();
         canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
         canvas.scale(bakeScale, bakeScale);
-        paintStrokeElement(
-          canvas,
-          points: [for (final p in appended.points) p.offset],
-          pressures: [for (final p in appended.points) p.pressure],
-          color: appended.color,
-          width: appended.width,
-          highlighter: appended.highlighter,
-          opacity: appended.opacity,
-          curve: controller.meta.brushes.curveFor(appended.highlighter),
-          brush: appended.brush,
-          darkSurface: isDarkSurface,
-          tapeRevealed:
-              appended.brush == BrushKind.tape &&
-              controller.revealedTapeIds.contains(appended.id),
-        );
+        for (final stroke in appended) {
+          paintStroke(
+            canvas,
+            stroke,
+            1.0,
+            controller.meta.brushes,
+            darkSurface: isDarkSurface,
+            tapeRevealed:
+                stroke.brush == BrushKind.tape &&
+                revealedTapeIds.contains(stroke.id),
+          );
+        }
         canvas.restore();
       } else {
         canvas.translate(margins.left * bakeScale, margins.top * bakeScale);
@@ -1055,10 +1073,11 @@ class CanvasViewState extends State<CanvasView>
     });
   }
 
-  /// Detects the 99% handwriting hot path: [nextKey] differs from [prevKey]
-  /// ONLY by one newly appended [StrokeElement] on the topmost visible layer,
-  /// enabling an O(1) incremental blit onto the existing GPU backing texture.
-  StrokeElement? _singleAppendedTopStroke({
+  /// Detects the continuous handwriting hot path: [nextKey] differs from
+  /// [prevKey] ONLY by `1..64` newly appended [StrokeElement]s on the topmost
+  /// visible layer, enabling O(k) incremental overlay & GPU backing blits
+  /// without ever disposing `_staticBackingImage` while writing continuously.
+  List<StrokeElement>? _appendedTopStrokes({
     required _StaticSceneKey? prevKey,
     required _StaticSceneKey nextKey,
     required double prevScale,
@@ -1070,7 +1089,11 @@ class CanvasViewState extends State<CanvasView>
         prevKey.readingTheme != nextKey.readingTheme ||
         prevKey.paperTone != nextKey.paperTone ||
         prevKey.hiddenElementId != nextKey.hiddenElementId ||
-        prevKey.revealedTapeToken != nextKey.revealedTapeToken ||
+        prevKey.hiddenElementsVersion != nextKey.hiddenElementsVersion ||
+        prevKey.revealedTapeVersion != nextKey.revealedTapeVersion ||
+        prevKey.audioDimmedVersion != nextKey.audioDimmedVersion ||
+        prevKey.infiniteCullRect != nextKey.infiniteCullRect ||
+        prevKey.pagedCullRect != nextKey.pagedCullRect ||
         !identical(prevKey.paper, nextKey.paper) ||
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
@@ -1111,12 +1134,18 @@ class CanvasViewState extends State<CanvasView>
     }
     final oldElems = oldPage.layers[changedLayer].elements;
     final newElems = newPage.layers[changedLayer].elements;
-    if (newElems.length != oldElems.length + 1) return null;
+    final deltaCount = newElems.length - oldElems.length;
+    if (deltaCount < 1 || deltaCount > 64) return null;
     for (var i = 0; i < oldElems.length; i++) {
       if (!identical(oldElems[i], newElems[i])) return null;
     }
-    final added = newElems.last;
-    return added is StrokeElement ? added : null;
+    final added = <StrokeElement>[];
+    for (var i = oldElems.length; i < newElems.length; i++) {
+      final el = newElems[i];
+      if (el is! StrokeElement) return null;
+      added.add(el);
+    }
+    return added;
   }
 
   void _resetWheelState() {
@@ -1510,6 +1539,7 @@ class CanvasViewState extends State<CanvasView>
     _cancelHandLongPress();
     _feedbackTimer?.cancel();
     _feedbackBadge.dispose();
+    _drawingNotifier.dispose();
     _liveInk.dispose();
     _staticPicture?.dispose();
     _clearStaticBacking();
@@ -1754,6 +1784,34 @@ class CanvasViewState extends State<CanvasView>
         final textSelectionEnd = controller.selectionEnd;
         final bookLinks = controller.currentBookLinks;
         _syncLiveInkFields();
+        final isDarkSurface =
+            (controller.meta.isBook && !page.isNotePage)
+                ? controller.readingTheme.isDark
+                : controller.paperTone.isDark;
+        ui.Image? usableBacking;
+        List<StrokeElement> backingDeltaStrokes = const [];
+        if (!_isInfinite &&
+            _zoom <= 1.35 &&
+            _staticBackingImage != null &&
+            _staticKey != null) {
+          if (_staticBackingImageKey == _staticKey) {
+            usableBacking = _staticBackingImage;
+          } else {
+            final delta = _appendedTopStrokes(
+              prevKey: _staticBackingImageKey,
+              nextKey: _staticKey!,
+              prevScale: _staticBackingScale,
+              nextScale: _staticBackingScale,
+            );
+            if (delta != null) {
+              usableBacking = _staticBackingImage;
+              backingDeltaStrokes = delta;
+            }
+          }
+        }
+        final revealedTapeSnapshot = backingDeltaStrokes.isEmpty
+            ? const <String>{}
+            : Set<String>.of(controller.revealedTapeIds);
         return SizedBox(
           width: viewport.width,
           height: viewport.height,
@@ -1809,62 +1867,60 @@ class CanvasViewState extends State<CanvasView>
                                   scale: _lastScale,
                                   staticPicture: picture,
                                   paperTone: controller.paperTone,
-                                  staticBackingImage:
-                                      (!_isInfinite &&
-                                          _zoom <= 1.35 &&
-                                          _staticBackingImageKey == _staticKey)
-                                      ? _staticBackingImage
-                                      : null,
+                                  staticBackingImage: usableBacking,
+                                  staticBackingDeltaStrokes: backingDeltaStrokes,
+                                  brushes: document.brushes,
+                                  darkSurface: isDarkSurface,
+                                  revealedTapeIds: revealedTapeSnapshot,
                                 ),
                               ),
                             ),
-                            CustomPaint(
-                              key: const ValueKey('meowo-canvas'),
-                              size: viewport,
-                              painter: _CanvasPainter(
-                                liveInk: _liveInk,
-                                page: page,
-                                isInfinite: _isInfinite,
-                                offset: _offset,
-                                scale: _lastScale,
-                                swipeDx: 0,
-                                selectionBounds: controller.isInlineEditing
-                                    ? null
-                                    : controller.selectionBounds,
-                                accentColor:
-                                    Theme.of(context).colorScheme.primary,
-                                showRotateHandle:
-                                    !controller.readOnly &&
-                                    !controller.isInlineEditing &&
-                                    controller.hasSelection,
-                                showTextReflowHandles:
-                                    !controller.readOnly &&
-                                    !controller.isInlineEditing &&
-                                    controller.singleSelectedElement
-                                        is TextElement &&
-                                    normalizeElementRotation(
-                                          (controller.singleSelectedElement!
-                                                  as TextElement)
-                                              .rotation,
-                                        ) <
-                                        1e-3,
-                                rotateLiveDegrees: _rotateLiveDegrees,
-                                snapGuides: _snapGuides,
-                                lassoRectangle: controller.lassoRectangle,
-                                brushes: document.brushes,
-                                textSelectionQuads: textSelectionQuads,
-                                textSelectionStart: textSelectionStart,
-                                textSelectionEnd: textSelectionEnd,
-                                searchHighlights: searchHighlights,
-                                regionFocusRect: regionFocusRect,
-                                bookLinks: bookLinks,
-                                showLinkOverlays:
-                                    controller.meta.isBook &&
-                                    controller.readerMode,
-                                darkSurface:
-                                    (controller.meta.isBook && !page.isNotePage)
-                                    ? controller.readingTheme.isDark
-                                    : controller.paperTone.isDark,
+                            RepaintBoundary(
+                              child: CustomPaint(
+                                key: const ValueKey('meowo-canvas'),
+                                size: viewport,
+                                painter: _CanvasPainter(
+                                  liveInk: _liveInk,
+                                  page: page,
+                                  isInfinite: _isInfinite,
+                                  offset: _offset,
+                                  scale: _lastScale,
+                                  swipeDx: 0,
+                                  selectionBounds: controller.isInlineEditing
+                                      ? null
+                                      : controller.selectionBounds,
+                                  accentColor:
+                                      Theme.of(context).colorScheme.primary,
+                                  showRotateHandle:
+                                      !controller.readOnly &&
+                                      !controller.isInlineEditing &&
+                                      controller.hasSelection,
+                                  showTextReflowHandles:
+                                      !controller.readOnly &&
+                                      !controller.isInlineEditing &&
+                                      controller.singleSelectedElement
+                                          is TextElement &&
+                                      normalizeElementRotation(
+                                            (controller.singleSelectedElement!
+                                                    as TextElement)
+                                                .rotation,
+                                          ) <
+                                          1e-3,
+                                  rotateLiveDegrees: _rotateLiveDegrees,
+                                  snapGuides: _snapGuides,
+                                  lassoRectangle: controller.lassoRectangle,
+                                  brushes: document.brushes,
+                                  textSelectionQuads: textSelectionQuads,
+                                  textSelectionStart: textSelectionStart,
+                                  textSelectionEnd: textSelectionEnd,
+                                  searchHighlights: searchHighlights,
+                                  regionFocusRect: regionFocusRect,
+                                  bookLinks: bookLinks,
+                                  showLinkOverlays:
+                                      controller.meta.isBook &&
+                                      controller.readerMode,
+                                  darkSurface: isDarkSurface,
+                                ),
                               ),
                             ),
                           ],
@@ -1892,26 +1948,48 @@ class CanvasViewState extends State<CanvasView>
                     !controller.isInlineEditing &&
                     _isInfinite &&
                     controller.pageHasMindmapConnectors &&
-                    !_drawing &&
                     _lasso.isEmpty &&
                     _toolPointer == null)
-                  ..._buildMindmapFoldPills(
-                    context,
-                    page: page,
-                    viewport: viewport,
+                  Positioned.fill(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _drawingNotifier,
+                      builder: (context, drawing, _) {
+                        if (drawing) return const SizedBox.shrink();
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: _buildMindmapFoldPills(
+                            context,
+                            page: page,
+                            viewport: viewport,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 if (_interactionPolicy.allowsInkMutation &&
                     !controller.readOnly &&
                     !controller.isInlineEditing &&
                     controller.hasSelection &&
                     controller.selectionBounds != null &&
-                    !_drawing &&
                     _lasso.isEmpty &&
                     _toolPointer == null)
-                  _buildSelectionFloatingPill(
-                    context,
-                    bounds: controller.selectionBounds!,
-                    viewport: viewport,
+                  Positioned.fill(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _drawingNotifier,
+                      builder: (context, drawing, _) {
+                        if (drawing) return const SizedBox.shrink();
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _buildSelectionFloatingPill(
+                              context,
+                              bounds: controller.selectionBounds!,
+                              viewport: viewport,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 if (_interactionPolicy.allowsInkMutation &&
                     !controller.readOnly &&
@@ -2108,6 +2186,25 @@ class CanvasViewState extends State<CanvasView>
     );
   }
 
+  int _syncSetVersion(
+    Set<String> current,
+    Set<String> cached,
+    int version,
+    void Function(Set<String> next, int nextVersion) commit,
+  ) {
+    if (identical(current, cached)) return version;
+    if (current.length == cached.length &&
+        (current.isEmpty || setEquals(current, cached))) {
+      return version;
+    }
+    final nextVersion = version + 1;
+    commit(
+      current.isEmpty ? const <String>{} : Set<String>.unmodifiable(current),
+      nextVersion,
+    );
+    return nextVersion;
+  }
+
   ui.Picture _pictureFor(
     DocumentKind kind,
     PaperSpec paper,
@@ -2117,32 +2214,55 @@ class CanvasViewState extends State<CanvasView>
     BookRasterPage? raster,
     BookRasterTile? rasterTile,
   ) {
-    final imageTokens = <String>[
-      for (final entry in images.entries)
-        '${entry.key}:${identityHashCode(entry.value)}',
-    ]..sort();
+    final imageTokens = images.isEmpty
+        ? const <String>[]
+        : (<String>[
+            for (final entry in images.entries)
+              '${entry.key}:${identityHashCode(entry.value)}',
+          ]..sort());
     final hiddenElementId =
         (!controller.readOnly && !controller.readerMode)
             ? controller.inlineEditingElementId
             : null;
     final hiddenMindmapIds = controller.hiddenMindmapElementIds;
-    final hiddenMindmapToken = hiddenMindmapIds.isEmpty
-        ? ''
-        : (hiddenMindmapIds.toList()..sort()).join(',');
+    final hiddenMindmapVersion = _syncSetVersion(
+      hiddenMindmapIds,
+      _lastHiddenMindmapIds,
+      _hiddenMindmapVersion,
+      (next, ver) {
+        _lastHiddenMindmapIds = next;
+        _hiddenMindmapVersion = ver;
+      },
+    );
     final revealedTapeIds = controller.revealedTapeIds;
-    final revealedTapeList = revealedTapeIds.toList()..sort();
-    final revealedTapeToken = revealedTapeList.join(',');
+    final revealedTapeVersion = _syncSetVersion(
+      revealedTapeIds,
+      _lastRevealedTapeIds,
+      _revealedTapeVersion,
+      (next, ver) {
+        _lastRevealedTapeIds = next;
+        _revealedTapeVersion = ver;
+      },
+    );
     final audioDimmedIds = controller.audioDimmedElementIds;
-    final audioDimmedToken = audioDimmedIds.isEmpty
-        ? ''
-        : (audioDimmedIds.toList()..sort()).join(',');
-    // 120Hz viewport-culled static picture on mega Infinite Boards (>48 items):
-    // records a generous padded chunk around the visible world so panning stays
-    // 120Hz with zero pop-in while folding/editing avoids re-rasterizing offscreen
-    // content far outside the camera!
+    final audioDimmedVersion = _syncSetVersion(
+      audioDimmedIds,
+      _lastAudioDimmedIds,
+      _audioDimmedVersion,
+      (next, ver) {
+        _lastAudioDimmedIds = next;
+        _audioDimmedVersion = ver;
+      },
+    );
+    // 120Hz viewport-culled static picture on mega Infinite Boards (>48 items)
+    // and zoomed paged/book pages (>1.35× with >48 items): records a generous
+    // padded chunk around the visible world so panning stays 120Hz with zero
+    // pop-in while skipping offscreen strokes and cards.
     Rect? infiniteCullWorld;
-    String infiniteCullToken = '';
+    Rect? pagedCullWorld;
     if (_isInfinite && _lastScale > 0 && !_viewportSize.isEmpty) {
+      _cachedPagedCullWorld = null;
+      _cachedPagedCullPageId = null;
       var elementCount = 0;
       for (final layer in page.layers) {
         if (layer.visible) elementCount += layer.elements.length;
@@ -2166,11 +2286,47 @@ class CanvasViewState extends State<CanvasView>
           infiniteCullWorld = liveWorld.inflate(margin);
           _cachedInfiniteCullWorld = infiniteCullWorld;
         }
-        infiniteCullToken =
-            '${infiniteCullWorld.left.round()},${infiniteCullWorld.top.round()},${infiniteCullWorld.right.round()},${infiniteCullWorld.bottom.round()}';
       } else {
         _cachedInfiniteCullWorld = null;
       }
+    } else if (!_isInfinite &&
+        _zoom > 1.35 &&
+        _lastScale > 0 &&
+        !_viewportSize.isEmpty) {
+      _cachedInfiniteCullWorld = null;
+      var elementCount = 0;
+      for (final layer in page.layers) {
+        if (layer.visible) elementCount += layer.elements.length;
+      }
+      if (elementCount > 48) {
+        final liveWorld = Rect.fromLTWH(
+          -_offset.dx / _lastScale,
+          -_offset.dy / _lastScale,
+          _viewportSize.width / _lastScale,
+          _viewportSize.height / _lastScale,
+        );
+        final cached =
+            _cachedPagedCullPageId == page.id ? _cachedPagedCullWorld : null;
+        if (cached != null &&
+            cached.contains(liveWorld.topLeft) &&
+            cached.contains(liveWorld.bottomRight) &&
+            cached.width <= liveWorld.width * 4.0 &&
+            cached.height <= liveWorld.height * 4.0) {
+          pagedCullWorld = cached;
+        } else {
+          final margin = math.max(liveWorld.width, liveWorld.height) * 0.85;
+          pagedCullWorld = liveWorld.inflate(margin);
+          _cachedPagedCullWorld = pagedCullWorld;
+          _cachedPagedCullPageId = page.id;
+        }
+      } else {
+        _cachedPagedCullWorld = null;
+        _cachedPagedCullPageId = null;
+      }
+    } else {
+      _cachedInfiniteCullWorld = null;
+      _cachedPagedCullWorld = null;
+      _cachedPagedCullPageId = null;
     }
     final key = _StaticSceneKey(
       kind: kind,
@@ -2183,10 +2339,11 @@ class CanvasViewState extends State<CanvasView>
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
       hiddenElementId: hiddenElementId,
-      hiddenElementsToken: hiddenMindmapToken,
-      revealedTapeToken: revealedTapeToken,
-      audioDimmedToken: audioDimmedToken,
-      infiniteCullToken: infiniteCullToken,
+      hiddenElementsVersion: hiddenMindmapVersion,
+      revealedTapeVersion: revealedTapeVersion,
+      audioDimmedVersion: audioDimmedVersion,
+      infiniteCullRect: infiniteCullWorld,
+      pagedCullRect: pagedCullWorld,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
     _staticPicture?.dispose();
@@ -2236,6 +2393,7 @@ class CanvasViewState extends State<CanvasView>
         rasterTile: rasterTile,
         paintBackground: true,
         paintStrokes: true,
+        visibleWorld: pagedCullWorld,
         readingTheme: controller.readingTheme,
         paperTone: controller.paperTone,
         hiddenElementId: hiddenElementId,
@@ -2245,7 +2403,7 @@ class CanvasViewState extends State<CanvasView>
       );
     }
     _staticPicture = recorder.endRecording();
-    final canIncrement = _singleAppendedTopStroke(
+    final canIncrement = _appendedTopStrokes(
           prevKey: _staticBackingImageKey,
           nextKey: key,
           prevScale: _staticBackingScale,
@@ -3205,11 +3363,11 @@ class CanvasViewState extends State<CanvasView>
       _resetHandGesture();
     }
     if (_drawing) {
-      setState(() {
-        _drawing = false;
-        _points.clear();
-        _pressures.clear();
-      });
+      _drawing = false;
+      _points.clear();
+      _pressures.clear();
+      _drawingNotifier.value = false;
+      _notifyLiveInk();
     }
     if (_shaping) {
       setState(_clearShapeGesture);
@@ -3294,6 +3452,7 @@ class CanvasViewState extends State<CanvasView>
             const Duration(milliseconds: 120)) {
       _cancelQuickShapeTimer();
       _drawing = false;
+      _drawingNotifier.value = false;
       _points.clear();
       _pressures.clear();
       _snappedShapePoints = null;
@@ -3478,19 +3637,19 @@ class CanvasViewState extends State<CanvasView>
                   activeBrush == BrushKind.pencil),
           forceVelocityPressure: isNonStylus,
         );
-        setState(() {
-          _drawing = true;
-          _drawingHighlighter = isHighlighter;
-          _drawingBrush = activeBrush;
-          _drawingColor = strokeColor;
-          _drawingWidth = strokeWidth;
-          _points
-            ..clear()
-            ..add(firstSample.point);
-          _pressures
-            ..clear()
-            ..add(firstSample.pressure);
-        });
+        _drawing = true;
+        _drawingHighlighter = isHighlighter;
+        _drawingBrush = activeBrush;
+        _drawingColor = strokeColor;
+        _drawingWidth = strokeWidth;
+        _points
+          ..clear()
+          ..add(firstSample.point);
+        _pressures
+          ..clear()
+          ..add(firstSample.pressure);
+        _drawingNotifier.value = true;
+        _notifyLiveInk();
       case EditorTool.shape:
         if (!controller.requestDrawingAllowed()) return;
         final page = controller.page;
@@ -3892,11 +4051,11 @@ class CanvasViewState extends State<CanvasView>
         _rulerStrokeOrigin = null;
         _liveInk.rulerActiveEdge = 0;
         _liveInk.rulerStrokeLengthMm = null;
-        setState(() {
-          _drawing = false;
-          _points.clear();
-          _pressures.clear();
-        });
+        _drawing = false;
+        _points.clear();
+        _pressures.clear();
+        _drawingNotifier.value = false;
+        _notifyLiveInk();
         if (points.isNotEmpty) {
           final processed = postProcessCompletedStroke(
             points: points,
@@ -4231,11 +4390,11 @@ class CanvasViewState extends State<CanvasView>
       controller.eraseEnd();
     }
     if (_drawing) {
-      setState(() {
-        _drawing = false;
-        _points.clear();
-        _pressures.clear();
-      });
+      _drawing = false;
+      _points.clear();
+      _pressures.clear();
+      _drawingNotifier.value = false;
+      _notifyLiveInk();
     }
     if (_shaping) {
       setState(_clearShapeGesture);
@@ -4716,10 +4875,11 @@ class _StaticSceneKey {
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
     this.hiddenElementId,
-    this.hiddenElementsToken = '',
-    this.revealedTapeToken = '',
-    this.audioDimmedToken = '',
-    this.infiniteCullToken = '',
+    this.hiddenElementsVersion = 0,
+    this.revealedTapeVersion = 0,
+    this.audioDimmedVersion = 0,
+    this.infiniteCullRect,
+    this.pagedCullRect,
   });
 
   final DocumentKind kind;
@@ -4732,10 +4892,11 @@ class _StaticSceneKey {
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
   final String? hiddenElementId;
-  final String hiddenElementsToken;
-  final String revealedTapeToken;
-  final String audioDimmedToken;
-  final String infiniteCullToken;
+  final int hiddenElementsVersion;
+  final int revealedTapeVersion;
+  final int audioDimmedVersion;
+  final Rect? infiniteCullRect;
+  final Rect? pagedCullRect;
 
   @override
   bool operator ==(Object other) {
@@ -4745,10 +4906,11 @@ class _StaticSceneKey {
         readingTheme != other.readingTheme ||
         paperTone != other.paperTone ||
         hiddenElementId != other.hiddenElementId ||
-        hiddenElementsToken != other.hiddenElementsToken ||
-        revealedTapeToken != other.revealedTapeToken ||
-        audioDimmedToken != other.audioDimmedToken ||
-        infiniteCullToken != other.infiniteCullToken ||
+        hiddenElementsVersion != other.hiddenElementsVersion ||
+        revealedTapeVersion != other.revealedTapeVersion ||
+        audioDimmedVersion != other.audioDimmedVersion ||
+        infiniteCullRect != other.infiniteCullRect ||
+        pagedCullRect != other.pagedCullRect ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
@@ -4775,14 +4937,16 @@ class _StaticSceneKey {
     readingTheme,
     paperTone,
     hiddenElementId,
-    hiddenElementsToken,
-    revealedTapeToken,
-    audioDimmedToken,
-    infiniteCullToken,
+    hiddenElementsVersion,
+    revealedTapeVersion,
+    audioDimmedVersion,
+    infiniteCullRect,
+    pagedCullRect,
   );
 }
 
 class _CanvasLiveInk extends ChangeNotifier {
+  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
   List<Offset> points = const [];
   List<double> pressures = const [];
   Color color = Colors.black;
@@ -4804,7 +4968,10 @@ class _CanvasLiveInk extends ChangeNotifier {
   int rulerActiveEdge = 0;
   double? rulerStrokeLengthMm;
 
-  void bump() => notifyListeners();
+  void bump() {
+    if (points.isEmpty) liveStroke.reset();
+    notifyListeners();
+  }
 }
 
 class _CanvasPainter extends CustomPainter {
@@ -4902,7 +5069,7 @@ class _CanvasPainter extends CustomPainter {
       showLinkOverlays: showLinkOverlays,
     );
     if (liveInk.points.isNotEmpty) {
-      paintStrokeElement(
+      liveInk.liveStroke.paint(
         canvas,
         points: liveInk.points,
         pressures: liveInk.pressures,
@@ -5182,6 +5349,10 @@ class _CanvasStaticPainter extends CustomPainter {
     required this.staticPicture,
     this.paperTone = PaperTone.paper,
     this.staticBackingImage,
+    this.staticBackingDeltaStrokes = const [],
+    this.brushes,
+    this.darkSurface = false,
+    this.revealedTapeIds = const {},
   });
 
   final PageModel page;
@@ -5191,6 +5362,10 @@ class _CanvasStaticPainter extends CustomPainter {
   final ui.Picture staticPicture;
   final PaperTone paperTone;
   final ui.Image? staticBackingImage;
+  final List<StrokeElement> staticBackingDeltaStrokes;
+  final BrushSettings? brushes;
+  final bool darkSurface;
+  final Set<String> revealedTapeIds;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -5247,6 +5422,26 @@ class _CanvasStaticPainter extends CustomPainter {
         rect,
         Paint()..filterQuality = FilterQuality.low,
       );
+      if (staticBackingDeltaStrokes.isNotEmpty) {
+        final activeBrushes = brushes ?? BrushSettings.defaults();
+        canvas.save();
+        canvas.clipRect(rect);
+        canvas.translate(offset.dx, offset.dy);
+        canvas.scale(scale);
+        for (final stroke in staticBackingDeltaStrokes) {
+          paintStroke(
+            canvas,
+            stroke,
+            1.0,
+            activeBrushes,
+            darkSurface: darkSurface,
+            tapeRevealed:
+                stroke.brush == BrushKind.tape &&
+                revealedTapeIds.contains(stroke.id),
+          );
+        }
+        canvas.restore();
+      }
     } else {
       canvas.translate(offset.dx, offset.dy);
       canvas.scale(scale);
@@ -5261,9 +5456,17 @@ class _CanvasStaticPainter extends CustomPainter {
       paperTone != oldDelegate.paperTone ||
       offset != oldDelegate.offset ||
       scale != oldDelegate.scale ||
+      darkSurface != oldDelegate.darkSurface ||
       !identical(page, oldDelegate.page) ||
       !identical(staticPicture, oldDelegate.staticPicture) ||
-      !identical(staticBackingImage, oldDelegate.staticBackingImage);
+      !identical(staticBackingImage, oldDelegate.staticBackingImage) ||
+      !listEquals(
+        staticBackingDeltaStrokes,
+        oldDelegate.staticBackingDeltaStrokes,
+      ) ||
+      (staticBackingDeltaStrokes.isNotEmpty &&
+          (!identical(brushes, oldDelegate.brushes) ||
+              !setEquals(revealedTapeIds, oldDelegate.revealedTapeIds)));
 }
 
 /// Paints a clean OneNote-style page title + subtle hairline + date anchor at

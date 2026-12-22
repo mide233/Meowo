@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,7 +14,7 @@ import 'startup_error_app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
   try {
     final override = Platform.environment['MEOWO_LIBRARY'];
@@ -29,8 +30,12 @@ Future<void> main() async {
     final core = await MeowoCore.open(library.path);
     final repository = MeowoRepository(core: core, libraryRoot: library.path);
     final workspace = WorkspaceController(repository: repository);
-    await workspace.initialize();
+    // Load lightweight workspace info & theme/locale synchronously, then paint
+    // Frame 1 immediately while catalog/folders/settings hydrate in a single
+    // batched background worker call (zero multi-isolate pre-frame waterfall).
+    workspace.prepareSync();
     runApp(MeowoApp(workspace: workspace));
+    unawaited(workspace.bootstrapAsync());
   } catch (error, stack) {
     runApp(StartupErrorApp(error: error, stack: stack));
   }

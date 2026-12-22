@@ -230,6 +230,279 @@ void _appendCap(
   path.lineTo(to.dx, to.dy);
 }
 
+/// Incremental O(1)-per-sample builder for variable-width filled stroke ribbons
+/// (`fountain`, `brush`, `marker`, `pencil`, variable-pressure `ballpoint`).
+///
+/// Commits finalized spine segments (`0 .. spineLen - 5`) into a persistent
+/// [ui.Path] so 120Hz `PointerMoveEvent`s only tessellate the newly appended
+/// segment and a tiny 4–6 point live tail instead of rebuilding `0..N-1`.
+class IncrementalRibbonBuilder {
+  IncrementalRibbonBuilder({
+    required this.baseWidth,
+    required this.brush,
+  });
+
+  final double baseWidth;
+  final BrushKind brush;
+
+  final List<ui.Offset> _pts = <ui.Offset>[];
+  final List<double> _prs = <double>[];
+  ui.Offset _lastRawPt = ui.Offset.zero;
+  double _lastRawPr = 1.0;
+  int _rawCount = 0;
+
+  final List<ui.Offset> _spinePts = <ui.Offset>[];
+  final List<double> _spinePrs = <double>[];
+  int _nextInteriorIdx = 1;
+
+  final ui.Path _committedPath = ui.Path();
+  int _committedSpineCount = 0;
+  double _prevTx = 1.0;
+  double _prevTy = 0.0;
+  ui.Offset _prevLeft = ui.Offset.zero;
+  ui.Offset _prevRight = ui.Offset.zero;
+  ui.Offset _firstLeft = ui.Offset.zero;
+  ui.Offset _firstRight = ui.Offset.zero;
+  double _firstRadius = 1.0;
+
+  // Chisel nib unit vector (~35 deg) for anisotropic marker calligraphy.
+  static const double _chiselCos = 0.8191520442889918;
+  static const double _chiselSin = 0.573576436351046;
+
+  int get rawCount => _rawCount;
+
+  /// Appends one new live sample with already-curved [pressure].
+  void addPoint(ui.Offset pt, double pressure) {
+    _lastRawPt = pt;
+    _lastRawPr = pressure;
+    _rawCount++;
+
+    if (_pts.isEmpty) {
+      _pts.add(pt);
+      _prs.add(pressure);
+      _spinePts.add(pt);
+      _spinePrs.add(pressure);
+      return;
+    }
+
+    if ((pt - _pts.last).distanceSquared >= 0.0225) {
+      _pts.add(pt);
+      _prs.add(pressure);
+      _advanceSpineAndCommit();
+    }
+  }
+
+  void _advanceSpineAndCommit() {
+    while (_nextInteriorIdx <= _pts.length - 2) {
+      final i = _nextInteriorIdx++;
+      final prev = _pts[i - 1];
+      final curr = _pts[i];
+      final next = _pts[i + 1];
+      final m0 = ui.Offset((prev.dx + curr.dx) * 0.5, (prev.dy + curr.dy) * 0.5);
+      final m1 = ui.Offset((curr.dx + next.dx) * 0.5, (curr.dy + next.dy) * 0.5);
+      final p0 = (_prs[i - 1] + _prs[i]) * 0.5;
+      final p1 = (_prs[i] + _prs[i + 1]) * 0.5;
+      _spinePts.add(_quadAt(m0, curr, m1, 0.33));
+      _spinePrs.add(p0 + (p1 - p0) * 0.33);
+      _spinePts.add(_quadAt(m0, curr, m1, 0.72));
+      _spinePrs.add(p0 + (p1 - p0) * 0.72);
+    }
+
+    // Hold back the last 4 spine points so tangent and 3-point end taper stay
+    // exact. Once a spine point is >= 4 from the end and total spine count >= 7,
+    // both its tangent and start/end taper are finalized forever.
+    final safeCommitLimit = _spinePts.length >= 7 ? _spinePts.length - 4 : 0;
+    while (_committedSpineCount < safeCommitLimit) {
+      final j = _committedSpineCount;
+      final p = _spinePts[j];
+      final double dx, dy;
+      if (j == 0) {
+        dx = _spinePts[1].dx - _spinePts[0].dx;
+        dy = _spinePts[1].dy - _spinePts[0].dy;
+      } else {
+        dx = _spinePts[j + 1].dx - _spinePts[j - 1].dx;
+        dy = _spinePts[j + 1].dy - _spinePts[j - 1].dy;
+      }
+      final len = math.sqrt(dx * dx + dy * dy);
+      final double tx, ty;
+      if (len > 1e-5) {
+        tx = dx / len;
+        ty = dy / len;
+        _prevTx = tx;
+        _prevTy = ty;
+      } else {
+        tx = _prevTx;
+        ty = _prevTy;
+      }
+      final nx = -ty;
+      final ny = tx;
+
+      // Pass synthetic count >= 10 with j far from end so start taper (j < 3)
+      // matches final stroke exactly and end taper is 1.0.
+      var r = _radiusFor(baseWidth, _spinePrs[j], brush, j, j + 10);
+      if (brush == BrushKind.marker) {
+        final cross = (tx * _chiselSin - ty * _chiselCos).abs();
+        r *= (0.36 + 0.92 * cross);
+      }
+      r = math.max(0.30, r);
+
+      final left = ui.Offset(p.dx + nx * r, p.dy + ny * r);
+      final right = ui.Offset(p.dx - nx * r, p.dy - ny * r);
+
+      if (j == 0) {
+        _firstLeft = left;
+        _firstRight = right;
+        _firstRadius = r;
+      } else if (j == 1) {
+        // First committed quad + rounded semicircular start cap.
+        _committedPath
+          ..moveTo(_firstLeft.dx, _firstLeft.dy)
+          ..lineTo(left.dx, left.dy)
+          ..lineTo(right.dx, right.dy)
+          ..lineTo(_firstRight.dx, _firstRight.dy);
+        _appendCap(
+          _committedPath,
+          center: _spinePts[0],
+          from: _firstRight,
+          to: _firstLeft,
+          radius: _firstRadius,
+        );
+        _committedPath.close();
+      } else {
+        _committedPath
+          ..moveTo(_prevLeft.dx, _prevLeft.dy)
+          ..lineTo(left.dx, left.dy)
+          ..lineTo(right.dx, right.dy)
+          ..lineTo(_prevRight.dx, _prevRight.dy)
+          ..close();
+      }
+      _prevLeft = left;
+      _prevRight = right;
+      _committedSpineCount++;
+    }
+  }
+
+  /// Paints the committed ribbon body + live tail onto [canvas] in O(1) work.
+  void paint(ui.Canvas canvas, ui.Paint paint) {
+    if (_rawCount <= 0 || baseWidth <= 0) return;
+
+    // Short stroke (< 7 spine points): O(1) full ribbon build.
+    if (_committedSpineCount < 2) {
+      final count = _pts.length;
+      final hasExtraTip =
+          count > 0 && (_lastRawPt - _pts.last).distanceSquared >= 0.0025;
+      final totalPts = hasExtraTip ? count + 1 : count;
+      final path = buildVariableWidthRibbonPath(
+        count: totalPts,
+        pointAt: (i) => i < count ? _pts[i] : _lastRawPt,
+        pressureAt: (i) {
+          if (i < count) {
+            return (!hasExtraTip && i == count - 1) ? _lastRawPr : _prs[i];
+          }
+          return _lastRawPr;
+        },
+        baseWidth: baseWidth,
+        brush: brush,
+      );
+      canvas.drawPath(path, paint);
+      return;
+    }
+
+    // 1. Committed body (single drawPath, already finalized).
+    canvas.drawPath(_committedPath, paint);
+
+    // 2. Tiny live tail (last 4–6 spine points + live tip + end cap).
+    final startIdx = _committedSpineCount - 1;
+    final tailPts = <ui.Offset>[];
+    final tailPrs = <double>[];
+    for (var i = startIdx; i < _spinePts.length; i++) {
+      tailPts.add(_spinePts[i]);
+      tailPrs.add(_spinePrs[i]);
+    }
+    if ((_pts.last - tailPts.last).distanceSquared >= 0.0025) {
+      tailPts.add(_pts.last);
+      tailPrs.add(_prs.last);
+    }
+    if ((_lastRawPt - tailPts.last).distanceSquared >= 0.0025) {
+      tailPts.add(_lastRawPt);
+      tailPrs.add(_lastRawPr);
+    } else if (tailPrs.isNotEmpty) {
+      tailPrs[tailPrs.length - 1] = _lastRawPr;
+    }
+
+    final m = tailPts.length;
+    if (m < 2) return;
+    final left = List<ui.Offset>.filled(m, ui.Offset.zero);
+    final right = List<ui.Offset>.filled(m, ui.Offset.zero);
+    final radii = List<double>.filled(m, 1.0);
+
+    // Anchor vertex 0 seamlessly to the committed boundary edge.
+    left[0] = _prevLeft;
+    right[0] = _prevRight;
+    radii[0] = (_prevLeft - _prevRight).distance * 0.5;
+
+    final totalSpineEst = startIdx + m;
+    var txPrev = _prevTx;
+    var tyPrev = _prevTy;
+    for (var k = 1; k < m; k++) {
+      final double dx, dy;
+      if (k == m - 1) {
+        dx = tailPts[m - 1].dx - tailPts[m - 2].dx;
+        dy = tailPts[m - 1].dy - tailPts[m - 2].dy;
+      } else {
+        dx = tailPts[k + 1].dx - tailPts[k - 1].dx;
+        dy = tailPts[k + 1].dy - tailPts[k - 1].dy;
+      }
+      final len = math.sqrt(dx * dx + dy * dy);
+      final double tx, ty;
+      if (len > 1e-5) {
+        tx = dx / len;
+        ty = dy / len;
+        txPrev = tx;
+        tyPrev = ty;
+      } else {
+        tx = txPrev;
+        ty = tyPrev;
+      }
+      final nx = -ty;
+      final ny = tx;
+      var r = _radiusFor(
+        baseWidth,
+        tailPrs[k],
+        brush,
+        startIdx + k,
+        totalSpineEst,
+      );
+      if (brush == BrushKind.marker) {
+        final cross = (tx * _chiselSin - ty * _chiselCos).abs();
+        r *= (0.36 + 0.92 * cross);
+      }
+      r = math.max(0.30, r);
+      radii[k] = r;
+      final p = tailPts[k];
+      left[k] = ui.Offset(p.dx + nx * r, p.dy + ny * r);
+      right[k] = ui.Offset(p.dx - nx * r, p.dy - ny * r);
+    }
+
+    final tailPath = ui.Path()..moveTo(left[0].dx, left[0].dy);
+    for (var k = 1; k < m; k++) {
+      tailPath.lineTo(left[k].dx, left[k].dy);
+    }
+    _appendCap(
+      tailPath,
+      center: tailPts.last,
+      from: left.last,
+      to: right.last,
+      radius: radii.last,
+    );
+    for (var k = m - 2; k >= 0; k--) {
+      tailPath.lineTo(right[k].dx, right[k].dy);
+    }
+    tailPath.close();
+    canvas.drawPath(tailPath, paint);
+  }
+}
+
 /// Generates and caches a tiny 64x64 procedural graphite paper-grain mask
 /// (`ui.Image`) so [BrushKind.pencil] strokes have authentic tactile texture
 /// with zero bundled asset weight and zero per-frame allocations.

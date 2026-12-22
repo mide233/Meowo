@@ -29,4 +29,8 @@ cmake -S "$ROOT/packages/meowo_core/native" \
 
 cd "$ROOT/apps/meowo"
 "$FLUTTER" build linux --release
+BUNDLE_CORE="$ROOT/apps/meowo/build/linux/x64/release/bundle/lib/libmeowo_core.so"
+if [ -f "$BUNDLE_CORE" ] && command -v strip >/dev/null 2>&1; then
+  strip --strip-unneeded "$BUNDLE_CORE"
+fi
 "$ROOT/scripts/package_linux_bundle.sh"

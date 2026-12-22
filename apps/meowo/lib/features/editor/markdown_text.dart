@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
 import 'package:flutter/painting.dart';
@@ -30,8 +31,11 @@ const int kMaxRichMarkdownBlocks = 6000;
 /// path so pathological alternating styles stay bounded.
 const int kMaxRichMarkdownInlineSpans = 8192;
 
-/// Number of parsed documents kept in the small in-memory parse LRU.
-const int kMarkdownParseCacheCapacity = 24;
+/// Number of parsed documents kept in the in-memory parse LRU.
+const int kMarkdownParseCacheCapacity = 256;
+
+/// Number of rendered rich-Markdown card [ui.Picture]s kept in the in-memory LRU.
+const int kMarkdownPictureCacheCapacity = 96;
 
 /// Cheap pre-parse guard for blockquote/list nesting and indentation that could
 /// exhaust the parser stack or spin in quadratic construct handling.
@@ -2283,8 +2287,79 @@ MarkdownTextMetrics measureMarkdownText({
   }
 }
 
-/// Paints [markdown] inside [rect] with deterministic rich formatting.
-void paintMarkdownText(
+@immutable
+class _MarkdownPictureCacheKey {
+  const _MarkdownPictureCacheKey({
+    required this.markdown,
+    required this.width,
+    required this.height,
+    required this.fontSize,
+    required this.lineHeight,
+    required this.colorArgb,
+    required this.align,
+    required this.opacity,
+    required this.showOverflowMarker,
+    required this.markerColorArgb,
+    required this.fillBlockWidth,
+  });
+
+  final String markdown;
+  final double width;
+  final double height;
+  final double fontSize;
+  final double lineHeight;
+  final int colorArgb;
+  final TextAlignment align;
+  final double opacity;
+  final bool showOverflowMarker;
+  final int markerColorArgb;
+  final bool fillBlockWidth;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _MarkdownPictureCacheKey &&
+          markdown == other.markdown &&
+          width == other.width &&
+          height == other.height &&
+          fontSize == other.fontSize &&
+          lineHeight == other.lineHeight &&
+          colorArgb == other.colorArgb &&
+          align == other.align &&
+          opacity == other.opacity &&
+          showOverflowMarker == other.showOverflowMarker &&
+          markerColorArgb == other.markerColorArgb &&
+          fillBlockWidth == other.fillBlockWidth;
+
+  @override
+  int get hashCode => Object.hash(
+    markdown,
+    width,
+    height,
+    fontSize,
+    lineHeight,
+    colorArgb,
+    align,
+    opacity,
+    showOverflowMarker,
+    markerColorArgb,
+    fillBlockWidth,
+  );
+}
+
+final LinkedHashMap<_MarkdownPictureCacheKey, ui.Picture> _markdownPictureCache =
+    LinkedHashMap<_MarkdownPictureCacheKey, ui.Picture>();
+
+/// Disposes and clears all cached Markdown card [ui.Picture]s.
+@visibleForTesting
+void clearMarkdownPictureCache() {
+  for (final pic in _markdownPictureCache.values) {
+    pic.dispose();
+  }
+  _markdownPictureCache.clear();
+}
+
+void _paintMarkdownDirect(
   Canvas canvas, {
   required Rect rect,
   required String markdown,
@@ -2293,11 +2368,10 @@ void paintMarkdownText(
   required Color color,
   required TextAlignment align,
   required double opacity,
-  bool showOverflowMarker = true,
-  Color markerColor = kMarkdownOverflowAccent,
-  bool fillBlockWidth = false,
+  required bool showOverflowMarker,
+  required Color markerColor,
+  required bool fillBlockWidth,
 }) {
-  if (rect.width <= 0 || rect.height <= 0) return;
   final layout = _layoutMarkdown(
     markdown: markdown,
     maxWidth: rect.width,
@@ -2335,6 +2409,87 @@ void paintMarkdownText(
   } finally {
     layout.dispose();
   }
+}
+
+/// Paints [markdown] inside [rect] with deterministic rich formatting.
+void paintMarkdownText(
+  Canvas canvas, {
+  required Rect rect,
+  required String markdown,
+  required double fontSize,
+  required double lineHeight,
+  required Color color,
+  required TextAlignment align,
+  required double opacity,
+  bool showOverflowMarker = true,
+  Color markerColor = kMarkdownOverflowAccent,
+  bool fillBlockWidth = false,
+}) {
+  if (rect.width <= 0 || rect.height <= 0) return;
+  if (markdown.isEmpty ||
+      markdown.length > _kMaxCachedMarkdownCodeUnits ||
+      !rect.width.isFinite ||
+      !rect.height.isFinite ||
+      !fontSize.isFinite ||
+      !lineHeight.isFinite ||
+      !opacity.isFinite) {
+    _paintMarkdownDirect(
+      canvas,
+      rect: rect,
+      markdown: markdown,
+      fontSize: fontSize,
+      lineHeight: lineHeight,
+      color: color,
+      align: align,
+      opacity: opacity,
+      showOverflowMarker: showOverflowMarker,
+      markerColor: markerColor,
+      fillBlockWidth: fillBlockWidth,
+    );
+    return;
+  }
+
+  final key = _MarkdownPictureCacheKey(
+    markdown: markdown,
+    width: rect.width,
+    height: rect.height,
+    fontSize: fontSize,
+    lineHeight: lineHeight,
+    colorArgb: color.toARGB32(),
+    align: align,
+    opacity: opacity,
+    showOverflowMarker: showOverflowMarker,
+    markerColorArgb: markerColor.toARGB32(),
+    fillBlockWidth: fillBlockWidth,
+  );
+  var picture = _markdownPictureCache.remove(key);
+  if (picture == null) {
+    final recorder = ui.PictureRecorder();
+    final picCanvas = Canvas(recorder);
+    _paintMarkdownDirect(
+      picCanvas,
+      rect: Offset.zero & rect.size,
+      markdown: markdown,
+      fontSize: fontSize,
+      lineHeight: lineHeight,
+      color: color,
+      align: align,
+      opacity: opacity,
+      showOverflowMarker: showOverflowMarker,
+      markerColor: markerColor,
+      fillBlockWidth: fillBlockWidth,
+    );
+    picture = recorder.endRecording();
+  }
+  _markdownPictureCache[key] = picture;
+  while (_markdownPictureCache.length > kMarkdownPictureCacheCapacity) {
+    final oldestKey = _markdownPictureCache.keys.first;
+    _markdownPictureCache.remove(oldestKey)?.dispose();
+  }
+  canvas.save();
+  canvas.translate(rect.left, rect.top);
+  canvas.drawPicture(picture);
+  canvas.restore();
 }
 
 /// Returns the target document title if [point] hits a rendered `[[Wiki-Link]]`

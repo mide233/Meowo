@@ -30,6 +30,7 @@ class DocumentNavPanel extends StatelessWidget {
     this.onOpenDocument,
     this.onSynthesizeMindmap,
     this.docked = false,
+    this.active = true,
   });
 
   final EditorController controller;
@@ -41,6 +42,7 @@ class DocumentNavPanel extends StatelessWidget {
   final ValueChanged<String>? onOpenDocument;
   final SynthesizeMindmapCallback? onSynthesizeMindmap;
   final bool docked;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -215,6 +217,7 @@ class DocumentNavPanel extends StatelessWidget {
                           key: const ValueKey('nav-body-pages'),
                           controller: controller,
                           embedded: true,
+                          active: active && effectiveTab == DocumentNavTab.pages,
                           onSelectPage: docked ? onSelectPage : null,
                           keepOpenOnInsert: docked,
                         ),
@@ -272,6 +275,7 @@ class DocumentNavPanel extends StatelessWidget {
                           key: const ValueKey('nav-body-pages'),
                           controller: controller,
                           embedded: true,
+                          active: active && effectiveTab == DocumentNavTab.pages,
                           onSelectPage: docked ? onSelectPage : null,
                           keepOpenOnInsert: docked,
                         ),

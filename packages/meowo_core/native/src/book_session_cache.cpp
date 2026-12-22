@@ -15,6 +15,7 @@
 #include <vector>
 
 #ifdef MEOWO_HAS_MUPDF
+#include "mupdf_sysfont.h"
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 #endif
@@ -199,7 +200,7 @@ struct BookSessionCache::Impl {
     session->blob_path = blob_path;
     session->password = password;
 
-    session->ctx = fz_new_context(nullptr, nullptr, kSessionStoreBytes);
+    session->ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kSessionStoreBytes);
     if (!session->ctx) {
       error_code = "out_of_memory";
       error_msg = "Out of memory creating MuPDF session context";
@@ -220,6 +221,7 @@ struct BookSessionCache::Impl {
 
     fz_try(ctx) {
       fz_register_document_handlers(ctx);
+      install_meowo_system_fonts(ctx);
       fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
       if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open book blob file");
       fz_try(ctx) { doc = fz_open_document_with_stream(ctx, magic, stm); }
@@ -858,7 +860,7 @@ bool BookSessionCache::bake_epub_to_pdf_file(
   const double h = std::clamp(height, 200.0, 3200.0);
   const double fs = std::clamp(font_size, 6.0, 48.0);
 
-  fz_context* ctx = fz_new_context(nullptr, nullptr, kSessionStoreBytes);
+  fz_context* ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kSessionStoreBytes);
   if (!ctx) {
     error_out = "Out of memory creating MuPDF context";
     return false;
@@ -872,6 +874,7 @@ bool BookSessionCache::bake_epub_to_pdf_file(
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
+    install_meowo_system_fonts(ctx);
     fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
     if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open EPUB blob");
     fz_try(ctx) { src = fz_open_document_with_stream(ctx, "book.epub", stm); }

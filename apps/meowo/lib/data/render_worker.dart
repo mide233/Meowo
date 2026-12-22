@@ -1,21 +1,55 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:isolate';
 
 import '../core/errors.dart';
 import '../core/meowo_core.dart';
 
+/// Cooperative cancellation token for queued [NativeRenderWorker] requests.
+/// Cancelled requests are skipped before native MuPDF work begins.
+class RenderCancelToken {
+  bool _cancelled = false;
+
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+  }
+}
+
+class _QueuedRenderRequest {
+  _QueuedRenderRequest({
+    required this.id,
+    required this.payload,
+    required this.completer,
+    this.cancelToken,
+  });
+
+  final int id;
+  final Map<String, dynamic> payload;
+  final Completer<Map<String, dynamic>> completer;
+  final RenderCancelToken? cancelToken;
+}
+
 /// Persistent background isolate that keeps ONE read-only/shared native
 /// `MeowoCore` handle alive across book page renders and EPUB reflow turns.
 ///
-/// Keeping the native handle warm lets `BookSessionCache` reuse parsed MuPDF
-/// documents, 8-page `fz_display_list` caches, and laid-out EPUB trees across
-/// page turns and zoom tiles (reducing hot renders to ~2–8 ms) while holding
-/// zero persistent SQLite locks between calls.
+/// Uses a 2-lane priority queue (`high` default for foreground page renders,
+/// `lowPriority: true` for background Library cover renders) with cooperative
+/// cancellation so active foreground page renders always preempt queued cover
+/// renders.
 ///
 /// Pixel buffers are sent back via [TransferableTypedData] for zero-copy
 /// isolate handoff.
 class NativeRenderWorker {
   NativeRenderWorker({required this.libraryRoot});
+
+  static final Object _lowPriorityZoneKey = Object();
+
+  /// Runs [action] inside a zone where any [renderBookPageRgba] call that does
+  /// not explicitly set `lowPriority` is routed to the low-priority lane.
+  static R runWithLowPriority<R>(R Function() action) =>
+      runZoned(action, zoneValues: {_lowPriorityZoneKey: true});
 
   final String libraryRoot;
 
@@ -23,8 +57,11 @@ class NativeRenderWorker {
   ReceivePort? _receivePort;
   Future<void>? _starting;
   bool _disposed = false;
+  bool _busy = false;
   int _nextId = 1;
   final Map<int, Completer<Map<String, dynamic>>> _inflight = {};
+  final Queue<_QueuedRenderRequest> _highQueue = Queue();
+  final Queue<_QueuedRenderRequest> _lowQueue = Queue();
 
   bool get isDisposed => _disposed;
 
@@ -85,20 +122,105 @@ class NativeRenderWorker {
     final id = message['id'];
     if (id is! int) return;
     final completer = _inflight.remove(id);
-    if (completer == null || completer.isCompleted) return;
-    completer.complete(message.cast<String, dynamic>());
+    _busy = false;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(message.cast<String, dynamic>());
+    }
+    _pumpQueue();
   }
 
-  Future<Map<String, dynamic>> _send(Map<String, dynamic> payload) async {
-    await _ensureStarted();
+  _QueuedRenderRequest? _dequeueNext() {
+    while (_highQueue.isNotEmpty) {
+      final next = _highQueue.removeFirst();
+      if (next.cancelToken?.isCancelled ?? false) {
+        if (!next.completer.isCompleted) {
+          next.completer.completeError(
+            MeowoException('cancelled', 'Render request was cancelled.'),
+          );
+        }
+        continue;
+      }
+      return next;
+    }
+    while (_lowQueue.isNotEmpty) {
+      final next = _lowQueue.removeFirst();
+      if (next.cancelToken?.isCancelled ?? false) {
+        if (!next.completer.isCompleted) {
+          next.completer.completeError(
+            MeowoException('cancelled', 'Render request was cancelled.'),
+          );
+        }
+        continue;
+      }
+      return next;
+    }
+    return null;
+  }
+
+  void _failAllQueued(Object error, [StackTrace? stackTrace]) {
+    while (_highQueue.isNotEmpty) {
+      final req = _highQueue.removeFirst();
+      if (!req.completer.isCompleted) {
+        req.completer.completeError(error, stackTrace);
+      }
+    }
+    while (_lowQueue.isNotEmpty) {
+      final req = _lowQueue.removeFirst();
+      if (!req.completer.isCompleted) {
+        req.completer.completeError(error, stackTrace);
+      }
+    }
+  }
+
+  void _pumpQueue() {
+    if (_disposed || _busy) return;
+    if (_highQueue.isEmpty && _lowQueue.isEmpty) return;
     final port = _sendPort;
-    if (_disposed || port == null) {
+    if (port == null) {
+      if (_starting == null) {
+        unawaited(
+          _ensureStarted().then(
+            (_) => _pumpQueue(),
+            onError: (Object error, StackTrace stack) {
+              _failAllQueued(error, stack);
+            },
+          ),
+        );
+      }
+      return;
+    }
+    final req = _dequeueNext();
+    if (req == null) return;
+    _busy = true;
+    _inflight[req.id] = req.completer;
+    port.send(<String, dynamic>{...req.payload, 'id': req.id});
+  }
+
+  Future<Map<String, dynamic>> _send(
+    Map<String, dynamic> payload, {
+    bool lowPriority = false,
+    RenderCancelToken? cancelToken,
+  }) async {
+    if (_disposed) {
       throw MeowoException('invalid_handle', 'Render worker has been closed.');
+    }
+    if (cancelToken?.isCancelled ?? false) {
+      throw MeowoException('cancelled', 'Render request was cancelled.');
     }
     final id = _nextId++;
     final completer = Completer<Map<String, dynamic>>();
-    _inflight[id] = completer;
-    port.send(<String, dynamic>{...payload, 'id': id});
+    final req = _QueuedRenderRequest(
+      id: id,
+      payload: payload,
+      completer: completer,
+      cancelToken: cancelToken,
+    );
+    if (lowPriority) {
+      _lowQueue.add(req);
+    } else {
+      _highQueue.add(req);
+    }
+    _pumpQueue();
     final response = await completer.future;
     if (response['ok'] != true) {
       throw MeowoException(
@@ -117,17 +239,25 @@ class NativeRenderWorker {
     int clipY = 0,
     int clipW = 0,
     int clipH = 0,
+    bool lowPriority = false,
+    RenderCancelToken? cancelToken,
   }) async {
-    final response = await _send({
-      'cmd': 'render_rgba',
-      'documentId': documentId,
-      'pageIndex': pageIndex,
-      'scale': scale,
-      'clipX': clipX,
-      'clipY': clipY,
-      'clipW': clipW,
-      'clipH': clipH,
-    });
+    final effectiveLowPriority =
+        lowPriority || (Zone.current[_lowPriorityZoneKey] == true);
+    final response = await _send(
+      {
+        'cmd': 'render_rgba',
+        'documentId': documentId,
+        'pageIndex': pageIndex,
+        'scale': scale,
+        'clipX': clipX,
+        'clipY': clipY,
+        'clipW': clipW,
+        'clipH': clipH,
+      },
+      lowPriority: effectiveLowPriority,
+      cancelToken: cancelToken,
+    );
     final ttd = response['pixels'] as TransferableTypedData;
     final pixels = ttd.materialize().asUint8List();
     return (
@@ -138,12 +268,21 @@ class NativeRenderWorker {
     );
   }
 
-  Future<Map<String, dynamic>> invoke(String op, Map<String, dynamic> args) async {
-    final response = await _send({
-      'cmd': 'invoke',
-      'op': op,
-      'args': args,
-    });
+  Future<Map<String, dynamic>> invoke(
+    String op,
+    Map<String, dynamic> args, {
+    bool lowPriority = false,
+    RenderCancelToken? cancelToken,
+  }) async {
+    final response = await _send(
+      {
+        'cmd': 'invoke',
+        'op': op,
+        'args': args,
+      },
+      lowPriority: lowPriority,
+      cancelToken: cancelToken,
+    );
     final result = response['result'];
     if (result is Map) return result.cast<String, dynamic>();
     return <String, dynamic>{};
@@ -163,6 +302,7 @@ class NativeRenderWorker {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _busy = false;
     final port = _sendPort;
     _sendPort = null;
     if (port != null) {
@@ -170,11 +310,11 @@ class NativeRenderWorker {
         port.send(const {'cmd': 'close'});
       } catch (_) {}
     }
+    final closedErr = MeowoException('invalid_handle', 'Render worker was closed.');
+    _failAllQueued(closedErr);
     for (final completer in _inflight.values) {
       if (!completer.isCompleted) {
-        completer.completeError(
-          MeowoException('invalid_handle', 'Render worker was closed.'),
-        );
+        completer.completeError(closedErr);
       }
     }
     _inflight.clear();

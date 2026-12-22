@@ -267,6 +267,76 @@ class MemoController extends ChangeNotifier {
     }
   }
 
+  void _applyTagDeltaInMemory(List<String> oldTags, List<String> newTags) {
+    if (listEquals(oldTags, newTags)) return;
+    final counts = <String, int>{
+      for (final entry in tags) entry.tag: entry.count,
+    };
+    for (final t in oldTags) {
+      final next = (counts[t] ?? 0) - 1;
+      if (next <= 0) {
+        counts.remove(t);
+      } else {
+        counts[t] = next;
+      }
+    }
+    for (final t in newTags) {
+      counts[t] = (counts[t] ?? 0) + 1;
+    }
+    final sorted = [
+      for (final e in counts.entries) MemoTagCount(tag: e.key, count: e.value),
+    ]..sort((a, b) {
+      final cmp = b.count.compareTo(a.count);
+      return cmp != 0 ? cmp : a.tag.compareTo(b.tag);
+    });
+    tags = sorted.length > 200
+        ? List<MemoTagCount>.unmodifiable(sorted.sublist(0, 200))
+        : List<MemoTagCount>.unmodifiable(sorted);
+  }
+
+  /// Patches a single updated memo in memory without synchronously re-listing
+  /// up to 200 memos + tags from SQLite on every debounced edit.
+  void patchMemoInMemory(MemoItemModel updated) {
+    if (_disposed) return;
+    final idx = memos.indexWhere((m) => m.id == updated.id);
+    final prev = idx >= 0 ? memos[idx] : null;
+    if (prev != null) {
+      _applyTagDeltaInMemory(prev.tags, updated.tags);
+    }
+
+    final excludedByPin = pinnedOnly && !updated.pinned;
+    final excludedByTag =
+        selectedTag != null && !updated.tags.contains(selectedTag);
+    final trimmedQuery = query.trim().toLowerCase();
+    final excludedByQuery =
+        trimmedQuery.isNotEmpty &&
+        !updated.basicMarkdown.toLowerCase().contains(trimmedQuery) &&
+        !updated.detailMarkdown.toLowerCase().contains(trimmedQuery) &&
+        !updated.tags.any((t) => t.toLowerCase().contains(trimmedQuery));
+
+    if (excludedByPin || excludedByTag || excludedByQuery) {
+      if (idx >= 0) {
+        final next = List<MemoItemModel>.of(memos)..removeAt(idx);
+        memos = next;
+        if (total > 0) total--;
+      }
+      _notify();
+      return;
+    }
+
+    if (idx >= 0) {
+      final next = List<MemoItemModel>.of(memos);
+      next[idx] = updated;
+      memos = next;
+      _notify();
+      return;
+    }
+
+    // Updated memo wasn't in the current window (e.g. newly pinned while viewing
+    // Pinned Only): reconcile asynchronously without blocking UI typing.
+    unawaited(refreshAsync());
+  }
+
   MemoItemModel updateMemo({
     required String id,
     String? basicMarkdown,
@@ -283,7 +353,7 @@ class MemoController extends ChangeNotifier {
       detailAssets: detailAssets,
       pinned: pinned,
     );
-    refresh();
+    patchMemoInMemory(updated);
     return updated;
   }
 

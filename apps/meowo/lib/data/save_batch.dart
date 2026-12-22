@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../core/models.dart';
 
 class LayerWrite {
@@ -181,9 +179,15 @@ class SaveBatch {
       deleteLayers.remove(entry.key);
       upsertLayers[entry.key] = entry.value;
     }
+    final pendingAppendsByLayer = <String, List<ElementWrite>>{};
     for (final entry in other.upsertElements.entries) {
       deleteElements.remove(entry.key);
       upsertElements[entry.key] = entry.value;
+      final layerId = entry.value.layerId;
+      if (elementOrder.containsKey(layerId) &&
+          !other.elementOrder.containsKey(layerId)) {
+        (pendingAppendsByLayer[layerId] ??= <ElementWrite>[]).add(entry.value);
+      }
     }
     if (other.pageOrder != null) pageOrder = List.unmodifiable(other.pageOrder!);
     for (final entry in other.layerOrder.entries) {
@@ -191,6 +195,24 @@ class SaveBatch {
     }
     for (final entry in other.elementOrder.entries) {
       elementOrder[entry.key] = List.unmodifiable(entry.value);
+    }
+    for (final entry in pendingAppendsByLayer.entries) {
+      final layerId = entry.key;
+      final existing = elementOrder[layerId];
+      if (existing == null) continue;
+      final writes = entry.value..sort((a, b) => a.index.compareTo(b.index));
+      final updated = List<String>.of(existing);
+      var changed = false;
+      for (final w in writes) {
+        if (!updated.contains(w.element.id)) {
+          final pos = w.index.clamp(0, updated.length);
+          updated.insert(pos, w.element.id);
+          changed = true;
+        }
+      }
+      if (changed) {
+        elementOrder[layerId] = List.unmodifiable(updated);
+      }
     }
   }
 
@@ -239,12 +261,93 @@ class SaveBatch {
   };
 }
 
-bool _sameJson(Object? a, Object? b) {
+bool _sameFiniteDouble(double a, double b) =>
+    a.isFinite && b.isFinite && a == b;
+
+bool _sameNormalizedRotation(double a, double b) =>
+    a.isFinite &&
+    b.isFinite &&
+    normalizeElementRotation(a) == normalizeElementRotation(b);
+
+/// Direct field comparison for [CanvasElement]s avoiding expensive `jsonEncode`
+/// allocations. Non-finite doubles conservatively return `false`.
+bool _sameElement(CanvasElement a, CanvasElement b) {
   if (identical(a, b)) return true;
-  try {
-    return jsonEncode(a) == jsonEncode(b);
-  } catch (_) {
-    return false;
+  if (a.runtimeType != b.runtimeType || a.id != b.id) return false;
+  switch (a) {
+    case StrokeElement():
+      final o = b as StrokeElement;
+      if (a.color != o.color ||
+          !_sameFiniteDouble(a.width, o.width) ||
+          !_sameFiniteDouble(a.opacity, o.opacity) ||
+          a.highlighter != o.highlighter ||
+          a.brush != o.brush ||
+          a.fromElementId != o.fromElementId ||
+          a.toElementId != o.toElementId ||
+          a.points.length != o.points.length) {
+        return false;
+      }
+      final ap = a.points;
+      final bp = o.points;
+      for (var i = 0; i < ap.length; i++) {
+        final pa = ap[i];
+        final pb = bp[i];
+        if (identical(pa, pb)) {
+          if (!pa.offset.dx.isFinite ||
+              !pa.offset.dy.isFinite ||
+              !pa.pressure.isFinite) {
+            return false;
+          }
+          continue;
+        }
+        if (!_sameFiniteDouble(pa.offset.dx, pb.offset.dx) ||
+            !_sameFiniteDouble(pa.offset.dy, pb.offset.dy) ||
+            !_sameFiniteDouble(pa.pressure, pb.pressure)) {
+          return false;
+        }
+      }
+      return true;
+    case TextElement():
+      final o = b as TextElement;
+      return _sameFiniteDouble(a.x, o.x) &&
+          _sameFiniteDouble(a.y, o.y) &&
+          _sameFiniteDouble(a.w, o.w) &&
+          _sameFiniteDouble(a.h, o.h) &&
+          a.markdown == o.markdown &&
+          _sameFiniteDouble(a.fontSize, o.fontSize) &&
+          _sameFiniteDouble(a.lineHeight, o.lineHeight) &&
+          a.color == o.color &&
+          a.align == o.align &&
+          _sameNormalizedRotation(a.rotation, o.rotation) &&
+          _sameFiniteDouble(a.opacity, o.opacity) &&
+          a.cardTint == o.cardTint;
+    case ImageElement():
+      final o = b as ImageElement;
+      return a.assetId == o.assetId &&
+          _sameFiniteDouble(a.x, o.x) &&
+          _sameFiniteDouble(a.y, o.y) &&
+          _sameFiniteDouble(a.w, o.w) &&
+          _sameFiniteDouble(a.h, o.h) &&
+          _sameFiniteDouble(a.cropLeft, o.cropLeft) &&
+          _sameFiniteDouble(a.cropTop, o.cropTop) &&
+          _sameFiniteDouble(a.cropRight, o.cropRight) &&
+          _sameFiniteDouble(a.cropBottom, o.cropBottom) &&
+          _sameNormalizedRotation(a.rotation, o.rotation) &&
+          a.flipH == o.flipH &&
+          a.flipV == o.flipV &&
+          _sameFiniteDouble(a.opacity, o.opacity);
+    case AttachmentElement():
+      final o = b as AttachmentElement;
+      return a.assetId == o.assetId &&
+          a.name == o.name &&
+          a.mime == o.mime &&
+          a.size == o.size &&
+          _sameFiniteDouble(a.x, o.x) &&
+          _sameFiniteDouble(a.y, o.y) &&
+          _sameFiniteDouble(a.w, o.w) &&
+          _sameFiniteDouble(a.h, o.h) &&
+          _sameNormalizedRotation(a.rotation, o.rotation) &&
+          _sameFiniteDouble(a.opacity, o.opacity);
   }
 }
 
@@ -287,6 +390,50 @@ SaveBatch diffPage(PageModel before, PageModel after) {
       before.margins == after.margins;
   final bodySame = _sameBody(before.body, after.body);
   if (!pageHeaderSame || !bodySame) batch.upsertPage(after);
+
+  // Fast path for the 99% ink-writing case: a single newly appended element
+  // at the tail of one layer with all other layers and prefix elements shared
+  // by identity (zero map/set/order allocations, unlocks native O(log N) append).
+  if (before.layers.length == after.layers.length) {
+    int? changedIdx;
+    var singleLayerCandidate = true;
+    for (var i = 0; i < before.layers.length; i++) {
+      if (identical(before.layers[i], after.layers[i])) continue;
+      if (changedIdx != null) {
+        singleLayerCandidate = false;
+        break;
+      }
+      changedIdx = i;
+    }
+    if (singleLayerCandidate && changedIdx != null) {
+      final oldLayer = before.layers[changedIdx];
+      final newLayer = after.layers[changedIdx];
+      final layerMetaSame =
+          oldLayer.id == newLayer.id &&
+          oldLayer.index == newLayer.index &&
+          oldLayer.name == newLayer.name &&
+          oldLayer.visible == newLayer.visible &&
+          oldLayer.locked == newLayer.locked &&
+          oldLayer.opacity == newLayer.opacity;
+      if (layerMetaSame &&
+          newLayer.elements.length == oldLayer.elements.length + 1) {
+        final added = newLayer.elements.last;
+        var prefixIdentical = before.elementById(added.id) == null;
+        if (prefixIdentical) {
+          for (var i = 0; i < oldLayer.elements.length; i++) {
+            if (!identical(oldLayer.elements[i], newLayer.elements[i])) {
+              prefixIdentical = false;
+              break;
+            }
+          }
+        }
+        if (prefixIdentical) {
+          batch.upsertElement(newLayer.id, oldLayer.elements.length, added);
+          return batch;
+        }
+      }
+    }
+  }
 
   final beforeLayerIds = [for (final layer in before.layers) layer.id];
   final afterLayerIds = [for (final layer in after.layers) layer.id];
@@ -351,17 +498,14 @@ SaveBatch diffPage(PageModel before, PageModel after) {
     final afterRecord = entry.value;
     final beforeRecord = beforeElements[id];
     final bool changed;
-    if (beforeRecord == null ||
-        beforeRecord.layerId != afterRecord.layerId ||
-        beforeRecord.index != afterRecord.index) {
+    if (beforeRecord == null || beforeRecord.layerId != afterRecord.layerId) {
       changed = true;
     } else if (identical(beforeRecord.element, afterRecord.element)) {
+      // Pure elementIndex shift within the same layer is handled by
+      // elementOrder without re-serializing or re-upserting untouched elements.
       changed = false;
     } else {
-      changed = !_sameJson(
-        beforeRecord.element.toJson(),
-        afterRecord.element.toJson(),
-      );
+      changed = !_sameElement(beforeRecord.element, afterRecord.element);
     }
     if (changed) {
       batch.upsertElement(afterRecord.layerId, afterRecord.index, afterRecord.element);
@@ -384,7 +528,7 @@ int estimateDiffWeight(PageModel before, PageModel after) {
     if (old == null) {
       total += _elementWeight(entry.value);
     } else if (!identical(old, entry.value) &&
-        !_sameJson(old.toJson(), entry.value.toJson())) {
+        !_sameElement(old, entry.value)) {
       total += _elementWeight(old) + _elementWeight(entry.value);
     }
   }

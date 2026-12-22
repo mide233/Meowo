@@ -16,7 +16,44 @@ const int _pointBytes = 12; // float32 x, float32 y, float32 pressure
 /// write their coordinates directly into the binary float32 table, eliminating
 /// JSON number formatting and parsing on both sides of the C ABI.
 Uint8List encodeSaveBatchMpk1(String documentId, SaveBatch batch) {
-  final headerMap = batch.toRequest(documentId);
+  final headerMap = <String, dynamic>{
+    'documentId': documentId,
+    if (batch.title != null) 'title': batch.title,
+    if (batch.brushes != null) 'brushes': batch.brushes!.toJson(),
+    if (batch.upsertPages.isNotEmpty)
+      'upsertPages': [
+        for (final page in batch.upsertPages.values) page.toPageWriteJson(),
+      ],
+    if (batch.deletePages.isNotEmpty) 'deletePages': batch.deletePages.toList(),
+    if (batch.pageOrder != null) 'pageOrder': batch.pageOrder,
+    if (batch.upsertLayers.isNotEmpty)
+      'upsertLayers': [
+        for (final entry in batch.upsertLayers.entries)
+          {
+            'id': entry.value.layer.id,
+            'pageId': entry.value.pageId,
+            'index': entry.value.layer.index,
+            'name': entry.value.layer.name,
+            'visible': entry.value.layer.visible,
+            'locked': entry.value.layer.locked,
+            'opacity': entry.value.layer.opacity,
+          },
+      ],
+    if (batch.deleteLayers.isNotEmpty)
+      'deleteLayers': batch.deleteLayers.toList(),
+    if (batch.layerOrder.isNotEmpty)
+      'layerOrder': [
+        for (final entry in batch.layerOrder.entries)
+          {'pageId': entry.key, 'ids': entry.value},
+      ],
+    if (batch.deleteElements.isNotEmpty)
+      'deleteElements': batch.deleteElements.toList(),
+    if (batch.elementOrder.isNotEmpty)
+      'elementOrder': [
+        for (final entry in batch.elementOrder.entries)
+          {'layerId': entry.key, 'ids': entry.value},
+      ],
+  };
   final packedStrokes = <({Uint8List idBytes, StrokeElement stroke})>[];
   var strokeTableBytes = 4; // uint32 stroke_count
 
@@ -25,7 +62,22 @@ Uint8List encodeSaveBatchMpk1(String documentId, SaveBatch batch) {
     for (final entry in batch.upsertElements.values) {
       final element = entry.element;
       if (element is StrokeElement) {
-        final data = element.toJson()..remove('points');
+        // Build stroke metadata directly without calling element.toJson(),
+        // avoiding double-serializing all stroke points to JSON only to drop them.
+        final data = <String, dynamic>{
+          'id': element.id,
+          'type': element.type,
+          'color': colorToHex(element.color),
+          'width': element.width,
+          'opacity': element.opacity,
+          'highlighter': element.highlighter,
+          if (element.brush != BrushKind.ballpoint) 'brush': element.brush.name,
+          if (element.fromElementId != null &&
+              element.fromElementId!.isNotEmpty)
+            'fromElementId': element.fromElementId,
+          if (element.toElementId != null && element.toElementId!.isNotEmpty)
+            'toElementId': element.toElementId,
+        };
         slimElements.add({
           'id': element.id,
           'layerId': entry.layerId,

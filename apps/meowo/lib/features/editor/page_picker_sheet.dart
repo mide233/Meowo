@@ -5,12 +5,14 @@ class PagePickerSheet extends StatefulWidget {
     super.key,
     required this.controller,
     this.embedded = false,
+    this.active = true,
     this.onSelectPage,
     this.keepOpenOnInsert = false,
   });
 
   final EditorController controller;
   final bool embedded;
+  final bool active;
   final ValueChanged<int>? onSelectPage;
   final bool keepOpenOnInsert;
 
@@ -486,7 +488,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
         .toDouble();
     final sheetHeight = available * 0.86;
     final content = ListenableBuilder(
-      listenable: controller,
+      listenable: controller.chromeNotifier,
       builder: (context, _) {
         final l10n = context.l10n;
         final scheme = Theme.of(context).colorScheme;
@@ -640,6 +642,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                       bookmarked: controller.isPageBookmarked(
                                         summary.id,
                                       ),
+                                      active: widget.active,
                                       listLayout: listMode,
                                       canReorder: canReorder && !_multiSelect,
                                       onTap: () {
@@ -1340,6 +1343,7 @@ class _PageTile extends StatefulWidget {
     required this.totalPages,
     required this.selected,
     required this.bookmarked,
+    this.active = true,
     this.listLayout = false,
     this.canReorder = false,
     required this.onTap,
@@ -1352,6 +1356,7 @@ class _PageTile extends StatefulWidget {
   final int totalPages;
   final bool selected;
   final bool bookmarked;
+  final bool active;
   final bool listLayout;
   final bool canReorder;
   final VoidCallback onTap;
@@ -1362,15 +1367,68 @@ class _PageTile extends StatefulWidget {
 }
 
 class _PageTileState extends State<_PageTile> {
-  late Future<Uint8List?> _future = widget.controller.thumbnailFor(widget.summary);
+  static const Duration _kThumbDebounce = Duration(milliseconds: 250);
+
+  Future<Uint8List?>? _future;
+  Timer? _debounceTimer;
+  bool _dirty = true;
+  bool _tickerEnabled = true;
+
+  bool get _isVisible => widget.active && _tickerEnabled;
+
+  void _triggerLoadNow() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    _dirty = false;
+    _future = widget.controller.thumbnailFor(widget.summary);
+  }
+
+  void _scheduleDebouncedLoad() {
+    _dirty = true;
+    if (!_isVisible) {
+      _debounceTimer?.cancel();
+      _debounceTimer = null;
+      return;
+    }
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(_kThumbDebounce, () {
+      _debounceTimer = null;
+      if (!mounted || !_isVisible || !_dirty) return;
+      setState(_triggerLoadNow);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      _triggerLoadNow();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      if (!_isVisible) {
+        _debounceTimer?.cancel();
+        _debounceTimer = null;
+      } else if (_dirty) {
+        _triggerLoadNow();
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(covariant _PageTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     final oldSummary = oldWidget.summary;
     final summary = widget.summary;
-    if (oldWidget.controller != widget.controller ||
-        oldSummary.id != summary.id ||
+    final identityChanged =
+        oldWidget.controller != widget.controller || oldSummary.id != summary.id;
+    final contentChanged =
         oldSummary.background != summary.background ||
         oldSummary.width != summary.width ||
         oldSummary.height != summary.height ||
@@ -1378,9 +1436,47 @@ class _PageTileState extends State<_PageTile> {
         oldSummary.annotationCount != summary.annotationCount ||
         oldSummary.isNotePage != summary.isNotePage ||
         oldSummary.sourceIndex != summary.sourceIndex ||
-        oldSummary.sourceAssetId != summary.sourceAssetId) {
-      _future = widget.controller.thumbnailFor(summary);
+        oldSummary.sourceAssetId != summary.sourceAssetId;
+
+    if (!widget.active) {
+      _debounceTimer?.cancel();
+      _debounceTimer = null;
+      if (identityChanged || contentChanged) {
+        _dirty = true;
+      }
+      return;
     }
+
+    if (identityChanged) {
+      if (_isVisible) {
+        _triggerLoadNow();
+      } else {
+        _dirty = true;
+      }
+      return;
+    }
+
+    if (!oldWidget.active && widget.active) {
+      if (_dirty || contentChanged) {
+        if (_isVisible) {
+          _triggerLoadNow();
+        } else {
+          _dirty = true;
+        }
+      }
+      return;
+    }
+
+    if (contentChanged) {
+      _scheduleDebouncedLoad();
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    super.dispose();
   }
 
   @override

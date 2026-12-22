@@ -52,6 +52,50 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   bool _saveFailed = false;
   Timer? _debounce;
   late TextEditingController _lastFocusedEditor = _detail;
+  late final Listenable _textStatsListenable = Listenable.merge([
+    _basic,
+    _detail,
+  ]);
+  String? _cachedStatsBasic;
+  String? _cachedStatsDetail;
+  MarkdownStats _cachedStats = const MarkdownStats(
+    words: 0,
+    characters: 0,
+    cjkCharacters: 0,
+    readingMinutes: 0,
+    headings: [],
+  );
+  ThemeData? _cachedPreviewTheme;
+  MarkdownStyleSheet? _cachedPreviewSheet;
+
+  MarkdownStats _currentStats() {
+    final basicText = _basic.text;
+    final detailText = _detail.text;
+    if (basicText == _cachedStatsBasic && detailText == _cachedStatsDetail) {
+      return _cachedStats;
+    }
+    _cachedStatsBasic = basicText;
+    _cachedStatsDetail = detailText;
+    final combined = '$basicText\n$detailText'.trim();
+    _cachedStats = computeMarkdownStats(combined);
+    return _cachedStats;
+  }
+
+  MarkdownStyleSheet _previewSheetFor(ThemeData theme) {
+    if (_cachedPreviewSheet != null && _cachedPreviewTheme == theme) {
+      return _cachedPreviewSheet!;
+    }
+    final scheme = theme.colorScheme;
+    _cachedPreviewTheme = theme;
+    _cachedPreviewSheet = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: MeowoType.bodyStyle(scheme.onSurface).copyWith(height: 1.55),
+      codeblockDecoration: BoxDecoration(
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.sm),
+      ),
+    );
+    return _cachedPreviewSheet!;
+  }
 
   MemoController get memoController => widget.workspace.memoController;
   bool get _readOnly => memoController.readOnly;
@@ -162,13 +206,13 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     if (current == null || _readOnly || !_dirty) return;
     _dirty = false;
     try {
-      widget.workspace.repository.updateMemo(
+      final updated = widget.workspace.repository.updateMemo(
         id: current.id,
         basicMarkdown: _basic.text,
         detailMarkdown: _detail.text,
       );
       scheduleMicrotask(() {
-        memoController.refresh();
+        memoController.patchMemoInMemory(updated);
       });
     } catch (_) {
       // Best-effort flush during widget teardown.
@@ -740,15 +784,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       return Scaffold(backgroundColor: MeowoSurface.pageColor(scheme));
     }
 
-    final previewSheet = MarkdownStyleSheet.fromTheme(
-      Theme.of(context),
-    ).copyWith(
-      p: MeowoType.bodyStyle(scheme.onSurface).copyWith(height: 1.55),
-      codeblockDecoration: BoxDecoration(
-        color: MeowoSurface.blockColor(scheme),
-        borderRadius: BorderRadius.circular(MeowoRadius.sm),
-      ),
-    );
+    final previewSheet = _previewSheetFor(Theme.of(context));
     final showCompactSwitch =
         MediaQuery.sizeOf(context).width < 400 ||
         MediaQuery.textScalerOf(context).scale(14) > 18;
@@ -1174,11 +1210,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                     ),
                     const SizedBox(height: 8),
                     ListenableBuilder(
-                      listenable: Listenable.merge([_basic, _detail]),
+                      listenable: _textStatsListenable,
                       builder: (context, _) {
-                        final combined =
-                            '${_basic.text}\n${_detail.text}'.trim();
-                        final stats = computeMarkdownStats(combined);
+                        final stats = _currentStats();
                         if (stats.words == 0) return const SizedBox.shrink();
                         return Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),

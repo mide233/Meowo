@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
@@ -11,7 +13,7 @@ import 'ink_geometry.dart';
 /// Renders color-tinted card footprints, connector curves, and the live camera
 /// viewport frame. Tapping or dragging anywhere on the minimap immediately
 /// centers the Infinite Canvas on that world coordinate!
-class SpatialMinimap extends StatelessWidget {
+class SpatialMinimap extends StatefulWidget {
   const SpatialMinimap({
     super.key,
     required this.page,
@@ -33,143 +35,72 @@ class SpatialMinimap extends StatelessWidget {
   static const double _height = 98.0;
   static const double _pad = 8.0;
 
+  @override
+  State<SpatialMinimap> createState() => _SpatialMinimapState();
+}
+
+class _SpatialMinimapState extends State<SpatialMinimap> {
+  PageModel? _boundsPage;
+  Set<String> _boundsHidden = const {};
+  Rect _cachedContentBounds = const Rect.fromLTWH(0, 0, 1000, 700);
+
+  ui.Picture? _staticPicture;
+  PageModel? _picPage;
+  Set<String> _picHidden = const {};
+  Rect _picWorldBounds = Rect.zero;
+  bool _picDarkSurface = false;
+  Color _picPrimary = const Color(0x00000000);
+  Color _picStroke = const Color(0x00000000);
+
+  @override
+  void dispose() {
+    _staticPicture?.dispose();
+    _staticPicture = null;
+    super.dispose();
+  }
+
   Rect _worldBounds() {
-    var bounds = infiniteContentBounds(
-      page,
-      padding: 64,
-      hiddenIds: hiddenIds,
-    );
-    if (visibleWorldRect.isFinite && !visibleWorldRect.isEmpty) {
-      bounds = bounds.expandToInclude(visibleWorldRect);
+    if (!identical(_boundsPage, widget.page) ||
+        (!identical(_boundsHidden, widget.hiddenIds) &&
+            !setEquals(_boundsHidden, widget.hiddenIds))) {
+      _boundsPage = widget.page;
+      _boundsHidden = Set<String>.unmodifiable(widget.hiddenIds);
+      _cachedContentBounds = infiniteContentBounds(
+        widget.page,
+        padding: 64,
+        hiddenIds: _boundsHidden,
+      );
+    }
+    var bounds = _cachedContentBounds;
+    final vis = widget.visibleWorldRect;
+    if (vis.isFinite && !vis.isEmpty) {
+      bounds = bounds.expandToInclude(vis);
     }
     return bounds;
   }
 
-  void _handleLocalPointer(Offset local, Rect world) {
-    final innerW = _width - _pad * 2;
-    final innerH = _height - _pad * 2;
-    final scale = math.min(
-      innerW / math.max(1.0, world.width),
-      innerH / math.max(1.0, world.height),
-    );
-    final drawnW = world.width * scale;
-    final drawnH = world.height * scale;
-    final originX = _pad + (innerW - drawnW) * 0.5;
-    final originY = _pad + (innerH - drawnH) * 0.5;
-    final wx = world.left + (local.dx - originX) / math.max(1e-6, scale);
-    final wy = world.top + (local.dy - originY) / math.max(1e-6, scale);
-    if (wx.isFinite && wy.isFinite) {
-      onJumpToWorldPoint(Offset(wx, wy));
+  ui.Picture _staticPictureFor({
+    required Rect worldBounds,
+    required Color primaryColor,
+    required Color strokeColor,
+  }) {
+    final existing = _staticPicture;
+    if (existing != null &&
+        identical(_picPage, widget.page) &&
+        (identical(_picHidden, widget.hiddenIds) ||
+            setEquals(_picHidden, widget.hiddenIds)) &&
+        _picWorldBounds == worldBounds &&
+        _picDarkSurface == widget.darkSurface &&
+        _picPrimary == primaryColor &&
+        _picStroke == strokeColor) {
+      return existing;
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final world = _worldBounds();
-
-    return Semantics(
-      label: l10n.spatialMinimap,
-      child: Material(
-        key: const ValueKey('spatial-minimap'),
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.92),
-        elevation: 4,
-        shadowColor: scheme.shadow.withValues(alpha: 0.2),
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.7),
-            width: 0.9,
-          ),
-        ),
-        child: SizedBox(
-          width: _width,
-          height: _height,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (d) =>
-                      _handleLocalPointer(d.localPosition, world),
-                  onPanUpdate: (d) =>
-                      _handleLocalPointer(d.localPosition, world),
-                  child: CustomPaint(
-                    painter: _SpatialMinimapPainter(
-                      page: page,
-                      hiddenIds: hiddenIds,
-                      worldBounds: world,
-                      visibleWorldRect: visibleWorldRect,
-                      darkSurface: darkSurface,
-                      primaryColor: scheme.primary,
-                      strokeColor: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 2,
-                right: 2,
-                child: Semantics(
-                  button: true,
-                  label: l10n.close,
-                  child: InkWell(
-                    key: const ValueKey('spatial-minimap-close'),
-                    customBorder: const CircleBorder(),
-                    onTap: onClose,
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest.withValues(
-                          alpha: 0.88,
-                        ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SpatialMinimapPainter extends CustomPainter {
-  _SpatialMinimapPainter({
-    required this.page,
-    required this.hiddenIds,
-    required this.worldBounds,
-    required this.visibleWorldRect,
-    required this.darkSurface,
-    required this.primaryColor,
-    required this.strokeColor,
-  });
-
-  final PageModel page;
-  final Set<String> hiddenIds;
-  final Rect worldBounds;
-  final Rect visibleWorldRect;
-  final bool darkSurface;
-  final Color primaryColor;
-  final Color strokeColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
+    existing?.dispose();
     const pad = SpatialMinimap._pad;
-    final innerW = math.max(1.0, size.width - pad * 2);
-    final innerH = math.max(1.0, size.height - pad * 2);
+    const width = SpatialMinimap._width;
+    const height = SpatialMinimap._height;
+    final innerW = math.max(1.0, width - pad * 2);
+    final innerH = math.max(1.0, height - pad * 2);
     final scale = math.min(
       innerW / math.max(1.0, worldBounds.width),
       innerH / math.max(1.0, worldBounds.height),
@@ -191,6 +122,8 @@ class _SpatialMinimapPainter extends CustomPainter {
       originY + (r.bottom - worldBounds.top) * scale,
     );
 
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
     final connPaint = Paint()
       ..color = strokeColor.withValues(alpha: 0.42)
       ..strokeWidth = 0.9
@@ -198,11 +131,11 @@ class _SpatialMinimapPainter extends CustomPainter {
     final itemPaint = Paint();
 
     var drawn = 0;
-    for (final layer in page.layers) {
+    for (final layer in widget.page.layers) {
       if (!layer.visible) continue;
       for (final el in layer.elements) {
         if (drawn > 400) break;
-        if (hiddenIds.contains(el.id)) continue;
+        if (widget.hiddenIds.contains(el.id)) continue;
         if (el is StrokeElement) {
           if (el.isConnector && el.points.length >= 2) {
             canvas.drawLine(
@@ -220,7 +153,7 @@ class _SpatialMinimapPainter extends CustomPainter {
         } else if (el is TextElement) {
           final r = toLocalRect(el.visualBounds);
           final fill = el.cardTint != CardTint.none
-              ? el.cardTint.borderColor(darkSurface: darkSurface)
+              ? el.cardTint.borderColor(darkSurface: widget.darkSurface)
               : primaryColor.withValues(alpha: 0.45);
           itemPaint.color = fill.withValues(alpha: 0.85);
           canvas.drawRRect(
@@ -253,9 +186,157 @@ class _SpatialMinimapPainter extends CustomPainter {
       }
     }
 
+    final recorded = recorder.endRecording();
+    _staticPicture = recorded;
+    _picPage = widget.page;
+    _picHidden = Set<String>.unmodifiable(widget.hiddenIds);
+    _picWorldBounds = worldBounds;
+    _picDarkSurface = widget.darkSurface;
+    _picPrimary = primaryColor;
+    _picStroke = strokeColor;
+    return recorded;
+  }
+
+  void _handleLocalPointer(Offset local, Rect world) {
+    final innerW = SpatialMinimap._width - SpatialMinimap._pad * 2;
+    final innerH = SpatialMinimap._height - SpatialMinimap._pad * 2;
+    final scale = math.min(
+      innerW / math.max(1.0, world.width),
+      innerH / math.max(1.0, world.height),
+    );
+    final drawnW = world.width * scale;
+    final drawnH = world.height * scale;
+    final originX = SpatialMinimap._pad + (innerW - drawnW) * 0.5;
+    final originY = SpatialMinimap._pad + (innerH - drawnH) * 0.5;
+    final wx = world.left + (local.dx - originX) / math.max(1e-6, scale);
+    final wy = world.top + (local.dy - originY) / math.max(1e-6, scale);
+    if (wx.isFinite && wy.isFinite) {
+      widget.onJumpToWorldPoint(Offset(wx, wy));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final world = _worldBounds();
+    final staticPicture = _staticPictureFor(
+      worldBounds: world,
+      primaryColor: scheme.primary,
+      strokeColor: scheme.onSurfaceVariant,
+    );
+
+    return Semantics(
+      label: l10n.spatialMinimap,
+      child: Material(
+        key: const ValueKey('spatial-minimap'),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.92),
+        elevation: 4,
+        shadowColor: scheme.shadow.withValues(alpha: 0.2),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.7),
+            width: 0.9,
+          ),
+        ),
+        child: SizedBox(
+          width: SpatialMinimap._width,
+          height: SpatialMinimap._height,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) =>
+                      _handleLocalPointer(d.localPosition, world),
+                  onPanUpdate: (d) =>
+                      _handleLocalPointer(d.localPosition, world),
+                  child: CustomPaint(
+                    painter: _SpatialMinimapPainter(
+                      staticPicture: staticPicture,
+                      worldBounds: world,
+                      visibleWorldRect: widget.visibleWorldRect,
+                      primaryColor: scheme.primary,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 2,
+                right: 2,
+                child: Semantics(
+                  button: true,
+                  label: l10n.close,
+                  child: InkWell(
+                    key: const ValueKey('spatial-minimap-close'),
+                    customBorder: const CircleBorder(),
+                    onTap: widget.onClose,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: 0.88,
+                        ),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpatialMinimapPainter extends CustomPainter {
+  _SpatialMinimapPainter({
+    required this.staticPicture,
+    required this.worldBounds,
+    required this.visibleWorldRect,
+    required this.primaryColor,
+  });
+
+  final ui.Picture staticPicture;
+  final Rect worldBounds;
+  final Rect visibleWorldRect;
+  final Color primaryColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPicture(staticPicture);
+
     // Live camera viewport frame!
     if (visibleWorldRect.isFinite && !visibleWorldRect.isEmpty) {
-      final vr = toLocalRect(visibleWorldRect).intersect(Offset.zero & size);
+      const pad = SpatialMinimap._pad;
+      final innerW = math.max(1.0, size.width - pad * 2);
+      final innerH = math.max(1.0, size.height - pad * 2);
+      final scale = math.min(
+        innerW / math.max(1.0, worldBounds.width),
+        innerH / math.max(1.0, worldBounds.height),
+      );
+      final drawnW = worldBounds.width * scale;
+      final drawnH = worldBounds.height * scale;
+      final originX = pad + (innerW - drawnW) * 0.5;
+      final originY = pad + (innerH - drawnH) * 0.5;
+
+      final vr = Rect.fromLTRB(
+        originX + (visibleWorldRect.left - worldBounds.left) * scale,
+        originY + (visibleWorldRect.top - worldBounds.top) * scale,
+        originX + (visibleWorldRect.right - worldBounds.left) * scale,
+        originY + (visibleWorldRect.bottom - worldBounds.top) * scale,
+      ).intersect(Offset.zero & size);
       if (!vr.isEmpty) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(vr, const Radius.circular(3)),
@@ -274,11 +355,9 @@ class _SpatialMinimapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SpatialMinimapPainter oldDelegate) {
-    return !identical(oldDelegate.page, page) ||
-        oldDelegate.hiddenIds != hiddenIds ||
+    return !identical(oldDelegate.staticPicture, staticPicture) ||
         oldDelegate.worldBounds != worldBounds ||
         oldDelegate.visibleWorldRect != visibleWorldRect ||
-        oldDelegate.darkSurface != darkSurface ||
         oldDelegate.primaryColor != primaryColor;
   }
 }

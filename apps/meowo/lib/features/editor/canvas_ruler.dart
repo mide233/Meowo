@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -145,6 +146,142 @@ class CanvasRulerState {
   );
 }
 
+class _RulerStaticPictureCache {
+  double _length = -1;
+  double _thickness = -1;
+  int _scaleBucket = -1;
+  int _accentArgb = 0;
+  bool _darkSurface = false;
+  ui.Picture? _picture;
+
+  ui.Picture pictureFor({
+    required double length,
+    required double thickness,
+    required double scale,
+    required Color accentColor,
+    required bool darkSurface,
+  }) {
+    final safeScale = math.max(scale, 0.01);
+    final scaleBucket = (safeScale * 20.0).round().clamp(1, 2000);
+    final accentArgb = accentColor.toARGB32();
+    final existing = _picture;
+    if (existing != null &&
+        _length == length &&
+        _thickness == thickness &&
+        _scaleBucket == scaleBucket &&
+        _accentArgb == accentArgb &&
+        _darkSurface == darkSurface) {
+      return existing;
+    }
+    existing?.dispose();
+    final quantizedScale = scaleBucket / 20.0;
+    final invScale = 1.0 / quantizedScale;
+    final halfLength = length * 0.5;
+    final halfThickness = thickness * 0.5;
+    final rect = Rect.fromCenter(
+      center: Offset.zero,
+      width: length,
+      height: thickness,
+    );
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+
+    // Soft elevation shadow.
+    canvas.drawRRect(
+      rrect.shift(Offset(0, 2.5 * invScale)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: darkSurface ? 0.34 : 0.14)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4.0 * invScale),
+    );
+
+    // Translucent brushed-glass body.
+    final bodyColor = darkSurface
+        ? const Color(0xD62A2D34)
+        : const Color(0xDCF7F4EE);
+    canvas.drawRRect(rrect, Paint()..color = bodyColor);
+
+    // Crisp metallic hairline border.
+    final borderColor = darkSurface
+        ? const Color(0x99CBD5E1)
+        : const Color(0x9957534E);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 * invScale,
+    );
+
+    // Metric millimeter & centimeter graduations along both edges.
+    final tickColor = darkSurface
+        ? const Color(0xCCE2E8F0)
+        : const Color(0xCC3F3A34);
+    final tickPaint = Paint()
+      ..color = tickColor
+      ..strokeWidth = 0.85 * invScale;
+    final majorPaint = Paint()
+      ..color = tickColor
+      ..strokeWidth = 1.25 * invScale;
+
+    final totalMm = (length / kPointsPerMillimeter).floor();
+    final halfMm = totalMm ~/ 2;
+    for (var mm = -halfMm + 2; mm <= halfMm - 2; mm++) {
+      final x = mm * kPointsPerMillimeter;
+      if (x.abs() > halfLength - 6) continue;
+      final isCm = mm % 10 == 0;
+      final isHalfCm = !isCm && mm % 5 == 0;
+      final tickLen = isCm ? 11.0 : (isHalfCm ? 7.5 : 4.2);
+      final p = isCm ? majorPaint : tickPaint;
+      canvas.drawLine(
+        Offset(x, -halfThickness),
+        Offset(x, -halfThickness + tickLen),
+        p,
+      );
+      canvas.drawLine(
+        Offset(x, halfThickness),
+        Offset(x, halfThickness - tickLen),
+        p,
+      );
+    }
+
+    // End-cap rotation handle dots (accessible for mouse/stylus rotation).
+    final knobX = halfLength - 22.0;
+    final knobStroke = Paint()
+      ..color = accentColor.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3 * invScale;
+    final knobFill = Paint()..color = accentColor.withValues(alpha: 0.85);
+    for (final sign in const [-1.0, 1.0]) {
+      final c = Offset(sign * knobX, 0);
+      canvas.drawCircle(c, 7.0, knobStroke);
+      canvas.drawCircle(c, 2.2, knobFill);
+    }
+
+    final recorded = recorder.endRecording();
+    _length = length;
+    _thickness = thickness;
+    _scaleBucket = scaleBucket;
+    _accentArgb = accentArgb;
+    _darkSurface = darkSurface;
+    _picture = recorded;
+    return recorded;
+  }
+
+  void clear() {
+    _picture?.dispose();
+    _picture = null;
+    _length = -1;
+  }
+}
+
+final _RulerStaticPictureCache _rulerStaticCache = _RulerStaticPictureCache();
+
+/// Releases the cached static ruler [ui.Picture].
+@visibleForTesting
+void clearCanvasRulerPictureCache() => _rulerStaticCache.clear();
+
 /// Paints the tactile translucent brushed-glass straightedge with metric ticks,
 /// center angle pill, end-cap rotation affordances, and live edge-lock glow.
 void paintCanvasRuler(
@@ -157,42 +294,19 @@ void paintCanvasRuler(
   double? activeLengthMm,
 }) {
   final invScale = 1.0 / math.max(scale, 0.01);
+  final staticPicture = _rulerStaticCache.pictureFor(
+    length: ruler.length,
+    thickness: ruler.thickness,
+    scale: scale,
+    accentColor: accentColor,
+    darkSurface: darkSurface,
+  );
+
   canvas.save();
   canvas.translate(ruler.center.dx, ruler.center.dy);
   canvas.rotate(ruler.angleRadians);
 
-  final rect = Rect.fromCenter(
-    center: Offset.zero,
-    width: ruler.length,
-    height: ruler.thickness,
-  );
-  final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
-
-  // Soft elevation shadow.
-  canvas.drawRRect(
-    rrect.shift(Offset(0, 2.5 * invScale)),
-    Paint()
-      ..color = Colors.black.withValues(alpha: darkSurface ? 0.34 : 0.14)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4.0 * invScale),
-  );
-
-  // Translucent brushed-glass body.
-  final bodyColor = darkSurface
-      ? const Color(0xD62A2D34)
-      : const Color(0xDCF7F4EE);
-  canvas.drawRRect(rrect, Paint()..color = bodyColor);
-
-  // Crisp metallic hairline border.
-  final borderColor = darkSurface
-      ? const Color(0x99CBD5E1)
-      : const Color(0x9957534E);
-  canvas.drawRRect(
-    rrect,
-    Paint()
-      ..color = borderColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0 * invScale,
-  );
+  canvas.drawPicture(staticPicture);
 
   // Active straightedge magnetic glow when pen is locked onto top/bottom edge.
   if (activeEdgeSign != 0) {
@@ -207,55 +321,9 @@ void paintCanvasRuler(
     );
   }
 
-  // Metric millimeter & centimeter graduations along both edges.
-  final tickColor = darkSurface
-      ? const Color(0xCCE2E8F0)
-      : const Color(0xCC3F3A34);
-  final tickPaint = Paint()
-    ..color = tickColor
-    ..strokeWidth = 0.85 * invScale;
-  final majorPaint = Paint()
-    ..color = tickColor
-    ..strokeWidth = 1.25 * invScale;
-
-  final totalMm = (ruler.length / kPointsPerMillimeter).floor();
-  final halfMm = totalMm ~/ 2;
-  for (var mm = -halfMm + 2; mm <= halfMm - 2; mm++) {
-    final x = mm * kPointsPerMillimeter;
-    if (x.abs() > ruler.halfLength - 6) continue;
-    final isCm = mm % 10 == 0;
-    final isHalfCm = !isCm && mm % 5 == 0;
-    final tickLen = isCm ? 11.0 : (isHalfCm ? 7.5 : 4.2);
-    final p = isCm ? majorPaint : tickPaint;
-    // Top edge ticks.
-    canvas.drawLine(
-      Offset(x, -ruler.halfThickness),
-      Offset(x, -ruler.halfThickness + tickLen),
-      p,
-    );
-    // Bottom edge ticks.
-    canvas.drawLine(
-      Offset(x, ruler.halfThickness),
-      Offset(x, ruler.halfThickness - tickLen),
-      p,
-    );
-  }
-
-  // End-cap rotation handle dots (accessible for mouse/stylus rotation).
-  final knobX = ruler.halfLength - 22.0;
-  final knobStroke = Paint()
-    ..color = accentColor.withValues(alpha: 0.72)
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.3 * invScale;
-  for (final sign in const [-1.0, 1.0]) {
-    final c = Offset(sign * knobX, 0);
-    canvas.drawCircle(c, 7.0, knobStroke);
-    canvas.drawCircle(
-      c,
-      2.2,
-      Paint()..color = accentColor.withValues(alpha: 0.85),
-    );
-  }
+  final borderColor = darkSurface
+      ? const Color(0x99CBD5E1)
+      : const Color(0x9957534E);
 
   // Center angle / stroke-length HUD pill (upright even when flipped past ±90°).
   final flipped = math.cos(ruler.angleRadians) < 0;

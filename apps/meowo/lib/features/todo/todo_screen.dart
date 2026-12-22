@@ -666,13 +666,13 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
       onChanged: (value) {
         _searchDebounce?.cancel();
         _searchDebounce = Timer(const Duration(milliseconds: 180), () {
-          if (mounted) todo.setQuery(value);
+          if (mounted) unawaited(todo.setQueryAsync(value));
         });
       },
       onClear: () {
         _searchDebounce?.cancel();
         _search.clear();
-        todo.setQuery('');
+        unawaited(todo.setQueryAsync(''));
       },
     );
   }
@@ -1883,123 +1883,149 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 )
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    wide ? 28 : 14,
-                    4,
-                    wide ? 28 : 14,
-                    16,
-                  ),
-                  children: [
+              : CustomScrollView(
+                  slivers: [
                     if (!todo.readOnly &&
                         todo.query.isEmpty &&
                         todo.filter != TodoSmartFilter.planned &&
                         active.length > 1)
-                      ReorderableListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        buildDefaultDragHandles: false,
-                        itemCount: active.length,
-                        onReorderItem: (oldIndex, newIndex) {
-                          unawaited(HapticFeedback.mediumImpact());
-                          unawaited(
-                            _guard(
-                              () => todo.reorderActiveItems(
-                                oldIndex,
-                                newIndex > oldIndex ? newIndex + 1 : newIndex,
-                              ),
-                            ),
-                          );
-                        },
-                        itemBuilder: (context, index) {
-                          final item = active[index];
-                          return ReorderableDelayedDragStartListener(
-                            key: ValueKey('todo-reorder-${item.id}'),
-                            index: index,
-                            child: _buildTaskItem(
-                              context,
-                              item,
-                              today: today,
-                              inlineDetail: inlineDetail,
-                            ),
-                          );
-                        },
-                      )
-                    else
-                      for (final item in active)
-                        _buildTaskItem(
-                          context,
-                          item,
-                          today: today,
-                          inlineDetail: inlineDetail,
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          wide ? 28 : 14,
+                          4,
+                          wide ? 28 : 14,
+                          completed.isEmpty ? 16 : 0,
                         ),
-                    if (completed.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Material(
-                          color: MeowoSurface.cardColor(scheme),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              MeowoRadius.pill,
-                            ),
-                            side: BorderSide(
-                              color: MeowoSurface.dividerColor(scheme),
-                              width: 0.75,
-                            ),
+                        sliver: SliverReorderableList(
+                          itemCount: active.length,
+                          proxyDecorator: (child, index, animation) => Material(
+                            elevation: 4,
+                            color: Colors.transparent,
+                            child: child,
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: todo.toggleShowCompleted,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
+                          onReorderItem: (oldIndex, newIndex) {
+                            unawaited(HapticFeedback.mediumImpact());
+                            unawaited(
+                              _guard(
+                                () => todo.reorderActiveItems(
+                                  oldIndex,
+                                  newIndex > oldIndex ? newIndex + 1 : newIndex,
+                                ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AnimatedRotation(
-                                    turns: todo.showCompleted ? 0.25 : 0.0,
-                                    duration: MeowoMotion.exitFast,
-                                    child: Icon(
-                                      Icons.chevron_right,
-                                      size: MeowoIconSize.xs,
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    l10n.todoCompletedSection(completed.length),
-                                    style: MeowoType.captionStyle(
-                                      scheme.onSurfaceVariant,
-                                      weight: FontWeight.w600,
-                                      tabularFigures: true,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      MeowoReveal(
-                        visible: todo.showCompleted,
-                        slideOffset: const Offset(0, -0.06),
-                        alignment: Alignment.topCenter,
-                        child: Column(
-                          children: [
-                            for (final item in completed)
-                              _buildTaskItem(
+                            );
+                          },
+                          itemBuilder: (context, index) {
+                            final item = active[index];
+                            return ReorderableDelayedDragStartListener(
+                              key: ValueKey('todo-reorder-${item.id}'),
+                              index: index,
+                              child: _buildTaskItem(
                                 context,
                                 item,
                                 today: today,
                                 inlineDetail: inlineDetail,
                               ),
-                          ],
+                            );
+                          },
+                        ),
+                      )
+                    else if (active.isNotEmpty)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          wide ? 28 : 14,
+                          4,
+                          wide ? 28 : 14,
+                          completed.isEmpty ? 16 : 0,
+                        ),
+                        sliver: SliverList.builder(
+                          itemCount: active.length,
+                          itemBuilder: (context, index) => _buildTaskItem(
+                            context,
+                            active[index],
+                            today: today,
+                            inlineDetail: inlineDetail,
+                          ),
                         ),
                       ),
+                    if (completed.isNotEmpty) ...[
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          wide ? 28 : 14,
+                          active.isEmpty ? 4 : 6,
+                          wide ? 28 : 14,
+                          todo.showCompleted ? 8 : 16,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Material(
+                              color: MeowoSurface.cardColor(scheme),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  MeowoRadius.pill,
+                                ),
+                                side: BorderSide(
+                                  color: MeowoSurface.dividerColor(scheme),
+                                  width: 0.75,
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: todo.toggleShowCompleted,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      AnimatedRotation(
+                                        turns: todo.showCompleted ? 0.25 : 0.0,
+                                        duration: MeowoMotion.exitFast,
+                                        child: Icon(
+                                          Icons.chevron_right,
+                                          size: MeowoIconSize.xs,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        l10n.todoCompletedSection(
+                                          completed.length,
+                                        ),
+                                        style: MeowoType.captionStyle(
+                                          scheme.onSurfaceVariant,
+                                          weight: FontWeight.w600,
+                                          tabularFigures: true,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (todo.showCompleted)
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            wide ? 28 : 14,
+                            0,
+                            wide ? 28 : 14,
+                            16,
+                          ),
+                          sliver: SliverList.builder(
+                            itemCount: completed.length,
+                            itemBuilder: (context, index) => _buildTaskItem(
+                              context,
+                              completed[index],
+                              today: today,
+                              inlineDetail: inlineDetail,
+                            ),
+                          ),
+                        ),
                     ],
                   ],
                 ),

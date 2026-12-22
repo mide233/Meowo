@@ -839,7 +839,7 @@ MathBoxLayout _layoutNode(
 }
 
 /// Reusable Flutter widget for painting native 2D LaTeX boxes in Memos or dialogs.
-class MathBoxWidget extends StatelessWidget {
+class MathBoxWidget extends StatefulWidget {
   const MathBoxWidget({
     super.key,
     required this.latex,
@@ -852,27 +852,57 @@ class MathBoxWidget extends StatelessWidget {
   final Color? color;
 
   @override
+  State<MathBoxWidget> createState() => _MathBoxWidgetState();
+}
+
+class _MathBoxWidgetState extends State<MathBoxWidget> {
+  MathBoxLayout? _layout;
+  String? _latex;
+  double? _fontSize;
+  Color? _color;
+  double? _maxWidth;
+
+  MathBoxLayout _layoutFor(Color effectiveColor, double? maxW) {
+    final existing = _layout;
+    if (existing != null &&
+        _latex == widget.latex &&
+        _fontSize == widget.fontSize &&
+        _color == effectiveColor &&
+        _maxWidth == maxW) {
+      return existing;
+    }
+    existing?.dispose();
+    final built = layoutMathBox(
+      widget.latex,
+      fontSize: widget.fontSize,
+      color: effectiveColor,
+      maxWidth: maxW,
+    );
+    _layout = built;
+    _latex = widget.latex;
+    _fontSize = widget.fontSize;
+    _color = effectiveColor;
+    _maxWidth = maxW;
+    return built;
+  }
+
+  @override
+  void dispose() {
+    _layout?.dispose();
+    _layout = null;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final effectiveColor = color ?? Theme.of(context).colorScheme.onSurface;
+    final effectiveColor = widget.color ?? Theme.of(context).colorScheme.onSurface;
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : null;
-        final measured = layoutMathBox(
-          latex,
-          fontSize: fontSize,
-          color: effectiveColor,
-          maxWidth: maxW,
-        );
-        final size = measured.size;
-        measured.dispose();
+        final layout = _layoutFor(effectiveColor, maxW);
         return CustomPaint(
-          size: size,
-          painter: _MathBoxCustomPainter(
-            latex: latex,
-            fontSize: fontSize,
-            color: effectiveColor,
-            maxWidth: maxW,
-          ),
+          size: layout.size,
+          painter: _MathBoxCustomPainter(layout: layout),
         );
       },
     );
@@ -880,43 +910,22 @@ class MathBoxWidget extends StatelessWidget {
 }
 
 class _MathBoxCustomPainter extends CustomPainter {
-  const _MathBoxCustomPainter({
-    required this.latex,
-    required this.fontSize,
-    required this.color,
-    this.maxWidth,
-  });
+  const _MathBoxCustomPainter({required this.layout});
 
-  final String latex;
-  final double fontSize;
-  final Color color;
-  final double? maxWidth;
+  final MathBoxLayout layout;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final box = layoutMathBox(
-      latex,
-      fontSize: fontSize,
-      color: color,
-      maxWidth: maxWidth,
+    layout.paint(
+      canvas,
+      Offset(
+        math.max(0.0, (size.width - layout.width) * 0.5),
+        math.max(0.0, (size.height - layout.height) * 0.5),
+      ),
     );
-    try {
-      box.paint(
-        canvas,
-        Offset(
-          math.max(0.0, (size.width - box.width) * 0.5),
-          math.max(0.0, (size.height - box.height) * 0.5),
-        ),
-      );
-    } finally {
-      box.dispose();
-    }
   }
 
   @override
   bool shouldRepaint(covariant _MathBoxCustomPainter oldDelegate) =>
-      oldDelegate.latex != latex ||
-      oldDelegate.fontSize != fontSize ||
-      oldDelegate.color != color ||
-      oldDelegate.maxWidth != maxWidth;
+      !identical(oldDelegate.layout, layout);
 }

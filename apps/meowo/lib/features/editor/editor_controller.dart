@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../core/errors.dart';
 import '../../core/ids.dart';
 import '../../core/models.dart';
+import '../../data/render_worker.dart';
 import '../../data/repository.dart';
 import '../../data/save_batch.dart';
 import '../../platform/export_target.dart';
@@ -186,6 +187,16 @@ class EditorController extends ChangeNotifier {
   final ValueNotifier<SaveStatus> saveStatusNotifier = ValueNotifier(
     SaveStatus.saved,
   );
+
+  /// Granular notifier for active [EditorTool] changes.
+  final ValueNotifier<EditorTool> toolNotifier = ValueNotifier(
+    EditorTool.pen,
+  );
+
+  /// Granular chrome version notifier used by top-level editor chrome and
+  /// navigation panels so high-frequency 120Hz live erase/transform pointer
+  /// updates only repaint the canvas without rebuilding toolbars/panels.
+  final ValueNotifier<int> chromeNotifier = ValueNotifier<int>(0);
 
   void _setSaveStatus(SaveStatus next) {
     _saveStatus = next;
@@ -1249,6 +1260,18 @@ class EditorController extends ChangeNotifier {
   }
 
   void _notify() {
+    if (_disposed) return;
+    if (toolNotifier.value != _tool) {
+      toolNotifier.value = _tool;
+    }
+    chromeNotifier.value++;
+    notifyListeners();
+  }
+
+  /// Notifies canvas/surface listeners without bumping [chromeNotifier] so
+  /// high-frequency 120Hz mid-gesture transforms and erases never rebuild
+  /// top-level editor chrome, shortcuts, or docked panels.
+  void _notifyCanvasOnly() {
     if (!_disposed) notifyListeners();
   }
 
@@ -2300,8 +2323,8 @@ class EditorController extends ChangeNotifier {
       _scrollAnchorIndex = _pageIndex;
       _readerAnchorGeneration++;
       _scrollWindow.clear();
-      _scrollRasters.retain(const {});
-      _rasters.retain(const {});
+      _scrollRasters.clear();
+      _rasters.clear();
       _clearZoomTile();
       _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
@@ -2311,7 +2334,7 @@ class EditorController extends ChangeNotifier {
       _readerWindowGeneration++;
       _readerAnchorGeneration++;
       _scrollWindow.clear();
-      _scrollRasters.retain(const {});
+      _scrollRasters.clear();
       _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
       _clearTextSelectionState();
@@ -4001,6 +4024,7 @@ class EditorController extends ChangeNotifier {
     _rasters.clear();
     _scrollRasters.clear();
     _thumbnails.clear();
+    assetCache.retain(const {});
     _zoomTileGeneration++;
     _zoomTileTimer?.cancel();
     _zoomTileTimer = null;
@@ -4015,15 +4039,13 @@ class EditorController extends ChangeNotifier {
     _scrollZoomTiles.clear();
   }
 
-  /// Re-warms the active page's raster representation if GPU caches
+  /// Re-warms the active page's raster and asset representations if GPU caches
   /// were released while this tab was inactive in the background.
   void ensureForegroundResources() {
     if (_disposed) return;
     final page = _page;
     if (page == null) return;
-    if (_rasters[page.id] == null) {
-      unawaited(_loadVectorFor(page));
-    }
+    _schedulePageResources(page, includeVector: _rasters[page.id] == null);
   }
 
   Uint8List? peekThumbnail(PageSummary summary) => _thumbnails.peek(summary.id);
@@ -4033,6 +4055,7 @@ class EditorController extends ChangeNotifier {
       final model = _pageModelFor(summary);
       final lease = await assetCache.loadManyLease(_assetIdsFor(model));
       BookRasterPage? thumbRaster;
+      var ownsThumbRaster = false;
       try {
         if (_disposed) return null;
         final longest = model.width > model.height ? model.width : model.height;
@@ -4042,40 +4065,51 @@ class EditorController extends ChangeNotifier {
             !model.isNotePage &&
             model.sourceIndex != null &&
             !(_meta.book?.encrypted ?? true)) {
-          try {
-            final rendered = await repository.renderBookPageRgba(
-              documentId,
-              model.sourceIndex!,
-              scale: math.max(0.15, ratio),
-            );
-            if (rendered != null && !_disposed) {
-              final img = await decodeRgbaImage(
-                rendered.pixels,
-                rendered.width,
-                rendered.height,
+          final cachedRaster = _rasters[model.id] ?? _scrollRasters[model.id];
+          if (cachedRaster != null && !cachedRaster.isDisposed) {
+            thumbRaster = cachedRaster;
+            ownsThumbRaster = false;
+          } else {
+            try {
+              final rendered = await NativeRenderWorker.runWithLowPriority(
+                () => repository.renderBookPageRgba(
+                  documentId,
+                  model.sourceIndex!,
+                  scale: math.max(0.15, ratio),
+                ),
               );
-              thumbRaster = BookRasterCache.wrap(
-                img,
-                ui.Size(model.width, model.height),
-                math.max(0.15, ratio),
-              );
+              if (rendered != null && !_disposed) {
+                final img = await decodeRgbaImage(
+                  rendered.pixels,
+                  rendered.width,
+                  rendered.height,
+                );
+                thumbRaster = BookRasterCache.wrap(
+                  img,
+                  ui.Size(model.width, model.height),
+                  math.max(0.15, ratio),
+                );
+                ownsThumbRaster = true;
+              }
+            } catch (_) {
+              // Fall back to stored PNG if available.
             }
-          } catch (_) {
-            // Fall back to stored PNG if available.
           }
         }
         if (_disposed) return null;
+        final effectiveRaster =
+            (thumbRaster != null && !thumbRaster.isDisposed) ? thumbRaster : null;
         return await renderPagedPagePng(
           document: _meta,
           page: model,
           images: lease.images,
-          raster: thumbRaster,
+          raster: effectiveRaster,
           pixelRatio: ratio,
           maxDimension: 320,
           maxPixels: 200000,
         );
       } finally {
-        thumbRaster?.dispose();
+        if (ownsThumbRaster) thumbRaster?.dispose();
         lease.release();
       }
     });
@@ -4996,8 +5030,13 @@ class EditorController extends ChangeNotifier {
       _page!,
       annotationCount: math.max(0, baseCount + totalDelta),
     );
+    final hadSelection = _selectedIds.isNotEmpty;
     _pruneSelection();
-    _notify();
+    if (hadSelection != _selectedIds.isNotEmpty) {
+      _notify();
+    } else {
+      _notifyCanvasOnly();
+    }
   }
 
   void eraseEnd() {
@@ -5373,7 +5412,7 @@ class EditorController extends ChangeNotifier {
     final newPage = _replaceElements(before, replacements);
     _page = newPage;
     _cachePage(newPage);
-    _notify();
+    _notifyCanvasOnly();
   }
 
   /// Reflows a single selected [TextElement]'s horizontal bounds without
@@ -5401,7 +5440,7 @@ class EditorController extends ChangeNotifier {
     final newPage = _replaceElements(before, {entry.key: updated});
     _page = newPage;
     _cachePage(newPage);
-    _notify();
+    _notifyCanvasOnly();
   }
 
   bool recolorSelectedStrokes(ui.Color color, {bool? highlighterOnly}) {
@@ -5506,7 +5545,7 @@ class EditorController extends ChangeNotifier {
     );
     _page = newPage;
     _cachePage(newPage);
-    _notify();
+    _notifyCanvasOnly();
   }
 
   void updateSelectionScale(ui.Rect bounds) {
@@ -5538,7 +5577,7 @@ class EditorController extends ChangeNotifier {
     );
     _page = newPage;
     _cachePage(newPage);
-    _notify();
+    _notifyCanvasOnly();
   }
 
   void endSelectionTransform() {
@@ -7858,6 +7897,8 @@ class EditorController extends ChangeNotifier {
     _thumbnails.clear();
     brushState.dispose();
     saveStatusNotifier.dispose();
+    toolNotifier.dispose();
+    chromeNotifier.dispose();
     notice.dispose();
     super.dispose();
   }

@@ -1,6 +1,7 @@
 #include "mupdf_import.h"
 
 #include "common/util.h"
+#include "mupdf_sysfont.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -56,7 +57,7 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
                             const std::string& password,
                             const std::string& mimeHint) {
   MuPdfProbe out;
-  fz_context* ctx = fz_new_context(nullptr, nullptr, kImportStoreBytes);
+  fz_context* ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kImportStoreBytes);
   if (!ctx) {
     out.error = "Out of memory creating MuPDF context";
     return out;
@@ -66,6 +67,7 @@ MuPdfProbe probe_with_mupdf(const std::string& sourcePath,
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
+    install_meowo_system_fonts(ctx);
     const char* magic = magic_for_hint(mimeHint, sourcePath);
     fz_stream* stm = fz_open_file(ctx, sourcePath.c_str());
     if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open book file");
@@ -122,7 +124,7 @@ MuPdfInstantInspect inspect_book_instant(const std::string& sourcePath,
                                          int maxPages,
                                          const std::string& mimeHint) {
   MuPdfInstantInspect out;
-  fz_context* ctx = fz_new_context(nullptr, nullptr, kImportStoreBytes);
+  fz_context* ctx = fz_new_context(nullptr, meowo_mupdf_locks(), kImportStoreBytes);
   if (!ctx) {
     out.error = "Out of memory creating MuPDF context";
     return out;
@@ -132,6 +134,7 @@ MuPdfInstantInspect inspect_book_instant(const std::string& sourcePath,
 
   fz_try(ctx) {
     fz_register_document_handlers(ctx);
+    install_meowo_system_fonts(ctx);
     const char* magic = magic_for_hint(mimeHint, sourcePath);
     fz_stream* stm = fz_open_file(ctx, sourcePath.c_str());
     if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open book file");

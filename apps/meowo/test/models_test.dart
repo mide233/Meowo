@@ -646,7 +646,7 @@ void main() {
       );
       final batch = diffPage(before, after);
       expect(batch.elementOrder['layer-1'], ['b', 'a']);
-      expect(batch.upsertElements.keys.toSet(), {'a', 'b'});
+      expect(batch.upsertElements, isEmpty);
 
       final secondLayer = PageLayer(
         id: 'layer-2',

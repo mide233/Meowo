@@ -21,17 +21,45 @@ class TodoController extends ChangeNotifier {
   String query = '';
 
   List<TodoListModel> lists = const [];
-  List<TodoItemModel> items = const [];
+  List<TodoItemModel> _items = const [];
+  List<TodoItemModel>? _cachedActiveItems;
+  List<TodoItemModel>? _cachedCompletedItems;
   TodoCounts counts = const TodoCounts();
+
+  List<TodoItemModel> get items => _items;
+  set items(List<TodoItemModel> next) {
+    _items = next;
+    _cachedActiveItems = null;
+    _cachedCompletedItems = null;
+  }
+
+  void _ensureSplitItems() {
+    if (_cachedActiveItems != null && _cachedCompletedItems != null) return;
+    final active = <TodoItemModel>[];
+    final completed = <TodoItemModel>[];
+    for (final item in _items) {
+      if (item.completed) {
+        completed.add(item);
+      } else {
+        active.add(item);
+      }
+    }
+    _cachedActiveItems = List<TodoItemModel>.unmodifiable(active);
+    _cachedCompletedItems = List<TodoItemModel>.unmodifiable(completed);
+  }
 
   bool get initialized => _initialized;
   String get today => formatIsoDate(DateTime.now());
 
-  List<TodoItemModel> get activeItems =>
-      items.where((e) => !e.completed).toList(growable: false);
+  List<TodoItemModel> get activeItems {
+    _ensureSplitItems();
+    return _cachedActiveItems!;
+  }
 
-  List<TodoItemModel> get completedItems =>
-      items.where((e) => e.completed).toList(growable: false);
+  List<TodoItemModel> get completedItems {
+    _ensureSplitItems();
+    return _cachedCompletedItems!;
+  }
 
   TodoListModel? listById(String? id) {
     if (id == null) return null;

@@ -801,24 +801,40 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                           _onUp(e, syncedBox, scale, pageSize),
                                       onPointerCancel: (e) =>
                                           _onCancel(e.pointer),
-                                      child: CustomPaint(
-                                        key: const ValueKey(
-                                          'zoom-window-canvas',
-                                        ),
-                                        size: viewSize,
-                                        painter: _ZoomWindowPainter(
-                                          liveInk: _liveInk,
-                                          document: controller.meta,
-                                          staticPicture: staticPic,
-                                          box: syncedBox,
-                                          scale: scale,
-                                          accentColor: scheme.primary,
-                                          darkSurface:
-                                              (controller.meta.isBook &&
-                                                  !page.isNotePage)
-                                              ? controller.readingTheme.isDark
-                                              : controller.paperTone.isDark,
-                                        ),
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          RepaintBoundary(
+                                            child: CustomPaint(
+                                              size: viewSize,
+                                              painter: _ZoomStaticPainter(
+                                                staticPicture: staticPic,
+                                                box: syncedBox,
+                                                scale: scale,
+                                                accentColor: scheme.primary,
+                                              ),
+                                            ),
+                                          ),
+                                          RepaintBoundary(
+                                            child: CustomPaint(
+                                              key: const ValueKey(
+                                                'zoom-window-canvas',
+                                              ),
+                                              size: viewSize,
+                                              painter: _ZoomLiveInkPainter(
+                                                liveInk: _liveInk,
+                                                document: controller.meta,
+                                                box: syncedBox,
+                                                scale: scale,
+                                                darkSurface:
+                                                    (controller.meta.isBook &&
+                                                        !page.isNotePage)
+                                                    ? controller.readingTheme.isDark
+                                                    : controller.paperTone.isDark,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -854,6 +870,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
 }
 
 class _ZoomLiveInk extends ChangeNotifier {
+  final IncrementalLiveStroke liveStroke = IncrementalLiveStroke();
   List<Offset> points = const [];
   List<double> pressures = const [];
   Color color = AppColors.ink;
@@ -863,27 +880,24 @@ class _ZoomLiveInk extends ChangeNotifier {
   Offset? eraserCursor;
   double eraserRadius = 14.0;
 
-  void bump() => notifyListeners();
+  void bump() {
+    if (points.isEmpty) liveStroke.reset();
+    notifyListeners();
+  }
 }
 
-class _ZoomWindowPainter extends CustomPainter {
-  _ZoomWindowPainter({
-    required this.liveInk,
-    required this.document,
+class _ZoomStaticPainter extends CustomPainter {
+  _ZoomStaticPainter({
     required this.staticPicture,
     required this.box,
     required this.scale,
     required this.accentColor,
-    this.darkSurface = false,
-  }) : super(repaint: liveInk);
+  });
 
-  final _ZoomLiveInk liveInk;
-  final DocumentMeta document;
   final ui.Picture staticPicture;
   final Rect box;
   final double scale;
   final Color accentColor;
-  final bool darkSurface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -892,9 +906,61 @@ class _ZoomWindowPainter extends CustomPainter {
     canvas.scale(scale);
     canvas.translate(-box.left, -box.top);
     canvas.drawPicture(staticPicture);
+    canvas.restore();
+
+    // Soft auto-advance zone overlay on the rightmost 22% of the Zoom Window.
+    final zoneLeft = size.width * 0.78;
+    canvas.drawRect(
+      Rect.fromLTRB(zoneLeft, 0, size.width, size.height),
+      Paint()..color = accentColor.withValues(alpha: 0.055),
+    );
+    final dashPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.34)
+      ..strokeWidth = 1.1;
+    const dashLen = 5.0;
+    const gapLen = 4.0;
+    for (var y = 6.0; y < size.height - 6.0; y += dashLen + gapLen) {
+      canvas.drawLine(
+        Offset(zoneLeft, y),
+        Offset(zoneLeft, math.min(y + dashLen, size.height - 6.0)),
+        dashPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ZoomStaticPainter oldDelegate) =>
+      !identical(staticPicture, oldDelegate.staticPicture) ||
+      box != oldDelegate.box ||
+      scale != oldDelegate.scale ||
+      accentColor != oldDelegate.accentColor;
+}
+
+class _ZoomLiveInkPainter extends CustomPainter {
+  _ZoomLiveInkPainter({
+    required this.liveInk,
+    required this.document,
+    required this.box,
+    required this.scale,
+    this.darkSurface = false,
+  }) : super(repaint: liveInk);
+
+  final _ZoomLiveInk liveInk;
+  final DocumentMeta document;
+  final Rect box;
+  final double scale;
+  final bool darkSurface;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (liveInk.points.isEmpty && liveInk.eraserCursor == null) return;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(scale);
+    canvas.translate(-box.left, -box.top);
 
     if (liveInk.points.isNotEmpty) {
-      paintStrokeElement(
+      liveInk.liveStroke.paint(
         canvas,
         points: liveInk.points,
         pressures: liveInk.pressures,
@@ -924,33 +990,13 @@ class _ZoomWindowPainter extends CustomPainter {
       );
     }
     canvas.restore();
-
-    // Soft auto-advance zone overlay on the rightmost 22% of the Zoom Window.
-    final zoneLeft = size.width * 0.78;
-    canvas.drawRect(
-      Rect.fromLTRB(zoneLeft, 0, size.width, size.height),
-      Paint()..color = accentColor.withValues(alpha: 0.055),
-    );
-    final dashPaint = Paint()
-      ..color = accentColor.withValues(alpha: 0.34)
-      ..strokeWidth = 1.1;
-    const dashLen = 5.0;
-    const gapLen = 4.0;
-    for (var y = 6.0; y < size.height - 6.0; y += dashLen + gapLen) {
-      canvas.drawLine(
-        Offset(zoneLeft, y),
-        Offset(zoneLeft, math.min(y + dashLen, size.height - 6.0)),
-        dashPaint,
-      );
-    }
   }
 
   @override
-  bool shouldRepaint(covariant _ZoomWindowPainter oldDelegate) =>
-      !identical(staticPicture, oldDelegate.staticPicture) ||
+  bool shouldRepaint(covariant _ZoomLiveInkPainter oldDelegate) =>
+      !identical(liveInk, oldDelegate.liveInk) ||
       !identical(document, oldDelegate.document) ||
       box != oldDelegate.box ||
       scale != oldDelegate.scale ||
-      accentColor != oldDelegate.accentColor ||
       darkSurface != oldDelegate.darkSurface;
 }

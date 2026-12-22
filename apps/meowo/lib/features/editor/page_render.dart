@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
@@ -142,14 +142,19 @@ Future<Uint8List> renderPageOverlayPng({
   bool includeBackground = true,
   double dpi = 300,
 }) async {
+  final isMobile =
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+  final double maxDim = isMobile ? 4096 : 8192;
+  final double maxPx = isMobile ? 16000000 : 32000000;
   final totalW = region?.width ?? page.expandedWidth;
   final totalH = region?.height ?? page.expandedHeight;
   final ratio = _fitRatio(
     width: totalW,
     height: totalH,
     requested: dpi / 72.0,
-    maxDimension: 8192,
-    maxPixels: 32000000,
+    maxDimension: maxDim,
+    maxPixels: maxPx,
   );
   if (document.isInfinite) {
     final area = region ?? Rect.fromLTWH(0, 0, page.width, page.height);
@@ -159,8 +164,8 @@ Future<Uint8List> renderPageOverlayPng({
       images: images,
       region: area,
       pixelRatio: ratio,
-      maxDimension: 8192,
-      maxPixels: 32000000,
+      maxDimension: maxDim,
+      maxPixels: maxPx,
       paintStrokes: false,
       paintBackground: includeBackground,
     );

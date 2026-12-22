@@ -55,6 +55,17 @@ class _MemoScreenState extends State<MemoScreen> {
   bool _rediscoverDismissed = false;
   String? _rediscoverMemoId;
   final math.Random _rng = math.Random();
+  ThemeData? _cachedStyleTheme;
+  MarkdownStyleSheet? _cachedBubbleStyleSheet;
+  List<MemoItemModel>? _cachedTimelineMemos;
+  String? _cachedTimelineDayKey;
+  String? _cachedTimelineTodayLabel;
+  String? _cachedTimelineYesterdayLabel;
+  List<_TimelineEntry> _cachedTimelineEntries = const [];
+
+  static final RegExp _kRediscoverImgRe = RegExp(r'!\[[^\]]*\]\([^)]*\)');
+  static final RegExp _kRediscoverPunctRe = RegExp(r'[*_`#>-]+');
+  static final RegExp _kRediscoverSpaceRe = RegExp(r'\s+');
 
   MemoController get memoController => widget.workspace.memoController;
 
@@ -376,16 +387,67 @@ class _MemoScreenState extends State<MemoScreen> {
     );
   }
 
-  String _dayHeaderLabel(BuildContext context, int epochMs) {
-    final l10n = context.l10n;
+  String _dayHeaderLabel(
+    AppLocalizations l10n,
+    int epochMs,
+    DateTime today,
+    DateTime yesterday,
+  ) {
     final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
     final date = DateTime(dt.year, dt.month, dt.day);
-    final yesterday = DateTime(now.year, now.month, now.day - 1);
     if (date == today) return l10n.memoToday;
     if (date == yesterday) return l10n.memoYesterday;
     return formatIsoDate(dt);
+  }
+
+  List<_TimelineEntry> _timelineEntriesFor(
+    AppLocalizations l10n,
+    List<MemoItemModel> memos,
+  ) {
+    final now = DateTime.now();
+    final dayKey = '${now.year}-${now.month}-${now.day}';
+    final todayLabel = l10n.memoToday;
+    final yesterdayLabel = l10n.memoYesterday;
+    if (identical(_cachedTimelineMemos, memos) &&
+        _cachedTimelineDayKey == dayKey &&
+        _cachedTimelineTodayLabel == todayLabel &&
+        _cachedTimelineYesterdayLabel == yesterdayLabel) {
+      return _cachedTimelineEntries;
+    }
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    final entries = <_TimelineEntry>[];
+    String? lastDay;
+    for (final m in memos) {
+      final day = _dayHeaderLabel(l10n, m.createdAt, today, yesterday);
+      if (day != lastDay) {
+        entries.add(_TimelineEntry.day(day));
+        lastDay = day;
+      }
+      entries.add(_TimelineEntry.memo(m));
+    }
+    _cachedTimelineMemos = memos;
+    _cachedTimelineDayKey = dayKey;
+    _cachedTimelineTodayLabel = todayLabel;
+    _cachedTimelineYesterdayLabel = yesterdayLabel;
+    _cachedTimelineEntries = entries;
+    return entries;
+  }
+
+  MarkdownStyleSheet _bubbleStyleSheetFor(ThemeData theme) {
+    if (_cachedBubbleStyleSheet != null && _cachedStyleTheme == theme) {
+      return _cachedBubbleStyleSheet!;
+    }
+    final scheme = theme.colorScheme;
+    _cachedStyleTheme = theme;
+    _cachedBubbleStyleSheet = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: MeowoType.bodyStyle(scheme.onSurface).copyWith(height: 1.48),
+      codeblockDecoration: BoxDecoration(
+        color: MeowoSurface.blockColor(scheme),
+        borderRadius: BorderRadius.circular(MeowoRadius.xs),
+      ),
+    );
+    return _cachedBubbleStyleSheet!;
   }
 
   String _timeLabel(int epochMs) {
@@ -779,7 +841,9 @@ class _MemoScreenState extends State<MemoScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final bubbleStyleSheet = _bubbleStyleSheetFor(theme);
     final width = MediaQuery.sizeOf(context).width;
     final wide = widget.showPortraitChrome ? width >= 900 : false;
 
@@ -794,16 +858,7 @@ class _MemoScreenState extends State<MemoScreen> {
           );
         }
 
-        final entries = <_TimelineEntry>[];
-        String? lastDay;
-        for (final m in memos) {
-          final day = _dayHeaderLabel(context, m.createdAt);
-          if (day != lastDay) {
-            entries.add(_TimelineEntry.day(day));
-            lastDay = day;
-          }
-          entries.add(_TimelineEntry.memo(m));
-        }
+        final entries = _timelineEntriesFor(l10n, memos);
 
         return ColoredBox(
           color: MeowoSurface.pageColor(scheme),
@@ -916,9 +971,9 @@ class _MemoScreenState extends State<MemoScreen> {
                         ? m.basicMarkdown.trim()
                         : m.detailMarkdown.trim();
                     final previewText = rawText
-                        .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '')
-                        .replaceAll(RegExp(r'[*_`#>-]+'), ' ')
-                        .replaceAll(RegExp(r'\s+'), ' ')
+                        .replaceAll(_kRediscoverImgRe, '')
+                        .replaceAll(_kRediscoverPunctRe, ' ')
+                        .replaceAll(_kRediscoverSpaceRe, ' ')
                         .trim();
                     return Padding(
                       padding: EdgeInsets.fromLTRB(
@@ -1141,6 +1196,7 @@ class _MemoScreenState extends State<MemoScreen> {
                             key: ValueKey('memo-bubble-${memo.id}'),
                             memo: memo,
                             controller: memoController,
+                            styleSheet: bubbleStyleSheet,
                             timeLabel: _timeLabel(memo.createdAt),
                             readOnly: memoController.readOnly,
                             bottomGap: groupedWithNext ? 5.0 : 12.0,
@@ -1359,6 +1415,7 @@ class _MemoBubbleCard extends StatelessWidget {
     super.key,
     required this.memo,
     required this.controller,
+    required this.styleSheet,
     required this.timeLabel,
     required this.readOnly,
     required this.onTap,
@@ -1374,8 +1431,11 @@ class _MemoBubbleCard extends StatelessWidget {
     this.bottomGap = 10.0,
   });
 
+  static final RegExp _kHeadingPrefixRe = RegExp(r'^#{1,6}\s+');
+
   final MemoItemModel memo;
   final MemoController controller;
+  final MarkdownStyleSheet styleSheet;
   final String timeLabel;
   final bool readOnly;
   final VoidCallback onTap;
@@ -1395,7 +1455,7 @@ class _MemoBubbleCard extends StatelessWidget {
     if (trimmed.isNotEmpty) {
       final firstLine = trimmed
           .split('\n')
-          .map((l) => l.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim())
+          .map((l) => l.replaceFirst(_kHeadingPrefixRe, '').trim())
           .firstWhere((l) => l.isNotEmpty, orElse: () => '');
       if (firstLine.isNotEmpty) return firstLine;
     }
@@ -1477,19 +1537,7 @@ class _MemoBubbleCard extends StatelessWidget {
                                     basicMarkdown: next,
                                   );
                                 },
-                          styleSheet: MarkdownStyleSheet.fromTheme(
-                            Theme.of(context),
-                          ).copyWith(
-                            p: MeowoType.bodyStyle(
-                              scheme.onSurface,
-                            ).copyWith(height: 1.48),
-                            codeblockDecoration: BoxDecoration(
-                              color: MeowoSurface.blockColor(scheme),
-                              borderRadius: BorderRadius.circular(
-                                MeowoRadius.xs,
-                              ),
-                            ),
-                          ),
+                          styleSheet: styleSheet,
                         ),
                       if (basicImages.isNotEmpty) ...[
                         if (memo.basicMarkdown.trim().isNotEmpty)

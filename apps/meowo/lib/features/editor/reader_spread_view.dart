@@ -98,6 +98,13 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   // stale or wrong page in a spread slot.
   final Map<String, PageModel> _loadedById = <String, PageModel>{};
   final Set<String> _loadingIds = <String>{};
+  final Map<String, ({_SpreadSceneKey key, ui.Picture picture})> _pictureCache =
+      <String, ({_SpreadSceneKey key, ui.Picture picture})>{};
+  final Map<String, BookRasterTile> _zoomTiles = <String, BookRasterTile>{};
+  final Map<String, double> _slotScaleByPageId = <String, double>{};
+  Timer? _zoomTileTimer;
+  int _zoomTileGeneration = 0;
+  double _devicePixelRatio = 1.0;
   int _lastSpreadLeft = -1;
   int _lastSpreadRight = -1;
   double _zoom = 1.0;
@@ -120,6 +127,8 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       oldWidget.controller.removeListener(_onControllerChanged);
       _loadedById.clear();
       _loadingIds.clear();
+      _disposeAllPictures();
+      _clearZoomTiles();
       widget.controller.addListener(_onControllerChanged);
       resetZoom();
       _syncCurrentSpread();
@@ -133,13 +142,202 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     controller.removeListener(_onControllerChanged);
     _transform.removeListener(_onTransformChanged);
     _transform.dispose();
+    _disposeAllPictures();
+    _clearZoomTiles();
     super.dispose();
+  }
+
+  void _disposeAllPictures() {
+    for (final entry in _pictureCache.values) {
+      entry.picture.dispose();
+    }
+    _pictureCache.clear();
+  }
+
+  void _evictPicturesNotIn(Set<String> keepIds) {
+    final toRemove = <String>[
+      for (final id in _pictureCache.keys)
+        if (!keepIds.contains(id)) id,
+    ];
+    for (final id in toRemove) {
+      _pictureCache.remove(id)?.picture.dispose();
+    }
+  }
+
+  void _clearZoomTiles({bool notify = false}) {
+    _zoomTileTimer?.cancel();
+    _zoomTileTimer = null;
+    _zoomTileGeneration++;
+    final had = _zoomTiles.isNotEmpty;
+    for (final tile in _zoomTiles.values) {
+      tile.dispose();
+    }
+    _zoomTiles.clear();
+    if (notify && had && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _scheduleSettledZoomTiles() {
+    _zoomTileTimer?.cancel();
+    if (_zoom <= 1.2) {
+      _clearZoomTiles(notify: true);
+      return;
+    }
+    if (!controller.meta.isBook ||
+        !controller.repository.supportsNativeRgbaRender ||
+        (controller.meta.book?.encrypted ?? false)) {
+      return;
+    }
+    final generation = ++_zoomTileGeneration;
+    _zoomTileTimer = Timer(const Duration(milliseconds: 180), () {
+      _zoomTileTimer = null;
+      if (!mounted || controller.isDisposed || generation != _zoomTileGeneration) {
+        return;
+      }
+      unawaited(_upgradeZoomTiles(generation));
+    });
+  }
+
+  Future<void> _upgradeZoomTiles(int generation) async {
+    final book = controller.meta.book;
+    if (book == null || book.encrypted) return;
+    final pair = spreadPagesFor(
+      controller.pageIndex,
+      controller.pages.length,
+      coverSolo: widget.coverSolo,
+    );
+    final targetIndices = <int>[
+      if (pair.left != null) pair.left!,
+      if (pair.right != null) pair.right!,
+    ];
+    for (final idx in targetIndices) {
+      if (!mounted ||
+          controller.isDisposed ||
+          generation != _zoomTileGeneration ||
+          idx < 0 ||
+          idx >= controller.pages.length) {
+        return;
+      }
+      final summary = controller.pages[idx];
+      final sourceIndex = summary.sourceIndex;
+      if (summary.isNotePage ||
+          sourceIndex == null ||
+          sourceIndex < 0 ||
+          sourceIndex >= book.pageCount ||
+          summary.width <= 0 ||
+          summary.height <= 0) {
+        continue;
+      }
+      final slotScale = _slotScaleByPageId[summary.id];
+      if (slotScale == null || !slotScale.isFinite || slotScale <= 0) continue;
+      final base = controller.readerRasterForPage(summary.id);
+      final baseScale = base?.scale ?? 1.5;
+      var targetScale = (slotScale * _zoom * _devicePixelRatio)
+          .clamp(baseScale, 6.0)
+          .toDouble();
+      final maxDim = math.max(summary.width, summary.height);
+      if (maxDim * targetScale > 2048.0) {
+        targetScale = (2048.0 / maxDim).clamp(baseScale, 6.0).toDouble();
+      }
+      if (targetScale <= baseScale * 1.15) continue;
+      final existing = _zoomTiles[summary.id];
+      if (existing != null &&
+          !existing.isDisposed &&
+          (existing.scale - targetScale).abs() < 0.15) {
+        continue;
+      }
+      final rendered = await controller.repository.renderBookPageRgba(
+        controller.documentId,
+        sourceIndex,
+        scale: targetScale,
+      );
+      if (rendered == null) continue;
+      if (!mounted ||
+          controller.isDisposed ||
+          generation != _zoomTileGeneration) {
+        return;
+      }
+      final image = await decodeRgbaImage(
+        rendered.pixels,
+        rendered.width,
+        rendered.height,
+      );
+      if (!mounted ||
+          controller.isDisposed ||
+          generation != _zoomTileGeneration) {
+        image.dispose();
+        return;
+      }
+      final tile = BookRasterTile(
+        pageId: summary.id,
+        image: image,
+        pageRect: Rect.fromLTWH(0, 0, summary.width, summary.height),
+        scale: targetScale,
+      );
+      _zoomTiles.remove(summary.id)?.dispose();
+      _zoomTiles[summary.id] = tile;
+      setState(() {});
+    }
+  }
+
+  ui.Picture _pictureFor(
+    PageModel page,
+    Map<String, ui.Image> images,
+    BookRasterPage? raster,
+    BookRasterTile? rasterTile,
+    Set<String> revealedTapeIds,
+  ) {
+    final imageTokens = images.isEmpty
+        ? const <String>[]
+        : (<String>[
+            for (final entry in images.entries)
+              '${entry.key}:${identityHashCode(entry.value)}',
+          ]..sort());
+    final revealedSig = Object.hashAllUnordered(revealedTapeIds);
+    final key = _SpreadSceneKey(
+      kind: controller.meta.kind,
+      paper: controller.meta.paper,
+      brushes: controller.meta.brushes,
+      page: page,
+      raster: raster,
+      rasterTile: rasterTile,
+      imageTokens: imageTokens,
+      readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
+      revealedSig: revealedSig,
+      revealedCount: revealedTapeIds.length,
+    );
+    final cached = _pictureCache[page.id];
+    if (cached != null && cached.key == key) {
+      return cached.picture;
+    }
+    cached?.picture.dispose();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    paintPagedContent(
+      canvas,
+      document: controller.meta,
+      page: page,
+      images: images,
+      raster: raster,
+      rasterTile: rasterTile,
+      paintBackground: true,
+      paintStrokes: true,
+      readingTheme: controller.readingTheme,
+      paperTone: controller.paperTone,
+      revealedTapeIds: revealedTapeIds,
+    );
+    final recorded = recorder.endRecording();
+    _pictureCache[page.id] = (key: key, picture: recorded);
+    return recorded;
   }
 
   void _onTransformChanged() {
     final s = _transform.value.getMaxScaleOnAxis();
     if ((s - _zoom).abs() > 0.01) {
       _zoom = s;
+      _scheduleSettledZoomTiles();
     }
     final nextZoomed = s > 1.05;
     if (nextZoomed != _isZoomed && mounted) {
@@ -150,6 +348,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   void resetZoom() {
     _transform.value = Matrix4.identity();
     _zoom = 1.0;
+    _clearZoomTiles();
     if (_isZoomed && mounted) {
       setState(() => _isZoomed = false);
     } else {
@@ -161,6 +360,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     final next = (_zoom * factor).clamp(1.0, 4.0);
     _transform.value = Matrix4.diagonal3Values(next, next, 1.0);
     _zoom = next;
+    _scheduleSettledZoomTiles();
     final nextZoomed = next > 1.05;
     if (nextZoomed != _isZoomed && mounted) {
       setState(() => _isZoomed = nextZoomed);
@@ -205,11 +405,13 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       _lastSpreadRight = right;
       resetZoom();
     }
+    final activeIds = <String>{};
     final keepIds = <String>{};
     final visibleModels = <PageModel>[];
     for (final idx in [pair.left, pair.right]) {
       if (idx == null || idx < 0 || idx >= controller.pages.length) continue;
       final summary = controller.pages[idx];
+      activeIds.add(summary.id);
       keepIds.add(summary.id);
       _ensurePageLoaded(summary);
       final model = _loadedById[summary.id];
@@ -236,6 +438,14 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     }
     if (visibleModels.isNotEmpty) {
       controller.retainSpreadPages(visibleModels);
+    }
+    _evictPicturesNotIn(activeIds);
+    final staleTiles = <String>[
+      for (final id in _zoomTiles.keys)
+        if (!activeIds.contains(id)) id,
+    ];
+    for (final id in staleTiles) {
+      _zoomTiles.remove(id)?.dispose();
     }
     if (_loadedById.length > 8) {
       _loadedById.removeWhere((id, _) => !keepIds.contains(id));
@@ -331,13 +541,25 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       slotSize.width / pageSize.width,
       slotSize.height / pageSize.height,
     );
+    _slotScaleByPageId[page.id] = scale;
     final renderW = pageSize.width * scale;
     final renderH = pageSize.height * scale;
     final BookRasterPage? raster =
         (controller.meta.isBook && !page.isNotePage)
         ? controller.readerRasterForPage(page.id)
         : null;
+    final BookRasterTile? zoomTile =
+        (controller.meta.isBook && !page.isNotePage)
+        ? _zoomTiles[page.id]
+        : null;
     final revealedSnapshot = Set<String>.of(controller.revealedTapeIds);
+    final picture = _pictureFor(
+      page,
+      _resolveImages(page),
+      raster,
+      zoomTile,
+      revealedSnapshot,
+    );
 
     return GestureDetector(
       key: ValueKey('spread-page-$pageIndex'),
@@ -375,62 +597,59 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         }
         widget.onReaderChromeToggle();
       },
-      child: Container(
-        width: renderW,
-        height: renderH,
-        decoration: BoxDecoration(
-          color: controller.readingTheme.pageBackdropColor,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CustomPaint(
-              size: Size(renderW, renderH),
-              painter: _SpreadPagePainter(
-                document: controller.meta,
-                page: page,
-                scale: scale,
-                images: _resolveImages(page),
-                raster: raster,
-                readingTheme: controller.readingTheme,
-                paperTone: controller.paperTone,
-                revealedTapeIds: revealedSnapshot,
+      child: RepaintBoundary(
+        child: Container(
+          width: renderW,
+          height: renderH,
+          decoration: BoxDecoration(
+            color: controller.readingTheme.pageBackdropColor,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.14),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
               ),
-            ),
-            if (hasNeighbor)
-              Positioned(
-                top: 0,
-                bottom: 0,
-                left: isLeftSide ? null : 0,
-                right: isLeftSide ? 0 : null,
-                width: 14,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: isLeftSide
-                            ? Alignment.centerLeft
-                            : Alignment.centerRight,
-                        end: isLeftSide
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.10),
-                        ],
+            ],
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomPaint(
+                size: Size(renderW, renderH),
+                painter: _SpreadPagePainter(
+                  picture: picture,
+                  scale: scale,
+                  margins: page.margins,
+                ),
+              ),
+              if (hasNeighbor)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  left: isLeftSide ? null : 0,
+                  right: isLeftSide ? 0 : null,
+                  width: 14,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: isLeftSide
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          end: isLeftSide
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.10),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -438,6 +657,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
 
   @override
   Widget build(BuildContext context) {
+    _devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final pair = spreadPagesFor(
       controller.pageIndex,
       controller.pages.length,
@@ -516,53 +736,93 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   }
 }
 
-class _SpreadPagePainter extends CustomPainter {
-  _SpreadPagePainter({
-    required this.document,
+class _SpreadSceneKey {
+  _SpreadSceneKey({
+    required this.kind,
+    required this.paper,
+    required this.brushes,
     required this.page,
-    required this.scale,
-    required this.images,
     required this.raster,
+    required this.rasterTile,
+    required this.imageTokens,
     required this.readingTheme,
     required this.paperTone,
-    required this.revealedTapeIds,
+    required this.revealedSig,
+    required this.revealedCount,
   });
 
-  final DocumentMeta document;
+  final DocumentKind kind;
+  final PaperSpec paper;
+  final BrushSettings brushes;
   final PageModel page;
-  final double scale;
-  final Map<String, ui.Image> images;
   final BookRasterPage? raster;
+  final BookRasterTile? rasterTile;
+  final List<String> imageTokens;
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
-  final Set<String> revealedTapeIds;
+  final int revealedSig;
+  final int revealedCount;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _SpreadSceneKey) return false;
+    if (kind != other.kind ||
+        readingTheme != other.readingTheme ||
+        paperTone != other.paperTone ||
+        revealedSig != other.revealedSig ||
+        revealedCount != other.revealedCount ||
+        !identical(paper, other.paper) ||
+        !identical(brushes, other.brushes) ||
+        !identical(page, other.page) ||
+        !identical(raster, other.raster) ||
+        !identical(rasterTile, other.rasterTile)) {
+      return false;
+    }
+    return listEquals(imageTokens, other.imageTokens);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    kind,
+    identityHashCode(paper),
+    identityHashCode(brushes),
+    identityHashCode(page),
+    identityHashCode(raster),
+    identityHashCode(rasterTile),
+    Object.hashAll(imageTokens),
+    readingTheme,
+    paperTone,
+    revealedSig,
+    revealedCount,
+  );
+}
+
+class _SpreadPagePainter extends CustomPainter {
+  _SpreadPagePainter({
+    required this.picture,
+    required this.scale,
+    this.margins = PageMargins.zero,
+  });
+
+  final ui.Picture picture;
+  final double scale;
+  final PageMargins margins;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(scale);
-    paintPagedContent(
-      canvas,
-      document: document,
-      page: page,
-      images: images,
-      raster: raster,
-      paintBackground: true,
-      paintStrokes: true,
-      readingTheme: readingTheme,
-      paperTone: paperTone,
-      revealedTapeIds: revealedTapeIds,
-    );
+    if (!margins.isZero) {
+      canvas.translate(margins.left, margins.top);
+    }
+    canvas.drawPicture(picture);
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _SpreadPagePainter old) =>
-      old.page != page ||
+      !identical(old.picture, picture) ||
       old.scale != scale ||
-      old.raster != raster ||
-      old.readingTheme != readingTheme ||
-      old.paperTone != paperTone ||
-      !setEquals(old.revealedTapeIds, revealedTapeIds) ||
-      !mapEquals(old.images, images);
+      old.margins != margins;
 }

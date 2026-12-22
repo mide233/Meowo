@@ -1,0 +1,15 @@
+{
+  global:
+    meowo_core_version;
+    meowo_workspace_open;
+    meowo_workspace_open_ex;
+    meowo_workspace_close;
+    meowo_invoke;
+    meowo_render_book_page_rgba;
+    meowo_get_page_packed;
+    meowo_save_document_packed;
+    meowo_free;
+    meowo_buffer_free;
+  local:
+    *;
+};

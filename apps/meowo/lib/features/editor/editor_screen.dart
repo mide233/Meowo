@@ -669,7 +669,7 @@ class EditorScreenState extends State<EditorScreen>
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return ListenableBuilder(
-      listenable: controller,
+      listenable: controller.chromeNotifier,
       builder: (context, _) {
         final page = controller.page;
         if (controller.loading && page == null) {
@@ -1137,6 +1137,7 @@ class EditorScreenState extends State<EditorScreen>
               controller: controller,
               tab: _navPanelTab,
               docked: true,
+              active: open,
               onTabChanged: _rememberNavTab,
               onSelectPage: (index) => unawaited(_navigateToPage(index)),
               onOpenMemo: (memoId) => unawaited(

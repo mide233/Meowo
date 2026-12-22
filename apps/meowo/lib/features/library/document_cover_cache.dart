@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
+import '../../data/render_worker.dart';
 import '../../data/repository.dart';
 import '../editor/book_raster.dart';
 import '../editor/page_painter.dart';
@@ -14,13 +15,15 @@ import '../editor/page_painter.dart';
 /// Bounded LRU cache of real page-1 cover previews (`ui.Image`) for library
 /// bookshelf cards.
 ///
-/// - For unencrypted PDF/EPUB books, renders Page 0 directly from the native
-///   MuPDF RGBA session cache via [MeowoRepository.renderBookPageRgba] (zero
-///   temp files, zero PNG re-encoding).
-/// - For paged/infinite notes, paints Page 0 (paper template + Markdown body +
-///   strokes) into a crisp miniature `ui.Image`.
-/// - Gracefully swallows errors from mock repositories or corrupt documents so
-///   cards smoothly show the MD3 placeholder cover without throwing.
+/// - Exposes per-document [notifierFor] (`ValueNotifier<ui.Image?>`) so each
+///   Library card rebuilds ONLY when its own cover finishes decoding (zero
+///   O(N²) full-grid rebuild storms), while still extending [ChangeNotifier]
+///   for backward compatibility.
+/// - For unencrypted PDF/EPUB books, renders Page 0 in the low-priority lane
+///   of [NativeRenderWorker] so foreground book page renders always preempt
+///   background Library covers.
+/// - For paged/infinite notes, schedules Page 0 loading and miniature
+///   rasterization at [Priority.idle] so Library scrolling stays smooth.
 class DocumentCoverCache extends ChangeNotifier {
   DocumentCoverCache({
     required this.repository,
@@ -33,6 +36,8 @@ class DocumentCoverCache extends ChangeNotifier {
   final int maxConcurrent;
 
   final LinkedHashMap<String, ui.Image> _cache = LinkedHashMap();
+  final Map<String, String> _activeKeyByDocId = {};
+  final Map<String, ValueNotifier<ui.Image?>> _notifiers = {};
   final List<ui.Image> _retired = [];
   final List<Timer> _retireTimers = [];
   final Set<String> _inFlight = {};
@@ -60,6 +65,35 @@ class DocumentCoverCache extends ChangeNotifier {
 
   static String cacheKeyFor(DocumentSummary doc) =>
       '${doc.id}:${doc.updatedAt}:${doc.pageCount}';
+
+  ui.Image? _currentImageForDocId(String docId) {
+    final activeKey = _activeKeyByDocId[docId];
+    if (activeKey == null) return null;
+    return _cache[activeKey];
+  }
+
+  /// Returns a per-document [ValueNotifier] that updates only when [docId]'s
+  /// cover image is decoded or evicted, avoiding full-grid rebuilds.
+  ValueNotifier<ui.Image?> notifierFor(String docId) {
+    return _notifiers.putIfAbsent(
+      docId,
+      () => ValueNotifier<ui.Image?>(_currentImageForDocId(docId)),
+    );
+  }
+
+  void _pruneEvictedNotifier(String evictedKey) {
+    final sep = evictedKey.indexOf(':');
+    final docId = sep > 0 ? evictedKey.substring(0, sep) : evictedKey;
+    if (_activeKeyByDocId[docId] != evictedKey) return;
+    _activeKeyByDocId.remove(docId);
+    final notifier = _notifiers[docId];
+    if (notifier == null) return;
+    notifier.value = null;
+    if (!notifier.hasListeners) {
+      _notifiers.remove(docId);
+      notifier.dispose();
+    }
+  }
 
   ui.Image? peek(DocumentSummary doc) {
     final key = cacheKeyFor(doc);
@@ -93,16 +127,22 @@ class DocumentCoverCache extends ChangeNotifier {
     }
   }
 
+  Future<T> _scheduleIdle<T>(T Function() task) {
+    return Future<T>.microtask(task);
+  }
+
   Future<void> _loadOne(DocumentSummary doc, String key) async {
     ui.Image? image;
     try {
       if (doc.kind == DocumentKind.book) {
         if (repository.supportsNativeRgbaRender) {
           try {
-            final rendered = await repository.renderBookPageRgba(
-              doc.id,
-              0,
-              scale: 0.45,
+            final rendered = await NativeRenderWorker.runWithLowPriority(
+              () => repository.renderBookPageRgba(
+                doc.id,
+                0,
+                scale: 0.45,
+              ),
             );
             if (rendered != null && !_disposed) {
               image = await decodeRgbaImage(
@@ -119,9 +159,25 @@ class DocumentCoverCache extends ChangeNotifier {
           image = await _loadBookSnapshotCover(doc);
         }
       } else {
-        final page = repository.getPage(doc.id, pageIndex: 0);
-        if (!_disposed) {
-          image = await _renderNoteCover(doc, page);
+        final page = await _scheduleIdle(
+          () => _disposed ? null : repository.getPage(doc.id, pageIndex: 0),
+        );
+        if (page != null && !_disposed) {
+          final picture = await _scheduleIdle(
+            () => _disposed ? null : _recordNoteCoverPicture(doc, page),
+          );
+          if (picture != null) {
+            try {
+              if (!_disposed) {
+                image = await picture.picture.toImage(
+                  picture.width,
+                  picture.height,
+                );
+              }
+            } finally {
+              picture.picture.dispose();
+            }
+          }
         }
       }
     } catch (_) {
@@ -141,10 +197,14 @@ class DocumentCoverCache extends ChangeNotifier {
           _retireImage(_cache.remove(stale));
         }
         _cache[key] = image;
+        _activeKeyByDocId[doc.id] = key;
         while (_cache.length > maxEntries) {
           final oldestKey = _cache.keys.first;
-          _retireImage(_cache.remove(oldestKey));
+          final evicted = _cache.remove(oldestKey);
+          _pruneEvictedNotifier(oldestKey);
+          _retireImage(evicted);
         }
+        _notifiers[doc.id]?.value = image;
         notifyListeners();
       } else {
         _failed.add(key);
@@ -154,7 +214,10 @@ class DocumentCoverCache extends ChangeNotifier {
   }
 
   Future<ui.Image?> _loadBookSnapshotCover(DocumentSummary doc) async {
-    final page = repository.getPage(doc.id, pageIndex: 0);
+    final page = await _scheduleIdle(
+      () => _disposed ? null : repository.getPage(doc.id, pageIndex: 0),
+    );
+    if (page == null || _disposed) return null;
     final assetId = page.sourceAssetId;
     if (assetId == null || assetId.isEmpty) return null;
     Directory? tempDir;
@@ -199,12 +262,12 @@ class DocumentCoverCache extends ChangeNotifier {
     }
   }
 
-  Future<ui.Image?> _renderNoteCover(
+  ({ui.Picture picture, int width, int height}) _recordNoteCoverPicture(
     DocumentSummary summary,
     PageModel page,
-  ) async {
-    final targetW = 240;
-    final targetH = 310;
+  ) {
+    const targetW = 240;
+    const targetH = 310;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     final meta = DocumentMeta(
@@ -247,34 +310,23 @@ class DocumentCoverCache extends ChangeNotifier {
         paintBackground: true,
         paintStrokes: true,
       );
-    } else {
-      final pw = math.max(1.0, page.width);
-      final ph = math.max(1.0, page.height);
-      final scale = math.min(targetW / pw, targetH / ph);
-      final outW = math.max(1, (pw * scale).round());
-      final outH = math.max(1, (ph * scale).round());
-      canvas.scale(scale);
-      paintPagedContent(
-        canvas,
-        document: meta,
-        page: page,
-        images: const {},
-        paintBackground: true,
-        paintStrokes: true,
-      );
-      final picture = recorder.endRecording();
-      try {
-        return await picture.toImage(outW, outH);
-      } finally {
-        picture.dispose();
-      }
+      return (picture: recorder.endRecording(), width: targetW, height: targetH);
     }
-    final picture = recorder.endRecording();
-    try {
-      return await picture.toImage(targetW, targetH);
-    } finally {
-      picture.dispose();
-    }
+    final pw = math.max(1.0, page.width);
+    final ph = math.max(1.0, page.height);
+    final scale = math.min(targetW / pw, targetH / ph);
+    final outW = math.max(1, (pw * scale).round());
+    final outH = math.max(1, (ph * scale).round());
+    canvas.scale(scale);
+    paintPagedContent(
+      canvas,
+      document: meta,
+      page: page,
+      images: const {},
+      paintBackground: true,
+      paintStrokes: true,
+    );
+    return (picture: recorder.endRecording(), width: outW, height: outH);
   }
 
   @override
@@ -290,6 +342,11 @@ class DocumentCoverCache extends ChangeNotifier {
       img.dispose();
     }
     _retired.clear();
+    for (final notifier in _notifiers.values) {
+      notifier.dispose();
+    }
+    _notifiers.clear();
+    _activeKeyByDocId.clear();
     for (final img in _cache.values) {
       img.dispose();
     }

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
@@ -48,6 +50,72 @@ class MeowoRichMarkdownView extends StatelessWidget {
     }
   }
 
+  static final RegExp _kInteractiveTaskRe = RegExp(
+    r'^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]',
+    multiLine: true,
+  );
+  static const int _kSegmentCacheCapacity = 128;
+  static final LinkedHashMap<
+    ({String data, bool extractTasks, bool wikiLinks}),
+    List<_RichSegment>
+  > _segmentCache = LinkedHashMap();
+
+  static List<_RichSegment> _cachedSegments(
+    String data, {
+    required bool extractTasks,
+    required bool wikiLinks,
+  }) {
+    final key = (data: data, extractTasks: extractTasks, wikiLinks: wikiLinks);
+    final hit = _segmentCache.remove(key);
+    if (hit != null) {
+      _segmentCache[key] = hit;
+      return hit;
+    }
+    final rawSegments = _splitRichSegments(
+      data,
+      extractTasks: extractTasks,
+    );
+    final prepared = List<_RichSegment>.unmodifiable([
+      for (final seg in rawSegments)
+        switch (seg) {
+          _MathBlockSegment() => seg,
+          _TaskLineSegment(
+            :final taskIndex,
+            :final lineIndex,
+            :final checked,
+            :final label,
+          ) =>
+            () {
+              final displayLabel = _replaceInlineMathOutsideCode(label);
+              final wikiLabel = (wikiLinks && displayLabel.contains('[['))
+                  ? replaceWikiLinksForDisplay(displayLabel)
+                  : null;
+              return _TaskLineSegment(
+                taskIndex: taskIndex,
+                lineIndex: lineIndex,
+                checked: checked,
+                label: label,
+                displayLabel: displayLabel,
+                wikiLabel: wikiLabel,
+              );
+            }(),
+          _MarkdownSegment(:final markdown) => () {
+            var rendered = markdown;
+            if (wikiLinks && rendered.contains('[[')) {
+              rendered = replaceWikiLinksForDisplay(rendered);
+            }
+            rendered = _replaceInlineMathOutsideCode(rendered);
+            return _MarkdownSegment(rendered);
+          }(),
+        },
+    ]);
+    _segmentCache[key] = prepared;
+    if (_segmentCache.length > _kSegmentCacheCapacity) {
+      _segmentCache.remove(_segmentCache.keys.first);
+    }
+    return prepared;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -57,9 +125,7 @@ class MeowoRichMarkdownView extends StatelessWidget {
     final hasMath = data.contains(r'$');
     final hasWikiLinks = onWikiLinkTap != null && data.contains('[[');
     final hasInteractiveTasks =
-        onMarkdownChanged != null &&
-        RegExp(r'^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]', multiLine: true)
-            .hasMatch(data);
+        onMarkdownChanged != null && _kInteractiveTaskRe.hasMatch(data);
 
     // Zero-overhead fast path when plain Markdown without math, wiki-links, or tasks.
     if (!hasMath && !hasWikiLinks && !hasInteractiveTasks) {
@@ -72,9 +138,10 @@ class MeowoRichMarkdownView extends StatelessWidget {
       );
     }
 
-    final segments = _splitRichSegments(
+    final segments = _cachedSegments(
       data,
       extractTasks: hasInteractiveTasks,
+      wikiLinks: onWikiLinkTap != null,
     );
     if (segments.isEmpty) {
       return const SizedBox.shrink();
@@ -126,8 +193,11 @@ class MeowoRichMarkdownView extends StatelessWidget {
           :final lineIndex,
           :final checked,
           :final label,
+          :final displayLabel,
+          :final wikiLabel,
         ):
-        final displayLabel = _replaceInlineMathOutsideCode(label);
+        final effectiveDisplayLabel =
+            displayLabel ?? _replaceInlineMathOutsideCode(label);
         final textStyle = (sheet.p ?? MeowoType.bodyStyle(scheme.onSurface))
             .copyWith(
               color: checked
@@ -160,31 +230,24 @@ class MeowoRichMarkdownView extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: (onWikiLinkTap != null && displayLabel.contains('[['))
+                  child: (onWikiLinkTap != null && wikiLabel != null)
                       ? MarkdownBody(
-                          data: replaceWikiLinksForDisplay(displayLabel),
+                          data: wikiLabel,
                           shrinkWrap: true,
                           selectable: false,
                           softLineBreak: true,
                           styleSheet: sheet.copyWith(p: textStyle),
                           onTapLink: _handleLinkTap,
                         )
-                      : Text(displayLabel, style: textStyle),
+                      : Text(effectiveDisplayLabel, style: textStyle),
                 ),
               ],
             ),
           ),
         );
       case _MarkdownSegment(:final markdown):
-        // Rewrite [[Wiki-Links]] BEFORE inline $...$ math so titles containing
-        // currency ($5) aren't mangled and math expressions keep raw brackets.
-        var rendered = markdown;
-        if (onWikiLinkTap != null && rendered.contains('[[')) {
-          rendered = replaceWikiLinksForDisplay(rendered);
-        }
-        rendered = _replaceInlineMathOutsideCode(rendered);
         return MarkdownBody(
-          data: rendered,
+          data: markdown,
           shrinkWrap: shrinkWrap,
           selectable: selectable,
           softLineBreak: true,
@@ -379,11 +442,15 @@ final class _TaskLineSegment extends _RichSegment {
     required this.lineIndex,
     required this.checked,
     required this.label,
+    this.displayLabel,
+    this.wikiLabel,
   });
   final int taskIndex;
   final int lineIndex;
   final bool checked;
   final String label;
+  final String? displayLabel;
+  final String? wikiLabel;
 }
 
 final RegExp _kRichFenceOpenRe = RegExp(r'^[ \t]{0,3}(`{3,}|~{3,})');

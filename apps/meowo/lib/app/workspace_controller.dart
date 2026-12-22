@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/errors.dart';
@@ -46,9 +47,12 @@ class WorkspaceController extends ChangeNotifier {
   final List<EditorController> _tabs = [];
   final Set<VoidCallback> _backgroundFlushHooks = <VoidCallback>{};
   final Map<String, ReadingPosition> _readingPositions = {};
+  final Map<String, String> _coverSettings = {};
   final Set<String> _purgedDocumentIds = {};
   final Map<String, DocumentSummary> _knownActiveDocs = {};
   int _workspaceEpoch = 0;
+
+  static const String _coverKeyPrefix = 'cover.';
 
   /// Incremented whenever the underlying workspace database is swapped (e.g.
   /// after an atomic backup restore) so UI caches invalidate cleanly.
@@ -84,6 +88,23 @@ class WorkspaceController extends ChangeNotifier {
   List<EditorController> get tabs => UnmodifiableListView(_tabs);
   Map<String, ReadingPosition> get readingPositions =>
       UnmodifiableMapView(_readingPositions);
+  Map<String, String> get coverSettings => UnmodifiableMapView(_coverSettings);
+  String? coverSettingFor(String documentId) => _coverSettings[documentId];
+
+  void setCoverSetting(String documentId, String? encoded) {
+    if (_disposed || readOnly || documentId.isEmpty) return;
+    final normalized = encoded != null && encoded.trim().isNotEmpty
+        ? encoded
+        : null;
+    repository.setSetting('$_coverKeyPrefix$documentId', normalized);
+    final changed = normalized == null
+        ? _coverSettings.remove(documentId) != null
+        : _coverSettings[documentId] != normalized;
+    if (normalized != null) {
+      _coverSettings[documentId] = normalized;
+    }
+    if (changed) _notifyCatalog();
+  }
   int get allDocumentCount => _allDocumentCount;
   int get favoriteDocumentCount => _favoriteDocumentCount;
   int get trashDocumentCount => _trashDocumentCount;
@@ -139,7 +160,10 @@ class WorkspaceController extends ChangeNotifier {
     } else if (next == HomeSection.memo && !memoController.initialized) {
       memoController.refresh();
     }
-    _notify();
+    _notifyShell();
+    if (next == HomeSection.library) {
+      _flushDeferredCatalogNotify();
+    }
   }
 
   LibraryFilter filter = LibraryFilter.all;
@@ -164,6 +188,22 @@ class WorkspaceController extends ChangeNotifier {
   /// search keystrokes, and import polls do not rebuild MaterialApp.
   final _SignalNotifier _themeLocaleNotifier = _SignalNotifier();
   Listenable get themeLocaleListenable => _themeLocaleNotifier;
+
+  /// Granular listenable for shell/tab/split/section state so catalog updates
+  /// and split-divider drags do not rebuild the whole shell unnecessarily.
+  final _SignalNotifier _shellNotifier = _SignalNotifier();
+  Listenable get shellListenable => _shellNotifier;
+
+  /// Granular listenable for Library catalog (documents, folders, filters,
+  /// reading progress, covers). Deferred while an editor tab is active so
+  /// autosaves do not rebuild offstage Library grids.
+  final _SignalNotifier _catalogNotifier = _SignalNotifier();
+  Listenable get catalogListenable => _catalogNotifier;
+  bool _catalogDirtyWhileInEditor = false;
+
+  /// Dedicated listenable for live split-screen divider dragging so dragging
+  /// never rebuilds `_MeowoShellState`, `_TabsBar`, or offstage `LibraryScreen`.
+  final ValueNotifier<double> splitRatioNotifier = ValueNotifier<double>(0.5);
   final Set<String> _openingDocumentIds = {};
 
   /// Trimmed query of the last successfully applied catalog result. Failed
@@ -203,7 +243,7 @@ class WorkspaceController extends ChangeNotifier {
   void setSplitFocusSecondary(bool value) {
     if (_disposed || !isSplitScreen || splitFocusSecondary == value) return;
     splitFocusSecondary = value;
-    _notify();
+    _notifyShell();
   }
 
   void setSplitRatio(double next, {bool allowEdgeZone = false}) {
@@ -213,7 +253,8 @@ class WorkspaceController extends ChangeNotifier {
         : next.clamp(0.25, 0.75).toDouble();
     if ((clamped - splitRatio).abs() < 0.002) return;
     splitRatio = clamped;
-    _notify();
+    splitRatioNotifier.value = clamped;
+    if (!_disposed) notifyListeners();
   }
 
   /// Commits a split-divider drag: if dragged past extreme edge (< 0.16 or > 0.84),
@@ -230,12 +271,14 @@ class WorkspaceController extends ChangeNotifier {
         splitScreenOpen = false;
         splitFocusSecondary = false;
         splitRatio = 0.5;
+        splitRatioNotifier.value = 0.5;
         keep.ensureForegroundResources();
-        _notify();
+        _notifyShell();
       } else {
         await closeSplitScreenAsync();
         splitRatio = 0.5;
-        _notify();
+        splitRatioNotifier.value = 0.5;
+        _notifyShell();
       }
       return;
     }
@@ -243,12 +286,14 @@ class WorkspaceController extends ChangeNotifier {
       // Crushed right pane -> keep left pane full screen.
       await closeSplitScreenAsync();
       splitRatio = 0.5;
-      _notify();
+      splitRatioNotifier.value = 0.5;
+      _notifyShell();
       return;
     }
     if (splitRatio < 0.25 || splitRatio > 0.75) {
       splitRatio = splitRatio.clamp(0.25, 0.75).toDouble();
-      _notify();
+      splitRatioNotifier.value = splitRatio;
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -264,7 +309,7 @@ class WorkspaceController extends ChangeNotifier {
     if (closing != null && !closing.isDisposed) {
       unawaited(closing.flush());
     }
-    _notify();
+    _notifyShell();
   }
 
   Future<void> closeSplitScreenAsync() async {
@@ -276,7 +321,7 @@ class WorkspaceController extends ChangeNotifier {
     secondaryTab = null;
     splitScreenOpen = false;
     splitFocusSecondary = false;
-    _notify();
+    _notifyShell();
   }
 
   void swapSplitPanes() {
@@ -285,7 +330,7 @@ class WorkspaceController extends ChangeNotifier {
     activeTab = secondaryTab;
     secondaryTab = tmp;
     splitFocusSecondary = !splitFocusSecondary;
-    _notify();
+    _notifyShell();
   }
 
   void openInSplitScreen(EditorController tab) {
@@ -302,7 +347,7 @@ class WorkspaceController extends ChangeNotifier {
       secondaryTab = tab;
       tab.ensureForegroundResources();
     }
-    _notify();
+    _notifyShell();
   }
 
   /// Opens (or focuses an already-open tab for) [documentId] directly into the
@@ -313,7 +358,7 @@ class WorkspaceController extends ChangeNotifier {
     if (secondaryTab?.documentId == documentId) {
       splitScreenOpen = true;
       splitFocusSecondary = true;
-      _notify();
+      _notifyShell();
       return;
     }
     final prevSecondary = secondaryTab;
@@ -331,7 +376,7 @@ class WorkspaceController extends ChangeNotifier {
       secondaryTab = existing;
       existing.ensureForegroundResources();
       splitFocusSecondary = true;
-      _notify();
+      _notifyShell();
       return;
     }
     final opened = repository.openDocument(documentId);
@@ -347,7 +392,7 @@ class WorkspaceController extends ChangeNotifier {
     secondaryTab = controller;
     controller.ensureForegroundResources();
     splitFocusSecondary = true;
-    _notify();
+    _notifyShell();
   }
 
   /// Explicitly creates a new document requested by the user inside the empty
@@ -382,7 +427,7 @@ class WorkspaceController extends ChangeNotifier {
     secondaryTab = controller;
     controller.ensureForegroundResources();
     splitFocusSecondary = true;
-    _notify();
+    _notifyShell();
     unawaited(refresh(reloadReadingProgress: false));
   }
 
@@ -405,7 +450,10 @@ class WorkspaceController extends ChangeNotifier {
       secondaryTab = null;
       splitFocusSecondary = true;
     }
-    _notify();
+    _notifyShell();
+    if (secondaryTab == null) {
+      _flushDeferredCatalogNotify();
+    }
   }
 
   /// Releases heavy GPU raster/vector/thumbnail caches on tabs that are not
@@ -444,9 +492,112 @@ class WorkspaceController extends ChangeNotifier {
   ReadingPosition? readingPositionFor(String documentId) =>
       _readingPositions[documentId];
 
-  Future<void> initialize() async {
+  /// Fast synchronous pre-Frame-1 setup: loads workspace metadata & theme/locale
+  /// preferences so Frame 1 renders immediately without blocking on multi-step
+  /// catalog/settings isolate queries. Pair with [bootstrapAsync].
+  void prepareSync() {
     info = repository.workspaceInfo();
     _loadPreferences();
+    if (!_catalogInitialized) {
+      loading = true;
+    }
+  }
+
+  /// Hydrates folders, documents, reading positions, and `cover.*` settings in
+  /// a single batched background worker call (`workspace_bootstrap`), falling
+  /// back to [refresh] if unavailable.
+  Future<void> bootstrapAsync() async {
+    if (_disposed) return;
+    final catalogGeneration = ++_catalogGeneration;
+    final readingGeneration = ++_readingProgressGeneration;
+    final requestSort = switch (sort) {
+      LibrarySort.updated => 'updated',
+      LibrarySort.opened => 'opened',
+      LibrarySort.created => 'created',
+      LibrarySort.title => 'title',
+    };
+    try {
+      final boot = await repository.workspaceBootstrapAsync(sort: requestSort);
+      if (_disposed || catalogGeneration != _catalogGeneration) return;
+      final rawInfo = boot['info'];
+      if (rawInfo is Map) {
+        info = WorkspaceInfo.fromJson(asMap(rawInfo));
+      }
+      final rawFolders = boot['folders'];
+      final rawDocs = boot['documents'];
+      if (rawFolders is! List || rawDocs is! List) {
+        await refresh();
+        return;
+      }
+      final parsedFolders = [
+        for (final item in rawFolders) FolderInfo.fromJson(asMap(item)),
+      ];
+      final parsedDocs = _mergeOpenDocumentMeta([
+        for (final item in rawDocs) DocumentSummary.fromJson(asMap(item)),
+      ]);
+      final rawSettings = boot['settings'];
+      final settingsMap = <String, String>{};
+      if (rawSettings is Map) {
+        for (final entry in rawSettings.entries) {
+          if (entry.key is String && entry.value is String) {
+            settingsMap[entry.key as String] = entry.value as String;
+          }
+        }
+      }
+      final nextCovers = _decodeCoverSettings(settingsMap);
+      final rawCovers = boot['covers'];
+      if (rawCovers is Map) {
+        for (final entry in rawCovers.entries) {
+          if (entry.key is String &&
+              entry.value is String &&
+              (entry.value as String).trim().isNotEmpty &&
+              !_purgedDocumentIds.contains(entry.key)) {
+            nextCovers.putIfAbsent(
+              entry.key as String,
+              () => entry.value as String,
+            );
+          }
+        }
+      }
+      _loadedFilter = filter;
+      _loadedFolderId = selectedFolderId;
+      _catalogInitialized = true;
+      _documents
+        ..clear()
+        ..addAll(parsedDocs);
+      _folders
+        ..clear()
+        ..addAll(parsedFolders);
+      _catalogQuery = query.trim();
+      _updateCatalogCounts(
+        isFullActiveQuery:
+            filter == LibraryFilter.all &&
+            selectedFolderId == null &&
+            query.trim().isEmpty,
+        isFullTrashQuery:
+            filter == LibraryFilter.trash && query.trim().isEmpty,
+        reloadSummary: true,
+      );
+      if (readingGeneration == _readingProgressGeneration) {
+        _readingPositions
+          ..clear()
+          ..addAll(_decodeReadingPositions(settingsMap));
+        _coverSettings
+          ..clear()
+          ..addAll(nextCovers);
+      }
+      error = null;
+      errorObject = null;
+      loading = false;
+      _notifyAll();
+    } catch (_) {
+      if (_disposed || catalogGeneration != _catalogGeneration) return;
+      await refresh();
+    }
+  }
+
+  Future<void> initialize() async {
+    prepareSync();
     await refresh();
   }
 
@@ -465,9 +616,45 @@ class WorkspaceController extends ChangeNotifier {
     };
   }
 
-  void _notify() {
-    if (!_disposed) notifyListeners();
+  bool get _shouldDeferCatalogNotify =>
+      activeTab != null && !(splitScreenOpen && secondaryTab == null) && !importing;
+
+  void _flushDeferredCatalogNotify() {
+    if (_disposed || !_catalogDirtyWhileInEditor) return;
+    _catalogDirtyWhileInEditor = false;
+    _catalogNotifier.emit();
   }
+
+  void _notifyShell() {
+    if (_disposed) return;
+    _shellNotifier.emit();
+    notifyListeners();
+  }
+
+  void _notifyCatalog() {
+    if (_disposed) return;
+    if (_shouldDeferCatalogNotify) {
+      _catalogDirtyWhileInEditor = true;
+    } else {
+      _catalogDirtyWhileInEditor = false;
+      _catalogNotifier.emit();
+    }
+    notifyListeners();
+  }
+
+  void _notifyAll() {
+    if (_disposed) return;
+    _shellNotifier.emit();
+    if (_shouldDeferCatalogNotify) {
+      _catalogDirtyWhileInEditor = true;
+    } else {
+      _catalogDirtyWhileInEditor = false;
+      _catalogNotifier.emit();
+    }
+    notifyListeners();
+  }
+
+  void _notify() => _notifyAll();
 
   Future<void> refresh({
     bool reloadFolders = true,
@@ -496,7 +683,7 @@ class WorkspaceController extends ChangeNotifier {
       loading = true;
       error = null;
       errorObject = null;
-      if (!wasLoading || previousError != null) _notify();
+      if (!wasLoading || previousError != null) _notifyCatalog();
     }
 
     // Fetch documents and folders in short-lived read-only worker isolates and
@@ -569,7 +756,7 @@ class WorkspaceController extends ChangeNotifier {
     if (!reloadReadingProgress) {
       final wasBusy = loading;
       loading = false;
-      if (catalogChanged || wasBusy) _notify();
+      if (catalogChanged || wasBusy) _notifyCatalog();
       return;
     }
 
@@ -578,10 +765,21 @@ class WorkspaceController extends ChangeNotifier {
       // await refresh (startup, direct refresh) see a consistent snapshot.
       final generation = ++_readingProgressGeneration;
       Map<String, ReadingPosition>? decoded;
+      Map<String, String>? decodedCovers;
       try {
         final raw = await repository.listSettings(prefix: readingKeyPrefix);
         if (!_disposed && generation == _readingProgressGeneration) {
           decoded = _decodeReadingPositions(raw);
+          try {
+            final rawCovers = await repository.listSettings(
+              prefix: _coverKeyPrefix,
+            );
+            if (!_disposed && generation == _readingProgressGeneration) {
+              decodedCovers = _decodeCoverSettings(rawCovers);
+            }
+          } catch (_) {
+            // Keep existing cover cache on transient read failure.
+          }
         }
       } catch (_) {
         if (!_disposed && generation == _readingProgressGeneration) {
@@ -596,11 +794,20 @@ class WorkspaceController extends ChangeNotifier {
           ..addAll(decoded);
         readingChanged = true;
       }
+      var coversChanged = false;
+      if (decodedCovers != null && !mapEquals(_coverSettings, decodedCovers)) {
+        _coverSettings
+          ..clear()
+          ..addAll(decodedCovers);
+        coversChanged = true;
+      }
       final wasBusy = loading;
       if (catalogGeneration == _catalogGeneration) {
         loading = false;
       }
-      if (catalogChanged || readingChanged || wasBusy) _notify();
+      if (catalogChanged || readingChanged || coversChanged || wasBusy) {
+        _notifyCatalog();
+      }
       return;
     }
 
@@ -611,23 +818,40 @@ class WorkspaceController extends ChangeNotifier {
     final wasBusy = loading;
     loading = false;
     if (catalogChanged || readingSynced || wasBusy) {
-      _notify();
+      _notifyCatalog();
     }
     final generation = ++_readingProgressGeneration;
     try {
       final raw = await repository.listSettings(prefix: readingKeyPrefix);
       if (_disposed || generation != _readingProgressGeneration) return;
       final decoded = _decodeReadingPositions(raw);
-      if (_sameReadingPositions(_readingPositions, decoded)) return;
-      _readingPositions
-        ..clear()
-        ..addAll(decoded);
-      _notify();
+      var changed = false;
+      if (!_sameReadingPositions(_readingPositions, decoded)) {
+        _readingPositions
+          ..clear()
+          ..addAll(decoded);
+        changed = true;
+      }
+      try {
+        final rawCovers = await repository.listSettings(prefix: _coverKeyPrefix);
+        if (!_disposed && generation == _readingProgressGeneration) {
+          final decodedCovers = _decodeCoverSettings(rawCovers);
+          if (!mapEquals(_coverSettings, decodedCovers)) {
+            _coverSettings
+              ..clear()
+              ..addAll(decodedCovers);
+            changed = true;
+          }
+        }
+      } catch (_) {
+        // Keep existing cover cache on transient read failure.
+      }
+      if (changed) _notifyCatalog();
     } catch (_) {
       if (_disposed || generation != _readingProgressGeneration) return;
       if (_readingPositions.isNotEmpty) {
         _readingPositions.clear();
-        _notify();
+        _notifyCatalog();
       }
     }
   }
@@ -772,6 +996,20 @@ class WorkspaceController extends ChangeNotifier {
     return decoded;
   }
 
+  /// Extracts `cover.<docId>` workspace settings into a map keyed by document ID.
+  Map<String, String> _decodeCoverSettings(Map<String, String> raw) {
+    final decoded = <String, String>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (!key.startsWith(_coverKeyPrefix)) continue;
+      final documentId = key.substring(_coverKeyPrefix.length);
+      if (documentId.isEmpty || _purgedDocumentIds.contains(documentId)) continue;
+      if (entry.value.trim().isEmpty) continue;
+      decoded[documentId] = entry.value;
+    }
+    return decoded;
+  }
+
   Future<void> setFilter(LibraryFilter value) async {
     if (filter == value &&
         selectedFolderId == null &&
@@ -782,7 +1020,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     filter = value;
     selectedFolderId = null;
-    _notify();
+    _notifyCatalog();
     await refresh(
       reloadFolders: false,
       reloadReadingProgress: false,
@@ -799,7 +1037,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     selectedFolderId = id;
     if (id != null && filter != LibraryFilter.all) filter = LibraryFilter.all;
-    _notify();
+    _notifyCatalog();
     await refresh(
       reloadFolders: false,
       reloadReadingProgress: false,
@@ -866,11 +1104,23 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void _onDocumentMetaChanged(DocumentMeta meta) {
+    var titleChanged = false;
     final index = _documents.indexWhere((doc) => doc.id == meta.id);
     if (index >= 0) {
+      if (_documents[index].title != meta.title) titleChanged = true;
       _documents[index] = _summaryWithMeta(_documents[index], meta);
     }
-    _notify();
+    final known = _knownActiveDocs[meta.id];
+    if (known != null) {
+      if (known.title != meta.title) titleChanged = true;
+      _knownActiveDocs[meta.id] = _summaryWithMeta(known, meta);
+    }
+    // Only notify shell/tab-bar when a document title changed; routine autosave
+    // timestamp bumps never rebuild _MeowoShellState, _TabsBar, or offstage Library.
+    if (titleChanged && !_disposed) {
+      _shellNotifier.emit();
+    }
+    _notifyCatalog();
   }
 
   DocumentSummary _summaryWithMeta(DocumentSummary base, DocumentMeta meta) {
@@ -935,7 +1185,7 @@ class WorkspaceController extends ChangeNotifier {
     if (identical(secondaryTab, controller)) secondaryTab = null;
     activeTab = controller;
     controller.ensureForegroundResources();
-    _notify();
+    _notifyShell();
   }
 
   Future<void> createDocument({
@@ -968,6 +1218,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     _tabs.add(controller);
     activeTab = controller;
+    _notifyShell();
     await refresh(reloadReadingProgress: false);
   }
 
@@ -1002,7 +1253,7 @@ class WorkspaceController extends ChangeNotifier {
       }
       _tabs.add(controller);
       activeTab = controller;
-      _notify();
+      _notifyShell();
     } finally {
       _openingDocumentIds.remove(id);
     }
@@ -1107,7 +1358,7 @@ class WorkspaceController extends ChangeNotifier {
     } else if (!identical(activeTab, target)) {
       secondaryTab = target;
     }
-    _notify();
+    _notifyShell();
     if (focusNormalizedRegion != null && focusNormalizedRegion.isFinite) {
       target.pulseRegionFocus(target.pageIndex, focusNormalizedRegion);
     }
@@ -1257,7 +1508,7 @@ class WorkspaceController extends ChangeNotifier {
     } else if (!openedInSplit) {
       releaseBackgroundTabResources();
     }
-    _notify();
+    _notifyShell();
     unawaited(refresh(reloadReadingProgress: false));
     return openedInSplit;
   }
@@ -1649,7 +1900,7 @@ class WorkspaceController extends ChangeNotifier {
         }
         secondaryTab = tab;
         tab.ensureForegroundResources();
-        _notify();
+        _notifyShell();
         return;
       }
     }
@@ -1738,7 +1989,8 @@ class WorkspaceController extends ChangeNotifier {
     splitScreenOpen = false;
     splitFocusSecondary = false;
     _syncReadingPositions(syncIds);
-    _notify();
+    _notifyShell();
+    _flushDeferredCatalogNotify();
     await refresh(
       awaitReadingProgress: false,
       syncReadingDocumentIds: syncIds,
@@ -1770,7 +2022,10 @@ class WorkspaceController extends ChangeNotifier {
     }
     tab.dispose();
     _syncReadingPositions(syncIds);
-    _notify();
+    _notifyShell();
+    if (activeTab == null) {
+      _flushDeferredCatalogNotify();
+    }
     await refresh(reloadReadingProgress: false);
   }
 
@@ -1818,6 +2073,7 @@ class WorkspaceController extends ChangeNotifier {
     activeTab = null;
     secondaryTab = null;
     _readingPositions.clear();
+    _coverSettings.clear();
     _purgedDocumentIds.clear();
     _knownActiveDocs.clear();
     _readingProgressGeneration++;
@@ -1999,8 +2255,9 @@ class WorkspaceController extends ChangeNotifier {
         }
       }
       if (_readingPositions.remove(id) != null) removedProgress = true;
+      if (_coverSettings.remove(id) != null) removedProgress = true;
     }
-    if (removedProgress) _notify();
+    if (removedProgress) _notifyCatalog();
   }
 
   Future<void> createFolder(String name, {String? parentId}) async {
@@ -2247,6 +2504,9 @@ class WorkspaceController extends ChangeNotifier {
     _memoController = null;
     repository.dispose();
     _themeLocaleNotifier.dispose();
+    _shellNotifier.dispose();
+    _catalogNotifier.dispose();
+    splitRatioNotifier.dispose();
     super.dispose();
   }
 }

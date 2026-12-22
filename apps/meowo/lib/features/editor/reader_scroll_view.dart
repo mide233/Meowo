@@ -59,6 +59,13 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   ScrollController? _scrollController;
   final ScrollController _horizontalController = ScrollController();
   ReaderScrollMetrics? _metrics;
+  List<PageSummary>? _metricsPages;
+  Size _metricsViewport = Size.zero;
+  double _metricsZoom = 1.0;
+  final ValueNotifier<Matrix4> _pinchMatrixNotifier = ValueNotifier<Matrix4>(
+    Matrix4.identity(),
+  );
+  final ValueNotifier<double> _pinchZoomNotifier = ValueNotifier<double>(1.0);
   Timer? _anchorTimer;
   Timer? _windowTimer;
   List<String> _pagesSignature = const [];
@@ -234,12 +241,64 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   }
 
   void _publishScrollZoom() {
+    final z = scrollZoom;
+    if ((_pinchZoomNotifier.value - z).abs() >= 0.005) {
+      _pinchZoomNotifier.value = z;
+    }
     final notifier = widget.zoomNotifier;
     if (notifier == null) return;
-    final z = scrollZoom;
     if ((notifier.value - z).abs() >= 0.005) {
       notifier.value = z;
     }
+  }
+
+  void _updatePinchMatrix() {
+    _pinchMatrixNotifier.value = Matrix4.identity()
+      ..translateByDouble(_pinchTranslation.dx, _pinchTranslation.dy, 0.0, 1.0)
+      ..scaleByDouble(_pinchScale, _pinchScale, 1.0, 1.0);
+  }
+
+  bool _samePageMetricsLayout(List<PageSummary> a, List<PageSummary> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final pa = a[i];
+      final pb = b[i];
+      if (identical(pa, pb)) continue;
+      if (pa.id != pb.id ||
+          pa.width != pb.width ||
+          pa.height != pb.height ||
+          pa.margins != pb.margins) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  ReaderScrollMetrics _metricsFor(
+    List<PageSummary> pages,
+    Size viewport,
+    double zoom,
+  ) {
+    final existing = _metrics;
+    final prevPages = _metricsPages;
+    if (existing != null &&
+        prevPages != null &&
+        _metricsViewport == viewport &&
+        _metricsZoom == zoom &&
+        _samePageMetricsLayout(pages, prevPages)) {
+      return existing;
+    }
+    final built = ReaderScrollMetrics(
+      pages: pages,
+      viewport: viewport,
+      zoom: zoom,
+    );
+    _metrics = built;
+    _metricsPages = List<PageSummary>.of(pages, growable: false);
+    _metricsViewport = viewport;
+    _metricsZoom = zoom;
+    return built;
   }
 
   void zoomBy(double factor) {
@@ -557,12 +616,14 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       _applyZoomScrollTarget(targetV, targetH);
     }
 
+    _pinchScale = 1.0;
+    _pinchTranslation = Offset.zero;
+    _pinchMatrixNotifier.value = Matrix4.identity();
     setState(() {
       _scrollZoom = targetZoom;
-      _pinchScale = 1.0;
-      _pinchTranslation = Offset.zero;
       _scrollPinching = false;
     });
+    _publishScrollZoom();
   }
 
   void _onScrollPointerDown(PointerDownEvent event) {
@@ -578,11 +639,12 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           // Immediately terminate any Finger-1 DragScrollActivity or fling so
           // scrolling never fights the 2-finger pinch.
           _haltActiveScrollActivities();
+          _pinchScale = 1.0;
+          _pinchTranslation = Offset.zero;
+          _pinchMatrixNotifier.value = Matrix4.identity();
           setState(() {
             _scrollPinching = true;
             _pinchLockActive = true;
-            _pinchScale = 1.0;
-            _pinchTranslation = Offset.zero;
           });
         }
       }
@@ -609,10 +671,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     );
     _pinchLastCenter = center;
     _pinchLastDistance = distance;
-    setState(() {
-      _pinchScale = nextScale;
-      _pinchTranslation = nextTranslation;
-    });
+    _pinchScale = nextScale;
+    _pinchTranslation = nextTranslation;
+    _updatePinchMatrix();
+    _publishScrollZoom();
   }
 
   void _onScrollPointerEnd(int pointer) {
@@ -952,7 +1014,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _pinchLockActive = false;
     _pinchScale = 1.0;
     _pinchTranslation = Offset.zero;
+    _pinchMatrixNotifier.value = Matrix4.identity();
     _scrollZoom = 1.0;
+    _metrics = null;
+    _metricsPages = null;
     _publishScrollZoom();
     _pendingZoomScrollV = null;
     _pendingZoomScrollH = null;
@@ -983,6 +1048,8 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _scrollController?.dispose();
     _horizontalController.removeListener(_onHorizontalScrollChanged);
     _horizontalController.dispose();
+    _pinchMatrixNotifier.dispose();
+    _pinchZoomNotifier.dispose();
     if (!outgoing.isDisposed) {
       scheduleMicrotask(() {
         if (!outgoing.isDisposed) outgoing.clearTextSelection();
@@ -2032,12 +2099,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           _resizeRestoreAnchor = null;
           _resizeRestoreFraction = null;
         }
-        final metrics = ReaderScrollMetrics(
-          pages: pages,
-          viewport: viewport,
-          zoom: _scrollZoom,
-        );
-        _metrics = metrics;
+        final metrics = _metricsFor(pages, viewport, _scrollZoom);
 
         if (_scrollController == null) {
           final hasSearchTarget = _pendingSearchTargetIndex != null;
@@ -2212,9 +2274,6 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
             ),
           ),
         );
-        final pinchMatrix = Matrix4.identity()
-          ..translateByDouble(_pinchTranslation.dx, _pinchTranslation.dy, 0.0, 1.0)
-          ..scaleByDouble(_pinchScale, _pinchScale, 1.0, 1.0);
         scrollBody = Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: _onScrollPointerDown,
@@ -2225,9 +2284,13 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
           onPointerPanZoomStart: _onScrollPanZoomStart,
           onPointerPanZoomUpdate: _onScrollPanZoomUpdate,
           child: ClipRect(
-            child: Transform(
-              transform: pinchMatrix,
-              alignment: Alignment.topLeft,
+            child: ValueListenableBuilder<Matrix4>(
+              valueListenable: _pinchMatrixNotifier,
+              builder: (context, matrix, child) => Transform(
+                transform: matrix,
+                alignment: Alignment.topLeft,
+                child: child,
+              ),
               child: IgnorePointer(
                 ignoring: _scrollPinching || _pinchLockActive,
                 child: SingleChildScrollView(
@@ -2257,7 +2320,6 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         final showOverlayBar = showInkBar || showZoomPill;
         final scheme = Theme.of(context).colorScheme;
         final l10n = context.l10n;
-        final zoomPercentLabel = '${(effectiveZoom * 100).round()}%';
         final zoomStepOut = _scrollZoom <= 1.0 ? 0.15 : 0.25;
         final zoomStepIn = _scrollZoom < 1.0 ? 0.15 : 0.25;
         final reduced = MeowoMotion.reduce(context);
@@ -2452,14 +2514,17 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                                                 resetZoom();
                                               }
                                             : null,
-                                    child: Text(
-                                      zoomPercentLabel,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          ui.FontFeature.tabularFigures(),
-                                        ],
+                                    child: ValueListenableBuilder<double>(
+                                      valueListenable: _pinchZoomNotifier,
+                                      builder: (context, liveZoom, _) => Text(
+                                        '${(liveZoom * 100).round()}%',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            ui.FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),

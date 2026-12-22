@@ -262,25 +262,53 @@ double applyPressureCurve(double pressure, List<Offset> curve) {
   return points.last.dy.clamp(0.0, 1.0).toDouble();
 }
 
-double distanceToSegment(Offset point, Offset a, Offset b) {
+double _distanceToSegmentSquared(Offset point, Offset a, Offset b) {
   final dx = b.dx - a.dx;
   final dy = b.dy - a.dy;
   final lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared < 0.000001) return (point - a).distance;
+  if (lengthSquared < 0.000001) {
+    final px = point.dx - a.dx;
+    final py = point.dy - a.dy;
+    return px * px + py * py;
+  }
   final t = (((point.dx - a.dx) * dx + (point.dy - a.dy) * dy) / lengthSquared)
       .clamp(0.0, 1.0)
       .toDouble();
-  return (point - Offset(a.dx + dx * t, a.dy + dy * t)).distance;
+  final px = point.dx - (a.dx + dx * t);
+  final py = point.dy - (a.dy + dy * t);
+  return px * px + py * py;
 }
+
+double distanceToSegment(Offset point, Offset a, Offset b) =>
+    math.sqrt(_distanceToSegmentSquared(point, a, b));
 
 bool strokeTouches(StrokeElement stroke, Offset point, double radius) {
   final points = stroke.points;
-  if (points.isEmpty) return false;
+  if (points.isEmpty || radius < 0) return false;
+  final b = stroke.bounds;
+  if (b.isFinite) {
+    if (point.dx < b.left - radius ||
+        point.dx > b.right + radius ||
+        point.dy < b.top - radius ||
+        point.dy > b.bottom + radius) {
+      return false;
+    }
+  }
+  final r2 = radius * radius;
   if (points.length == 1) {
-    return (points.first.offset - point).distance <= radius;
+    final d = points.first.offset - point;
+    return d.distanceSquared <= r2;
   }
   for (var i = 1; i < points.length; i++) {
-    if (distanceToSegment(point, points[i - 1].offset, points[i].offset) <= radius) {
+    final a = points[i - 1].offset;
+    final c = points[i].offset;
+    final segMinX = a.dx < c.dx ? a.dx : c.dx;
+    final segMaxX = a.dx > c.dx ? a.dx : c.dx;
+    if (point.dx < segMinX - radius || point.dx > segMaxX + radius) continue;
+    final segMinY = a.dy < c.dy ? a.dy : c.dy;
+    final segMaxY = a.dy > c.dy ? a.dy : c.dy;
+    if (point.dy < segMinY - radius || point.dy > segMaxY + radius) continue;
+    if (_distanceToSegmentSquared(point, a, c) <= r2) {
       return true;
     }
   }
@@ -303,20 +331,180 @@ bool strokeTouchesSegment(
   double radius,
 ) {
   final points = stroke.points;
-  if (points.isEmpty) return false;
+  if (points.isEmpty || radius < 0) return false;
   if ((to - from).distanceSquared < 1e-6) {
     return strokeTouches(stroke, to, radius);
   }
+  final segMinX = (from.dx < to.dx ? from.dx : to.dx) - radius;
+  final segMaxX = (from.dx > to.dx ? from.dx : to.dx) + radius;
+  final segMinY = (from.dy < to.dy ? from.dy : to.dy) - radius;
+  final segMaxY = (from.dy > to.dy ? from.dy : to.dy) + radius;
+  final b = stroke.bounds;
+  if (b.isFinite) {
+    if (segMaxX < b.left ||
+        segMinX > b.right ||
+        segMaxY < b.top ||
+        segMinY > b.bottom) {
+      return false;
+    }
+  }
+  final r2 = radius * radius;
   if (points.length == 1) {
-    return distanceToSegment(points.first.offset, from, to) <= radius;
+    return _distanceToSegmentSquared(points.first.offset, from, to) <= r2;
   }
   for (var i = 1; i < points.length; i++) {
-    if (distanceBetweenSegments(points[i - 1].offset, points[i].offset, from, to) <=
-        radius) {
+    final p0 = points[i - 1].offset;
+    final p1 = points[i].offset;
+    final aMinX = p0.dx < p1.dx ? p0.dx : p1.dx;
+    final aMaxX = p0.dx > p1.dx ? p0.dx : p1.dx;
+    if (aMaxX < segMinX || aMinX > segMaxX) continue;
+    final aMinY = p0.dy < p1.dy ? p0.dy : p1.dy;
+    final aMaxY = p0.dy > p1.dy ? p0.dy : p1.dy;
+    if (aMaxY < segMinY || aMinY > segMaxY) continue;
+    if (_segmentsIntersect(p0, p1, from, to)) return true;
+    if (_distanceToSegmentSquared(p0, from, to) <= r2 ||
+        _distanceToSegmentSquared(p1, from, to) <= r2 ||
+        _distanceToSegmentSquared(from, p0, p1) <= r2 ||
+        _distanceToSegmentSquared(to, p0, p1) <= r2) {
       return true;
     }
   }
   return false;
+}
+
+/// Minimum stroke count above which [StrokeSpatialGrid] builds a uniform cell
+/// index instead of scanning linearly.
+const int kStrokeSpatialGridThreshold = 64;
+
+/// Lightweight uniform-grid spatial index for broad-phase stroke hit-testing
+/// (eraser sweeps, tap selection, lasso queries) on dense ink pages (>64 strokes).
+class StrokeSpatialGrid {
+  StrokeSpatialGrid._(
+    this._strokes,
+    this._cellSize,
+    this._cells,
+  );
+
+  final List<StrokeElement> _strokes;
+  final double _cellSize;
+  final Map<int, List<StrokeElement>>? _cells;
+
+  /// Builds a spatial index for [strokes]. For small stroke sets
+  /// (`<= kStrokeSpatialGridThreshold`), skips cell hashing and scans linearly
+  /// with cached AABB rejection.
+  factory StrokeSpatialGrid.build(
+    Iterable<StrokeElement> strokes, {
+    double cellSize = 96.0,
+  }) {
+    final list = strokes is List<StrokeElement>
+        ? strokes
+        : strokes.toList(growable: false);
+    final safeCell = cellSize.isFinite && cellSize >= 8.0 ? cellSize : 96.0;
+    if (list.length <= kStrokeSpatialGridThreshold) {
+      return StrokeSpatialGrid._(list, safeCell, null);
+    }
+    final invCell = 1.0 / safeCell;
+    final cells = <int, List<StrokeElement>>{};
+    for (final stroke in list) {
+      final b = stroke.bounds;
+      if (!b.isFinite) continue;
+      final minCx = (b.left * invCell).floor();
+      final maxCx = (b.right * invCell).floor();
+      final minCy = (b.top * invCell).floor();
+      final maxCy = (b.bottom * invCell).floor();
+      // Guard pathological gigantic strokes from exploding cell map size.
+      final spanX = maxCx - minCx;
+      final spanY = maxCy - minCy;
+      if (spanX > 64 || spanY > 64) {
+        (cells[_kOverflowKey] ??= <StrokeElement>[]).add(stroke);
+        continue;
+      }
+      for (var cy = minCy; cy <= maxCy; cy++) {
+        for (var cx = minCx; cx <= maxCx; cx++) {
+          (cells[_cellKey(cx, cy)] ??= <StrokeElement>[]).add(stroke);
+        }
+      }
+    }
+    return StrokeSpatialGrid._(list, safeCell, cells);
+  }
+
+  static const int _kOverflowKey = 0x7FFFFFFF;
+
+  static int _cellKey(int cx, int cy) => ((cx & 0x3FFFFFF) << 26) ^ (cy & 0x3FFFFFF);
+
+  /// Returns candidate strokes whose cached AABB overlaps [rect].
+  List<StrokeElement> queryRect(Rect rect) {
+    if (!rect.isFinite) return const [];
+    final cells = _cells;
+    if (cells == null) {
+      return [
+        for (final s in _strokes)
+          if (s.bounds.isFinite && s.bounds.overlaps(rect)) s,
+      ];
+    }
+    final invCell = 1.0 / _cellSize;
+    final minCx = (rect.left * invCell).floor();
+    final maxCx = (rect.right * invCell).floor();
+    final minCy = (rect.top * invCell).floor();
+    final maxCy = (rect.bottom * invCell).floor();
+    if ((maxCx - minCx) > 64 || (maxCy - minCy) > 64) {
+      return [
+        for (final s in _strokes)
+          if (s.bounds.isFinite && s.bounds.overlaps(rect)) s,
+      ];
+    }
+    final seen = <String>{};
+    final out = <StrokeElement>[];
+    void visitBucket(List<StrokeElement>? bucket) {
+      if (bucket == null) return;
+      for (final s in bucket) {
+        if (s.bounds.overlaps(rect) && seen.add(s.id)) {
+          out.add(s);
+        }
+      }
+    }
+
+    visitBucket(cells[_kOverflowKey]);
+    for (var cy = minCy; cy <= maxCy; cy++) {
+      for (var cx = minCx; cx <= maxCx; cx++) {
+        visitBucket(cells[_cellKey(cx, cy)]);
+      }
+    }
+    return out;
+  }
+
+  /// Returns all strokes touching [point] within [radius].
+  List<StrokeElement> queryPoint(Offset point, double radius) {
+    if (radius < 0 || !point.dx.isFinite || !point.dy.isFinite) return const [];
+    final candidates = queryRect(
+      Rect.fromLTRB(
+        point.dx - radius,
+        point.dy - radius,
+        point.dx + radius,
+        point.dy + radius,
+      ),
+    );
+    return [
+      for (final s in candidates)
+        if (strokeTouches(s, point, radius)) s,
+    ];
+  }
+
+  /// Returns all strokes intersecting the swept capsule [from] -> [to] with [radius].
+  List<StrokeElement> querySegment(Offset from, Offset to, double radius) {
+    if (radius < 0) return const [];
+    final rect = Rect.fromLTRB(
+      math.min(from.dx, to.dx) - radius,
+      math.min(from.dy, to.dy) - radius,
+      math.max(from.dx, to.dx) + radius,
+      math.max(from.dy, to.dy) + radius,
+    );
+    final candidates = queryRect(rect);
+    return [
+      for (final s in candidates)
+        if (strokeTouchesSegment(s, from, to, radius)) s,
+    ];
+  }
 }
 
 /// Narrow-phase hit test for selecting strokes with a rectangle.
