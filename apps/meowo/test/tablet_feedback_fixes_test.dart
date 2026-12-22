@@ -721,12 +721,14 @@ void main() {
           findsOneWidget,
         );
 
-        // Right-swipe action (startAction) on Memo tile must be Delete (errorContainer).
+        // Right-swipe (startAction) pins/unpins; left-swipe (endAction) deletes.
         final swipeTile = tester.widget<MeowoSwipeActionTile>(
           find.byKey(ValueKey('memo-swipe-${imgMemo.id}')),
         );
         expect(swipeTile.startAction, isNotNull);
-        expect(swipeTile.startAction!.icon, Icons.delete_outline);
+        expect(swipeTile.startAction!.icon, Icons.push_pin);
+        expect(swipeTile.endAction, isNotNull);
+        expect(swipeTile.endAction!.icon, Icons.delete_outline);
 
         // 4. Deep-link to imgMemo while pinnedOnly filter hides it -> clears filter & reveals imgMemo.
         workspace.memoController.setPinnedOnly(true);

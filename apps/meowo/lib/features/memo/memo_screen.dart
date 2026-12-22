@@ -1664,6 +1664,30 @@ class _MemoScreenState extends State<MemoScreen> {
                                     (memoController.readOnly || _selectionMode)
                                         ? null
                                         : MeowoSwipeAction(
+                                            icon: memo.pinned
+                                                ? Icons.push_pin_outlined
+                                                : Icons.push_pin,
+                                            label: memo.pinned
+                                                ? l10n.memoUnpin
+                                                : l10n.memoPin,
+                                            backgroundColor:
+                                                scheme.primaryContainer,
+                                            foregroundColor:
+                                                scheme.onPrimaryContainer,
+                                            onTriggered: () async {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              await _guard(
+                                                () => memoController
+                                                    .togglePinned(memo),
+                                              );
+                                            },
+                                          ),
+                                endAction:
+                                    (memoController.readOnly || _selectionMode)
+                                        ? null
+                                        : MeowoSwipeAction(
                                             icon: Icons.delete_outline,
                                             label: l10n.delete,
                                             backgroundColor:
@@ -1677,22 +1701,6 @@ class _MemoScreenState extends State<MemoScreen> {
                                               await _confirmDeleteMemo(memo);
                                             },
                                           ),
-                                endAction: _selectionMode
-                                    ? null
-                                    : MeowoSwipeAction(
-                                        icon: Icons.edit_note_rounded,
-                                        label: l10n.memoDetailTitle,
-                                        backgroundColor:
-                                            scheme.secondaryContainer,
-                                        foregroundColor:
-                                            scheme.onSecondaryContainer,
-                                        onTriggered: () {
-                                          unawaited(
-                                            HapticFeedback.lightImpact(),
-                                          );
-                                          unawaited(_openDetail(memo));
-                                        },
-                                      ),
                                 child: SizedBox(
                                   width: double.infinity,
                                   child: bubbleCard,
