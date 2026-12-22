@@ -757,64 +757,115 @@ Future<void> showMeowoSettingsDialog(
                     l10n.settingsGestures,
                     style: Theme.of(dialogContext).textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 4),
-                  SwitchListTile.adaptive(
-                    key: const ValueKey('settings-gesture-multifinger'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(l10n.multiFingerGestures),
-                    subtitle: Text(
-                      l10n.multiFingerGesturesSubtitle,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                  const SizedBox(height: 8),
+                  Material(
+                    color: scheme.brightness == Brightness.dark
+                        ? scheme.surfaceContainer
+                        : MeowoSurface.blockColor(scheme),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(MeowoRadius.md),
+                      side: BorderSide(
+                        color: scheme.brightness == Brightness.light
+                            ? Colors.black.withValues(alpha: 0.06)
+                            : Colors.white.withValues(alpha: 0.09),
+                        width: 0.85,
+                      ),
                     ),
-                    value: workspace.multiFingerGestures,
-                    onChanged: workspace.setMultiFingerGestures,
-                  ),
-                  SwitchListTile.adaptive(
-                    key: const ValueKey('settings-gesture-quickshape'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(l10n.quickShapeGesture),
-                    subtitle: Text(
-                      l10n.quickShapeGestureSubtitle,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    clipBehavior: Clip.antiAlias,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 2,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SwitchListTile.adaptive(
+                            key: const ValueKey('settings-gesture-multifinger'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(l10n.multiFingerGestures),
+                            subtitle: Text(
+                              l10n.multiFingerGesturesSubtitle,
+                              style: MeowoType.captionStyle(
+                                scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            value: workspace.multiFingerGestures,
+                            onChanged: workspace.setMultiFingerGestures,
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            key: const ValueKey('settings-gesture-quickshape'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(l10n.quickShapeGesture),
+                            subtitle: Text(
+                              l10n.quickShapeGestureSubtitle,
+                              style: MeowoType.captionStyle(
+                                scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            value: workspace.quickShapeGesture,
+                            onChanged: workspace.setQuickShapeGesture,
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            key: const ValueKey('settings-gesture-scribble'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(l10n.scribbleToErase),
+                            subtitle: Text(
+                              l10n.scribbleToEraseSubtitle,
+                              style: MeowoType.captionStyle(
+                                scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            value: workspace.scribbleToErase,
+                            onChanged: workspace.setScribbleToErase,
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile.adaptive(
+                            key: const ValueKey('settings-gesture-highlighter'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(l10n.smartStraightHighlighter),
+                            subtitle: Text(
+                              l10n.smartStraightHighlighterSubtitle,
+                              style: MeowoType.captionStyle(
+                                scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            value: workspace.smartStraightHighlighter,
+                            onChanged: workspace.setSmartStraightHighlighter,
+                          ),
+                        ],
+                      ),
                     ),
-                    value: workspace.quickShapeGesture,
-                    onChanged: workspace.setQuickShapeGesture,
-                  ),
-                  SwitchListTile.adaptive(
-                    key: const ValueKey('settings-gesture-scribble'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(l10n.scribbleToErase),
-                    subtitle: Text(
-                      l10n.scribbleToEraseSubtitle,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-                    ),
-                    value: workspace.scribbleToErase,
-                    onChanged: workspace.setScribbleToErase,
-                  ),
-                  SwitchListTile.adaptive(
-                    key: const ValueKey('settings-gesture-highlighter'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(l10n.smartStraightHighlighter),
-                    subtitle: Text(
-                      l10n.smartStraightHighlighterSubtitle,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-                    ),
-                    value: workspace.smartStraightHighlighter,
-                    onChanged: workspace.setSmartStraightHighlighter,
                   ),
                   const SizedBox(height: 16),
                   Text(
                     l10n.settingsStorage,
                     style: Theme.of(dialogContext).textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 4),
-                  SelectableText(
-                    workspace.libraryRoot,
-                    style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: scheme.brightness == Brightness.dark
+                          ? scheme.surfaceContainer
+                          : MeowoSurface.blockColor(scheme),
+                      borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                      border: MeowoSurface.hairlineBorder(dialogContext),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: SelectableText(
+                      workspace.libraryRoot,
+                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   OutlinedButton.icon(

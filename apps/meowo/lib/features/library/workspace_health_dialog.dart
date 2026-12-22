@@ -284,151 +284,181 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
       ),
       content: SizedBox(
         width: 420,
-        child: _loading && h == null
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
-            : _error != null && h == null
-            ? Text(describeError(l10n, _error!))
-            : h == null
-            ? const SizedBox.shrink()
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
+        child: MeowoFadeThrough(
+          duration: MeowoMotion.enterFast,
+          child: KeyedSubtree(
+            key: ValueKey(
+              _loading && h == null
+                  ? 'loading'
+                  : (_error != null && h == null ? 'error' : 'ready'),
+            ),
+            child: _loading && h == null
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                    decoration: BoxDecoration(
-                      color: h.ok
-                          ? scheme.primaryContainer.withValues(alpha: 0.55)
-                          : scheme.errorContainer.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(MeowoRadius.md),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          h.ok
-                              ? Icons.verified_outlined
-                              : Icons.warning_amber_rounded,
-                          size: 20,
-                          color: h.ok ? scheme.primary : scheme.error,
+                  )
+                : _error != null && h == null
+                ? Text(describeError(l10n, _error!))
+                : h == null
+                ? const SizedBox.shrink()
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            h.ok
-                                ? l10n.workspaceHealthOk
-                                : l10n.workspaceHealthIssue,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
+                        decoration: BoxDecoration(
+                          color: h.ok
+                              ? scheme.primaryContainer.withValues(alpha: 0.55)
+                              : scheme.errorContainer.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(MeowoRadius.md),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              h.ok
+                                  ? Icons.verified_outlined
+                                  : Icons.warning_amber_rounded,
+                              size: 20,
+                              color: h.ok ? scheme.primary : scheme.error,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                h.ok
+                                    ? l10n.workspaceHealthOk
+                                    : l10n.workspaceHealthIssue,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!h.ok && h.integrityMessages.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          h.integrityMessages.take(3).join('\n'),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.error),
                         ),
                       ],
-                    ),
-                  ),
-                  if (!h.ok && h.integrityMessages.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      h.integrityMessages.take(3).join('\n'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.error,
+                      const SizedBox(height: 14),
+                      _StorageBar(health: h),
+                      const SizedBox(height: 10),
+                      _StatRow(
+                        color: scheme.primary,
+                        label: '${l10n.workspaceHealthBooks} (${h.booksCount})',
+                        value: _formatBytes(h.booksBytes),
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  _StorageBar(health: h),
-                  const SizedBox(height: 10),
-                  _StatRow(
-                    color: scheme.primary,
-                    label: '${l10n.workspaceHealthBooks} (${h.booksCount})',
-                    value: _formatBytes(h.booksBytes),
-                  ),
-                  _StatRow(
-                    color: scheme.tertiary,
-                    label: '${l10n.workspaceHealthNotes} (${h.notesCount})',
-                    value: _formatBytes(h.notesBytes),
-                  ),
-                  _StatRow(
-                    color: scheme.secondary,
-                    label: l10n.workspaceHealthCatalog,
-                    value: _formatBytes(h.catalogBytes),
-                  ),
-                  if (h.trashCount > 0 || h.orphanDocumentFiles > 0) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (h.trashCount > 0) '${l10n.trash}: ${h.trashCount}',
-                        if (h.orphanDocumentFiles > 0)
-                          l10n.workspaceHealthOrphanFiles(
-                            h.orphanDocumentFiles,
-                          ),
-                      ].join(' · '),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                      _StatRow(
+                        color: scheme.tertiary,
+                        label: '${l10n.workspaceHealthNotes} (${h.notesCount})',
+                        value: _formatBytes(h.notesBytes),
                       ),
-                    ),
-                  ],
-                  const Divider(height: 20),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text('${l10n.backlinksMemos}: ${h.memosCount}'),
+                      _StatRow(
+                        color: scheme.secondary,
+                        label: l10n.workspaceHealthCatalog,
+                        value: _formatBytes(h.catalogBytes),
                       ),
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text('${l10n.backlinksTodos}: ${h.todosCount}'),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 20),
-                  Text(
-                    l10n.vaultBackupTitle,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.tonalIcon(
-                        key: const ValueKey('vault-backup-export-btn'),
-                        onPressed: _busy ? null : () => unawaited(_exportBackup()),
-                        icon: _backingUp
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.archive_outlined, size: 17),
-                        label: Text(l10n.vaultBackupExport),
-                      ),
-                      if (!widget.workspace.readOnly)
-                        OutlinedButton.icon(
-                          key: const ValueKey('vault-backup-restore-btn'),
-                          onPressed: _busy ? null : () => unawaited(_restoreBackup()),
-                          icon: _restoring
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.restore_rounded, size: 17),
-                          label: Text(l10n.vaultBackupRestore),
+                      if (h.trashCount > 0 || h.orphanDocumentFiles > 0) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          [
+                            if (h.trashCount > 0)
+                              '${l10n.trash}: ${h.trashCount}',
+                            if (h.orphanDocumentFiles > 0)
+                              l10n.workspaceHealthOrphanFiles(
+                                h.orphanDocumentFiles,
+                              ),
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
                         ),
+                      ],
+                      const Divider(height: 20),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${l10n.backlinksMemos}: ${h.memosCount}',
+                              style: const TextStyle(
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${l10n.backlinksTodos}: ${h.todosCount}',
+                              style: const TextStyle(
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      Text(
+                        l10n.vaultBackupTitle,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('vault-backup-export-btn'),
+                            onPressed: _busy
+                                ? null
+                                : () => unawaited(_exportBackup()),
+                            icon: _backingUp
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.archive_outlined, size: 17),
+                            label: Text(l10n.vaultBackupExport),
+                          ),
+                          if (!widget.workspace.readOnly)
+                            OutlinedButton.icon(
+                              key: const ValueKey('vault-backup-restore-btn'),
+                              onPressed: _busy
+                                  ? null
+                                  : () => unawaited(_restoreBackup()),
+                              icon: _restoring
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.restore_rounded, size: 17),
+                              label: Text(l10n.vaultBackupRestore),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
+          ),
+        ),
       ),
       actions: [
         if (!widget.workspace.readOnly)
@@ -469,7 +499,9 @@ class _StorageBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(999),
       child: Container(
         height: 10,
-        color: MeowoSurface.dividerColor(scheme),
+        color: scheme.brightness == Brightness.dark
+            ? scheme.surfaceContainer
+            : MeowoSurface.blockColor(scheme),
         child: Row(
           children: [
             if (bFrac > 0)

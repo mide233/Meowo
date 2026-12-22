@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 
@@ -371,36 +372,42 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
               child: SizedBox(
                 width: 112,
                 height: 148,
-                child: _style == DocumentCoverStyle.pagePreview
-                    ? Container(
-                        decoration: BoxDecoration(
-                          color: MeowoSurface.cardColor(scheme),
-                          borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                          border: Border.all(
-                            color: MeowoSurface.dividerColor(scheme),
+                child: MeowoFadeThrough(
+                  duration: MeowoMotion.enterFast,
+                  child: KeyedSubtree(
+                    key: ValueKey(_style),
+                    child: _style == DocumentCoverStyle.pagePreview
+                        ? Container(
+                            decoration: BoxDecoration(
+                              color: MeowoSurface.cardColor(scheme),
+                              borderRadius: BorderRadius.circular(MeowoRadius.sm),
+                              border: Border.all(
+                                color: MeowoSurface.dividerColor(scheme),
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.description_outlined,
+                                  size: 28,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  l10n.coverStylePagePreview,
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                              ],
+                            ),
+                          )
+                        : VectorNotebookCover(
+                            theme: current,
+                            title: widget.documentTitle,
                           ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.description_outlined,
-                              size: 28,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              l10n.coverStylePagePreview,
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                          ],
-                        ),
-                      )
-                    : VectorNotebookCover(
-                        theme: current,
-                        title: widget.documentTitle,
-                      ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 14),
@@ -417,64 +424,70 @@ class _CoverStudioSheetState extends State<_CoverStudioSheet> {
                   ),
               ],
             ),
-            if (_style != DocumentCoverStyle.pagePreview) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (var i = 0; i < kCoverStudioPalette.length; i++)
-                    Semantics(
-                      button: true,
-                      selected: _colorArgb == kCoverStudioPalette[i],
-                      label: _coverColorNames(l10n)[i],
-                      child: InkWell(
-                        key: ValueKey(
-                          'cover-color-${kCoverStudioPalette[i].toRadixString(16)}',
-                        ),
-                        customBorder: const CircleBorder(),
-                        onTap: () =>
-                            setState(() => _colorArgb = kCoverStudioPalette[i]),
-                        child: SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: Color(kCoverStudioPalette[i]),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: _colorArgb == kCoverStudioPalette[i]
-                                      ? scheme.primary
-                                      : (scheme.brightness == Brightness.light
-                                            ? Colors.black.withValues(
-                                                alpha: 0.18,
-                                              )
-                                            : Colors.white.withValues(
-                                                alpha: 0.24,
-                                              )),
-                                  width: _colorArgb == kCoverStudioPalette[i]
-                                      ? 3.0
-                                      : 1.0,
+            MeowoReveal(
+              visible: _style != DocumentCoverStyle.pagePreview,
+              slideOffset: const Offset(0, -0.08),
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (var i = 0; i < kCoverStudioPalette.length; i++)
+                      Semantics(
+                        button: true,
+                        selected: _colorArgb == kCoverStudioPalette[i],
+                        label: _coverColorNames(l10n)[i],
+                        child: InkWell(
+                          key: ValueKey(
+                            'cover-color-${kCoverStudioPalette[i].toRadixString(16)}',
+                          ),
+                          customBorder: const CircleBorder(),
+                          onTap: () => setState(
+                            () => _colorArgb = kCoverStudioPalette[i],
+                          ),
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Center(
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: Color(kCoverStudioPalette[i]),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: _colorArgb == kCoverStudioPalette[i]
+                                        ? scheme.primary
+                                        : (scheme.brightness == Brightness.light
+                                              ? Colors.black.withValues(
+                                                  alpha: 0.18,
+                                                )
+                                              : Colors.white.withValues(
+                                                  alpha: 0.24,
+                                                )),
+                                    width: _colorArgb == kCoverStudioPalette[i]
+                                        ? 3.0
+                                        : 1.0,
+                                  ),
                                 ),
+                                child: _colorArgb == kCoverStudioPalette[i]
+                                    ? const Icon(
+                                        Icons.check,
+                                        size: 17,
+                                        color: Colors.white,
+                                      )
+                                    : null,
                               ),
-                              child: _colorArgb == kCoverStudioPalette[i]
-                                  ? const Icon(
-                                      Icons.check,
-                                      size: 17,
-                                      color: Colors.white,
-                                    )
-                                  : null,
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ],
+            ),
           ],
         ),
       ),
