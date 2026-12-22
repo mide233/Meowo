@@ -196,6 +196,12 @@ class MemoController extends ChangeNotifier {
     refresh();
   }
 
+  void setPinnedOnly(bool value) {
+    if (pinnedOnly == value) return;
+    pinnedOnly = value;
+    refresh();
+  }
+
   MemoItemModel? memoById(String id) {
     for (final m in memos) {
       if (m.id == id) return m;

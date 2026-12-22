@@ -274,6 +274,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('reader-outline')));
       await tester.pumpAndSettle();
+      // Left sidebar defaults to remembered tab (Pages); switch to Outline tab.
+      await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('outline-filter-field')), findsOneWidget);
       await tester.enterText(

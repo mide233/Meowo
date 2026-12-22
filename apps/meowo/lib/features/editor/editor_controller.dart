@@ -810,7 +810,14 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Commits inline text edits atomically into one undoable history entry.
-  void commitInlineEditText(String id, String markdown, {double? height}) {
+  void commitInlineEditText(
+    String id,
+    String markdown, {
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+  }) {
     final wasEditing = _inlineEditingElementId == id;
     final wasEphemeral = _ephemeralNewCardId == id;
     if (wasEditing) {
@@ -844,16 +851,78 @@ class EditorController extends ChangeNotifier {
       if (wasEditing) _notify();
       return;
     }
+    final nextX = (x != null && x.isFinite) ? x : element.x;
+    final nextY = (y != null && y.isFinite) ? y : element.y;
+    final nextW = (width != null && width.isFinite)
+        ? width.clamp(140.0, _meta.isInfinite ? 1200.0 : page.width).toDouble()
+        : element.w;
     final nextH = (height != null && height.isFinite && height > element.h)
-        ? height.clamp(element.h, _meta.isInfinite ? 4000.0 : math.max(element.h, page.height - element.y)).toDouble()
+        ? height
+              .clamp(
+                element.h,
+                _meta.isInfinite
+                    ? 4000.0
+                    : math.max(element.h, page.height - nextY),
+              )
+              .toDouble()
         : element.h;
-    if (element.markdown == markdown && (nextH - element.h).abs() < 0.5) {
+    if (element.markdown == markdown &&
+        (nextX - element.x).abs() < 0.5 &&
+        (nextY - element.y).abs() < 0.5 &&
+        (nextW - element.w).abs() < 0.5 &&
+        (nextH - element.h).abs() < 0.5) {
       if (wasEditing) _notify();
       return;
     }
     _applyPageChange(
-      _replaceElements(page, {id: element.copyWith(markdown: markdown, h: nextH)}),
+      _replaceElements(page, {
+        id: element.copyWith(
+          markdown: markdown,
+          x: nextX,
+          y: nextY,
+          w: nextW,
+          h: nextH,
+        ),
+      }),
       label: 'text',
+    );
+  }
+
+  /// Updates an active OneNote-style note container's position or column width
+  /// smoothly (with Undo/Redo support).
+  void updateTextContainerGeometry(
+    String id, {
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+  }) {
+    if (!_requireWritable()) return;
+    final page = _page;
+    if (page == null) return;
+    final owner = _layerContainingElement(page, id);
+    if (owner == null || !owner.visible || owner.locked) return;
+    final element = page.elementById(id);
+    if (element is! TextElement) return;
+    final nextX = (x != null && x.isFinite) ? x : element.x;
+    final nextY = (y != null && y.isFinite) ? y : element.y;
+    final nextW = (w != null && w.isFinite)
+        ? w.clamp(140.0, _meta.isInfinite ? 1200.0 : page.width).toDouble()
+        : element.w;
+    final nextH = (h != null && h.isFinite)
+        ? h.clamp(40.0, _meta.isInfinite ? 4000.0 : page.height).toDouble()
+        : element.h;
+    if ((nextX - element.x).abs() < 0.5 &&
+        (nextY - element.y).abs() < 0.5 &&
+        (nextW - element.w).abs() < 0.5 &&
+        (nextH - element.h).abs() < 0.5) {
+      return;
+    }
+    _applyPageChange(
+      _replaceElements(page, {
+        id: element.copyWith(x: nextX, y: nextY, w: nextW, h: nextH),
+      }),
+      label: 'move',
     );
   }
 
@@ -1121,6 +1190,13 @@ class EditorController extends ChangeNotifier {
   bool get canJumpBack => _jumpBackStack.isNotEmpty;
   int? get jumpBackPageIndex =>
       _jumpBackStack.isEmpty ? null : _jumpBackStack.last;
+
+  /// Explicitly dismisses the reader jump-back breadcrumb stack.
+  void clearJumpBack() {
+    if (_disposed || _jumpBackStack.isEmpty) return;
+    _jumpBackStack.clear();
+    _notify();
+  }
 
   ui.Color get activeColor =>
       _tool == EditorTool.highlighter ? _highlighterColor : _penColor;
@@ -4472,7 +4548,7 @@ class EditorController extends ChangeNotifier {
   // Tools and brush state
   // ---------------------------------------------------------------------------
 
-  void setTool(EditorTool tool) {
+  void setTool(EditorTool tool, {ui.PointerDeviceKind? inputKind}) {
     if (_disposed) return;
     if (_meta.isBook && _readerMode && _readerLayout == ReaderLayout.scroll) {
       if (tool != EditorTool.hand &&
@@ -4483,15 +4559,28 @@ class EditorController extends ChangeNotifier {
         return;
       }
     }
-    if (_tool == tool) return;
-    if (readOnly &&
-        tool != EditorTool.select &&
-        tool != EditorTool.textSelect &&
-        tool != EditorTool.hand &&
-        tool != EditorTool.laser) {
+    if (readOnly && _isMutatingTool(tool)) {
       _notice('workspace_read_only');
       return;
     }
+    var slotChanged = false;
+    if (!_readerMode) {
+      if (inputKind == ui.PointerDeviceKind.touch) {
+        slotChanged = _fingerTool != tool;
+        _fingerTool = tool;
+      } else if (inputKind == ui.PointerDeviceKind.stylus ||
+          inputKind == ui.PointerDeviceKind.invertedStylus) {
+        slotChanged = _stylusTool != tool;
+        _stylusTool = tool;
+      } else if (inputKind != null) {
+        slotChanged = _tool != tool;
+      } else {
+        slotChanged = _fingerTool != tool || _stylusTool != tool;
+        _fingerTool = tool;
+        _stylusTool = tool;
+      }
+    }
+    if (_tool == tool && !slotChanged) return;
     _commitLiveGestures();
     _tool = tool;
     if (tool != EditorTool.select) {
@@ -4502,6 +4591,22 @@ class EditorController extends ChangeNotifier {
     if (tool == EditorTool.textSelect) {
       unawaited(loadCurrentPageReaderData());
     }
+    _resetTransformState();
+    _notify();
+  }
+
+  /// Restores the active toolbar display to the stylus tool when leaving
+  /// Reader mode without overwriting the independent finger tool (default Hand).
+  void restoreAnnotateTool() {
+    if (_disposed) return;
+    final target = readOnly ? EditorTool.hand : _stylusTool;
+    _commitLiveGestures();
+    _tool = target;
+    if (target != EditorTool.select) {
+      _selectedIds.clear();
+      _additiveSelection = false;
+    }
+    if (target != EditorTool.textSelect) _clearTextSelectionState();
     _resetTransformState();
     _notify();
   }
@@ -4527,6 +4632,40 @@ class EditorController extends ChangeNotifier {
     } catch (_) {
       _recentColors.clear();
     }
+  }
+
+  // Always-on independent per-device tool slots (Procreate / Concepts style):
+  // - Finger defaults to Hand (pan/scroll) and remembers the tool tapped by finger.
+  // - Stylus defaults to Pen and remembers the tool tapped by stylus.
+  // - Mouse/trackpad follows the active displayed tool (`_tool`).
+  EditorTool _fingerTool = EditorTool.hand;
+  late EditorTool _stylusTool = readOnly ? EditorTool.hand : EditorTool.pen;
+
+  EditorTool get fingerTool => _fingerTool;
+  EditorTool get stylusTool => _stylusTool;
+
+  static bool _isMutatingTool(EditorTool tool) =>
+      tool != EditorTool.select &&
+      tool != EditorTool.textSelect &&
+      tool != EditorTool.hand &&
+      tool != EditorTool.laser;
+
+  /// Resolves the effective tool for an incoming pointer event so finger touch
+  /// and active stylus always operate with their own independently chosen tools.
+  EditorTool effectiveToolForPointer(ui.PointerDeviceKind kind) {
+    if (_readerMode) {
+      return _tool;
+    }
+    final assigned = switch (kind) {
+      ui.PointerDeviceKind.touch => _fingerTool,
+      ui.PointerDeviceKind.stylus ||
+      ui.PointerDeviceKind.invertedStylus => _stylusTool,
+      _ => _tool,
+    };
+    if (readOnly && _isMutatingTool(assigned)) {
+      return EditorTool.hand;
+    }
+    return assigned;
   }
 
   void _loadInkGesturePrefsFromStorage() {
@@ -6320,8 +6459,9 @@ class EditorController extends ChangeNotifier {
     return nextCard;
   }
 
-  /// Double-tap empty Infinite Canvas quick card: spawns a crisp Markdown card
-  /// centered at [worldPoint] and immediately enters inline editing!
+  /// OneNote-style quick note container on Infinite Canvas: spawns a clean,
+  /// borderless auto-growing Markdown container right at [worldPoint] and
+  /// immediately focuses inline typing!
   TextElement? addQuickCanvasCard(
     ui.Offset worldPoint, {
     String initialMarkdown = '',
@@ -6334,21 +6474,21 @@ class EditorController extends ChangeNotifier {
     if (page == null) return null;
     final layer = _findWritableLayer(page);
     if (layer == null) return null;
-    const cardW = 248.0;
-    const cardH = 68.0;
+    const cardW = 340.0;
+    const cardH = 60.0;
     final card = TextElement(
       id: IdGenerator.next(),
-      x: worldPoint.dx - cardW * 0.5,
-      y: worldPoint.dy - cardH * 0.5,
+      x: worldPoint.dx - 16.0,
+      y: worldPoint.dy - 22.0,
       w: cardW,
       h: cardH,
       markdown: initialMarkdown,
-      fontSize: 15.0,
-      lineHeight: 1.42,
+      fontSize: 15.5,
+      lineHeight: 1.48,
       color: _mindmapInkColor(),
       align: TextAlignment.left,
       opacity: 1.0,
-      cardTint: CardTint.paper,
+      cardTint: CardTint.none,
     );
     final nextLayer = layer.copyWith(elements: [...layer.elements, card]);
     final after = page.copyWith(

@@ -415,7 +415,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(l10n.sortRecentlyOpened), findsOneWidget);
     await tester.tap(
-      find.widgetWithText(CheckedPopupMenuItem<LibrarySort>, l10n.sortRecentlyOpened),
+      find.widgetWithText(CheckedPopupMenuItem<String>, l10n.sortRecentlyOpened),
     );
     await tester.pumpAndSettle();
     expect(harness.workspace.sort, LibrarySort.opened);
@@ -727,7 +727,7 @@ void main() {
     await tester.tap(find.byTooltip(l10n.sortBy));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.widgetWithText(CheckedPopupMenuItem<LibrarySort>, l10n.sortTitle),
+      find.widgetWithText(CheckedPopupMenuItem<String>, l10n.sortTitle),
     );
     await tester.pumpAndSettle();
     expect(workspace.error, 'catalog down');

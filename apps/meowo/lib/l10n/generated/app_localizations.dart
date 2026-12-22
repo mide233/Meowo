@@ -329,7 +329,7 @@ abstract class AppLocalizations {
   /// No description provided for @newDocument.
   ///
   /// In en, this message translates to:
-  /// **'New'**
+  /// **'Add'**
   String get newDocument;
 
   /// No description provided for @newPaged.
@@ -3947,7 +3947,7 @@ abstract class AppLocalizations {
   /// No description provided for @studyHubTitle.
   ///
   /// In en, this message translates to:
-  /// **'Study & Flashcards'**
+  /// **'Study'**
   String get studyHubTitle;
 
   /// No description provided for @studyDueCount.
@@ -5534,42 +5534,6 @@ abstract class AppLocalizations {
   /// **'Image occlusion card'**
   String get paletteImageOcclusionCard;
 
-  /// No description provided for @citationStudioTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Citation & Obsidian Export'**
-  String get citationStudioTitle;
-
-  /// No description provided for @citationAuthor.
-  ///
-  /// In en, this message translates to:
-  /// **'Author'**
-  String get citationAuthor;
-
-  /// No description provided for @citationYear.
-  ///
-  /// In en, this message translates to:
-  /// **'Year'**
-  String get citationYear;
-
-  /// No description provided for @citationPage.
-  ///
-  /// In en, this message translates to:
-  /// **'Page'**
-  String get citationPage;
-
-  /// No description provided for @copyCitation.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy citation'**
-  String get copyCitation;
-
-  /// No description provided for @copyObsidianBundle.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy Obsidian Markdown'**
-  String get copyObsidianBundle;
-
   /// No description provided for @companionPeekTitle.
   ///
   /// In en, this message translates to:
@@ -5845,6 +5809,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Daily goal'**
   String get insightsDailyGoalPreset;
+
+  /// No description provided for @splitEmptyPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in split view'**
+  String get splitEmptyPickerTitle;
+
+  /// No description provided for @splitCreateCompanionNote.
+  ///
+  /// In en, this message translates to:
+  /// **'New companion note'**
+  String get splitCreateCompanionNote;
 }
 
 class _AppLocalizationsDelegate

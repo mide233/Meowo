@@ -20,6 +20,7 @@ import '../platform/open_temp_cleanup.dart';
 import '../ui/command_palette.dart';
 import '../ui/controls.dart';
 import '../ui/home_chrome.dart';
+import '../ui/home_unified_sidebar.dart';
 import '../ui/motion.dart';
 import '../ui/surfaces.dart';
 import '../ui/theme.dart';
@@ -573,8 +574,7 @@ class _MeowoShellState extends State<MeowoShell>
           final splitActive =
               viewportWidth >= 680 &&
               currentTab != null &&
-              companionTab != null &&
-              !identical(currentTab, companionTab);
+              workspace.isSplitScreen;
           // Keep live tab control available in Reader mode too: inline inside
           // the unified top bar on wide viewports (>= 760dp), and only hiding
           // redundant single-tab chrome on narrow phones (< 760dp).
@@ -857,12 +857,14 @@ class _MeowoShellState extends State<MeowoShell>
           final displayCompanion = currentTab != null
               ? companionTab
               : _renderedSecondaryTab;
-          final displaySplitActive =
-              viewportWidth >= 680 &&
-              displayTab != null &&
+          final hasCompanionDoc =
               displayCompanion != null &&
               !displayCompanion.isDisposed &&
               !identical(displayTab, displayCompanion);
+          final displaySplitActive =
+              viewportWidth >= 680 &&
+              displayTab != null &&
+              (workspace.isSplitScreen || hasCompanionDoc);
           final displayInlineTabs =
               displayTab != null && !displaySplitActive && viewportWidth >= 760;
 
@@ -894,24 +896,135 @@ class _MeowoShellState extends State<MeowoShell>
           } else if (displayTab != null && !displayTab.isDisposed) {
             if (displaySplitActive) {
               final leftFlex = (workspace.splitRatio * 1000).round().clamp(
-                250,
-                750,
+                100,
+                900,
               );
               final rightFlex = 1000 - leftFlex;
+              final scheme = Theme.of(context).colorScheme;
+              final rightFocused = workspace.splitFocusSecondary;
               editorSurface = LayoutBuilder(
                 key: const ValueKey('meowo-split-view'),
                 builder: (context, constraints) {
                   final totalWidth = constraints.maxWidth > 0
                       ? constraints.maxWidth
                       : viewportWidth;
+
+                  Future<void> pickSecondaryDocument() async {
+                    final candidates = [
+                      for (final doc in workspace.allActiveDocuments)
+                        if (doc.id != displayTab.documentId) doc,
+                    ];
+                    final pickedId = await showModalBottomSheet<String>(
+                      context: context,
+                      showDragHandle: true,
+                      builder: (sheetCtx) => SafeArea(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 420),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                                child: Text(
+                                  l10n.splitScreenOpen,
+                                  style: Theme.of(sheetCtx)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (candidates.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Text(
+                                    l10n.noDocuments,
+                                    textAlign: TextAlign.center,
+                                    style: MeowoType.captionStyle(
+                                      Theme.of(sheetCtx)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                                  ),
+                                )
+                              else
+                                Flexible(
+                                  child: ListView.builder(
+                                    shrinkWrap: true,
+                                    itemCount: candidates.length,
+                                    itemBuilder: (ctx, idx) {
+                                      final doc = candidates[idx];
+                                      final isCurrent =
+                                          hasCompanionDoc &&
+                                          doc.id == displayCompanion.documentId;
+                                      return ListTile(
+                                        leading: Icon(
+                                          doc.kind == DocumentKind.book
+                                              ? Icons.menu_book_outlined
+                                              : (doc.kind ==
+                                                      DocumentKind.infinite
+                                                  ? Icons.open_with
+                                                  : Icons.description_outlined),
+                                        ),
+                                        title: Text(
+                                          doc.title.trim().isEmpty
+                                              ? l10n.untitled
+                                              : doc.title.trim(),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        trailing: isCurrent
+                                            ? Icon(
+                                                Icons.check_rounded,
+                                                color: Theme.of(ctx)
+                                                    .colorScheme
+                                                    .primary,
+                                              )
+                                            : null,
+                                        onTap: () =>
+                                            Navigator.of(sheetCtx).pop(doc.id),
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                    if (pickedId != null && mounted) {
+                      await _guard(
+                        () => workspace.openDocumentInSecondaryPane(pickedId),
+                      );
+                    }
+                  }
+
                   return Row(
                     children: [
                       Expanded(
                         flex: leftFlex,
-                        child: EditorScreen(
-                          key: _editorKey,
-                          controller: displayTab,
-                          workspace: workspace,
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) =>
+                              workspace.setSplitFocusSecondary(false),
+                          child: Column(
+                            children: [
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                height: 2,
+                                color: !rightFocused
+                                    ? scheme.primary
+                                    : Colors.transparent,
+                              ),
+                              Expanded(
+                                child: EditorScreen(
+                                  key: _editorKey,
+                                  controller: displayTab,
+                                  workspace: workspace,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       MouseRegion(
@@ -919,42 +1032,152 @@ class _MeowoShellState extends State<MeowoShell>
                         child: GestureDetector(
                           key: const ValueKey('split-screen-divider'),
                           behavior: HitTestBehavior.opaque,
+                          onDoubleTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            workspace.setSplitRatio(0.5);
+                          },
                           onHorizontalDragUpdate: (details) {
                             if (totalWidth <= 0) return;
                             workspace.setSplitRatio(
                               workspace.splitRatio +
                                   details.delta.dx / totalWidth,
+                              allowEdgeZone: true,
                             );
                           },
+                          onHorizontalDragEnd: (_) =>
+                              unawaited(workspace.finishSplitDrag()),
                           child: Container(
-                            width: 10,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .surfaceContainerHighest,
-                            child: Center(
-                              child: Container(
-                                width: 3,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .outline
-                                      .withValues(alpha: 0.6),
-                                  borderRadius: BorderRadius.circular(2),
+                            width: 14,
+                            color: scheme.surfaceContainerHighest
+                                .withValues(alpha: 0.72),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: 3,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: scheme.outline.withValues(
+                                      alpha: 0.55,
+                                    ),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(height: 10),
+                                PopupMenuButton<String>(
+                                  key: const ValueKey('split-divider-menu'),
+                                  tooltip: l10n.splitScreenOpen,
+                                  padding: EdgeInsets.zero,
+                                  iconSize: 14,
+                                  icon: Icon(
+                                    Icons.more_horiz,
+                                    size: 14,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  onSelected: (action) {
+                                    switch (action) {
+                                      case 'pick':
+                                        unawaited(pickSecondaryDocument());
+                                      case 'swap':
+                                        workspace.swapSplitPanes();
+                                      case 'reset':
+                                        workspace.setSplitRatio(0.5);
+                                      case 'close':
+                                        unawaited(
+                                          workspace.closeSplitScreenAsync(),
+                                        );
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                      value: 'pick',
+                                      child: MeowoMenuRow(
+                                        icon: Icons.folder_open_outlined,
+                                        label: l10n.open,
+                                      ),
+                                    ),
+                                    if (hasCompanionDoc)
+                                      PopupMenuItem(
+                                        value: 'swap',
+                                        child: MeowoMenuRow(
+                                          icon: Icons.swap_horiz_rounded,
+                                          label: l10n.splitScreenSwap,
+                                        ),
+                                      ),
+                                    PopupMenuItem(
+                                      value: 'reset',
+                                      child: const MeowoMenuRow(
+                                        icon: Icons.vertical_split_outlined,
+                                        label: '50 / 50',
+                                      ),
+                                    ),
+                                    const PopupMenuDivider(),
+                                    PopupMenuItem(
+                                      value: 'close',
+                                      child: MeowoMenuRow(
+                                        icon: Icons.close_rounded,
+                                        label: l10n.splitScreenClose,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
                       Expanded(
                         flex: rightFlex,
-                        child: EditorScreen(
-                          key: ValueKey(
-                            'meowo-split-secondary-${displayCompanion.documentId}',
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) =>
+                              workspace.setSplitFocusSecondary(true),
+                          child: Column(
+                            children: [
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                height: 2,
+                                color: rightFocused
+                                    ? scheme.primary
+                                    : Colors.transparent,
+                              ),
+                              Expanded(
+                                child: hasCompanionDoc
+                                    ? EditorScreen(
+                                        key: ValueKey(
+                                          'meowo-split-secondary-${displayCompanion.documentId}',
+                                        ),
+                                        controller: displayCompanion,
+                                        workspace: workspace,
+                                      )
+                                    : _SplitLibraryPickerPane(
+                                        key: const ValueKey(
+                                          'split-library-picker-pane',
+                                        ),
+                                        workspace: workspace,
+                                        primaryTab: displayTab,
+                                        onOpenDocument: (docId) => _guard(
+                                          () => workspace
+                                              .openDocumentInSecondaryPane(
+                                                docId,
+                                              ),
+                                        ),
+                                        onCreateNote: (title, kind, bg) =>
+                                            _guard(
+                                              () => workspace
+                                                  .createDocumentInSecondaryPane(
+                                                    title: title,
+                                                    kind: kind,
+                                                    background: bg,
+                                                  ),
+                                            ),
+                                        onCloseSplit: () => unawaited(
+                                          workspace.closeSplitScreenAsync(),
+                                        ),
+                                      ),
+                              ),
+                            ],
                           ),
-                          controller: displayCompanion,
-                          workspace: workspace,
                         ),
                       ),
                     ],
@@ -2107,12 +2330,14 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         LibraryScreen(
           workspace: widget.workspace,
           showPortraitChrome: !sharedPortraitChrome,
+          showWideSidebar: !widget.wide,
           openLocationsSignal: _libraryLocationsSignal,
         ),
         if (_visitedTodo)
           TodoScreen(
             workspace: widget.workspace,
             showPortraitChrome: !sharedPortraitChrome,
+            showWideSidebar: !widget.wide,
             openListsSignal: _todoListsSignal,
           )
         else
@@ -2121,6 +2346,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
           MemoScreen(
             workspace: widget.workspace,
             showPortraitChrome: !sharedPortraitChrome,
+            showWideSidebar: !widget.wide,
           )
         else
           const SizedBox.shrink(),
@@ -2147,46 +2373,17 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     if (widget.wide) {
       return Row(
         children: [
-          NavigationRail(
-            key: const ValueKey('home-nav-rail'),
-            backgroundColor: MeowoSurface.chromeColor(scheme),
-            selectedIndex: section.index,
-            labelType: NavigationRailLabelType.all,
-            minWidth: 72,
-            onDestinationSelected: (idx) {
-              unawaited(HapticFeedback.selectionClick());
-              widget.workspace.setHomeSection(HomeSection.values[idx]);
+          HomeUnifiedSidebar(
+            workspace: widget.workspace,
+            section: section,
+            onSelectSection: (next) {
+              widget.workspace.setHomeSection(next);
             },
-            destinations: [
-              NavigationRailDestination(
-                icon: const Icon(Icons.auto_stories_outlined, size: MeowoIconSize.md),
-                selectedIcon: const Icon(Icons.auto_stories, size: MeowoIconSize.md),
-                label: Text(l10n.navLibrary),
-              ),
-              NavigationRailDestination(
-                icon: const Icon(Icons.check_circle_outline, size: MeowoIconSize.md),
-                selectedIcon: const Icon(Icons.check_circle, size: MeowoIconSize.md),
-                label: Text(l10n.navTodo),
-              ),
-              NavigationRailDestination(
-                icon: const Icon(Icons.chat_bubble_outline_rounded, size: MeowoIconSize.md),
-                selectedIcon: const Icon(Icons.chat_bubble_rounded, size: MeowoIconSize.md),
-                label: Text(l10n.navMemo),
-              ),
-            ],
-          ),
-          VerticalDivider(
-            width: 1,
-            thickness: 0.8,
-            color: MeowoSurface.dividerColor(scheme),
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Mounted in a single persistent slot above IndexedStack so
-                // _libraryTabsSlotKey is never duplicated across tabs and stays
-                // rock-steady when switching Library / To Do / Memos.
                 MeowoReveal(
                   visible: widget.topTabsBar != null,
                   slideOffset: const Offset(0, -0.25),
@@ -2356,6 +2553,254 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Embedded Library picker displayed inside an empty split-screen slot when
+/// the user enters Split View with only a single open document tab — never
+/// auto-creating unwanted notes behind the user's back!
+class _SplitLibraryPickerPane extends StatefulWidget {
+  const _SplitLibraryPickerPane({
+    super.key,
+    required this.workspace,
+    required this.primaryTab,
+    required this.onOpenDocument,
+    required this.onCreateNote,
+    required this.onCloseSplit,
+  });
+
+  final WorkspaceController workspace;
+  final EditorController primaryTab;
+  final Future<void> Function(String docId) onOpenDocument;
+  final Future<void> Function(
+    String title,
+    DocumentKind kind,
+    PageBackground background,
+  ) onCreateNote;
+  final VoidCallback onCloseSplit;
+
+  @override
+  State<_SplitLibraryPickerPane> createState() =>
+      _SplitLibraryPickerPaneState();
+}
+
+class _SplitLibraryPickerPaneState extends State<_SplitLibraryPickerPane> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final ws = widget.workspace;
+    final q = _query.trim().toLowerCase();
+
+    final docs = [
+      for (final doc in ws.allActiveDocuments)
+        if (!doc.isDeleted &&
+            doc.id != widget.primaryTab.documentId &&
+            (q.isEmpty ||
+                doc.title.toLowerCase().contains(q) ||
+                (doc.author?.toLowerCase().contains(q) ?? false)))
+          doc,
+    ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+    final primaryTitle = widget.primaryTab.meta.title.trim().isEmpty
+        ? l10n.untitled
+        : widget.primaryTab.meta.title.trim();
+
+    return ColoredBox(
+      color: MeowoSurface.pageColor(scheme),
+      child: SafeArea(
+        left: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 10, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.splitEmptyPickerTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('split-empty-close-btn'),
+                    tooltip: l10n.splitScreenClose,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onCloseSplit,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: MeowoPillSearchField(
+                controller: _search,
+                hintText: l10n.searchHint,
+                clearTooltip: l10n.clearSelection,
+                onChanged: (v) => setState(() => _query = v),
+                onClear: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+              ),
+            ),
+            if (!ws.readOnly)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('split-create-companion-btn'),
+                      onPressed: () => unawaited(
+                        widget.onCreateNote(
+                          '$primaryTitle — ${l10n.splitNotesSuffix}',
+                          DocumentKind.paged,
+                          PageBackground.cornell,
+                        ),
+                      ),
+                      icon: const Icon(Icons.note_add_outlined, size: 17),
+                      label: Text(l10n.splitCreateCompanionNote),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('split-create-paged-btn'),
+                      onPressed: () => unawaited(
+                        widget.onCreateNote(
+                          l10n.untitled,
+                          DocumentKind.paged,
+                          PageBackground.blank,
+                        ),
+                      ),
+                      icon: const Icon(Icons.description_outlined, size: 17),
+                      label: Text(l10n.newPaged),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('split-create-infinite-btn'),
+                      onPressed: () => unawaited(
+                        widget.onCreateNote(
+                          l10n.untitled,
+                          DocumentKind.infinite,
+                          PageBackground.dotted,
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_with, size: 17),
+                      label: Text(l10n.newInfinite),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: docs.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          l10n.noDocuments,
+                          textAlign: TextAlign.center,
+                          style: MeowoType.captionStyle(
+                            scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+                      itemCount: docs.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, idx) {
+                        final doc = docs[idx];
+                        final title = doc.title.trim().isEmpty
+                            ? l10n.untitled
+                            : doc.title.trim();
+                        return Material(
+                          key: ValueKey('split-picker-doc-${doc.id}'),
+                          color: MeowoSurface.cardColor(scheme),
+                          shape: MeowoSurface.superellipse(MeowoRadius.md),
+                          child: InkWell(
+                            customBorder: MeowoSurface.superellipse(
+                              MeowoRadius.md,
+                            ),
+                            onTap: () =>
+                                unawaited(widget.onOpenDocument(doc.id)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    doc.kind == DocumentKind.book
+                                        ? Icons.menu_book_outlined
+                                        : (doc.kind == DocumentKind.infinite
+                                              ? Icons.open_with
+                                              : Icons.description_outlined),
+                                    size: 20,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${doc.pageCount}p',
+                                          style: MeowoType.captionStyle(
+                                            scheme.onSurfaceVariant,
+                                            tabularFigures: true,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (doc.favorite)
+                                    Icon(
+                                      Icons.star_rounded,
+                                      size: 16,
+                                      color: scheme.primary,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

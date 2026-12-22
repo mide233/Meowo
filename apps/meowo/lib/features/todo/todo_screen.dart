@@ -40,12 +40,14 @@ class TodoScreen extends StatefulWidget {
     required this.workspace,
     this.topTabsBar,
     this.showPortraitChrome = true,
+    this.showWideSidebar = true,
     this.openListsSignal,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
   final bool showPortraitChrome;
+  final bool showWideSidebar;
   final Listenable? openListsSignal;
 
   @override
@@ -63,7 +65,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   String? _quickDueDate;
   String? _selectedTaskId;
   late String _lastObservedDay;
-  bool _showEmbeddedView = false;
+  bool get _showEmbeddedView => todo.showEmbeddedTasks;
+  set _showEmbeddedView(bool value) => todo.setShowEmbeddedTasks(value);
   List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
   EmbeddedTaskHarvestCache get _harvestCache =>
       widget.workspace.embeddedTaskCache;
@@ -2134,7 +2137,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
               color: MeowoSurface.pageColor(scheme),
               child: Row(
                 children: [
-                  if (wide) _buildWideSidebar(context),
+                  if (wide && widget.showWideSidebar) _buildWideSidebar(context),
                   Expanded(
                     child: _buildMainColumn(
                       context,

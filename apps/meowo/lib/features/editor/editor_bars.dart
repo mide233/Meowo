@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -32,7 +33,6 @@ class EditorScreenActions {
     required this.onExportMarkdown,
     this.onCopyPageLink,
     this.onClipRegionToStudyBoard,
-    this.onOpenCitation,
     this.onPeekCompanionNote,
     this.onToggleAudioNotes,
     required this.onOpenAttachments,
@@ -79,7 +79,6 @@ class EditorScreenActions {
   final VoidCallback onExportMarkdown;
   final VoidCallback? onCopyPageLink;
   final VoidCallback? onClipRegionToStudyBoard;
-  final VoidCallback? onOpenCitation;
   final VoidCallback? onPeekCompanionNote;
   final VoidCallback? onToggleAudioNotes;
   final VoidCallback onOpenAttachments;
@@ -152,8 +151,6 @@ class EditorTopBar extends StatelessWidget {
         actions.onCopyPageLink?.call();
       case 'clipRegion':
         actions.onClipRegionToStudyBoard?.call();
-      case 'citation':
-        actions.onOpenCitation?.call();
       case 'companionPeek':
         actions.onPeekCompanionNote?.call();
       case 'audioNotes':
@@ -329,191 +326,163 @@ class EditorTopBar extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 288, maxWidth: 348),
                 onSelected: (value) => _exportSelected(context, value),
-                itemBuilder: (context) => [
-                  if (!controller.meta.isBook)
-                    PopupMenuItem(
-                      key: const ValueKey('editor-menu-note-search'),
+                itemBuilder: (context) {
+                  final quickActions = <_QuickMenuAction>[
+                    if (controller.meta.isBook && compact)
+                      _QuickMenuAction(
+                        value: 'readingMode',
+                        icon: Icons.chrome_reader_mode_outlined,
+                        label: l10n.readingMode,
+                        highlight: true,
+                      ),
+                    _QuickMenuAction(
+                      tileKey: controller.meta.isBook
+                          ? null
+                          : const ValueKey('editor-menu-note-search'),
                       value: 'search',
-                      child: _EditorMenuRow(
-                        icon: Icons.search,
-                        label: l10n.noteSearchHint,
+                      icon: Icons.search,
+                      label: l10n.readerSearch,
+                    ),
+                    if (actions.onToggleAudioNotes != null)
+                      _QuickMenuAction(
+                        tileKey: const ValueKey('menu-audio-notes'),
+                        value: 'audioNotes',
+                        icon: Icons.mic_none_rounded,
+                        label: l10n.audioNotesTitle,
                       ),
-                    ),
-                  if (controller.meta.isBook) ...[
-                    _QuickActionsMenuEntry(
-                      actions: [
-                        _QuickMenuAction(
-                          value: 'readingMode',
-                          icon: Icons.chrome_reader_mode_outlined,
-                          label: l10n.readingMode,
-                          highlight: true,
-                        ),
-                        _QuickMenuAction(
-                          value: 'search',
-                          icon: Icons.search,
-                          label: l10n.readerSearch,
-                        ),
-                        _QuickMenuAction(
-                          value: 'outline',
-                          icon: Icons.toc,
-                          label: l10n.readerOutline,
-                        ),
-                        _QuickMenuAction(
-                          value: 'bookmarks',
-                          icon: Icons.bookmarks_outlined,
-                          label: l10n.readerBookmarks,
-                        ),
-                      ],
-                    ),
-                    const PopupMenuDivider(height: 10),
-                    PopupMenuItem(
-                      height: 40,
-                      value: 'bookmark',
-                      enabled: !controller.readOnly,
-                      child: _EditorMenuRow(
-                        icon: controller.isCurrentPageBookmarked
-                            ? Icons.bookmark
-                            : Icons.bookmark_border,
-                        label: controller.isCurrentPageBookmarked
-                            ? l10n.readerBookmarkRemove
-                            : l10n.readerBookmarkAdd,
-                        selected: controller.isCurrentPageBookmarked,
-                        enabled: !controller.readOnly,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      height: 40,
-                      value: 'pageText',
-                      child: _EditorMenuRow(
-                        icon: Icons.article_outlined,
-                        label: l10n.readerPageText,
-                      ),
-                    ),
-                    const PopupMenuDivider(height: 10),
-                  ],
-                  if (onToggleFocus != null && !compact)
-                    PopupMenuItem(
-                      height: MeowoControl.menuRowHeight,
-                      key: const ValueKey('editor-focus-toggle'),
-                      value: 'focus',
-                      child: _EditorMenuRow(
+                    if (onToggleFocus != null && !compact)
+                      _QuickMenuAction(
+                        tileKey: const ValueKey('editor-focus-toggle'),
+                        value: 'focus',
                         icon: focusMode
                             ? Icons.fullscreen_exit
                             : Icons.fullscreen,
                         label: focusMode ? l10n.exitFocusMode : l10n.focusMode,
-                        selected: focusMode,
+                        highlight: focusMode,
                       ),
-                    ),
-                  if (actions.onClipRegionToStudyBoard != null &&
-                      controller.meta.isBook &&
-                      !(controller.meta.book?.encrypted ?? false) &&
-                      controller.repository.supportsNativeRgbaRender &&
-                      !controller.readOnly &&
-                      !(controller.page?.isNotePage ?? true))
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('editor-clip-region'),
-                      value: 'clipRegion',
-                      child: _EditorMenuRow(
-                        icon: Icons.crop_free_rounded,
-                        label: l10n.clipRegionToStudyBoard,
-                      ),
-                    ),
-                  if (actions.onCopyPageLink != null)
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('editor-copy-page-link'),
-                      value: 'copyPageLink',
-                      child: _EditorMenuRow(
-                        icon: Icons.link_rounded,
-                        label: l10n.copyPageLink,
-                      ),
-                    ),
-                  PopupMenuItem(
-                    height: 40,
-                    value: 'attachments',
-                    child: _EditorMenuRow(
+                  ];
+
+                  final setupActions = <_QuickMenuAction>[
+                    _QuickMenuAction(
+                      value: 'attachments',
                       icon: Icons.attach_file,
                       label: l10n.attachments,
                     ),
-                  ),
-                  if (!controller.readOnly && !controller.meta.isInfinite)
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('menu-page-margins'),
-                      value: 'margins',
-                      child: _EditorMenuRow(
+                    if (!controller.readOnly && !controller.meta.isInfinite)
+                      _QuickMenuAction(
+                        tileKey: const ValueKey('menu-page-margins'),
+                        value: 'margins',
                         icon: Icons.padding_outlined,
                         label: l10n.pageMargins,
                       ),
-                    ),
-                  if (!controller.readOnly)
-                    PopupMenuItem(
-                      height: 40,
-                      value: 'pressure',
-                      child: _EditorMenuRow(
+                    if (!controller.readOnly)
+                      _QuickMenuAction(
+                        value: 'pressure',
                         icon: Icons.show_chart,
                         label: l10n.pressureCurve,
                       ),
-                    ),
-                  if (actions.onPeekCompanionNote != null &&
-                      controller.meta.isBook)
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('menu-companion-peek'),
-                      value: 'companionPeek',
-                      child: _EditorMenuRow(
-                        icon: Icons.sticky_note_2_outlined,
-                        label: l10n.companionPeekTitle,
+                  ];
+
+                  final extraItems = <PopupMenuEntry<String>>[
+                    if (controller.meta.isBook) ...[
+                      PopupMenuItem(
+                        height: 40,
+                        value: 'bookmark',
+                        enabled: !controller.readOnly,
+                        child: _EditorMenuRow(
+                          icon: controller.isCurrentPageBookmarked
+                              ? Icons.bookmark
+                              : Icons.bookmark_border,
+                          label: controller.isCurrentPageBookmarked
+                              ? l10n.readerBookmarkRemove
+                              : l10n.readerBookmarkAdd,
+                          selected: controller.isCurrentPageBookmarked,
+                          enabled: !controller.readOnly,
+                        ),
                       ),
-                    ),
-                  if (actions.onToggleAudioNotes != null)
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('menu-audio-notes'),
-                      value: 'audioNotes',
-                      child: _EditorMenuRow(
-                        icon: Icons.mic_none_rounded,
-                        label: l10n.audioNotesTitle,
+                      PopupMenuItem(
+                        height: 40,
+                        value: 'pageText',
+                        child: _EditorMenuRow(
+                          icon: Icons.article_outlined,
+                          label: l10n.readerPageText,
+                        ),
                       ),
-                    ),
-                  if (actions.onOpenCitation != null)
-                    PopupMenuItem(
-                      height: 40,
-                      key: const ValueKey('menu-citation-studio'),
-                      value: 'citation',
-                      child: _EditorMenuRow(
-                        icon: Icons.format_quote_rounded,
-                        label: l10n.citationStudioTitle,
-                      ),
-                    ),
-                  const PopupMenuDivider(height: 10),
-                  _ExportGridMenuEntry(
-                    title: l10n.export,
-                    actions: [
-                      _QuickMenuAction(
-                        value: 'pdf',
-                        icon: Icons.picture_as_pdf_outlined,
-                        label: l10n.exportPdf,
-                      ),
-                      _QuickMenuAction(
-                        value: 'png',
-                        icon: Icons.image_outlined,
-                        label: l10n.exportPng,
-                      ),
-                      _QuickMenuAction(
-                        value: 'markdown',
-                        icon: Icons.description_outlined,
-                        label: l10n.exportMarkdown,
-                      ),
-                      _QuickMenuAction(
-                        value: 'meowo',
-                        icon: Icons.inventory_2_outlined,
-                        label: l10n.exportMeowo,
-                      ),
+                      if (actions.onClipRegionToStudyBoard != null &&
+                          !(controller.meta.book?.encrypted ?? false) &&
+                          controller.repository.supportsNativeRgbaRender &&
+                          !controller.readOnly &&
+                          !(controller.page?.isNotePage ?? true))
+                        PopupMenuItem(
+                          height: 40,
+                          key: const ValueKey('editor-clip-region'),
+                          value: 'clipRegion',
+                          child: _EditorMenuRow(
+                            icon: Icons.crop_free_rounded,
+                            label: l10n.clipRegionToStudyBoard,
+                          ),
+                        ),
+                      if (actions.onPeekCompanionNote != null)
+                        PopupMenuItem(
+                          height: 40,
+                          key: const ValueKey('menu-companion-peek'),
+                          value: 'companionPeek',
+                          child: _EditorMenuRow(
+                            icon: Icons.sticky_note_2_outlined,
+                            label: l10n.companionPeekTitle,
+                          ),
+                        ),
                     ],
-                  ),
-                ],
+                    if (actions.onCopyPageLink != null)
+                      PopupMenuItem(
+                        height: 40,
+                        key: const ValueKey('editor-copy-page-link'),
+                        value: 'copyPageLink',
+                        child: _EditorMenuRow(
+                          icon: Icons.link_rounded,
+                          label: l10n.copyPageLink,
+                        ),
+                      ),
+                  ];
+
+                  return [
+                    if (quickActions.isNotEmpty) ...[
+                      _QuickActionsMenuEntry(actions: quickActions),
+                      const PopupMenuDivider(height: 10),
+                    ],
+                    if (extraItems.isNotEmpty) ...[
+                      ...extraItems,
+                      const PopupMenuDivider(height: 10),
+                    ],
+                    _QuickActionsMenuEntry(actions: setupActions),
+                    const PopupMenuDivider(height: 10),
+                    _ExportGridMenuEntry(
+                      title: l10n.export,
+                      actions: [
+                        _QuickMenuAction(
+                          value: 'pdf',
+                          icon: Icons.picture_as_pdf_outlined,
+                          label: l10n.exportPdf,
+                        ),
+                        _QuickMenuAction(
+                          value: 'png',
+                          icon: Icons.image_outlined,
+                          label: l10n.exportPng,
+                        ),
+                        _QuickMenuAction(
+                          value: 'markdown',
+                          icon: Icons.description_outlined,
+                          label: l10n.exportMarkdown,
+                        ),
+                        _QuickMenuAction(
+                          value: 'meowo',
+                          icon: Icons.inventory_2_outlined,
+                          label: l10n.exportMeowo,
+                        ),
+                      ],
+                    ),
+                  ];
+                },
               ),
                   ],
                 ),
@@ -528,12 +497,14 @@ class EditorTopBar extends StatelessWidget {
 
 class _QuickMenuAction {
   const _QuickMenuAction({
+    this.tileKey,
     required this.value,
     required this.icon,
     required this.label,
     this.highlight = false,
   });
 
+  final Key? tileKey;
   final String value;
   final IconData icon;
   final String label;
@@ -595,6 +566,7 @@ class _QuickTileButton extends StatelessWidget {
         ? scheme.primary
         : scheme.onSurfaceVariant;
     return Material(
+      key: action.tileKey,
       color: bg,
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
@@ -1043,287 +1015,338 @@ class SelectionBar extends StatelessWidget {
       }
     }
 
-    return Material(
-      key: const ValueKey('selection-bar'),
-      color: scheme.secondaryContainer,
-      child: Row(
-        children: [
-          Expanded(
+    Widget pillDivider() => Container(
+      width: 1,
+      height: 18,
+      margin: const EdgeInsets.symmetric(horizontal: 4),
+      color: MeowoSurface.dividerColor(scheme),
+    );
+
+    const iconConstraints = BoxConstraints(minWidth: 44, minHeight: 44);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Center(
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Material(
+            key: const ValueKey('selection-bar'),
+            color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.96),
+            elevation: 4,
+            shadowColor: scheme.shadow.withValues(alpha: 0.16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(
+                color: MeowoSurface.dividerColor(scheme),
+                width: 0.85,
+              ),
+            ),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 46),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      l10n.selectedCount(count),
-                      style: Theme.of(context).textTheme.labelLarge,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
                     ),
-                    const SizedBox(width: 4),
-                    if (single is TextElement || single is ImageElement)
-                      IconButton(
-                        key: const ValueKey('selection-edit'),
-                        tooltip: l10n.edit,
-                        onPressed: canEdit ? actions.onEditSelection : null,
-                        icon: const Icon(Icons.edit_outlined, size: 20),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      l10n.selectedCount(count),
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onPrimaryContainer,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    if (single is TextElement) ...[
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: IconButton(
-                          key: const ValueKey('selection-text-style'),
-                          tooltip: l10n.textStyle,
-                          padding: EdgeInsets.zero,
-                          onPressed: canEdit
-                              ? () => _openTextStyle(context, single)
-                              : null,
-                          icon: const Icon(Icons.text_format, size: 20),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: IconButton(
-                          key: const ValueKey('selection-fit-text'),
-                          tooltip: l10n.fitTextBox,
-                          padding: EdgeInsets.zero,
-                          onPressed: canEdit ? actions.onFitTextSelection : null,
-                          icon: const Icon(Icons.fit_screen_outlined, size: 20),
-                        ),
-                      ),
-                    ],
-                    if (single is AttachmentElement)
-                      IconButton(
-                        key: const ValueKey('selection-open-attachment'),
-                        tooltip: l10n.attachmentOpen,
-                        onPressed: actions.onOpenSelectionAttachment,
-                        icon: const Icon(Icons.open_in_new, size: 20),
-                      ),
-                    if (controller.hasSelectedStroke && canEdit) ...[
-                      PopupMenuButton<Color>(
-                        key: const ValueKey('selection-stroke-color'),
-                        tooltip: l10n.recolorStrokes,
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.palette_outlined, size: 19),
-                        onSelected: controller.recolorSelectedStrokes,
-                        itemBuilder: (context) => [
-                          for (final color in [
-                            ...AppColors.penPalette.take(6),
-                            ...AppColors.highlighterPalette.take(3),
-                          ])
-                            PopupMenuItem<Color>(
-                              value: color,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 18,
-                                    height: 18,
-                                    decoration: BoxDecoration(
-                                      color: color,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: scheme.outline,
-                                        width: 1,
-                                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (single is TextElement || single is ImageElement)
+                    IconButton(
+                      key: const ValueKey('selection-edit'),
+                      tooltip: l10n.edit,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: canEdit ? actions.onEditSelection : null,
+                      icon: const Icon(Icons.edit_outlined, size: 19),
+                    ),
+                  if (single is TextElement) ...[
+                    IconButton(
+                      key: const ValueKey('selection-text-style'),
+                      tooltip: l10n.textStyle,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: canEdit
+                          ? () => _openTextStyle(context, single)
+                          : null,
+                      icon: const Icon(Icons.text_format, size: 20),
+                    ),
+                    IconButton(
+                      key: const ValueKey('selection-fit-text'),
+                      tooltip: l10n.fitTextBox,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: canEdit ? actions.onFitTextSelection : null,
+                      icon: const Icon(Icons.fit_screen_outlined, size: 19),
+                    ),
+                  ],
+                  if (single is AttachmentElement)
+                    IconButton(
+                      key: const ValueKey('selection-open-attachment'),
+                      tooltip: l10n.attachmentOpen,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: actions.onOpenSelectionAttachment,
+                      icon: const Icon(Icons.open_in_new, size: 19),
+                    ),
+                  if (controller.hasSelectedStroke && canEdit) ...[
+                    PopupMenuButton<Color>(
+                      key: const ValueKey('selection-stroke-color'),
+                      tooltip: l10n.recolorStrokes,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 168),
+                      icon: const Icon(Icons.palette_outlined, size: 19),
+                      onSelected: controller.recolorSelectedStrokes,
+                      itemBuilder: (context) => [
+                        for (final color in [
+                          ...AppColors.penPalette.take(6),
+                          ...AppColors.highlighterPalette.take(3),
+                        ])
+                          PopupMenuItem<Color>(
+                            value: color,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: scheme.outline,
+                                      width: 1,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text(localizedColorName(l10n, color)),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      PopupMenuButton<String>(
-                        key: const ValueKey('selection-stroke-style'),
-                        tooltip: l10n.strokeStyle,
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.brush_outlined, size: 19),
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'ballpoint':
-                              controller.setSelectedStrokesBrush(BrushKind.ballpoint);
-                            case 'fountain':
-                              controller.setSelectedStrokesBrush(BrushKind.fountain);
-                            case 'brush':
-                              controller.setSelectedStrokesBrush(BrushKind.brush);
-                            case 'marker':
-                              controller.setSelectedStrokesBrush(BrushKind.marker);
-                            case 'pencil':
-                              controller.setSelectedStrokesBrush(BrushKind.pencil);
-                            case 'dashed':
-                              controller.setSelectedStrokesBrush(BrushKind.dashed);
-                            case 'tape':
-                              controller.setSelectedStrokesBrush(BrushKind.tape);
-                            case 'w15':
-                              controller.setSelectedStrokesWidth(1.5);
-                            case 'w25':
-                              controller.setSelectedStrokesWidth(2.5);
-                            case 'w50':
-                              controller.setSelectedStrokesWidth(5.0);
-                            case 'w80':
-                              controller.setSelectedStrokesWidth(8.0);
-                            case 'toShape':
-                              controller.convertSelectedStrokesToShapes();
-                            case 'saveStamp':
-                              unawaited(
-                                _promptSaveSelectionAsStamp(context, controller),
-                              );
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(value: 'ballpoint', child: Text(l10n.brushBallpoint)),
-                          PopupMenuItem(value: 'fountain', child: Text(l10n.brushFountain)),
-                          PopupMenuItem(value: 'brush', child: Text(l10n.brushCalligraphy)),
-                          PopupMenuItem(value: 'marker', child: Text(l10n.brushMarker)),
-                          PopupMenuItem(value: 'pencil', child: Text(l10n.brushPencil)),
-                          PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
-                          PopupMenuItem(value: 'tape', child: Text(l10n.brushTape)),
-                          const PopupMenuDivider(),
-                          const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
-                          const PopupMenuItem(value: 'w25', child: Text('2.5 pt')),
-                          const PopupMenuItem(value: 'w50', child: Text('5.0 pt')),
-                          const PopupMenuItem(value: 'w80', child: Text('8.0 pt')),
-                          const PopupMenuDivider(),
-                          PopupMenuItem(
-                            key: const ValueKey('selection-convert-shape'),
-                            value: 'toShape',
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.auto_fix_high, size: 17),
+                                ),
                                 const SizedBox(width: 8),
-                                Text(l10n.convertToShape),
+                                Text(localizedColorName(l10n, color)),
                               ],
                             ),
                           ),
-                          PopupMenuItem(
-                            key: const ValueKey('selection-save-stamp'),
-                            value: 'saveStamp',
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.auto_awesome_outlined, size: 17),
-                                const SizedBox(width: 8),
-                                Text(l10n.stampSaveSelection),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    IconButton(
-                      tooltip: l10n.copy,
-                      onPressed: controller.copySelection,
-                      icon: const Icon(Icons.copy_all_outlined, size: 19),
-                    ),
-                    IconButton(
-                      tooltip: l10n.paste,
-                      onPressed: controller.canPaste && !controller.readOnly
-                          ? controller.pasteClipboard
-                          : null,
-                      icon: const Icon(Icons.content_paste_outlined, size: 19),
-                    ),
-                    IconButton(
-                      tooltip: l10n.delete,
-                      onPressed: controller.readOnly ? null : controller.deleteSelection,
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                    ),
-                    if (controller.tool == EditorTool.select)
-                      IconButton(
-                        tooltip: controller.lassoRectangle ? l10n.selectLasso : l10n.selectRect,
-                        onPressed: actions.onToggleLassoRectangle,
-                        icon: Icon(
-                          controller.lassoRectangle ? Icons.gesture : Icons.crop_square,
-                          size: 19,
-                        ),
-                      ),
-                    IconButton(
-                      tooltip: l10n.clearSelection,
-                      onPressed: controller.clearSelection,
-                      icon: const Icon(Icons.close, size: 19),
+                      ],
                     ),
                     PopupMenuButton<String>(
-                      key: const ValueKey('selection-arrange'),
-                      tooltip: l10n.arrangeSelection,
+                      key: const ValueKey('selection-stroke-style'),
+                      tooltip: l10n.strokeStyle,
                       padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.tune, size: 20),
-                      onSelected: onArrange,
+                      icon: const Icon(Icons.brush_outlined, size: 19),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'ballpoint':
+                            controller.setSelectedStrokesBrush(BrushKind.ballpoint);
+                          case 'fountain':
+                            controller.setSelectedStrokesBrush(BrushKind.fountain);
+                          case 'brush':
+                            controller.setSelectedStrokesBrush(BrushKind.brush);
+                          case 'marker':
+                            controller.setSelectedStrokesBrush(BrushKind.marker);
+                          case 'pencil':
+                            controller.setSelectedStrokesBrush(BrushKind.pencil);
+                          case 'dashed':
+                            controller.setSelectedStrokesBrush(BrushKind.dashed);
+                          case 'tape':
+                            controller.setSelectedStrokesBrush(BrushKind.tape);
+                          case 'w15':
+                            controller.setSelectedStrokesWidth(1.5);
+                          case 'w25':
+                            controller.setSelectedStrokesWidth(2.5);
+                          case 'w50':
+                            controller.setSelectedStrokesWidth(5.0);
+                          case 'w80':
+                            controller.setSelectedStrokesWidth(8.0);
+                          case 'toShape':
+                            controller.convertSelectedStrokesToShapes();
+                          case 'saveStamp':
+                            unawaited(
+                              _promptSaveSelectionAsStamp(context, controller),
+                            );
+                        }
+                      },
                       itemBuilder: (context) => [
-                        _arrangeItem(
-                          value: 'alignLeft',
-                          label: l10n.alignLeft,
-                          icon: Icons.align_horizontal_left,
-                          enabled: canAlign,
-                        ),
-                        _arrangeItem(
-                          value: 'alignHorizontalCenter',
-                          label: l10n.alignHorizontalCenter,
-                          icon: Icons.align_horizontal_center,
-                          enabled: canAlign,
-                        ),
-                        _arrangeItem(
-                          value: 'alignRight',
-                          label: l10n.alignRight,
-                          icon: Icons.align_horizontal_right,
-                          enabled: canAlign,
-                        ),
-                        _arrangeItem(
-                          value: 'alignTop',
-                          label: l10n.alignTop,
-                          icon: Icons.align_vertical_top,
-                          enabled: canAlign,
-                        ),
-                        _arrangeItem(
-                          value: 'alignVerticalCenter',
-                          label: l10n.alignVerticalCenter,
-                          icon: Icons.align_vertical_center,
-                          enabled: canAlign,
-                        ),
-                        _arrangeItem(
-                          value: 'alignBottom',
-                          label: l10n.alignBottom,
-                          icon: Icons.align_vertical_bottom,
-                          enabled: canAlign,
-                        ),
+                        PopupMenuItem(value: 'ballpoint', child: Text(l10n.brushBallpoint)),
+                        PopupMenuItem(value: 'fountain', child: Text(l10n.brushFountain)),
+                        PopupMenuItem(value: 'brush', child: Text(l10n.brushCalligraphy)),
+                        PopupMenuItem(value: 'marker', child: Text(l10n.brushMarker)),
+                        PopupMenuItem(value: 'pencil', child: Text(l10n.brushPencil)),
+                        PopupMenuItem(value: 'dashed', child: Text(l10n.brushDashed)),
+                        PopupMenuItem(value: 'tape', child: Text(l10n.brushTape)),
                         const PopupMenuDivider(),
-                        _arrangeItem(
-                          value: 'distributeHorizontal',
-                          label: l10n.distributeHorizontally,
-                          icon: Icons.horizontal_distribute,
-                          enabled: canDistribute,
-                        ),
-                        _arrangeItem(
-                          value: 'distributeVertical',
-                          label: l10n.distributeVertically,
-                          icon: Icons.vertical_distribute,
-                          enabled: canDistribute,
-                        ),
+                        const PopupMenuItem(value: 'w15', child: Text('1.5 pt')),
+                        const PopupMenuItem(value: 'w25', child: Text('2.5 pt')),
+                        const PopupMenuItem(value: 'w50', child: Text('5.0 pt')),
+                        const PopupMenuItem(value: 'w80', child: Text('8.0 pt')),
                         const PopupMenuDivider(),
-                        _arrangeItem(
-                          value: 'bringToFront',
-                          label: l10n.bringToFront,
-                          icon: Icons.flip_to_front,
-                          enabled: canReorderLayers,
+                        PopupMenuItem(
+                          key: const ValueKey('selection-convert-shape'),
+                          value: 'toShape',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.auto_fix_high, size: 17),
+                              const SizedBox(width: 8),
+                              Text(l10n.convertToShape),
+                            ],
+                          ),
                         ),
-                        _arrangeItem(
-                          value: 'sendToBack',
-                          label: l10n.sendToBack,
-                          icon: Icons.flip_to_back,
-                          enabled: canReorderLayers,
+                        PopupMenuItem(
+                          key: const ValueKey('selection-save-stamp'),
+                          value: 'saveStamp',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.auto_awesome_outlined, size: 17),
+                              const SizedBox(width: 8),
+                              Text(l10n.stampSaveSelection),
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ],
-                ),
+                  pillDivider(),
+                  IconButton(
+                    tooltip: l10n.copy,
+                    constraints: iconConstraints,
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.copySelection,
+                    icon: const Icon(Icons.copy_all_outlined, size: 19),
+                  ),
+                  if (controller.canPaste && !controller.readOnly)
+                    IconButton(
+                      tooltip: l10n.paste,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: controller.pasteClipboard,
+                      icon: const Icon(Icons.content_paste_outlined, size: 19),
+                    ),
+                  IconButton(
+                    tooltip: l10n.delete,
+                    constraints: iconConstraints,
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        controller.readOnly ? null : controller.deleteSelection,
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: 19,
+                      color: controller.readOnly ? null : scheme.error,
+                    ),
+                  ),
+                  pillDivider(),
+                  if (controller.tool == EditorTool.select)
+                    IconButton(
+                      tooltip: controller.lassoRectangle
+                          ? l10n.selectLasso
+                          : l10n.selectRect,
+                      constraints: iconConstraints,
+                      padding: EdgeInsets.zero,
+                      onPressed: actions.onToggleLassoRectangle,
+                      icon: Icon(
+                        controller.lassoRectangle
+                            ? Icons.gesture
+                            : Icons.crop_square,
+                        size: 19,
+                      ),
+                    ),
+                  PopupMenuButton<String>(
+                    key: const ValueKey('selection-arrange'),
+                    tooltip: l10n.arrangeSelection,
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.tune, size: 19),
+                    onSelected: onArrange,
+                    itemBuilder: (context) => [
+                      _arrangeItem(
+                        value: 'alignLeft',
+                        label: l10n.alignLeft,
+                        icon: Icons.align_horizontal_left,
+                        enabled: canAlign,
+                      ),
+                      _arrangeItem(
+                        value: 'alignHorizontalCenter',
+                        label: l10n.alignHorizontalCenter,
+                        icon: Icons.align_horizontal_center,
+                        enabled: canAlign,
+                      ),
+                      _arrangeItem(
+                        value: 'alignRight',
+                        label: l10n.alignRight,
+                        icon: Icons.align_horizontal_right,
+                        enabled: canAlign,
+                      ),
+                      _arrangeItem(
+                        value: 'alignTop',
+                        label: l10n.alignTop,
+                        icon: Icons.align_vertical_top,
+                        enabled: canAlign,
+                      ),
+                      _arrangeItem(
+                        value: 'alignVerticalCenter',
+                        label: l10n.alignVerticalCenter,
+                        icon: Icons.align_vertical_center,
+                        enabled: canAlign,
+                      ),
+                      _arrangeItem(
+                        value: 'alignBottom',
+                        label: l10n.alignBottom,
+                        icon: Icons.align_vertical_bottom,
+                        enabled: canAlign,
+                      ),
+                      const PopupMenuDivider(),
+                      _arrangeItem(
+                        value: 'distributeHorizontal',
+                        label: l10n.distributeHorizontally,
+                        icon: Icons.horizontal_distribute,
+                        enabled: canDistribute,
+                      ),
+                      _arrangeItem(
+                        value: 'distributeVertical',
+                        label: l10n.distributeVertically,
+                        icon: Icons.vertical_distribute,
+                        enabled: canDistribute,
+                      ),
+                      const PopupMenuDivider(),
+                      _arrangeItem(
+                        value: 'bringToFront',
+                        label: l10n.bringToFront,
+                        icon: Icons.flip_to_front,
+                        enabled: canReorderLayers,
+                      ),
+                      _arrangeItem(
+                        value: 'sendToBack',
+                        label: l10n.sendToBack,
+                        icon: Icons.flip_to_back,
+                        enabled: canReorderLayers,
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    tooltip: l10n.clearSelection,
+                    constraints: iconConstraints,
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.clearSelection,
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1342,7 +1365,6 @@ class TextSelectionBar extends StatelessWidget {
     this.onAddToTodo,
     this.onMakeFlashcard,
     this.onPinToStudyBoard,
-    this.onCite,
   });
 
   final EditorController controller;
@@ -1355,7 +1377,6 @@ class TextSelectionBar extends StatelessWidget {
   final VoidCallback? onAddToTodo;
   final VoidCallback? onMakeFlashcard;
   final VoidCallback? onPinToStudyBoard;
-  final VoidCallback? onCite;
 
   @override
   Widget build(BuildContext context) {
@@ -1474,13 +1495,6 @@ class TextSelectionBar extends StatelessWidget {
                   tooltip: l10n.pinToStudyBoard,
                   onPressed: hasText ? onPinToStudyBoard : null,
                   icon: const Icon(Icons.dashboard_customize_outlined, size: 19),
-                ),
-              if (onCite != null)
-                IconButton(
-                  key: const ValueKey('text-selection-cite'),
-                  tooltip: l10n.copyCitation,
-                  onPressed: hasText ? onCite : null,
-                  icon: const Icon(Icons.menu_book_outlined, size: 19),
                 ),
               IconButton(
                 key: const ValueKey('text-selection-copy'),
@@ -1637,6 +1651,12 @@ class EditorBottomBar extends StatelessWidget {
 
     Widget buildToolRow() {
       final reduced = MeowoMotion.reduce(context);
+      final showSplitBadges =
+          !controller.readOnly &&
+          !controller.readerMode &&
+          controller.fingerTool != controller.stylusTool;
+      final fingerTool = controller.fingerTool;
+      final stylusTool = controller.stylusTool;
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.fromLTRB(
@@ -1661,14 +1681,20 @@ class EditorBottomBar extends StatelessWidget {
                   kind: PhysicalToolKind.pen,
                   label: l10n.toolPen,
                   selected: controller.tool == EditorTool.pen,
+                  fingerAssigned: showSplitBadges && fingerTool == EditorTool.pen,
+                  stylusAssigned: showSplitBadges && stylusTool == EditorTool.pen,
                   enabled: !controller.readOnly,
                   inkColor: controller.penColor,
                   brushKind: controller.brushState.penBrush,
-                  onTap: () {
-                    if (controller.tool == EditorTool.pen) {
+                  onTap: (inputKind) {
+                    final currentForInput = inputKind == null
+                        ? controller.tool
+                        : controller.effectiveToolForPointer(inputKind);
+                    if (currentForInput == EditorTool.pen &&
+                        controller.tool == EditorTool.pen) {
                       unawaited(_showQuickBrushSheet(context, controller));
                     } else {
-                      controller.setTool(EditorTool.pen);
+                      controller.setTool(EditorTool.pen, inputKind: inputKind);
                     }
                   },
                 ),
@@ -1678,13 +1704,24 @@ class EditorBottomBar extends StatelessWidget {
                 kind: PhysicalToolKind.highlighter,
                 label: l10n.toolHighlighter,
                 selected: controller.tool == EditorTool.highlighter,
+                fingerAssigned:
+                    showSplitBadges && fingerTool == EditorTool.highlighter,
+                stylusAssigned:
+                    showSplitBadges && stylusTool == EditorTool.highlighter,
                 enabled: !controller.readOnly,
                 inkColor: controller.highlighterColor,
-                onTap: () {
-                  if (controller.tool == EditorTool.highlighter) {
+                onTap: (inputKind) {
+                  final currentForInput = inputKind == null
+                      ? controller.tool
+                      : controller.effectiveToolForPointer(inputKind);
+                  if (currentForInput == EditorTool.highlighter &&
+                      controller.tool == EditorTool.highlighter) {
                     unawaited(_showQuickBrushSheet(context, controller));
                   } else {
-                    controller.setTool(EditorTool.highlighter);
+                    controller.setTool(
+                      EditorTool.highlighter,
+                      inputKind: inputKind,
+                    );
                   }
                 },
               ),
@@ -1693,9 +1730,14 @@ class EditorBottomBar extends StatelessWidget {
                 kind: PhysicalToolKind.eraser,
                 label: l10n.toolEraser,
                 selected: controller.tool == EditorTool.eraser,
+                fingerAssigned:
+                    showSplitBadges && fingerTool == EditorTool.eraser,
+                stylusAssigned:
+                    showSplitBadges && stylusTool == EditorTool.eraser,
                 enabled: !controller.readOnly,
                 inkColor: scheme.primary,
-                onTap: () => controller.setTool(EditorTool.eraser),
+                onTap: (inputKind) =>
+                    controller.setTool(EditorTool.eraser, inputKind: inputKind),
               ),
                       // Put active ink quick colors & brush width right next to
                       // Pen/Highlighter so they are 1-tap reachable on narrow
@@ -1779,33 +1821,68 @@ class EditorBottomBar extends StatelessWidget {
                         icon: Icons.highlight_alt,
                         label: l10n.toolSelect,
                         selected: controller.tool == EditorTool.select,
-                        onTap: () => controller.setTool(EditorTool.select),
+                        fingerAssigned:
+                            showSplitBadges && fingerTool == EditorTool.select,
+                        stylusAssigned:
+                            showSplitBadges && stylusTool == EditorTool.select,
+                        onTap: (inputKind) => controller.setTool(
+                          EditorTool.select,
+                          inputKind: inputKind,
+                        ),
                       ),
                       _ToolButton(
                         icon: Icons.text_fields,
                         label: l10n.toolTextSelect,
                         selected: controller.tool == EditorTool.textSelect,
-                        onTap: () => controller.setTool(EditorTool.textSelect),
+                        fingerAssigned: showSplitBadges &&
+                            fingerTool == EditorTool.textSelect,
+                        stylusAssigned: showSplitBadges &&
+                            stylusTool == EditorTool.textSelect,
+                        onTap: (inputKind) => controller.setTool(
+                          EditorTool.textSelect,
+                          inputKind: inputKind,
+                        ),
                       ),
                       _ToolButton(
                         icon: Icons.pan_tool_outlined,
                         label: l10n.toolHand,
                         selected: controller.tool == EditorTool.hand,
-                        onTap: () => controller.setTool(EditorTool.hand),
+                        fingerAssigned:
+                            showSplitBadges && fingerTool == EditorTool.hand,
+                        stylusAssigned:
+                            showSplitBadges && stylusTool == EditorTool.hand,
+                        onTap: (inputKind) => controller.setTool(
+                          EditorTool.hand,
+                          inputKind: inputKind,
+                        ),
                       ),
                       _ToolButton(
                         icon: Icons.category_outlined,
                         label: l10n.toolShape,
                         selected: controller.tool == EditorTool.shape,
+                        fingerAssigned:
+                            showSplitBadges && fingerTool == EditorTool.shape,
+                        stylusAssigned:
+                            showSplitBadges && stylusTool == EditorTool.shape,
                         enabled: !controller.readOnly,
-                        onTap: () => controller.setTool(EditorTool.shape),
+                        onTap: (inputKind) => controller.setTool(
+                          EditorTool.shape,
+                          inputKind: inputKind,
+                        ),
                       ),
                       _ToolButton(
                         key: const ValueKey('tool-laser'),
                         icon: Icons.flare_rounded,
                         label: l10n.toolLaser,
                         selected: controller.tool == EditorTool.laser,
-                        onTap: () => controller.setTool(EditorTool.laser),
+                        fingerAssigned:
+                            showSplitBadges && fingerTool == EditorTool.laser,
+                        stylusAssigned:
+                            showSplitBadges && stylusTool == EditorTool.laser,
+                        onTap: (inputKind) => controller.setTool(
+                          EditorTool.laser,
+                          inputKind: inputKind,
+                        ),
                       ),
                       if (!infinite && !controller.readOnly)
                         ListenableBuilder(
@@ -1815,7 +1892,7 @@ class EditorBottomBar extends StatelessWidget {
                             icon: Icons.zoom_in_map_outlined,
                             label: l10n.zoomWindow,
                             selected: controller.brushState.zoomWindowOpen,
-                            onTap: () {
+                            onTap: (_) {
                               final page = controller.page;
                               controller.brushState.toggleZoomWindow(
                                 pageSize: page == null
@@ -1825,7 +1902,15 @@ class EditorBottomBar extends StatelessWidget {
                             },
                           ),
                         ),
-                      const SizedBox(height: 22, child: VerticalDivider(width: 18)),
+                      if (controller.tool == EditorTool.shape ||
+                          controller.tool == EditorTool.pen ||
+                          controller.tool == EditorTool.highlighter ||
+                          controller.tool == EditorTool.eraser ||
+                          controller.tool == EditorTool.select)
+                        const SizedBox(
+                          height: 22,
+                          child: VerticalDivider(width: 18),
+                        ),
                     if (controller.tool == EditorTool.shape) ...[
                       IconButton(
                         key: const ValueKey('shape-stamps-button'),
@@ -2658,7 +2743,34 @@ class EditorBottomBar extends StatelessWidget {
   }
 }
 
-class _PhysicalToolButton extends StatelessWidget {
+class _ToolInputBadge extends StatelessWidget {
+  const _ToolInputBadge({required this.isStylus});
+
+  final bool isStylus;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(
+          color: isStylus ? scheme.primary : scheme.secondaryContainer,
+          shape: BoxShape.circle,
+          border: Border.all(color: scheme.surface, width: 1.0),
+        ),
+        child: Icon(
+          isStylus ? Icons.edit_rounded : Icons.touch_app_rounded,
+          size: 9,
+          color: isStylus ? scheme.onPrimary : scheme.onSecondaryContainer,
+        ),
+      ),
+    );
+  }
+}
+
+class _PhysicalToolButton extends StatefulWidget {
   const _PhysicalToolButton({
     super.key,
     required this.kind,
@@ -2668,6 +2780,8 @@ class _PhysicalToolButton extends StatelessWidget {
     required this.inkColor,
     required this.onTap,
     this.brushKind = BrushKind.ballpoint,
+    this.fingerAssigned = false,
+    this.stylusAssigned = false,
   });
 
   final PhysicalToolKind kind;
@@ -2676,53 +2790,88 @@ class _PhysicalToolButton extends StatelessWidget {
   final bool enabled;
   final Color inkColor;
   final BrushKind brushKind;
-  final VoidCallback onTap;
+  final bool fingerAssigned;
+  final bool stylusAssigned;
+  final ValueChanged<PointerDeviceKind?> onTap;
+
+  @override
+  State<_PhysicalToolButton> createState() => _PhysicalToolButtonState();
+}
+
+class _PhysicalToolButtonState extends State<_PhysicalToolButton> {
+  PointerDeviceKind? _lastPointerKind;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final secondaryAssigned =
+        !widget.selected && (widget.fingerAssigned || widget.stylusAssigned);
     return Semantics(
       button: true,
-      enabled: enabled,
-      selected: selected,
-      label: label,
+      enabled: widget.enabled,
+      selected: widget.selected,
+      label: widget.label,
       child: Tooltip(
-        message: label,
+        message: widget.label,
         excludeFromSemantics: true,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) => _lastPointerKind = event.kind,
+            child: Material(
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(18),
-              onTap: enabled
-                  ? () {
-                      unawaited(HapticFeedback.selectionClick());
-                      onTap();
-                    }
-                  : null,
-              child: AnimatedContainer(
-                duration: MeowoMotion.reduce(context)
-                    ? Duration.zero
-                    : MeowoMotion.exitFast,
-                curve: MeowoMotion.standard,
-                width: 46,
-                height: 50,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? scheme.primaryContainer.withValues(alpha: 0.76)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                alignment: Alignment.bottomCenter,
-                child: PhysicalToolNib(
-                  kind: kind,
-                  selected: selected,
-                  enabled: enabled,
-                  inkColor: inkColor,
-                  brushKind: brushKind,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: widget.enabled
+                    ? () {
+                        final kind = _lastPointerKind;
+                        _lastPointerKind = null;
+                        unawaited(HapticFeedback.selectionClick());
+                        widget.onTap(kind);
+                      }
+                    : null,
+                child: AnimatedContainer(
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.exitFast,
+                  curve: MeowoMotion.standard,
+                  width: 46,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: widget.selected
+                        ? scheme.primaryContainer.withValues(alpha: 0.76)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(18),
+                    border: secondaryAssigned
+                        ? Border.all(
+                            color: scheme.outlineVariant.withValues(alpha: 0.8),
+                            width: 1.0,
+                          )
+                        : null,
+                  ),
+                  child: Stack(
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      PhysicalToolNib(
+                        kind: widget.kind,
+                        selected: widget.selected,
+                        enabled: widget.enabled,
+                        inkColor: widget.inkColor,
+                        brushKind: widget.brushKind,
+                      ),
+                      if (widget.stylusAssigned || widget.fingerAssigned)
+                        Positioned(
+                          top: 3,
+                          right: 3,
+                          child: _ToolInputBadge(
+                            isStylus: widget.stylusAssigned,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2733,7 +2882,7 @@ class _PhysicalToolButton extends StatelessWidget {
   }
 }
 
-class _ToolButton extends StatelessWidget {
+class _ToolButton extends StatefulWidget {
   const _ToolButton({
     super.key,
     required this.icon,
@@ -2741,54 +2890,96 @@ class _ToolButton extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
+    this.fingerAssigned = false,
+    this.stylusAssigned = false,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final ValueChanged<PointerDeviceKind?> onTap;
   final bool enabled;
+  final bool fingerAssigned;
+  final bool stylusAssigned;
+
+  @override
+  State<_ToolButton> createState() => _ToolButtonState();
+}
+
+class _ToolButtonState extends State<_ToolButton> {
+  PointerDeviceKind? _lastPointerKind;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fgColor = !enabled
+    final fgColor = !widget.enabled
         ? scheme.onSurface.withValues(alpha: 0.32)
-        : (selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant);
+        : (widget.selected
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant);
+    final secondaryAssigned =
+        !widget.selected && (widget.fingerAssigned || widget.stylusAssigned);
     return Semantics(
       button: true,
-      enabled: enabled,
-      selected: selected,
-      label: label,
+      enabled: widget.enabled,
+      selected: widget.selected,
+      label: widget.label,
       child: Tooltip(
-        message: label,
+        message: widget.label,
         excludeFromSemantics: true,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) => _lastPointerKind = event.kind,
+            child: Material(
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(18),
-              onTap: enabled
-                  ? () {
-                      unawaited(HapticFeedback.selectionClick());
-                      onTap();
-                    }
-                  : null,
-              child: AnimatedContainer(
-                duration: MeowoMotion.reduce(context)
-                    ? Duration.zero
-                    : MeowoMotion.exitFast,
-                curve: MeowoMotion.standard,
-                width: 44,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: selected ? scheme.primaryContainer : Colors.transparent,
-                  borderRadius: BorderRadius.circular(18),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: widget.enabled
+                    ? () {
+                        final kind = _lastPointerKind;
+                        _lastPointerKind = null;
+                        unawaited(HapticFeedback.selectionClick());
+                        widget.onTap(kind);
+                      }
+                    : null,
+                child: AnimatedContainer(
+                  duration: MeowoMotion.reduce(context)
+                      ? Duration.zero
+                      : MeowoMotion.exitFast,
+                  curve: MeowoMotion.standard,
+                  width: 44,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: widget.selected
+                        ? scheme.primaryContainer
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(18),
+                    border: secondaryAssigned
+                        ? Border.all(
+                            color: scheme.outlineVariant.withValues(alpha: 0.8),
+                            width: 1.0,
+                          )
+                        : null,
+                  ),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(widget.icon, size: 20, color: fgColor),
+                      if (widget.stylusAssigned || widget.fingerAssigned)
+                        Positioned(
+                          top: 3,
+                          right: 3,
+                          child: _ToolInputBadge(
+                            isStylus: widget.stylusAssigned,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                child: Center(child: Icon(icon, size: 20, color: fgColor)),
               ),
             ),
           ),
@@ -3327,7 +3518,7 @@ class EditorFloatingCornerPills extends StatelessWidget {
                   tooltip: l10n.documentDetails,
                   icon: Icons.info_outline,
                   onPressed: () =>
-                      _showDocumentDetailsDialog(context, controller),
+                      showDocumentDetailsDialog(context, controller),
                 ),
               ],
             ),
@@ -3406,16 +3597,22 @@ class EditorFloatingCornerPills extends StatelessWidget {
     );
 
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        leadingPill,
-        const Spacer(),
+        Flexible(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: leadingPill,
+          ),
+        ),
+        const SizedBox(width: 8),
         trailingPill,
       ],
     );
   }
 }
 
-Future<void> _showDocumentDetailsDialog(
+Future<void> showDocumentDetailsDialog(
   BuildContext context,
   EditorController controller,
 ) {

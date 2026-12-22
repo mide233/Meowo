@@ -38,7 +38,7 @@
   "noSearchResultsBody": "Try a different title or keyword.",
   "noTrash": "Trash is empty",
   "noTrashBody": "Deleted documents appear here.",
-  "newDocument": "New",
+  "newDocument": "Add",
   "newPaged": "Paged note",
   "newInfinite": "Infinite canvas",
   "importPdf": "Import PDF",
@@ -678,7 +678,7 @@
   "memoSketchDone": "Attach sketch",
   "memoSketchClear": "Clear",
   "pastedFromClipboard": "Pasted text from clipboard",
-  "studyHubTitle": "Study & Flashcards",
+  "studyHubTitle": "Study",
   "studyDueCount": "{count} due",
   "@studyDueCount": {
     "placeholders": {
@@ -1184,12 +1184,6 @@
   "paletteToggleReaderLayout": "Switch reading layout",
   "paletteFitContent": "Fit canvas to content",
   "paletteImageOcclusionCard": "Image occlusion card",
-  "citationStudioTitle": "Citation & Obsidian Export",
-  "citationAuthor": "Author",
-  "citationYear": "Year",
-  "citationPage": "Page",
-  "copyCitation": "Copy citation",
-  "copyObsidianBundle": "Copy Obsidian Markdown",
   "companionPeekTitle": "Companion Notes",
   "companionPeekOpenFull": "Open board",
   "companionPeekEmpty": "Jot a quick note or - [ ] task below — it automatically links back to this exact page.",
@@ -1273,6 +1267,8 @@
   "insightsCopyWeeklyReport": "Copy weekly report",
   "insightsWeeklyReportCopied": "Weekly Markdown report copied",
   "insightsDailyGoalPreset": "Daily goal",
+  "splitEmptyPickerTitle": "Open in split view",
+  "splitCreateCompanionNote": "New companion note",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

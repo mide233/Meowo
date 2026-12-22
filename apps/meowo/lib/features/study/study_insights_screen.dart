@@ -211,8 +211,8 @@ class _StudyInsightsScreenState extends State<StudyInsightsScreen> {
     required int bestStreak,
   }) {
     final focusColor = scheme.primary;
-    const reviewColor = Color(0xFF2E7D5B);
-    const pagesColor = Color(0xFF3A6EA5);
+    final reviewColor = scheme.tertiary;
+    final pagesColor = scheme.secondary;
 
     final focusFrac = (today.focusMin / goal.focusMinutes).clamp(0.0, 1.0);
     final reviewFrac = (today.reviews / goal.reviewCards).clamp(0.0, 1.0);

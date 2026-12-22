@@ -98,15 +98,22 @@ Energy is \$E = mc^2\$ and \$\$\\alpha + \\beta = \\pi\$\$.
       await tester.tap(splitBtn);
       await tester.pumpAndSettle();
 
-      // Auto-created a linked Cornell notebook side-by-side!
+      // Opens split screen with the Library picker in the empty right pane
+      // (no silent auto-creation of a Cornell note).
       expect(harness.workspace.isSplitScreen, isTrue);
+      expect(harness.workspace.secondaryTab, isNull);
+      expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
+      expect(find.byKey(const ValueKey('split-screen-divider')), findsOneWidget);
+      expect(find.byKey(const ValueKey('split-library-picker-pane')), findsOneWidget);
+
+      // Explicitly tap '+ New companion note' in the right split picker.
+      await tester.tap(find.byKey(const ValueKey('split-create-companion-btn')));
+      await tester.pumpAndSettle();
       expect(harness.workspace.secondaryTab, isNotNull);
       expect(
         harness.workspace.secondaryTab!.page!.background,
         PageBackground.cornell,
       );
-      expect(find.byKey(const ValueKey('meowo-split-view')), findsOneWidget);
-      expect(find.byKey(const ValueKey('split-screen-divider')), findsOneWidget);
       expect(find.byType(EditorScreen), findsNWidgets(2));
 
       // Cross-pane quote appends formatted blockquote into companion notebook.

@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
+import '../../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'ink_gestures.dart';
@@ -52,6 +54,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   Timer? _autoAdvanceTimer;
   ui.Picture? _staticPicture;
   Object? _staticKey;
+  double? _customHeight;
 
   EditorController get controller => widget.controller;
 
@@ -198,8 +201,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _autoAdvanceTimer?.cancel();
     _autoAdvanceTimer = null;
 
+    final effectiveTool = controller.effectiveToolForPointer(event.kind);
     if (event.kind == PointerDeviceKind.invertedStylus ||
-        controller.tool == EditorTool.eraser) {
+        effectiveTool == EditorTool.eraser) {
       if (!controller.requestDrawingAllowed()) return;
       final pt = _localToPage(event.localPosition, box, scale);
       _activePointer = event.pointer;
@@ -212,7 +216,7 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       return;
     }
 
-    if (controller.tool == EditorTool.hand) {
+    if (effectiveTool == EditorTool.hand) {
       _activePointer = event.pointer;
       _activeKind = event.kind;
       _panLast = event.localPosition;
@@ -221,15 +225,19 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
 
     if (!controller.requestDrawingAllowed()) return;
     final pt = _localToPage(event.localPosition, box, scale);
-    final isHighlighter = controller.tool == EditorTool.highlighter;
+    final isHighlighter = effectiveTool == EditorTool.highlighter;
     _activePointer = event.pointer;
     _activeKind = event.kind;
     _drawing = true;
     _drawingHighlighter = isHighlighter;
     _drawingBrush =
         isHighlighter ? BrushKind.ballpoint : controller.brushState.penBrush;
-    _drawingColor = controller.activeColor;
-    _drawingWidth = controller.activeWidth;
+    _drawingColor = isHighlighter
+        ? controller.highlighterColor
+        : controller.penColor;
+    _drawingWidth = isHighlighter
+        ? controller.highlighterWidth
+        : controller.penWidth;
     _snappedPoints = null;
     _quickShapeMatch = null;
     _lastLocal = event.localPosition;
@@ -424,8 +432,45 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final compact = MediaQuery.sizeOf(context).height < 720;
-    final panelHeight = compact ? 184.0 : 256.0;
+    final mediaSize = MediaQuery.sizeOf(context);
+    final compact = mediaSize.height < 720;
+    final wide = mediaSize.width >= 760;
+    final minHeight = compact ? 148.0 : 172.0;
+    final maxHeight = math.max(minHeight, math.min(360.0, mediaSize.height * 0.44));
+    final defaultHeight = compact ? 184.0 : 244.0;
+    final panelHeight = (_customHeight ?? defaultHeight)
+        .clamp(minHeight, maxHeight)
+        .toDouble();
+
+    Widget controlPill({required List<Widget> children}) {
+      return Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.58),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      );
+    }
+
+    Widget pillIcon({
+      Key? key,
+      required String tooltip,
+      required IconData icon,
+      double size = 17,
+      required VoidCallback? onPressed,
+    }) {
+      return IconButton(
+        key: key,
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
+        onPressed: onPressed,
+        icon: Icon(icon, size: size, color: scheme.onSurfaceVariant),
+      );
+    }
 
     return ListenableBuilder(
       listenable: Listenable.merge([controller, controller.brushState]),
@@ -435,193 +480,375 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         final pageSize = Size(page.width, page.height);
         final box = controller.brushState.zoomWindowBox;
         final images = _resolveImages(page);
+        final zoomScale = controller.brushState.zoomWindowScale;
+        final isLight = Theme.of(context).brightness == Brightness.light;
 
-        return Material(
-          key: const ValueKey('zoom-window-panel'),
-          elevation: 6,
-          color: scheme.surfaceContainerHigh,
-          child: SizedBox(
-            height: panelHeight,
-            child: Column(
-              children: [
-                Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    border: Border(
-                      top: BorderSide(color: scheme.primary, width: 2),
-                      bottom: BorderSide(color: scheme.outlineVariant),
-                    ),
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            wide ? 14 : 8,
+            0,
+            wide ? 14 : 8,
+            wide ? 8 : 4,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Container(
+                key: const ValueKey('zoom-window-panel'),
+                height: panelHeight,
+                decoration: BoxDecoration(
+                  color: MeowoSurface.floatingColor(scheme).withValues(
+                    alpha: isLight ? 0.98 : 0.96,
                   ),
-                  child: Row(
+                  borderRadius: BorderRadius.circular(20),
+                  border: MeowoSurface.hairlineBorder(context),
+                  boxShadow: MeowoSurface.elevatedShadows(
+                    context,
+                    floating: true,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
                     children: [
-                      const Icon(Icons.zoom_in_map_outlined, size: 16),
-                      const SizedBox(width: 6),
-                      Text(
-                        l10n.zoomWindow,
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        key: const ValueKey('zoom-window-back'),
-                        tooltip: l10n.zoomWindowBack,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: () =>
-                            controller.brushState.stepBackZoomWindow(pageSize),
-                        icon: const Icon(Icons.chevron_left, size: 20),
-                      ),
-                      IconButton(
-                        key: const ValueKey('zoom-window-advance'),
-                        tooltip: l10n.zoomWindowAdvance,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: () =>
-                            controller.brushState.advanceZoomWindow(pageSize),
-                        icon: const Icon(Icons.chevron_right, size: 20),
-                      ),
-                      IconButton(
-                        key: const ValueKey('zoom-window-next-line'),
-                        tooltip: l10n.zoomWindowNextLine,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: () =>
-                            controller.brushState.nextLineZoomWindow(pageSize),
-                        icon: const Icon(Icons.keyboard_return, size: 18),
-                      ),
-                      IconButton(
-                        key: const ValueKey('zoom-window-zoom-out'),
-                        tooltip: '-',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
-                        onPressed: () => controller.brushState.setZoomWindowScale(
-                          controller.brushState.zoomWindowScale - 0.5,
-                          pageSize: pageSize,
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onVerticalDragUpdate: (details) {
+                          setState(() {
+                            _customHeight = (panelHeight - details.delta.dy)
+                                .clamp(minHeight, maxHeight)
+                                .toDouble();
+                          });
+                        },
+                        child: Container(
+                          key: const ValueKey('zoom-window-resize-handle'),
+                          height: 18,
+                          width: double.infinity,
+                          alignment: Alignment.center,
+                          color: scheme.surfaceContainerLow.withValues(
+                            alpha: 0.9,
+                          ),
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.85,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
                         ),
-                        icon: const Icon(Icons.remove, size: 16),
                       ),
-                      Text(
-                        '${controller.brushState.zoomWindowScale.toStringAsFixed(1)}×',
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                      IconButton(
-                        key: const ValueKey('zoom-window-zoom-in'),
-                        tooltip: '+',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
-                        onPressed: () => controller.brushState.setZoomWindowScale(
-                          controller.brushState.zoomWindowScale + 0.5,
-                          pageSize: pageSize,
+                      Container(
+                        height: 40,
+                        padding: const EdgeInsets.fromLTRB(10, 0, 8, 4),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerLow.withValues(
+                            alpha: 0.9,
+                          ),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: MeowoSurface.dividerColor(scheme),
+                              width: 0.8,
+                            ),
+                          ),
                         ),
-                        icon: const Icon(Icons.add, size: 16),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.zoom_in_map_outlined,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                l10n.zoomWindow,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: MeowoType.labelStyle(
+                                  scheme.onSurface,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              flex: 2,
+                              child: Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      controlPill(
+                                        children: [
+                                          pillIcon(
+                                            key: const ValueKey(
+                                              'zoom-window-back',
+                                            ),
+                                            tooltip: l10n.zoomWindowBack,
+                                            icon: Icons.chevron_left,
+                                            size: 19,
+                                            onPressed: () {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              controller.brushState
+                                                  .stepBackZoomWindow(pageSize);
+                                            },
+                                          ),
+                                          pillIcon(
+                                            key: const ValueKey(
+                                              'zoom-window-advance',
+                                            ),
+                                            tooltip: l10n.zoomWindowAdvance,
+                                            icon: Icons.chevron_right,
+                                            size: 19,
+                                            onPressed: () {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              controller.brushState
+                                                  .advanceZoomWindow(pageSize);
+                                            },
+                                          ),
+                                          pillIcon(
+                                            key: const ValueKey(
+                                              'zoom-window-next-line',
+                                            ),
+                                            tooltip: l10n.zoomWindowNextLine,
+                                            icon: Icons.keyboard_return,
+                                            size: 16,
+                                            onPressed: () {
+                                              unawaited(
+                                                HapticFeedback.selectionClick(),
+                                              );
+                                              controller.brushState
+                                                  .nextLineZoomWindow(pageSize);
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(width: 6),
+                                      controlPill(
+                                        children: [
+                                          pillIcon(
+                                            key: const ValueKey(
+                                              'zoom-window-zoom-out',
+                                            ),
+                                            tooltip: '-',
+                                            icon: Icons.remove,
+                                            size: 16,
+                                            onPressed: zoomScale > 1.5
+                                                ? () {
+                                                    unawaited(
+                                                      HapticFeedback.selectionClick(),
+                                                    );
+                                                    controller.brushState
+                                                        .setZoomWindowScale(
+                                                          zoomScale - 0.5,
+                                                          pageSize: pageSize,
+                                                        );
+                                                  }
+                                                : null,
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 3,
+                                            ),
+                                            child: Text(
+                                              '${zoomScale.toStringAsFixed(1)}×',
+                                              style: MeowoType.captionStyle(
+                                                scheme.onSurface,
+                                                weight: FontWeight.w600,
+                                                tabularFigures: true,
+                                              ),
+                                            ),
+                                          ),
+                                          pillIcon(
+                                            key: const ValueKey(
+                                              'zoom-window-zoom-in',
+                                            ),
+                                            tooltip: '+',
+                                            icon: Icons.add,
+                                            size: 16,
+                                            onPressed: zoomScale < 6.0
+                                                ? () {
+                                                    unawaited(
+                                                      HapticFeedback.selectionClick(),
+                                                    );
+                                                    controller.brushState
+                                                        .setZoomWindowScale(
+                                                          zoomScale + 0.5,
+                                                          pageSize: pageSize,
+                                                        );
+                                                  }
+                                                : null,
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        key: const ValueKey(
+                                          'zoom-window-close',
+                                        ),
+                                        tooltip: l10n.close,
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 32,
+                                          minHeight: 32,
+                                        ),
+                                        onPressed: () {
+                                          unawaited(
+                                            HapticFeedback.selectionClick(),
+                                          );
+                                          controller.brushState
+                                              .setZoomWindowOpen(false);
+                                        },
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          size: 18,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      IconButton(
-                        key: const ValueKey('zoom-window-close'),
-                        tooltip: l10n.close,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                        onPressed: () =>
-                            controller.brushState.setZoomWindowOpen(false),
-                        icon: const Icon(Icons.close, size: 18),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final viewSize = Size(
+                              constraints.maxWidth,
+                              constraints.maxHeight,
+                            );
+                            final requestedScale =
+                                controller.brushState.zoomWindowScale;
+                            final maxW = math.max(80.0, page.width - 16.0);
+                            final maxH = math.max(48.0, page.height - 16.0);
+                            // Derive box width & height from the real viewport and
+                            // magnification factor so the overview box on CanvasView
+                            // always matches the Zoom Window 1:1 on phones, split
+                            // panes, and wide landscape tablets alike.
+                            var scale = requestedScale;
+                            var boxW = viewSize.width / math.max(0.5, scale);
+                            var boxH = viewSize.height / math.max(0.5, scale);
+                            if (boxW > maxW) {
+                              boxW = maxW;
+                              scale = viewSize.width / math.max(1.0, boxW);
+                              boxH = viewSize.height / math.max(0.5, scale);
+                            }
+                            if (boxH > maxH) {
+                              boxH = maxH;
+                              scale = viewSize.height / math.max(1.0, boxH);
+                              boxW = (viewSize.width / math.max(0.5, scale))
+                                  .clamp(80.0, maxW)
+                                  .toDouble();
+                            }
+                            final syncedBox = Rect.fromLTWH(
+                              box.left.clamp(
+                                0.0,
+                                math.max(0.0, page.width - boxW),
+                              ),
+                              box.top.clamp(
+                                0.0,
+                                math.max(0.0, page.height - boxH),
+                              ),
+                              boxW,
+                              boxH,
+                            );
+                            if ((box.width - syncedBox.width).abs() >= 1.0 ||
+                                (box.height - syncedBox.height).abs() >= 1.0 ||
+                                (box.left - syncedBox.left).abs() >= 1.0 ||
+                                (box.top - syncedBox.top).abs() >= 1.0) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted || controller.isDisposed) return;
+                                controller.brushState.syncZoomWindowGeometry(
+                                  syncedBox.width,
+                                  syncedBox.height,
+                                  pageSize: pageSize,
+                                );
+                              });
+                            }
+                            final staticPic = _staticPictureFor(
+                              controller.meta,
+                              page,
+                              images,
+                              controller.currentRaster,
+                              controller.currentZoomTile,
+                              controller.currentVector,
+                            );
+                            return ClipRect(
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: Listener(
+                                      behavior: HitTestBehavior.opaque,
+                                      onPointerDown: (e) =>
+                                          _onDown(e, syncedBox, scale),
+                                      onPointerMove: (e) => _onMove(
+                                        e,
+                                        syncedBox,
+                                        scale,
+                                        pageSize,
+                                      ),
+                                      onPointerUp: (e) =>
+                                          _onUp(e, syncedBox, scale, pageSize),
+                                      onPointerCancel: (e) =>
+                                          _onCancel(e.pointer),
+                                      child: CustomPaint(
+                                        key: const ValueKey(
+                                          'zoom-window-canvas',
+                                        ),
+                                        size: viewSize,
+                                        painter: _ZoomWindowPainter(
+                                          liveInk: _liveInk,
+                                          document: controller.meta,
+                                          staticPicture: staticPic,
+                                          box: syncedBox,
+                                          scale: scale,
+                                          accentColor: scheme.primary,
+                                          darkSurface:
+                                              (controller.meta.isBook &&
+                                                  !page.isNotePage)
+                                              ? controller.readingTheme.isDark
+                                              : controller.paperTone.isDark,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: IgnorePointer(
+                                      child: Icon(
+                                        Icons.keyboard_double_arrow_right_rounded,
+                                        size: 16,
+                                        color: scheme.primary.withValues(
+                                          alpha: 0.42,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final viewSize = Size(
-                        constraints.maxWidth,
-                        constraints.maxHeight,
-                      );
-                      final requestedScale =
-                          controller.brushState.zoomWindowScale;
-                      final maxW = math.max(80.0, page.width - 16.0);
-                      final maxH = math.max(48.0, page.height - 16.0);
-                      // Derive box width & height from the real viewport and
-                      // magnification factor so the overview box on CanvasView
-                      // always matches the Zoom Window 1:1 on phones, split
-                      // panes, and wide landscape tablets alike.
-                      var scale = requestedScale;
-                      var boxW = viewSize.width / math.max(0.5, scale);
-                      var boxH = viewSize.height / math.max(0.5, scale);
-                      if (boxW > maxW) {
-                        boxW = maxW;
-                        scale = viewSize.width / math.max(1.0, boxW);
-                        boxH = viewSize.height / math.max(0.5, scale);
-                      }
-                      if (boxH > maxH) {
-                        boxH = maxH;
-                        scale = viewSize.height / math.max(1.0, boxH);
-                        boxW = (viewSize.width / math.max(0.5, scale))
-                            .clamp(80.0, maxW)
-                            .toDouble();
-                      }
-                      final syncedBox = Rect.fromLTWH(
-                        box.left.clamp(0.0, math.max(0.0, page.width - boxW)),
-                        box.top.clamp(0.0, math.max(0.0, page.height - boxH)),
-                        boxW,
-                        boxH,
-                      );
-                      if ((box.width - syncedBox.width).abs() >= 1.0 ||
-                          (box.height - syncedBox.height).abs() >= 1.0 ||
-                          (box.left - syncedBox.left).abs() >= 1.0 ||
-                          (box.top - syncedBox.top).abs() >= 1.0) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (!mounted || controller.isDisposed) return;
-                          controller.brushState.syncZoomWindowGeometry(
-                            syncedBox.width,
-                            syncedBox.height,
-                            pageSize: pageSize,
-                          );
-                        });
-                      }
-                      final staticPic = _staticPictureFor(
-                        controller.meta,
-                        page,
-                        images,
-                        controller.currentRaster,
-                        controller.currentZoomTile,
-                        controller.currentVector,
-                      );
-                      return ClipRect(
-                        child: Listener(
-                          behavior: HitTestBehavior.opaque,
-                          onPointerDown: (e) => _onDown(e, syncedBox, scale),
-                          onPointerMove: (e) =>
-                              _onMove(e, syncedBox, scale, pageSize),
-                          onPointerUp: (e) =>
-                              _onUp(e, syncedBox, scale, pageSize),
-                          onPointerCancel: (e) => _onCancel(e.pointer),
-                          child: CustomPaint(
-                            key: const ValueKey('zoom-window-canvas'),
-                            size: viewSize,
-                            painter: _ZoomWindowPainter(
-                              liveInk: _liveInk,
-                              document: controller.meta,
-                              staticPicture: staticPic,
-                              box: syncedBox,
-                              scale: scale,
-                              accentColor: scheme.primary,
-                              darkSurface:
-                                  (controller.meta.isBook && !page.isNotePage)
-                                  ? controller.readingTheme.isDark
-                                  : controller.paperTone.isDark,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         );
@@ -702,19 +929,24 @@ class _ZoomWindowPainter extends CustomPainter {
     }
     canvas.restore();
 
-    // Auto-advance zone overlay on the rightmost 22% of the Zoom Window.
+    // Soft auto-advance zone overlay on the rightmost 22% of the Zoom Window.
     final zoneLeft = size.width * 0.78;
     canvas.drawRect(
       Rect.fromLTRB(zoneLeft, 0, size.width, size.height),
-      Paint()..color = accentColor.withValues(alpha: 0.09),
+      Paint()..color = accentColor.withValues(alpha: 0.055),
     );
-    canvas.drawLine(
-      Offset(zoneLeft, 0),
-      Offset(zoneLeft, size.height),
-      Paint()
-        ..color = accentColor.withValues(alpha: 0.45)
-        ..strokeWidth = 1.2,
-    );
+    final dashPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.34)
+      ..strokeWidth = 1.1;
+    const dashLen = 5.0;
+    const gapLen = 4.0;
+    for (var y = 6.0; y < size.height - 6.0; y += dashLen + gapLen) {
+      canvas.drawLine(
+        Offset(zoneLeft, y),
+        Offset(zoneLeft, math.min(y + dashLen, size.height - 6.0)),
+        dashPaint,
+      );
+    }
   }
 
   @override

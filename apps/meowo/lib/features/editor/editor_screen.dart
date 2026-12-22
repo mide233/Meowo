@@ -19,7 +19,7 @@ import 'audio_notes.dart';
 import 'audio_notes_bar.dart';
 import 'book_mindmap_synthesizer.dart';
 import 'book_region_snapshot.dart';
-import 'citation_sheet.dart';
+import 'companion_peek_sheet.dart';
 import 'document_nav_sheet.dart';
 import 'document_text_search.dart';
 import 'editor_bars.dart';
@@ -142,12 +142,59 @@ class EditorScreenState extends State<EditorScreen>
     if (mounted) setState(() {});
   }
 
+  static const String _navTabSettingKey = 'editor.navPanelTab';
+  static final Expando<DocumentNavTab> _sessionNavTabByRepo =
+      Expando<DocumentNavTab>('editorNavTab');
+
   CanvasViewState? get _canvasState => _canvasKey.currentState;
   final _zoomNotifier = ValueNotifier<double>(1.0);
   final _readerBottomStackKey = GlobalKey();
-  bool _layersPanelOpen = true;
+  bool _layersPanelOpen = false;
   bool _navPanelOpen = false;
-  DocumentNavTab _navPanelTab = DocumentNavTab.pages;
+  bool _navPanelUserToggled = false;
+  late DocumentNavTab _navPanelTab = _loadRememberedNavTab();
+
+  DocumentNavTab _loadRememberedNavTab() {
+    try {
+      final raw = widget.controller.repository
+          .getSetting(_navTabSettingKey)
+          ?.trim()
+          .toLowerCase();
+      if (raw != null && raw.isNotEmpty) {
+        for (final value in DocumentNavTab.values) {
+          if (value.name == raw) {
+            _sessionNavTabByRepo[widget.controller.repository] = value;
+            return value;
+          }
+        }
+      }
+    } catch (_) {}
+    return _sessionNavTabByRepo[widget.controller.repository] ??
+        DocumentNavTab.pages;
+  }
+
+  void _rememberNavTab(DocumentNavTab tab) {
+    _sessionNavTabByRepo[controller.repository] = tab;
+    if (_navPanelTab != tab && mounted) {
+      setState(() => _navPanelTab = tab);
+    } else {
+      _navPanelTab = tab;
+    }
+    if (!controller.readOnly) {
+      try {
+        controller.repository.setSetting(_navTabSettingKey, tab.name);
+      } catch (_) {}
+    }
+  }
+
+  bool _effectiveNavPanelOpen({double? availableWidth}) {
+    if (_navPanelUserToggled) return _navPanelOpen;
+    final width = availableWidth ??
+        (_lastLayoutWidth > 0 ? _lastLayoutWidth : 0.0);
+    return width >= 1040 &&
+        !controller.readerMode &&
+        !controller.meta.isInfinite;
+  }
   bool _exportBusy = false;
   bool _readerChromeVisible = true;
   bool _searchSheetOpen = false;
@@ -317,9 +364,10 @@ class EditorScreenState extends State<EditorScreen>
       _epubReflowActive = false;
       _focusMode = false;
       _hasToggledReaderMode = false;
-      _layersPanelOpen = true;
+      _layersPanelOpen = false;
       _navPanelOpen = false;
-      _navPanelTab = DocumentNavTab.pages;
+      _navPanelUserToggled = false;
+      _navPanelTab = _loadRememberedNavTab();
       _zoomNotifier.value = 1.0;
       if (oldWidget.controller.documentId != widget.controller.documentId &&
           _lastTransitionDocId != widget.controller.documentId) {
@@ -415,8 +463,11 @@ class EditorScreenState extends State<EditorScreen>
       _closeNoteSearch();
       return true;
     }
-    if (_navPanelOpen) {
-      setState(() => _navPanelOpen = false);
+    if (_effectiveNavPanelOpen()) {
+      setState(() {
+        _navPanelUserToggled = true;
+        _navPanelOpen = false;
+      });
       return true;
     }
     if (controller.hasTextSelection) {
@@ -560,24 +611,6 @@ class EditorScreenState extends State<EditorScreen>
       onExportMarkdown: _exportMarkdown,
       onCopyPageLink: () => unawaited(_copyPageLink()),
       onClipRegionToStudyBoard: () => unawaited(_clipRegionToStudyBoard()),
-      onOpenCitation: () {
-        final liveIndex = _readerScrollActive
-            ? (_readerScrollKey.currentState?.currentAnchorIndex ??
-                  controller.scrollAnchorIndex)
-            : controller.pageIndex;
-        unawaited(
-          showCitationSheet(
-            context,
-            controller: controller,
-            quotedText: controller.hasTextSelection
-                ? controller.selectedText
-                : null,
-            pageIndexOverride: controller.hasTextSelection
-                ? controller.pageIndex
-                : liveIndex,
-          ),
-        );
-      },
       onPeekCompanionNote: controller.meta.isBook
           ? () {
               final liveIndex = _readerScrollActive
@@ -711,7 +744,8 @@ class EditorScreenState extends State<EditorScreen>
             !presenting &&
             !_noteSearchOpen &&
             !controller.isInlineEditing &&
-            !_navPanelOpen;
+            !(_effectiveNavPanelOpen() &&
+                _navPanelTab == DocumentNavTab.outline);
         final shortcuts = <ShortcutActivator, VoidCallback>{
           if (presenting) ...{
             const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
@@ -1024,9 +1058,15 @@ class EditorScreenState extends State<EditorScreen>
     );
   }
 
-  bool _canDockNavPanel(BuildContext context) =>
-      MediaQuery.sizeOf(context).width >= 760 &&
-      controller.kind != DocumentKind.infinite;
+  double _lastLayoutWidth = 0;
+
+  bool _canDockNavPanel(BuildContext context, {double? availableWidth}) {
+    final width = availableWidth ??
+        (_lastLayoutWidth > 0
+            ? _lastLayoutWidth
+            : MediaQuery.sizeOf(context).width);
+    return width >= 760 && controller.kind != DocumentKind.infinite;
+  }
 
   Future<void> _openBacklinkDocument(
     String docId, {
@@ -1091,10 +1131,17 @@ class EditorScreenState extends State<EditorScreen>
     );
   });
 
-  Widget _buildDockedNavPanel(BuildContext context, {required bool allowShow}) {
-    if (!_canDockNavPanel(context)) return const SizedBox.shrink();
-    final open = _navPanelOpen && allowShow;
-    final panelWidth = MediaQuery.sizeOf(context).width >= 1040 ? 312.0 : 288.0;
+  Widget _buildDockedNavPanel(
+    BuildContext context, {
+    required bool allowShow,
+    required double availableWidth,
+  }) {
+    if (!_canDockNavPanel(context, availableWidth: availableWidth)) {
+      return const SizedBox.shrink();
+    }
+    final open =
+        _effectiveNavPanelOpen(availableWidth: availableWidth) && allowShow;
+    final panelWidth = availableWidth >= 1040 ? 312.0 : 288.0;
     return MeowoReveal(
       visible: open,
       axis: Axis.horizontal,
@@ -1109,11 +1156,7 @@ class EditorScreenState extends State<EditorScreen>
               controller: controller,
               tab: _navPanelTab,
               docked: true,
-              onTabChanged: (next) {
-                if (next != _navPanelTab) {
-                  setState(() => _navPanelTab = next);
-                }
-              },
+              onTabChanged: _rememberNavTab,
               onSelectPage: (index) => unawaited(_navigateToPage(index)),
               onOpenMemo: (memoId) => unawaited(
                 widget.workspace.openSourceRef(SourceRef(memoId: memoId)),
@@ -1145,7 +1188,10 @@ class EditorScreenState extends State<EditorScreen>
                     excerpts: excerpts,
                     populatedChaptersOnly: populatedChaptersOnly,
                   ),
-              onClose: () => setState(() => _navPanelOpen = false),
+              onClose: () => setState(() {
+                _navPanelUserToggled = true;
+                _navPanelOpen = false;
+              }),
             ),
           ),
           const VerticalDivider(width: 1),
@@ -1235,7 +1281,9 @@ class EditorScreenState extends State<EditorScreen>
                 key: _readerScrollKey,
                 controller: controller,
                 keyboardFocusNode: _readerScrollFocusNode,
+                zoomNotifier: _zoomNotifier,
                 bottomOverlayInset: scrollOverlayBottom,
+                readerChromeVisible: readerVisible,
                 onReaderChromeToggle: _toggleReaderChrome,
                 onExternalLinkTap: _openExternalLink,
                 onOpenWikiLink: (target) => unawaited(_openCanvasWikiLink(target)),
@@ -1345,14 +1393,6 @@ class EditorScreenState extends State<EditorScreen>
           onPinToStudyBoard: controller.readOnly
               ? null
               : () => unawaited(_pinSelectedTextToStudyBoard()),
-          onCite: () => unawaited(
-            showCitationSheet(
-              context,
-              controller: controller,
-              quotedText: controller.selectedText,
-              pageIndexOverride: controller.pageIndex,
-            ),
-          ),
         ),
       );
 
@@ -1391,7 +1431,10 @@ class EditorScreenState extends State<EditorScreen>
             ReaderTopChrome(
               controller: controller,
               actions: actions,
-              navPanelOpen: _navPanelOpen,
+              navPanelOpen: _effectiveNavPanelOpen(),
+              onToggleNavPanel: controller.meta.isInfinite
+                  ? null
+                  : () => unawaited(_toggleNavPanel()),
               leadingTabsSlot: widget.leadingTabsSlot,
               animateTrailing: _hasToggledReaderMode,
               onExitReadingMode: () {
@@ -1429,15 +1472,11 @@ class EditorScreenState extends State<EditorScreen>
               animateTrailing: _hasToggledReaderMode,
               focusMode: _focusMode,
               onToggleFocus: () => setState(() => _focusMode = !_focusMode),
-              navPanelOpen: _navPanelOpen,
+              navPanelOpen: _effectiveNavPanelOpen(),
               layersPanelOpen: _layersPanelOpen,
               onToggleNavPanel: controller.meta.isInfinite
                   ? null
-                  : () => unawaited(
-                      controller.meta.isBook
-                          ? _openOutline()
-                          : _openPagePicker(),
-                    ),
+                  : () => unawaited(_toggleNavPanel()),
             ),
           MeowoReveal(
             visible: !isReader && controller.readOnly && !hideEditorChrome,
@@ -1459,6 +1498,7 @@ class EditorScreenState extends State<EditorScreen>
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  _lastLayoutWidth = constraints.maxWidth;
                   final wide = constraints.maxWidth >= 1040;
                   final floatingChrome = constraints.maxWidth >= 760;
 
@@ -1590,6 +1630,179 @@ class EditorScreenState extends State<EditorScreen>
                       Positioned.fill(
                         child: _wrapTabViewportTransition(documentSurface),
                       ),
+                      if (isReader && !useScroll && !useSpread)
+                        AnimatedPositionedDirectional(
+                          duration: reduced
+                              ? Duration.zero
+                              : MeowoMotion.exitFast,
+                          curve: MeowoMotion.standard,
+                          end: 14,
+                          bottom: scrollOverlayBottom,
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _zoomNotifier,
+                            builder: (context, zoom, _) {
+                              final showZoomPill =
+                                  readerVisible || (zoom - 1.0).abs() > 0.015;
+                              final zoomPercentLabel =
+                                  '${(zoom * 100).round()}%';
+                              return AnimatedSwitcher(
+                                duration: reduced
+                                    ? MeowoMotion.exitFast
+                                    : MeowoMotion.enterFast,
+                                reverseDuration: MeowoMotion.exitFast,
+                                switchInCurve: MeowoMotion.standard,
+                                switchOutCurve: MeowoMotion.exit,
+                                transitionBuilder: (child, animation) {
+                                  if (reduced) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    );
+                                  }
+                                  return FadeTransition(
+                                    opacity: animation,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.96,
+                                        end: 1.0,
+                                      ).animate(animation),
+                                      alignment: AlignmentDirectional.bottomEnd
+                                          .resolve(Directionality.of(context)),
+                                      child: child,
+                                    ),
+                                  );
+                                },
+                                child: showZoomPill
+                                    ? Container(
+                                        key: const ValueKey(
+                                          'reader-paged-zoom-bar',
+                                        ),
+                                        decoration:
+                                            MeowoSurface.floatingGlassDecoration(
+                                              context,
+                                              radius: 24,
+                                              lightAlpha: 0.96,
+                                            ),
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                IconButton(
+                                                  key: const ValueKey(
+                                                    'reader-zoom-out',
+                                                  ),
+                                                  tooltip: '${l10n.zoom} -',
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  icon: const Icon(
+                                                    Icons.remove,
+                                                    size: 18,
+                                                  ),
+                                                  onPressed:
+                                                      zoom >
+                                                          kPagedMinZoom + 0.01
+                                                      ? () => _canvasKey
+                                                            .currentState
+                                                            ?.animateZoomTo(
+                                                              zoom - 0.25,
+                                                            )
+                                                      : null,
+                                                ),
+                                                TextButton(
+                                                  key: const ValueKey(
+                                                    'reader-zoom-reset',
+                                                  ),
+                                                  style: TextButton.styleFrom(
+                                                    minimumSize: const Size(
+                                                      48,
+                                                      32,
+                                                    ),
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 6,
+                                                        ),
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    foregroundColor:
+                                                        scheme.onSurface,
+                                                  ),
+                                                  onPressed:
+                                                      (zoom - 1.0).abs() > 0.015
+                                                      ? () {
+                                                          unawaited(
+                                                            HapticFeedback.selectionClick(),
+                                                          );
+                                                          _canvasKey
+                                                              .currentState
+                                                              ?.animateResetToFit();
+                                                        }
+                                                      : null,
+                                                  child: Text(
+                                                    zoomPercentLabel,
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      fontFeatures: [
+                                                        FontFeature.tabularFigures(),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  key: const ValueKey(
+                                                    'reader-zoom-in',
+                                                  ),
+                                                  tooltip: '${l10n.zoom} +',
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  icon: const Icon(
+                                                    Icons.add,
+                                                    size: 18,
+                                                  ),
+                                                  onPressed:
+                                                      zoom <
+                                                          kPagedMaxZoom - 0.01
+                                                      ? () => _canvasKey
+                                                            .currentState
+                                                            ?.animateZoomTo(
+                                                              zoom + 0.25,
+                                                            )
+                                                      : null,
+                                                ),
+                                                IconButton(
+                                                  key: const ValueKey(
+                                                    'reader-zoom-doc-details-button',
+                                                  ),
+                                                  tooltip: l10n.documentDetails,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  icon: const Icon(
+                                                    Icons.info_outline,
+                                                    size: 18,
+                                                  ),
+                                                  onPressed: () =>
+                                                      showDocumentDetailsDialog(
+                                                        context,
+                                                        controller,
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(),
+                              );
+                            },
+                          ),
+                        ),
                       if (floatingChrome) ...[
                         Positioned(
                           top: 10,
@@ -1822,6 +2035,7 @@ class EditorScreenState extends State<EditorScreen>
                         child: _buildDockedNavPanel(
                           context,
                           allowShow: isReader || !hideEditorChrome,
+                          availableWidth: constraints.maxWidth,
                         ),
                       ),
                       Expanded(
@@ -2589,11 +2803,15 @@ class EditorScreenState extends State<EditorScreen>
       }
     }
     controller.setReaderMode(false);
-    controller.setTool(controller.readOnly ? EditorTool.hand : EditorTool.pen);
+    controller.restoreAnnotateTool();
     if (!mounted) return;
     setState(() {
       _hasToggledReaderMode = true;
       _readerChromeVisible = true;
+      if (_lastLayoutWidth >= 1040 && !controller.meta.isInfinite) {
+        _navPanelUserToggled = true;
+        _navPanelOpen = true;
+      }
     });
     _requestReaderSurfaceFocus();
   }
@@ -2704,25 +2922,93 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
-  Future<void> _openOutline() async {
-    if (!controller.meta.isBook) return;
+  Future<void> _toggleNavPanel() async {
+    if (controller.kind == DocumentKind.infinite) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
     if (_canDockNavPanel(context)) {
+      final currentlyOpen = _effectiveNavPanelOpen();
       setState(() {
-        if (_navPanelOpen && _navPanelTab == DocumentNavTab.outline) {
-          _navPanelOpen = false;
-        } else {
-          _navPanelTab = DocumentNavTab.outline;
-          _navPanelOpen = true;
-        }
+        _navPanelUserToggled = true;
+        _navPanelOpen = !currentlyOpen;
       });
       return;
     }
     final selected = await showDocumentNavigationSideSheet(
       context,
       controller: controller,
+      initialTab: _navPanelTab,
+      onTabChanged: _rememberNavTab,
+      onOpenMemo: (memoId) {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
+      },
+      onOpenDocument: (docId) =>
+          unawaited(_openBacklinkDocument(docId, popModal: true)),
+      onOpenLocalGraph: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => KnowledgeGraphScreen(
+                workspace: widget.workspace,
+                initialFocusNodeId: 'doc:${controller.documentId}',
+                initialLocalOnly: true,
+              ),
+            ),
+          ),
+        );
+      },
+      onReviewFlashcards: () {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => StudyReviewScreen(workspace: widget.workspace),
+            ),
+          ),
+        );
+      },
+      onSynthesizeMindmap:
+          ({
+            required List<MindmapExcerptInput> excerpts,
+            required bool populatedChaptersOnly,
+          }) => _synthesizeBookMindmap(
+            excerpts: excerpts,
+            populatedChaptersOnly: populatedChaptersOnly,
+            popModal: true,
+          ),
+    );
+    if (selected == null || !mounted) return;
+    await _navigateToPage(selected);
+  }
+
+  Future<void> _openOutline() async {
+    if (!controller.meta.isBook) return;
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
+    if (_canDockNavPanel(context)) {
+      final currentlyOpen = _effectiveNavPanelOpen();
+      if (currentlyOpen && _navPanelTab == DocumentNavTab.outline) {
+        setState(() {
+          _navPanelUserToggled = true;
+          _navPanelOpen = false;
+        });
+      } else {
+        _rememberNavTab(DocumentNavTab.outline);
+        setState(() {
+          _navPanelUserToggled = true;
+          _navPanelOpen = true;
+        });
+      }
+      return;
+    }
+    _rememberNavTab(DocumentNavTab.outline);
+    final selected = await showDocumentNavigationSideSheet(
+      context,
+      controller: controller,
       initialTab: DocumentNavTab.outline,
+      onTabChanged: _rememberNavTab,
       onOpenMemo: (memoId) {
         Navigator.of(context, rootNavigator: true).maybePop();
         unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
@@ -2798,8 +3084,11 @@ class EditorScreenState extends State<EditorScreen>
         pageGroupLabel: l10n.synthesizeMindmapPagesGroup,
       );
       if (res == null || !mounted) return;
-      if (res.openedInSplit && _navPanelOpen) {
-        setState(() => _navPanelOpen = false);
+      if (res.openedInSplit && _effectiveNavPanelOpen()) {
+        setState(() {
+          _navPanelUserToggled = true;
+          _navPanelOpen = false;
+        });
       }
       _showSnack(
         res.cardsAdded > 0
@@ -3616,20 +3905,27 @@ class EditorScreenState extends State<EditorScreen>
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
     if (_canDockNavPanel(context)) {
-      setState(() {
-        if (_navPanelOpen && _navPanelTab == DocumentNavTab.pages) {
+      final currentlyOpen = _effectiveNavPanelOpen();
+      if (currentlyOpen && _navPanelTab == DocumentNavTab.pages) {
+        setState(() {
+          _navPanelUserToggled = true;
           _navPanelOpen = false;
-        } else {
-          _navPanelTab = DocumentNavTab.pages;
+        });
+      } else {
+        _rememberNavTab(DocumentNavTab.pages);
+        setState(() {
+          _navPanelUserToggled = true;
           _navPanelOpen = true;
-        }
-      });
+        });
+      }
       return;
     }
+    _rememberNavTab(DocumentNavTab.pages);
     final selected = await showDocumentNavigationSideSheet(
       context,
       controller: controller,
       initialTab: DocumentNavTab.pages,
+      onTabChanged: _rememberNavTab,
       onOpenMemo: (memoId) {
         Navigator.of(context, rootNavigator: true).maybePop();
         unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));

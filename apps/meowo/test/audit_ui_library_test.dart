@@ -125,7 +125,7 @@ void main() {
     final l10n = l10nOf(tester);
     await tester.tap(find.byTooltip(l10n.newDocument));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(PopupMenuItem<DocumentKind>, l10n.newPaged));
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, l10n.newPaged));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, l10n.create));
     await tester.pumpAndSettle();

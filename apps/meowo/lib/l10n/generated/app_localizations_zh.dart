@@ -124,7 +124,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noTrashBody => '删除的文档会出现在这里。';
 
   @override
-  String get newDocument => '新建';
+  String get newDocument => '添加';
 
   @override
   String get newPaged => '新建书页笔记';
@@ -2044,7 +2044,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pastedFromClipboard => '已从剪贴板粘贴文本';
 
   @override
-  String get studyHubTitle => '记忆卡片';
+  String get studyHubTitle => '学习';
 
   @override
   String studyDueCount(int count) {
@@ -2929,24 +2929,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paletteImageOcclusionCard => '图像遮挡记忆卡';
 
   @override
-  String get citationStudioTitle => '学术引用与 Obsidian 导出';
-
-  @override
-  String get citationAuthor => '作者';
-
-  @override
-  String get citationYear => '年份';
-
-  @override
-  String get citationPage => '页码';
-
-  @override
-  String get copyCitation => '复制引用';
-
-  @override
-  String get copyObsidianBundle => '复制 Obsidian 笔记包';
-
-  @override
   String get companionPeekTitle => '伴读笔记速览';
 
   @override
@@ -3103,4 +3085,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get insightsDailyGoalPreset => '每日目标';
+
+  @override
+  String get splitEmptyPickerTitle => '选择分屏文档';
+
+  @override
+  String get splitCreateCompanionNote => '新建伴读笔记';
 }

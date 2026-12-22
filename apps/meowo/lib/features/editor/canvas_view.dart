@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/motion.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
@@ -138,6 +139,7 @@ class CanvasViewState extends State<CanvasView>
   double _drawingWidth = 2.5;
   int? _toolPointer;
   PointerDeviceKind? _toolKind;
+  EditorTool? _activePointerTool;
   final InkSmoother _smoother = InkSmoother();
 
   // Ephemeral non-blocking gesture feedback pill (QuickShape / 2-finger Undo / 3-finger Redo).
@@ -375,6 +377,16 @@ class CanvasViewState extends State<CanvasView>
   void zoomBy(double factor) {
     if (_viewportSize.isEmpty || _lastScale <= 0) return;
     _animateZoomAt(_viewportSize.center(Offset.zero), factor);
+  }
+
+  /// Animates smoothly to an explicit [targetZoom] around the viewport center.
+  void animateZoomTo(double targetZoom) {
+    if (_viewportSize.isEmpty || _lastScale <= 0 || _zoom <= 0) return;
+    final clamped = _isInfinite
+        ? targetZoom.clamp(kInfiniteMinZoom, kInfiniteMaxZoom).toDouble()
+        : targetZoom.clamp(kPagedMinZoom, kPagedMaxZoom).toDouble();
+    if ((clamped - _zoom).abs() < 0.001) return;
+    _animateZoomAt(_viewportSize.center(Offset.zero), clamped / _zoom);
   }
 
   @override
@@ -1433,18 +1445,19 @@ class CanvasViewState extends State<CanvasView>
     _liveInk.eraserCursor = _eraserCursor;
     _liveInk.eraserRadius = controller.eraserRadius;
     _liveInk.hoverCursor = _hoverCursor;
+    final hoverStylusTool = controller.stylusTool;
     _liveInk.hoverRadius = _hoverEraser
         ? controller.eraserRadius
         : math.max(
             2.0,
-            (controller.tool == EditorTool.highlighter
+            (hoverStylusTool == EditorTool.highlighter
                     ? controller.highlighterWidth
                     : controller.penWidth) *
                 0.55,
           );
     _liveInk.hoverColor = _hoverEraser
         ? const Color(0x9957534E)
-        : (controller.tool == EditorTool.highlighter
+        : (hoverStylusTool == EditorTool.highlighter
               ? controller.highlighterColor.withValues(alpha: 0.7)
               : controller.penColor.withValues(alpha: 0.85));
     _liveInk.zoomWindowBox =
@@ -2202,6 +2215,13 @@ class CanvasViewState extends State<CanvasView>
       book: null,
     );
     if (_isInfinite) {
+      _paintOneNotePageHeader(
+        canvas,
+        title: controller.meta.title,
+        createdAtMs: controller.meta.createdAt,
+        page: page,
+        darkSurface: controller.paperTone.isDark,
+      );
       paintPageLayers(
         canvas,
         document: sceneMeta,
@@ -2413,8 +2433,8 @@ class CanvasViewState extends State<CanvasView>
       _strokeStylePickerExpanded = false;
     }
     final maxPillWidth = math.max(144.0, viewport.width - 24.0);
-    final pillEstWidth = math.min(maxPillWidth, actionCount * 44.0 + 12.0);
-    const pillHeight = 44.0;
+    final pillEstWidth = math.min(maxPillWidth, actionCount * 40.0 + 16.0);
+    const pillHeight = 40.0;
     final hasExpandedBar =
         (_tintPickerExpanded && hasSelectedTextCards) ||
         (_strokeStylePickerExpanded && hasSelectedStrokes);
@@ -2447,11 +2467,11 @@ class CanvasViewState extends State<CanvasView>
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: 44,
-            height: 44,
+            width: 38,
+            height: 38,
             child: Icon(
               icon,
-              size: 19,
+              size: 18,
               color: color ?? scheme.onSurface,
             ),
           ),
@@ -2470,14 +2490,14 @@ class CanvasViewState extends State<CanvasView>
             constraints: BoxConstraints(maxWidth: maxPillWidth),
             child: Material(
               key: const ValueKey('selection-floating-pill'),
-              color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
-              elevation: 6,
-              shadowColor: scheme.shadow.withValues(alpha: 0.24),
+              color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.96),
+              elevation: 4,
+              shadowColor: scheme.shadow.withValues(alpha: 0.16),
               clipBehavior: Clip.antiAlias,
               shape: StadiumBorder(
                 side: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.55),
-                  width: 0.8,
+                  color: MeowoSurface.dividerColor(scheme),
+                  width: 0.85,
                 ),
               ),
               child: SizedBox(
@@ -2927,7 +2947,7 @@ class CanvasViewState extends State<CanvasView>
     }
     final pt = _toPage(event.localPosition);
     _hoverCursor = pt;
-    _hoverEraser = isInverted || controller.tool == EditorTool.eraser;
+    _hoverEraser = isInverted || controller.stylusTool == EditorTool.eraser;
     _notifyLiveInk();
   }
 
@@ -3181,9 +3201,10 @@ class CanvasViewState extends State<CanvasView>
       _rulerWasSnapped = true;
       return true;
     }
+    final pointerTool = controller.effectiveToolForPointer(event.kind);
     final isDrawingTool =
-        controller.tool == EditorTool.pen ||
-        controller.tool == EditorTool.highlighter;
+        pointerTool == EditorTool.pen ||
+        pointerTool == EditorTool.highlighter;
     if (ruler.hitTestBody(point, margin: isDrawingTool ? -6.0 : 6.0)) {
       _rulerPointer = event.pointer;
       _rulerPointerKind = event.kind;
@@ -3340,8 +3361,9 @@ class CanvasViewState extends State<CanvasView>
       return;
     }
     // Inverted stylus end acts as a temporary eraser without changing tool.
+    final effectiveTool = controller.effectiveToolForPointer(event.kind);
     if (event.kind == PointerDeviceKind.invertedStylus &&
-        controller.tool != EditorTool.eraser &&
+        effectiveTool != EditorTool.eraser &&
         _interactionPolicy.allowsInkMutation) {
       if (!controller.requestDrawingAllowed()) return;
       final point = _toPage(event.localPosition);
@@ -3356,7 +3378,8 @@ class CanvasViewState extends State<CanvasView>
       _notifyLiveInk();
       return;
     }
-    if (controller.tool == EditorTool.hand) {
+    _activePointerTool = effectiveTool;
+    if (effectiveTool == EditorTool.hand) {
       final handPagePt = _toPage(event.localPosition);
       if (_tryStartRulerPointer(event, handPagePt)) {
         return;
@@ -3405,7 +3428,7 @@ class CanvasViewState extends State<CanvasView>
     if (_tryStartRulerPointer(event, point)) {
       return;
     }
-    switch (controller.tool) {
+    switch (effectiveTool) {
       case EditorTool.select:
         _toolPointer = event.pointer;
         _toolKind = event.kind;
@@ -3436,7 +3459,13 @@ class CanvasViewState extends State<CanvasView>
         _quickShapeLastLocal = event.localPosition;
         _touchStrokeStartTime =
             event.kind == PointerDeviceKind.touch ? DateTime.now() : null;
-        final isHighlighter = controller.tool == EditorTool.highlighter;
+        final isHighlighter = effectiveTool == EditorTool.highlighter;
+        final strokeColor = isHighlighter
+            ? controller.highlighterColor
+            : controller.penColor;
+        final strokeWidth = isHighlighter
+            ? controller.highlighterWidth
+            : controller.penWidth;
         final activeBrush = isHighlighter
             ? BrushKind.ballpoint
             : controller.brushState.penBrush;
@@ -3453,7 +3482,7 @@ class CanvasViewState extends State<CanvasView>
           final proj = ruler.projectDrawingPoint(
             point,
             snapMargin: 16.0 / math.max(_lastScale, 0.25),
-            penHalfWidth: controller.activeWidth * 0.5 + 1.0,
+            penHalfWidth: strokeWidth * 0.5 + 1.0,
           );
           if (proj.snapped) {
             strokeStartPt = proj.projected;
@@ -3479,8 +3508,8 @@ class CanvasViewState extends State<CanvasView>
           _drawing = true;
           _drawingHighlighter = isHighlighter;
           _drawingBrush = activeBrush;
-          _drawingColor = controller.activeColor;
-          _drawingWidth = controller.activeWidth;
+          _drawingColor = strokeColor;
+          _drawingWidth = strokeWidth;
           _points
             ..clear()
             ..add(firstSample.point);
@@ -3502,7 +3531,7 @@ class CanvasViewState extends State<CanvasView>
           _shapePage = page;
           _shapeMinimumExtent = _shapeMinExtentForScale(_lastScale);
           _drawingColor = controller.penColor;
-          _drawingWidth = controller.activeWidth;
+          _drawingWidth = controller.penWidth;
           _drawingHighlighter = false;
         });
       case EditorTool.laser:
@@ -3648,7 +3677,8 @@ class CanvasViewState extends State<CanvasView>
       }
       return;
     }
-    switch (controller.tool) {
+    final activeTool = _activePointerTool ?? controller.tool;
+    switch (activeTool) {
       case EditorTool.select:
         if (event.pointer != _toolPointer) return;
         _pointerSelectMove(point);
@@ -3798,15 +3828,18 @@ class CanvasViewState extends State<CanvasView>
       if (event.pointer == _swipePointer) {
         final suppressed = _handLongPressTriggered;
         if (_swipePending) {
-          final isHand = controller.tool == EditorTool.hand;
+          final isHand =
+              (_activePointerTool ?? controller.tool) == EditorTool.hand;
           final localPosition = event.localPosition;
           _endSwipe(cancelled: true);
           _resetHandGesture();
+          _activePointerTool = null;
           if (isHand && !suppressed) _handleHandTap(localPosition);
         } else {
           _swipePending = false;
           _finishSwipe(_toPageDelta(event.localPosition - _swipeStart), event.timeStamp);
           _resetHandGesture();
+          _activePointerTool = null;
         }
       }
       return;
@@ -3817,19 +3850,27 @@ class CanvasViewState extends State<CanvasView>
           !suppressed &&
           (_handPointer == -1 || event.pointer == _handPointer);
       final localPosition = event.localPosition;
+      final isHand =
+          (_activePointerTool ?? controller.tool) == EditorTool.hand;
       setState(() => _panning = false);
       _resetHandGesture();
-      if (wasTap && !_isPresenting && controller.tool == EditorTool.hand) {
+      _activePointerTool = null;
+      if (wasTap && !_isPresenting && isHand) {
         _handleHandTap(localPosition);
       }
       return;
     }
     if (_handLongPressTriggered && event.pointer == _handPointer) {
       _resetHandGesture();
+      _activePointerTool = null;
       return;
     }
     final point = _toPage(event.localPosition);
-    switch (controller.tool) {
+    final activeTool = _activePointerTool ?? controller.tool;
+    if (event.pointer == _toolPointer) {
+      _activePointerTool = null;
+    }
+    switch (activeTool) {
       case EditorTool.select:
         if (event.pointer != _toolPointer) return;
         _toolPointer = null;
@@ -3976,7 +4017,7 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _handleHandTap(Offset localPosition) {
-    if (controller.tool != EditorTool.hand) return;
+    if ((_activePointerTool ?? controller.tool) != EditorTool.hand) return;
     if (controller.hasTextSelection) {
       controller.clearTextSelection();
       return;
@@ -4068,6 +4109,11 @@ class CanvasViewState extends State<CanvasView>
               }
             }
           }
+        }
+        if (_isInfinite && !controller.readOnly) {
+          unawaited(HapticFeedback.selectionClick());
+          controller.addQuickCanvasCard(pagePoint);
+          return;
         }
         unawaited(HapticFeedback.selectionClick());
         if (_atFitZoom) {
@@ -5248,4 +5294,83 @@ class _CanvasStaticPainter extends CustomPainter {
       !identical(page, oldDelegate.page) ||
       !identical(staticPicture, oldDelegate.staticPicture) ||
       !identical(staticBackingImage, oldDelegate.staticBackingImage);
+}
+
+/// Paints a clean OneNote-style page title + subtle hairline + date anchor at
+/// world origin `(0, 0)` on Infinite Canvas documents. Automatically yields if
+/// existing user content (such as a synthesized Mindmap) already occupies that
+/// region so it never overlaps user work.
+void _paintOneNotePageHeader(
+  Canvas canvas, {
+  required String title,
+  required int createdAtMs,
+  required PageModel page,
+  required bool darkSurface,
+}) {
+  final displayTitle = title.trim();
+  if (displayTitle.isEmpty) return;
+  const headerRect = Rect.fromLTWH(-12, -12, 460, 84);
+  for (final layer in page.layers) {
+    if (!layer.visible) continue;
+    for (final el in layer.elements) {
+      if (visualElementBounds(el).overlaps(headerRect)) return;
+    }
+  }
+  final primaryInk = darkSurface
+      ? const Color(0xFFEAE4DC)
+      : const Color(0xFF2B241E);
+  final secondaryInk = darkSurface
+      ? const Color(0xFFA69E95)
+      : const Color(0xFF7D746B);
+  final ruleColor = darkSurface
+      ? const Color(0x33FFFFFF)
+      : const Color(0x222B241E);
+
+  final titlePainter = TextPainter(
+    text: TextSpan(
+      text: displayTitle,
+      style: TextStyle(
+        color: primaryInk,
+        fontSize: 26,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.3,
+        height: 1.2,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+    ellipsis: '…',
+  )..layout(maxWidth: 440);
+  titlePainter.paint(canvas, const Offset(0, 0));
+
+  final lineY = titlePainter.height + 8;
+  canvas.drawLine(
+    Offset(0, lineY),
+    Offset(math.max(240.0, titlePainter.width + 24.0), lineY),
+    Paint()
+      ..color = ruleColor
+      ..strokeWidth = 1.0,
+  );
+  titlePainter.dispose();
+
+  if (createdAtMs > 0) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(createdAtMs);
+    final dateStr =
+        '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    final datePainter = TextPainter(
+      text: TextSpan(
+        text: dateStr,
+        style: TextStyle(
+          color: secondaryInk,
+          fontSize: 12,
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: 320);
+    datePainter.paint(canvas, Offset(0, lineY + 6));
+    datePainter.dispose();
+  }
 }

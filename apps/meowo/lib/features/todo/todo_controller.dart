@@ -14,6 +14,7 @@ class TodoController extends ChangeNotifier {
   bool _initialized = false;
   int _refreshGen = 0;
   bool showCompleted = true;
+  bool showEmbeddedTasks = false;
 
   TodoSmartFilter filter = TodoSmartFilter.myDay;
   String? selectedListId;
@@ -96,13 +97,21 @@ class TodoController extends ChangeNotifier {
     _notify();
   }
 
+  void setShowEmbeddedTasks(bool value) {
+    if (showEmbeddedTasks == value) return;
+    showEmbeddedTasks = value;
+    _notify();
+  }
+
   void selectSmartFilter(TodoSmartFilter next) {
+    showEmbeddedTasks = false;
     filter = next;
     if (next != TodoSmartFilter.list) selectedListId = null;
     refresh();
   }
 
   void selectList(String listId) {
+    showEmbeddedTasks = false;
     filter = TodoSmartFilter.list;
     selectedListId = listId;
     refresh();

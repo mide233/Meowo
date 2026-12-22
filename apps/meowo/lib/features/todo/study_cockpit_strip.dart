@@ -166,7 +166,7 @@ class TodayStudyCockpit extends StatelessWidget {
             cockpitCard(
               key: const ValueKey('study-cockpit-embedded'),
               icon: Icons.checklist_rtl_rounded,
-              accent: const Color(0xFF2E7D5B),
+              accent: scheme.secondary,
               title: l10n.cockpitNoteTasksTitle,
               subtitle: openEmbeddedTasks > 0
                   ? l10n.cockpitOpenCount(openEmbeddedTasks)
@@ -178,7 +178,7 @@ class TodayStudyCockpit extends StatelessWidget {
               cockpitCard(
                 key: const ValueKey('study-cockpit-digest'),
                 icon: Icons.auto_awesome_outlined,
-                accent: const Color(0xFF9353D3),
+                accent: scheme.secondary,
                 title: l10n.digestCockpitTitle,
                 subtitle: l10n.digestCockpitSubtitle,
                 onTap: onOpenDigest!,
@@ -189,7 +189,7 @@ class TodayStudyCockpit extends StatelessWidget {
               cockpitCard(
                 key: const ValueKey('study-cockpit-insights'),
                 icon: Icons.insights_rounded,
-                accent: const Color(0xFFD97706),
+                accent: scheme.primary,
                 title: l10n.insightsCockpitTitle,
                 subtitle: l10n.insightsCockpitSubtitle,
                 badge: streakDays > 0 ? '${streakDays}d' : null,
@@ -201,7 +201,7 @@ class TodayStudyCockpit extends StatelessWidget {
               cockpitCard(
                 key: const ValueKey('study-cockpit-continue-reading'),
                 icon: Icons.menu_book_outlined,
-                accent: const Color(0xFF3A6EA5),
+                accent: scheme.secondary,
                 title: l10n.cockpitContinueReading,
                 subtitle: recentBook!.title.trim().isEmpty
                     ? l10n.untitled

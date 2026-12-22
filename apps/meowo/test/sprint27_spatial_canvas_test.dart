@@ -68,7 +68,7 @@ void main() {
         initialMarkdown: 'Theorem 1',
         startInlineEdit: false,
       )!;
-      expect(card.cardTint, CardTint.paper);
+      expect(card.cardTint, CardTint.none);
 
       expect(ctrl.setSelectedCardTint(CardTint.sage), 1);
       final updated = ctrl.page!.elementById(card.id)! as TextElement;
@@ -79,9 +79,9 @@ void main() {
       final reloaded = harness.repository.getPage(ctrl.documentId, pageIndex: 0);
       expect((reloaded.elementById(card.id)! as TextElement).cardTint, CardTint.sage);
 
-      // Undo reverts back to paper cleanly!
+      // Undo reverts back to none cleanly!
       ctrl.undo();
-      expect((ctrl.page!.elementById(card.id)! as TextElement).cardTint, CardTint.paper);
+      expect((ctrl.page!.elementById(card.id)! as TextElement).cardTint, CardTint.none);
     });
 
     test('BookMindmapSynthesizer auto-tints root, chapters, and highlight-colored excerpts', () {
@@ -344,11 +344,14 @@ void main() {
       await harness.workspace.openDocument(doc.document.id);
       final ctrl = harness.workspace.activeTab!;
 
-      final card = ctrl.addQuickCanvasCard(
+      final created = ctrl.addQuickCanvasCard(
         const Offset(240, 200),
         initialMarkdown: '- [ ] Read [[Color and Light#p12]]',
         startInlineEdit: false,
       )!;
+      expect(created.cardTint, CardTint.none);
+      expect(ctrl.setSelectedCardTint(CardTint.paper), 1);
+      final card = ctrl.page!.elementById(created.id)! as TextElement;
       expect(card.cardTint, CardTint.paper);
       final content = cardTextContentRect(card.bounds, card.cardTint);
       expect(content.left, closeTo(card.bounds.left + 10.0, 0.01));

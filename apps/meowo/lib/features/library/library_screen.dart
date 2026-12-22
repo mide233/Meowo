@@ -12,6 +12,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
+import '../../ui/command_palette.dart';
 import '../../ui/controls.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
@@ -34,12 +35,14 @@ class LibraryScreen extends StatefulWidget {
     required this.workspace,
     this.topTabsBar,
     this.showPortraitChrome = true,
+    this.showWideSidebar = true,
     this.openLocationsSignal,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
   final bool showPortraitChrome;
+  final bool showWideSidebar;
   final Listenable? openLocationsSignal;
 
   @override
@@ -67,7 +70,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   int _destinationOrdinal(LibraryFilter filter, String? folderId) {
     if (folderId != null) {
-      final flat = _LocationList._flatten(workspace.folders, null, 0);
+      final flat = LibraryLocationList._flatten(workspace.folders, null, 0);
       for (var i = 0; i < flat.length; i++) {
         if (flat[i].folder.id == folderId) return 3 + i;
       }
@@ -270,6 +273,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _wideLayout(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final mainColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MeowoReveal(
+          visible: widget.topTabsBar != null,
+          slideOffset: const Offset(0, -0.25),
+          alignment: Alignment.topCenter,
+          enterDuration: Duration.zero,
+          child: widget.topTabsBar ?? const SizedBox.shrink(),
+        ),
+        Expanded(child: _buildMain(context, wide: true)),
+      ],
+    );
+    if (!widget.showWideSidebar) {
+      return mainColumn;
+    }
     return Row(
       children: [
         Material(
@@ -303,7 +322,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ],
                   ),
                 ),
-                Expanded(child: _LocationList(workspace: workspace, onChanged: _clearSelection)),
+                Expanded(
+                  child: LibraryLocationList(
+                    workspace: workspace,
+                    onChanged: _clearSelection,
+                  ),
+                ),
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
@@ -342,21 +366,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
         ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MeowoReveal(
-                visible: widget.topTabsBar != null,
-                slideOffset: const Offset(0, -0.25),
-                alignment: Alignment.topCenter,
-                enterDuration: Duration.zero,
-                child: widget.topTabsBar ?? const SizedBox.shrink(),
-              ),
-              Expanded(child: _buildMain(context, wide: true)),
-            ],
-          ),
-        ),
+        Expanded(child: mainColumn),
       ],
     );
   }
@@ -417,7 +427,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           onPressed: () {
                             Navigator.of(sheetContext).pop();
                             unawaited(
-                              _LocationList._showFolderDialog(
+                              LibraryLocationList._showFolderDialog(
                                 this.context,
                                 workspace,
                                 parentId: null,
@@ -442,7 +452,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
               Expanded(
-                child: _LocationList(
+                child: LibraryLocationList(
                   workspace: workspace,
                   scrollController: scrollController,
                   showCreateButton: false,
@@ -673,7 +683,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 avatar: const Icon(Icons.create_new_folder_outlined, size: 15),
                 label: Text(l10n.newFolder, style: const TextStyle(fontSize: 12)),
-                onPressed: () => _LocationList._showFolderDialog(
+                onPressed: () => LibraryLocationList._showFolderDialog(
                   context,
                   workspace,
                   parentId: folder.id,
@@ -685,7 +695,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               avatar: const Icon(Icons.drive_file_rename_outline, size: 15),
               label: Text(l10n.rename, style: const TextStyle(fontSize: 12)),
-              onPressed: () => _LocationList._showFolderDialog(
+              onPressed: () => LibraryLocationList._showFolderDialog(
                 context,
                 workspace,
                 parentId: null,
@@ -756,17 +766,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
-              SizedBox(width: 250, child: _searchField(context)),
-              const SizedBox(width: 10),
-              _sortButton(context),
-              const SizedBox(width: 4),
-              _viewToggleButton(context),
-              _selectButton(context),
-              const SizedBox(width: 6),
+              SizedBox(width: 248, child: _searchField(context)),
+              const SizedBox(width: 8),
+              _organizeMenuButton(context),
               if (!workspace.readOnly) ...[
+                const SizedBox(width: 8),
                 _newButton(context),
-                const SizedBox(width: 6),
-                _importButton(context),
               ],
             ],
           ),
@@ -987,18 +992,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
           MeowoHomeTopBar(
             workspace: workspace,
             trailingActions: [
-              IconButton(
-                key: const ValueKey('library-graph-btn'),
-                tooltip: l10n.knowledgeGraphTitle,
-                visualDensity: VisualDensity.compact,
-                constraints: MeowoControl.toolbarIconConstraints,
-                padding: EdgeInsets.zero,
-                onPressed: _openKnowledgeGraph,
-                icon: const Icon(
-                  Icons.hub_outlined,
-                  size: MeowoIconSize.md,
-                ),
-              ),
               IconButton(
                 key: const ValueKey('library-locations-sheet-btn'),
                 tooltip: l10n.folders,
@@ -1234,97 +1227,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
       content = LayoutBuilder(
         key: viewKey,
         builder: (context, constraints) {
-          final showHero =
-              wide &&
-              !_selecting &&
-              workspace.loadedFilter == LibraryFilter.all &&
-              workspace.loadedFolderId == null &&
-              workspace.query.trim().isEmpty &&
-              workspace.documents.length >= 2 &&
-              constraints.maxWidth >= 660;
           final delegate = _gridDelegate(
             context,
             availableWidth: constraints.maxWidth - (wide ? 56 : 28),
           );
-          if (!showHero) {
-            return GridView.builder(
-              padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 4, wide ? 28 : 14, 28),
-              gridDelegate: delegate,
-              itemCount: workspace.documents.length,
-              itemBuilder: (context, index) => _wrapCardEntrance(
-                index: index,
-                child: _buildDocumentCard(context, workspace.documents[index]),
-              ),
-            );
-          }
-          final heroDoc = workspace.documents.first;
-          final restDocs = workspace.documents.sublist(1);
-          return CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(28, 4, 28, 18),
-                sliver: SliverToBoxAdapter(
-                  child: _wrapCardEntrance(
-                    index: 0,
-                    child: _DocumentCard(
-                      key: const ValueKey('library-hero-card'),
-                      document: heroDoc,
-                      coverCache: _coverCache,
-                      heroSpotlight: true,
-                      readingPosition: workspace.readingPositionFor(heroDoc.id),
-                      readOnly: workspace.readOnly,
-                      selectionMode: _selecting,
-                      selected: _selected.contains(heroDoc.id),
-                      snippet: _visibleSnippetFor(heroDoc),
-                      folderName: workspace.folderById(heroDoc.folderId)?.name,
-                      onOpenFolder: workspace.folderById(heroDoc.folderId) == null
-                          ? null
-                          : () {
-                              _clearSelection();
-                              unawaited(
-                                _guard(
-                                  () => workspace.setFolder(heroDoc.folderId),
-                                ),
-                              );
-                            },
-                      onToggleFavorite: (!workspace.readOnly && !heroDoc.isDeleted)
-                          ? () {
-                              unawaited(HapticFeedback.selectionClick());
-                              unawaited(
-                                _guard(() => workspace.toggleFavorite(heroDoc.id)),
-                              );
-                            }
-                          : null,
-                      onTap: () {
-                        if (!heroDoc.isDeleted) {
-                          unawaited(
-                            _guard(() => workspace.openDocument(heroDoc.id)),
-                          );
-                        }
-                      },
-                      onLongPress: workspace.readOnly
-                          ? null
-                          : () => _startSelection(heroDoc.id),
-                      onToggleSelection: () => _toggleSelection(heroDoc.id),
-                      onMenu: (value) => _handleDocumentMenu(heroDoc, value),
-                    ),
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
-                sliver: SliverGrid(
-                  gridDelegate: delegate,
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) => _wrapCardEntrance(
-                      index: index + 1,
-                      child: _buildDocumentCard(context, restDocs[index]),
-                    ),
-                    childCount: restDocs.length,
-                  ),
-                ),
-              ),
-            ],
+          return GridView.builder(
+            padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 6, wide ? 28 : 14, 28),
+            gridDelegate: delegate,
+            itemCount: workspace.documents.length,
+            itemBuilder: (context, index) => _wrapCardEntrance(
+              index: index,
+              child: _buildDocumentCard(context, workspace.documents[index]),
+            ),
           );
         },
       );
@@ -1462,32 +1376,163 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _newButton(BuildContext context, {bool compact = false}) {
+  Widget _organizeMenuButton(BuildContext context) {
     final l10n = context.l10n;
-    return MeowoAnchoredMenuButton<DocumentKind>(
-      tooltip: l10n.newDocument,
-      enabled: !workspace.readOnly,
-      constraints: const BoxConstraints(minWidth: 204, maxWidth: 268),
-      onSelected: _createDialog,
+    final scheme = Theme.of(context).colorScheme;
+    return MeowoAnchoredMenuButton<String>(
+      key: const ValueKey('library-organize-menu'),
+      tooltip: l10n.sortBy,
+      icon: Icon(
+        Icons.tune_rounded,
+        size: MeowoIconSize.md,
+        color: _selecting ? scheme.primary : scheme.onSurfaceVariant,
+      ),
+      constraints: const BoxConstraints(minWidth: 212, maxWidth: 268),
+      onSelected: (value) {
+        switch (value) {
+          case 'view':
+            setState(() => _listView = !_listView);
+          case 'select':
+            setState(() {
+              _selecting = !_selecting;
+              if (!_selecting) _selected.clear();
+            });
+          case 'command':
+            unawaited(
+              showMeowoCommandPalette(
+                context,
+                workspace: workspace,
+                onOpenSettings: () => unawaited(_showSettings()),
+              ),
+            );
+          case 'sort_updated':
+            unawaited(_guard(() => workspace.setSort(LibrarySort.updated)));
+          case 'sort_opened':
+            unawaited(_guard(() => workspace.setSort(LibrarySort.opened)));
+          case 'sort_created':
+            unawaited(_guard(() => workspace.setSort(LibrarySort.created)));
+          case 'sort_title':
+            unawaited(_guard(() => workspace.setSort(LibrarySort.title)));
+        }
+      },
       itemBuilder: (context) => [
         PopupMenuItem(
-          value: DocumentKind.paged,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.description_outlined),
-            title: Text(l10n.newPaged),
+          value: 'view',
+          child: MeowoMenuRow(
+            icon: _listView
+                ? Icons.grid_view_outlined
+                : Icons.view_agenda_outlined,
+            label: _listView ? l10n.viewGrid : l10n.viewList,
+          ),
+        ),
+        if (!workspace.readOnly && workspace.documents.isNotEmpty)
+          PopupMenuItem(
+            value: 'select',
+            child: MeowoMenuRow(
+              icon: _selecting ? Icons.close : Icons.checklist_outlined,
+              label: _selecting ? l10n.clearSelection : l10n.select,
+            ),
+          ),
+        PopupMenuItem(
+          value: 'command',
+          child: MeowoMenuRow(
+            icon: Icons.bolt_rounded,
+            label: l10n.commandPaletteTitle,
+          ),
+        ),
+        const PopupMenuDivider(height: 10),
+        CheckedPopupMenuItem(
+          value: 'sort_updated',
+          checked: workspace.sort == LibrarySort.updated,
+          child: Text(l10n.sortUpdated),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_opened',
+          checked: workspace.sort == LibrarySort.opened,
+          child: Text(l10n.sortRecentlyOpened),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_created',
+          checked: workspace.sort == LibrarySort.created,
+          child: Text(l10n.sortCreated),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_title',
+          checked: workspace.sort == LibrarySort.title,
+          child: Text(l10n.sortTitle),
+        ),
+      ],
+    );
+  }
+
+  Widget _newButton(BuildContext context, {bool compact = false}) {
+    final l10n = context.l10n;
+    return MeowoAnchoredMenuButton<String>(
+      tooltip: l10n.newDocument,
+      enabled: !workspace.readOnly,
+      constraints: const BoxConstraints(minWidth: 216, maxWidth: 276),
+      onSelected: (value) {
+        switch (value) {
+          case 'paged':
+            unawaited(_createDialog(DocumentKind.paged));
+          case 'infinite':
+            unawaited(_createDialog(DocumentKind.infinite));
+          case 'import_pdf':
+            unawaited(_guard(() => _pickAndImport(ImportKind.pdf)));
+          case 'import_epub':
+            unawaited(_guard(() => _pickAndImport(ImportKind.epub)));
+          case 'import_md':
+            unawaited(_guard(() => _pickAndImport(ImportKind.markdown)));
+          case 'import_meowo':
+            unawaited(_guard(() => _pickAndImport(ImportKind.meowo)));
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: 'paged',
+          child: MeowoMenuRow(
+            icon: Icons.description_outlined,
+            label: l10n.newPaged,
           ),
         ),
         PopupMenuItem(
-          value: DocumentKind.infinite,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.open_with),
-            title: Text(l10n.newInfinite),
+          value: 'infinite',
+          child: MeowoMenuRow(
+            icon: Icons.open_with,
+            label: l10n.newInfinite,
           ),
         ),
+        if (!workspace.importing) ...[
+          const PopupMenuDivider(height: 10),
+          PopupMenuItem(
+            value: 'import_pdf',
+            child: MeowoMenuRow(
+              icon: Icons.picture_as_pdf_outlined,
+              label: l10n.importPdf,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'import_epub',
+            child: MeowoMenuRow(
+              icon: Icons.menu_book_outlined,
+              label: l10n.importEpub,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'import_md',
+            child: MeowoMenuRow(
+              icon: Icons.code,
+              label: l10n.importMarkdown,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'import_meowo',
+            child: MeowoMenuRow(
+              icon: Icons.inventory_2_outlined,
+              label: l10n.importMeowo,
+            ),
+          ),
+        ],
       ],
       child: Container(
         height: MeowoControl.compactHeight,
@@ -2047,8 +2092,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-class _LocationList extends StatelessWidget {
-  const _LocationList({
+class LibraryLocationList extends StatelessWidget {
+  const LibraryLocationList({
+    super.key,
     required this.workspace,
     required this.onChanged,
     this.scrollController,
@@ -2419,14 +2465,14 @@ class _FolderTile extends StatelessWidget {
                         onChanged();
                         unawaited(workspace.setFolder(folder.id));
                       case 'subfolder':
-                        _LocationList._showFolderDialog(
+                        LibraryLocationList._showFolderDialog(
                           context,
                           workspace,
                           parentId: folder.id,
                           existing: null,
                         );
                       case 'rename':
-                        _LocationList._showFolderDialog(
+                        LibraryLocationList._showFolderDialog(
                           context,
                           workspace,
                           parentId: null,
@@ -2512,12 +2558,10 @@ class _FolderTile extends StatelessWidget {
 
 class _DocumentCard extends StatelessWidget {
   const _DocumentCard({
-    super.key,
     required this.document,
     required this.coverCache,
     this.customCover,
     this.compactRow = false,
-    this.heroSpotlight = false,
     required this.readingPosition,
     required this.readOnly,
     required this.selectionMode,
@@ -2536,7 +2580,7 @@ class _DocumentCard extends StatelessWidget {
   final DocumentCoverCache coverCache;
   final DocumentCoverTheme? customCover;
   final bool compactRow;
-  final bool heroSpotlight;
+  final bool heroSpotlight = false;
   final ReadingPosition? readingPosition;
   final bool readOnly;
   final bool selectionMode;

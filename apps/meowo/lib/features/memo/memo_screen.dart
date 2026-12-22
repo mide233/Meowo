@@ -31,11 +31,13 @@ class MemoScreen extends StatefulWidget {
     required this.workspace,
     this.topTabsBar,
     this.showPortraitChrome = true,
+    this.showWideSidebar = true,
   });
 
   final WorkspaceController workspace;
   final Widget? topTabsBar;
   final bool showPortraitChrome;
+  final bool showWideSidebar;
 
   @override
   State<MemoScreen> createState() => _MemoScreenState();
@@ -841,15 +843,17 @@ class _MemoScreenState extends State<MemoScreen> {
                         width: 240,
                         child: _buildSearchField(context),
                       ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        tooltip: l10n.settings,
-                        onPressed: () => showMeowoSettingsDialog(
-                          context,
-                          widget.workspace,
+                      if (widget.showWideSidebar) ...[
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: l10n.settings,
+                          onPressed: () => showMeowoSettingsDialog(
+                            context,
+                            widget.workspace,
+                          ),
+                          icon: const Icon(Icons.settings_outlined),
                         ),
-                        icon: const Icon(Icons.settings_outlined),
-                      ),
+                      ],
                     ],
                   ),
                 ),

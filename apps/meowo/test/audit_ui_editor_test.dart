@@ -83,8 +83,8 @@ void main() {
     final controller = harness.workspace.activeTab!;
     controller.addPageAfterCurrent();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('page-count-button')));
-    await tester.pumpAndSettle();
+    // On wide screens (>= 1040dp), the left Pages/Outline sidebar opens by
+    // default in Annotate mode.
     expect(tester.takeException(), isNull);
     expect(find.text(l10n.pagePickerTitle), findsWidgets);
     expect(find.text(pageCountText(l10n, 2)), findsOneWidget);
@@ -123,6 +123,9 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
     await tester.pumpAndSettle();
     final l10n = l10nOf(tester);
+    // Layers right panel starts collapsed by default; tap Layers icon to open.
+    await tester.tap(find.byTooltip(l10n.layers));
+    await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsOneWidget);
     expect(find.byTooltip(l10n.layerHide), findsOneWidget);
     expect(find.byTooltip(l10n.layerLock), findsOneWidget);
@@ -139,6 +142,8 @@ void main() {
       second.core.close();
     });
     await tester.pumpWidget(MeowoApp(workspace: second.workspace));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(l10n.layers));
     await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsOneWidget);
     expect(

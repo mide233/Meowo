@@ -292,7 +292,10 @@ void main() {
     expect(scrollFinder, findsOneWidget);
     final scrollState = tester.state<ReaderScrollViewState>(scrollFinder);
     expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
-    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsNothing);
+    // Zoom pill is visible while reader chrome is open (even at 100%) and
+    // carries the document details button.
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-zoom-doc-details-button')), findsOneWidget);
 
     // Pinch outward with 2 touch pointers on the continuous scroll surface.
     final center = tester.getCenter(scrollFinder);
@@ -323,7 +326,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('scroll-zoom-reset')));
     await tester.pumpAndSettle();
     expect(scrollState.scrollZoom, closeTo(1.0, 0.01));
-    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsNothing);
+    expect(find.byKey(const ValueKey('reader-scroll-zoom-bar')), findsOneWidget);
 
     // Staggered 2-finger pinch-out below 100% (Finger 1 moves briefly before
     // Finger 2 lands, and lifts after Finger 2): zooms smoothly down to < 65%
@@ -722,8 +725,7 @@ void main() {
     await tester.pumpWidget(MeowoApp(workspace: workspace));
     await tester.pumpAndSettle();
 
-    // Hero Spotlight card elevates the latest document without duplicating its title.
-    expect(find.byKey(const ValueKey('library-hero-card')), findsOneWidget);
+    // Both documents render cleanly in the calm, uniform bookshelf grid.
     expect(find.text('Active Studio Book'), findsOneWidget);
     expect(find.text('Archive Note'), findsOneWidget);
 
@@ -891,9 +893,8 @@ void main() {
     expect(find.byKey(const ValueKey('save-idle')), findsOneWidget);
     expect(find.byKey(const ValueKey('save-saved')), findsNothing);
 
-    // Open Page Overview popup and toggle from Grid to Rectangular List view.
-    await tester.tap(find.byKey(const ValueKey('page-count-button')));
-    await tester.pumpAndSettle();
+    // On wide screens (>= 1040dp), the left Pages/Outline sidebar opens by
+    // default in Annotate mode; toggle from Grid to Rectangular List view.
     final sheet = find.byKey(const ValueKey('page-picker-sheet'));
     expect(find.descendant(of: sheet, matching: find.byType(GridView)), findsOneWidget);
     expect(find.byKey(const ValueKey('page-picker-view-toggle')), findsOneWidget);
@@ -949,16 +950,27 @@ void main() {
       findsNothing,
     );
 
-    // Tapping Outline opens the left-docked unified navigator on Outline tab.
+    // Tapping the sidebar toggle opens the left-docked unified navigator on
+    // its remembered tab (default Pages); switching to Outline persists it.
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-tab-pages')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-tab-outline')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
     // Panel is docked to the left edge (left == 0, width < half screen).
     final rect = tester.getRect(find.byKey(const ValueKey('outline-sheet')));
     expect(rect.left, closeTo(0.0, 2.0));
     expect(rect.width, lessThan(500.0));
+
+    // Re-opening after closing remembers the Outline tab!
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
 
     // Switching to Pages tab inside the same left panel reveals PagePickerSheet,
     // and tapping a page navigates while keeping the docked sidebar open so

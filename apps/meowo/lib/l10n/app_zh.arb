@@ -38,7 +38,7 @@
   "noSearchResultsBody": "试试其他标题或关键词。",
   "noTrash": "回收站是空的",
   "noTrashBody": "删除的文档会出现在这里。",
-  "newDocument": "新建",
+  "newDocument": "添加",
   "newPaged": "新建书页笔记",
   "newInfinite": "新建无极画布",
   "importPdf": "导入 PDF",
@@ -678,7 +678,7 @@
   "memoSketchDone": "插入涂鸦",
   "memoSketchClear": "清空",
   "pastedFromClipboard": "已从剪贴板粘贴文本",
-  "studyHubTitle": "记忆卡片",
+  "studyHubTitle": "学习",
   "studyDueCount": "{count} 待复习",
   "@studyDueCount": {
     "placeholders": {
@@ -1184,12 +1184,6 @@
   "paletteToggleReaderLayout": "切换阅读排版",
   "paletteFitContent": "画布适应全部内容",
   "paletteImageOcclusionCard": "图像遮挡记忆卡",
-  "citationStudioTitle": "学术引用与 Obsidian 导出",
-  "citationAuthor": "作者",
-  "citationYear": "年份",
-  "citationPage": "页码",
-  "copyCitation": "复制引用",
-  "copyObsidianBundle": "复制 Obsidian 笔记包",
   "companionPeekTitle": "伴读笔记速览",
   "companionPeekOpenFull": "全屏打开白板",
   "companionPeekEmpty": "在下方随时记录灵感或 - [ ] 待办，自动附加当前页双向锚点链接。",
@@ -1273,6 +1267,8 @@
   "insightsCopyWeeklyReport": "复制周报 Markdown",
   "insightsWeeklyReportCopied": "已复制本周学习洞察 Markdown 报告",
   "insightsDailyGoalPreset": "每日目标",
+  "splitEmptyPickerTitle": "选择分屏文档",
+  "splitCreateCompanionNote": "新建伴读笔记",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

@@ -196,41 +196,108 @@ class WorkspaceController extends ChangeNotifier {
 
   EditorController? activeTab;
   EditorController? secondaryTab;
+  bool splitScreenOpen = false;
   double splitRatio = 0.5;
   Locale? locale;
   ThemeMode themeMode = ThemeMode.system;
 
   bool get isSplitScreen =>
       activeTab != null &&
-      secondaryTab != null &&
-      !identical(activeTab, secondaryTab);
+      (splitScreenOpen ||
+          (secondaryTab != null && !identical(activeTab, secondaryTab)));
 
   EditorController? companionTabFor(EditorController tab) {
-    if (!isSplitScreen) return null;
+    if (activeTab == null || secondaryTab == null) return null;
+    if (identical(activeTab, secondaryTab)) return null;
     if (identical(tab, activeTab)) return secondaryTab;
     if (identical(tab, secondaryTab)) return activeTab;
     return null;
   }
 
-  void setSplitRatio(double next) {
+  bool splitFocusSecondary = false;
+
+  void setSplitFocusSecondary(bool value) {
+    if (_disposed || !isSplitScreen || splitFocusSecondary == value) return;
+    splitFocusSecondary = value;
+    _notify();
+  }
+
+  void setSplitRatio(double next, {bool allowEdgeZone = false}) {
     if (_disposed) return;
-    final clamped = next.clamp(0.25, 0.75).toDouble();
+    final clamped = allowEdgeZone
+        ? next.clamp(0.10, 0.90).toDouble()
+        : next.clamp(0.25, 0.75).toDouble();
     if ((clamped - splitRatio).abs() < 0.002) return;
     splitRatio = clamped;
     _notify();
   }
 
+  /// Commits a split-divider drag: if dragged past extreme edge (< 0.16 or > 0.84),
+  /// cleanly closes the crushed pane just like iPadOS Split View.
+  Future<void> finishSplitDrag() async {
+    if (_disposed || !isSplitScreen) return;
+    if (splitRatio < 0.16) {
+      // Crushed left pane -> promote right pane (if occupied) to full screen.
+      final keep = secondaryTab;
+      if (keep != null) {
+        await activeTab?.flush();
+        activeTab = keep;
+        secondaryTab = null;
+        splitScreenOpen = false;
+        splitFocusSecondary = false;
+        splitRatio = 0.5;
+        keep.ensureForegroundResources();
+        _notify();
+      } else {
+        await closeSplitScreenAsync();
+        splitRatio = 0.5;
+        _notify();
+      }
+      return;
+    }
+    if (splitRatio > 0.84) {
+      // Crushed right pane -> keep left pane full screen.
+      await closeSplitScreenAsync();
+      splitRatio = 0.5;
+      _notify();
+      return;
+    }
+    if (splitRatio < 0.25 || splitRatio > 0.75) {
+      splitRatio = splitRatio.clamp(0.25, 0.75).toDouble();
+      _notify();
+    }
+  }
+
   void closeSplitScreen() {
-    if (_disposed || secondaryTab == null) return;
+    if (_disposed || (!splitScreenOpen && secondaryTab == null)) return;
+    final closing = secondaryTab;
     secondaryTab = null;
+    splitScreenOpen = false;
+    splitFocusSecondary = false;
+    if (closing != null && !closing.isDisposed) {
+      unawaited(closing.flush());
+    }
+    _notify();
+  }
+
+  Future<void> closeSplitScreenAsync() async {
+    if (_disposed || (!splitScreenOpen && secondaryTab == null)) return;
+    final closing = secondaryTab;
+    if (closing != null && !closing.isDisposed) {
+      await closing.flush();
+    }
+    secondaryTab = null;
+    splitScreenOpen = false;
+    splitFocusSecondary = false;
     _notify();
   }
 
   void swapSplitPanes() {
-    if (_disposed || !isSplitScreen) return;
+    if (_disposed || activeTab == null || secondaryTab == null) return;
     final tmp = activeTab;
     activeTab = secondaryTab;
     secondaryTab = tmp;
+    splitFocusSecondary = !splitFocusSecondary;
     _notify();
   }
 
@@ -239,55 +306,119 @@ class WorkspaceController extends ChangeNotifier {
     if (activeTab == null) {
       activeTab = tab;
       secondaryTab = null;
+      splitScreenOpen = false;
+      splitFocusSecondary = false;
     } else if (identical(tab, activeTab)) {
       return;
     } else {
+      splitScreenOpen = true;
       secondaryTab = tab;
+      tab.ensureForegroundResources();
     }
     _notify();
   }
 
-  bool _togglingSplit = false;
+  /// Opens (or focuses an already-open tab for) [documentId] directly into the
+  /// secondary (right) split pane without disrupting the primary (left) pane.
+  Future<void> openDocumentInSecondaryPane(String documentId) async {
+    if (_disposed || activeTab == null) return;
+    if (activeTab!.documentId == documentId) return;
+    if (secondaryTab?.documentId == documentId) {
+      splitScreenOpen = true;
+      splitFocusSecondary = true;
+      _notify();
+      return;
+    }
+    final prevSecondary = secondaryTab;
+    if (prevSecondary != null && !prevSecondary.isDisposed) {
+      final saved = await prevSecondary.flush();
+      if (!saved) {
+        throw MeowoException('save_failed', 'Unable to save the secondary document.');
+      }
+    }
+    final existing = _tabs
+        .where((t) => !t.isDisposed && t.documentId == documentId)
+        .firstOrNull;
+    if (existing != null) {
+      splitScreenOpen = true;
+      secondaryTab = existing;
+      existing.ensureForegroundResources();
+      splitFocusSecondary = true;
+      _notify();
+      return;
+    }
+    final opened = repository.openDocument(documentId);
+    if (_disposed) return;
+    final controller = _makeController(opened);
+    await controller.initialize();
+    if (_disposed) {
+      controller.dispose();
+      return;
+    }
+    _tabs.add(controller);
+    splitScreenOpen = true;
+    secondaryTab = controller;
+    controller.ensureForegroundResources();
+    splitFocusSecondary = true;
+    _notify();
+  }
+
+  /// Explicitly creates a new document requested by the user inside the empty
+  /// split-screen picker pane and mounts it directly into [secondaryTab].
+  Future<void> createDocumentInSecondaryPane({
+    required String title,
+    required DocumentKind kind,
+    PageBackground background = PageBackground.blank,
+  }) async {
+    if (_disposed || readOnly || activeTab == null) return;
+    final prevSecondary = secondaryTab;
+    if (prevSecondary != null && !prevSecondary.isDisposed) {
+      final saved = await prevSecondary.flush();
+      if (!saved) {
+        throw MeowoException('save_failed', 'Unable to save the secondary document.');
+      }
+    }
+    final opened = repository.createDocument(
+      title: title,
+      kind: kind,
+      background: background,
+    );
+    if (_disposed) return;
+    final controller = _makeController(opened);
+    await controller.initialize();
+    if (_disposed) {
+      controller.dispose();
+      return;
+    }
+    _tabs.add(controller);
+    splitScreenOpen = true;
+    secondaryTab = controller;
+    controller.ensureForegroundResources();
+    splitFocusSecondary = true;
+    _notify();
+    unawaited(refresh(reloadReadingProgress: false));
+  }
 
   Future<void> toggleSplitScreen({String notesSuffix = 'Notes'}) async {
-    if (_disposed || _togglingSplit) return;
+    if (_disposed) return;
     if (isSplitScreen) {
-      closeSplitScreen();
+      await closeSplitScreenAsync();
       return;
     }
     final primary = activeTab;
     if (primary == null) return;
+    splitScreenOpen = true;
     final other = _tabs.where((t) => !identical(t, primary)).firstOrNull;
     if (other != null) {
       secondaryTab = other;
-      _notify();
-      return;
+      other.ensureForegroundResources();
+    } else {
+      // Do NOT auto-create a note behind the user's back: leave secondaryTab
+      // null so the right split pane displays the Library picker!
+      secondaryTab = null;
+      splitFocusSecondary = true;
     }
-    if (readOnly) return;
-    _togglingSplit = true;
-    try {
-      final companionTitle = '${primary.meta.title} — $notesSuffix';
-      final opened = repository.createDocument(
-        title: companionTitle,
-        kind: DocumentKind.paged,
-        background: PageBackground.cornell,
-      );
-      if (_disposed) return;
-      final controller = _makeController(opened);
-      await controller.initialize();
-      if (_disposed) {
-        controller.dispose();
-        return;
-      }
-      _tabs.add(controller);
-      if (identical(activeTab, primary)) {
-        secondaryTab = controller;
-      }
-      _notify();
-      unawaited(refresh(reloadReadingProgress: false));
-    } finally {
-      _togglingSplit = false;
-    }
+    _notify();
   }
 
   /// Releases heavy GPU raster/vector/thumbnail caches on tabs that are not
@@ -1506,9 +1637,28 @@ class WorkspaceController extends ChangeNotifier {
 
   Future<void> activateTab(EditorController tab) async {
     if (!_tabs.contains(tab)) return;
-    if (identical(tab, secondaryTab) && activeTab != null) {
-      swapSplitPanes();
-      return;
+    if (isSplitScreen) {
+      if (identical(tab, activeTab)) {
+        setSplitFocusSecondary(false);
+        return;
+      }
+      if (identical(tab, secondaryTab)) {
+        setSplitFocusSecondary(true);
+        return;
+      }
+      if (splitFocusSecondary) {
+        final prev = secondaryTab;
+        if (prev != null && !prev.isDisposed) {
+          final saved = await prev.flush();
+          if (!saved) {
+            throw MeowoException('save_failed', 'Unable to save the secondary document.');
+          }
+        }
+        secondaryTab = tab;
+        tab.ensureForegroundResources();
+        _notify();
+        return;
+      }
     }
     await _activateController(tab, touchOpened: true);
   }
@@ -1551,6 +1701,8 @@ class WorkspaceController extends ChangeNotifier {
     };
     activeTab = null;
     secondaryTab = null;
+    splitScreenOpen = false;
+    splitFocusSecondary = false;
     _syncReadingPositions(syncIds);
     _notify();
     await refresh(

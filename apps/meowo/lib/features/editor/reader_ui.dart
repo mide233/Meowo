@@ -226,6 +226,7 @@ class ReaderTopChrome extends StatelessWidget {
     this.onPickPageMargins,
     this.onSmartCrop,
     this.navPanelOpen = false,
+    this.onToggleNavPanel,
     this.leadingTabsSlot,
     this.animateTrailing = false,
   });
@@ -241,6 +242,7 @@ class ReaderTopChrome extends StatelessWidget {
   final VoidCallback? onPickPageMargins;
   final VoidCallback? onSmartCrop;
   final bool navPanelOpen;
+  final VoidCallback? onToggleNavPanel;
   final Widget? leadingTabsSlot;
   final bool animateTrailing;
 
@@ -290,7 +292,7 @@ class ReaderTopChrome extends StatelessWidget {
                         padding: EdgeInsets.zero,
                         constraints: MeowoControl.toolbarIconConstraints,
                         isSelected: navPanelOpen,
-                        onPressed: actions.onOpenOutline,
+                        onPressed: onToggleNavPanel ?? actions.onOpenOutline,
                         icon: Icon(
                           navPanelOpen
                               ? Icons.view_sidebar
@@ -438,8 +440,6 @@ class ReaderTopChrome extends StatelessWidget {
                       actions.onCopyPageLink?.call();
                     case 'clipRegion':
                       actions.onClipRegionToStudyBoard?.call();
-                    case 'citation':
-                      actions.onOpenCitation?.call();
                     case 'companionPeek':
                       actions.onPeekCompanionNote?.call();
                     case 'annotate':
@@ -601,15 +601,6 @@ class ReaderTopChrome extends StatelessWidget {
                         child: _ReaderMenuRow(
                           icon: Icons.sticky_note_2_outlined,
                           label: l10n.companionPeekTitle,
-                        ),
-                      ),
-                    if (actions.onOpenCitation != null)
-                      PopupMenuItem(
-                        key: const ValueKey('reader-citation-studio'),
-                        value: 'citation',
-                        child: _ReaderMenuRow(
-                          icon: Icons.format_quote_rounded,
-                          label: l10n.citationStudioTitle,
                         ),
                       ),
                     PopupMenuItem(
@@ -1091,20 +1082,91 @@ class _ReaderBottomChromeState extends State<ReaderBottomChrome> {
                                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                                 child: Align(
                                   alignment: AlignmentDirectional.centerStart,
-                                  child: ActionChip(
+                                  child: Material(
                                     key: const ValueKey('reader-jump-back'),
-                                    visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    avatar: const Icon(Icons.undo, size: 15),
-                                    label: Text(
-                                      l10n.readerJumpBack(
-                                        controller.pageLabelOrNumber(backIndex),
+                                    color: scheme.secondaryContainer,
+                                    shape: StadiumBorder(
+                                      side: BorderSide(
+                                        color: MeowoSurface.dividerColor(scheme),
+                                        width: 0.7,
                                       ),
                                     ),
-                                    onPressed:
-                                        widget.onJumpBack ??
-                                        () => unawaited(controller.jumpBack()),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          onTap:
+                                              widget.onJumpBack ??
+                                              () => unawaited(
+                                                controller.jumpBack(),
+                                              ),
+                                          child: Padding(
+                                            padding: const EdgeInsetsDirectional.fromSTEB(
+                                              12,
+                                              7,
+                                              6,
+                                              7,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.undo,
+                                                  size: 15,
+                                                  color: scheme
+                                                      .onSecondaryContainer,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  l10n.readerJumpBack(
+                                                    controller
+                                                        .pageLabelOrNumber(
+                                                          backIndex,
+                                                        ),
+                                                  ),
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: scheme
+                                                        .onSecondaryContainer,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        InkWell(
+                                          key: const ValueKey(
+                                            'reader-jump-back-dismiss',
+                                          ),
+                                          onTap: () {
+                                            unawaited(
+                                              HapticFeedback.selectionClick(),
+                                            );
+                                            controller.clearJumpBack();
+                                          },
+                                          child: Tooltip(
+                                            message: l10n.clearSelection,
+                                            child: Padding(
+                                              padding: const EdgeInsetsDirectional.fromSTEB(
+                                                4,
+                                                7,
+                                                10,
+                                                7,
+                                              ),
+                                              child: Icon(
+                                                Icons.close_rounded,
+                                                size: 15,
+                                                color: scheme
+                                                    .onSecondaryContainer
+                                                    .withValues(alpha: 0.78),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               )

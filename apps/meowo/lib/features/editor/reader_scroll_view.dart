@@ -16,6 +16,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'book_vector.dart';
+import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'ink_gestures.dart';
 import 'ink_smoother.dart';
@@ -36,7 +37,9 @@ class ReaderScrollView extends StatefulWidget {
     this.onOpenWikiLink,
     this.onSaveFailure,
     this.keyboardFocusNode,
+    this.zoomNotifier,
     this.bottomOverlayInset = 104,
+    this.readerChromeVisible = true,
   });
 
   final EditorController controller;
@@ -45,7 +48,9 @@ class ReaderScrollView extends StatefulWidget {
   final ValueChanged<String>? onOpenWikiLink;
   final VoidCallback? onSaveFailure;
   final FocusNode? keyboardFocusNode;
+  final ValueNotifier<double>? zoomNotifier;
   final double bottomOverlayInset;
+  final bool readerChromeVisible;
 
   @override
   State<ReaderScrollView> createState() => ReaderScrollViewState();
@@ -225,6 +230,16 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
 
     if (zoomChanged) {
       setState(() => _scrollZoom = snapped);
+      _publishScrollZoom();
+    }
+  }
+
+  void _publishScrollZoom() {
+    final notifier = widget.zoomNotifier;
+    if (notifier == null) return;
+    final z = scrollZoom;
+    if ((notifier.value - z).abs() >= 0.005) {
+      notifier.value = z;
     }
   }
 
@@ -939,6 +954,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     _pinchScale = 1.0;
     _pinchTranslation = Offset.zero;
     _scrollZoom = 1.0;
+    _publishScrollZoom();
     _pendingZoomScrollV = null;
     _pendingZoomScrollH = null;
     if (_horizontalController.hasClients) {
@@ -2237,7 +2253,8 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                 controller.tool == EditorTool.highlighter ||
                 controller.tool == EditorTool.eraser);
         final showZoomPill =
-            !showInkBar && (effectiveZoom - 1.0).abs() > 0.015;
+            !showInkBar &&
+            (widget.readerChromeVisible || (effectiveZoom - 1.0).abs() > 0.015);
         final showOverlayBar = showInkBar || showZoomPill;
         final scheme = Theme.of(context).colorScheme;
         final l10n = context.l10n;
@@ -2292,12 +2309,17 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                         ),
                         child: Material(
                           type: MaterialType.transparency,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(120.0, viewport.width - 28.0),
                             ),
-                            child: Row(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   if (showInkBar) ...[
@@ -2455,11 +2477,27 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
                                               )
                                             : null,
                                   ),
+                                  IconButton(
+                                    key: const ValueKey(
+                                      'reader-zoom-doc-details-button',
+                                    ),
+                                    tooltip: l10n.documentDetails,
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(
+                                      Icons.info_outline,
+                                      size: 18,
+                                    ),
+                                    onPressed: () => showDocumentDetailsDialog(
+                                      context,
+                                      controller,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
                           ),
-                        )
+                        ),
+                      )
                     : const SizedBox.shrink(),
               ),
             ),

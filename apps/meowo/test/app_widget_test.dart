@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
@@ -22,7 +24,7 @@ void main() {
 
     await tester.tap(find.text(l10n.newDocument));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(PopupMenuItem<DocumentKind>, l10n.newPaged));
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, l10n.newPaged));
     await tester.pumpAndSettle();
     expect(find.text(l10n.newPagedTitle), findsOneWidget);
     await tester.enterText(
@@ -85,7 +87,10 @@ void main() {
     expect(controller.page!.layers.first.elements, isEmpty);
     final canvas = find.byKey(const ValueKey('meowo-canvas'));
     final center = tester.getCenter(canvas);
-    final gesture = await tester.startGesture(center);
+    final gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.stylus,
+    );
     await gesture.moveBy(const Offset(30, 10));
     await tester.pump();
     await gesture.moveBy(const Offset(30, 20));

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../app/workspace_controller.dart';
 import '../features/library/workspace_health_dialog.dart';
+import '../features/study/study_workspace_screen.dart';
 import '../l10n/l10n.dart';
 import 'command_palette.dart';
 import 'motion.dart';
@@ -97,6 +98,25 @@ class MeowoHomeTopBar extends StatelessWidget {
             ),
           ),
           ...trailingActions,
+          IconButton(
+            key: const ValueKey('home-study-center-btn'),
+            tooltip: l10n.studyHubTitle,
+            visualDensity: VisualDensity.compact,
+            constraints: MeowoControl.toolbarIconConstraints,
+            padding: EdgeInsets.zero,
+            style: btnStyle,
+            onPressed: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              unawaited(
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => StudyWorkspaceScreen(workspace: workspace),
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.school_outlined, size: MeowoIconSize.md),
+          ),
           IconButton(
             key: const ValueKey('home-command-palette-btn'),
             tooltip: l10n.commandPaletteTitle,

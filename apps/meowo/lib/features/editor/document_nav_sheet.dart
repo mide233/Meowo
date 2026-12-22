@@ -321,6 +321,7 @@ Future<int?> showDocumentNavigationSideSheet(
   BuildContext context, {
   required EditorController controller,
   DocumentNavTab initialTab = DocumentNavTab.pages,
+  ValueChanged<DocumentNavTab>? onTabChanged,
   ValueChanged<String>? onOpenMemo,
   ValueChanged<String>? onOpenDocument,
   VoidCallback? onOpenLocalGraph,
@@ -348,6 +349,7 @@ Future<int?> showDocumentNavigationSideSheet(
         return _ModalDocumentNavSheet(
           controller: controller,
           initialTab: effectiveTab,
+          onTabChanged: onTabChanged,
           onOpenMemo: onOpenMemo,
           onOpenDocument: onOpenDocument,
           onOpenLocalGraph: onOpenLocalGraph,
@@ -383,6 +385,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
   const _ModalDocumentNavSheet({
     required this.controller,
     required this.initialTab,
+    this.onTabChanged,
     this.onOpenMemo,
     this.onOpenDocument,
     this.onOpenLocalGraph,
@@ -392,6 +395,7 @@ class _ModalDocumentNavSheet extends StatefulWidget {
 
   final EditorController controller;
   final DocumentNavTab initialTab;
+  final ValueChanged<DocumentNavTab>? onTabChanged;
   final ValueChanged<String>? onOpenMemo;
   final ValueChanged<String>? onOpenDocument;
   final VoidCallback? onOpenLocalGraph;
@@ -440,7 +444,10 @@ class _ModalDocumentNavSheetState extends State<_ModalDocumentNavSheet> {
                 onReviewFlashcards: widget.onReviewFlashcards,
                 onSynthesizeMindmap: widget.onSynthesizeMindmap,
                 onTabChanged: (next) {
-                  if (next != _tab) setState(() => _tab = next);
+                  if (next != _tab) {
+                    setState(() => _tab = next);
+                    widget.onTabChanged?.call(next);
+                  }
                 },
                 onClose: () {
                   if (ModalRoute.of(context)?.isCurrent ?? false) {

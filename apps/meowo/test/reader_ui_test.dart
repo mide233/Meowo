@@ -1187,6 +1187,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
     expect(find.text('Chapter 1'), findsOneWidget);
     expect(find.text('Section 1.1'), findsNothing);
@@ -1639,10 +1641,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text(l10n.readerSearch), findsOneWidget);
-    expect(find.text(l10n.readerOutline), findsOneWidget);
     expect(find.text(l10n.readerPageText), findsOneWidget);
-    expect(find.text(l10n.readerBookmarks), findsOneWidget);
-    expect(find.text(l10n.readingMode), findsOneWidget);
+    expect(find.text(l10n.readerBookmarkAdd), findsOneWidget);
+    // Redundant Outline, Bookmarks, and wide Reading Mode entries are removed
+    // from the Annotate menu (accessible via the left sidebar and top bar).
+    expect(find.text(l10n.readerOutline), findsNothing);
+    expect(find.text(l10n.readerBookmarks), findsNothing);
+    expect(find.byKey(const ValueKey('editor-reading-mode')), findsOneWidget);
     await tester.tap(find.text(l10n.readerPageText));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('page-text-sheet')), findsOneWidget);
@@ -2509,6 +2514,8 @@ void main() {
     expect(d, 9, reason: 'outline depth');
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
+    await tester.pumpAndSettle();
     final outlineScrollable = find.descendant(
       of: find.byKey(const ValueKey('outline-list')),
       matching: find.byType(Scrollable),
@@ -3192,14 +3199,7 @@ void main() {
     expect(find.byType(ReaderScrollView), findsNothing);
 
     // Re-entering reading mode restores the continuous scroll at that page.
-    await tester.tap(
-      find.descendant(
-        of: find.byType(EditorTopBar),
-        matching: find.byTooltip(l10n.readerMenu),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(l10n.readingMode));
+    await tester.tap(find.byKey(const ValueKey('editor-reading-mode')));
     await tester.pumpAndSettle();
     expect(find.byType(ReaderScrollView), findsOneWidget);
     expect(controller.readerMode, isTrue);
@@ -3333,6 +3333,8 @@ void main() {
 
     // Outline jump.
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('outline-toggle-0')));
@@ -3512,6 +3514,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('outline-sheet')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('outline-node-0')));
@@ -6540,6 +6544,8 @@ void main() {
     // Outline trailing numbers use the custom labels and ellipsize.
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
+    await tester.pumpAndSettle();
     final outlineSheet = find.byKey(const ValueKey('outline-sheet'));
     expect(outlineSheet, findsOneWidget);
     expect(
@@ -7045,6 +7051,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('reader-outline')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-tab-outline')));
     await tester.pumpAndSettle();
     final outlineSheet = find.byKey(const ValueKey('outline-sheet'));
     final outlineToken = find.descendant(

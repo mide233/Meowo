@@ -5,16 +5,19 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'markdown_dialog.dart';
 
-/// Direct on-canvas inline Markdown & LaTeX text editor overlay.
+/// Direct on-canvas OneNote-style inline Markdown & LaTeX note container.
 ///
-/// Renders a zoom-synchronized, rotation-aware [TextField] right over the
-/// active [TextElement] with a compact floating format pill (`H1`, `B`, `I`,
-/// `☑`, `$$`, Full Editor, Done). Automatically commits on blur, page turn,
-/// save flush, or `Ctrl/Cmd+Enter` / `Escape`.
+/// Features:
+/// - Zoom-synchronized, rotation-aware [TextField] with live auto-growing height
+/// - OneNote top drag-grip header bar to reposition the container anywhere live
+/// - OneNote right-edge resize handle to adjust paragraph column width live
+/// - Quiet floating format pill (`H1`, `B`, `I`, `☑`, `$$`, Full Editor, Done)
+/// - Chrome vanishes completely on commit so notes blend organically onto paper!
 class InlineCanvasTextOverlay extends StatefulWidget {
   const InlineCanvasTextOverlay({
     super.key,
@@ -42,10 +45,19 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
   bool _committed = false;
   bool _openingDialog = false;
 
+  // Live OneNote drag-move and right-edge width-resize deltas in world coords.
+  double _liveWorldX = 0;
+  double _liveWorldY = 0;
+  double _liveWorldW = 0;
+  bool _draggingContainer = false;
+  bool _resizingWidth = false;
+
   @override
   void initState() {
     super.initState();
+    _syncLiveGeometry(widget.element);
     _text = TextEditingController(text: widget.element.markdown);
+    _text.addListener(_onTextChanged);
     _focus = FocusNode(
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -72,6 +84,16 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     });
   }
 
+  void _syncLiveGeometry(TextElement el) {
+    _liveWorldX = el.x;
+    _liveWorldY = el.y;
+    _liveWorldW = el.w;
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void didUpdateWidget(covariant InlineCanvasTextOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -82,19 +104,26 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
         oldWidget.controller.commitInlineEditText(
           oldWidget.element.id,
           _text.text,
-          height: _estimatedWorldHeightFor(oldWidget.element),
+          x: _liveWorldX,
+          y: _liveWorldY,
+          width: _liveWorldW,
+          height: _estimatedWorldHeightFor(oldWidget.element, _liveWorldW),
         );
       } else {
         oldWidget.controller.registerInlineCommitHook(null);
       }
       _committed = false;
+      _syncLiveGeometry(widget.element);
       _text.text = widget.element.markdown;
       widget.controller.registerInlineCommitHook(_commit);
+    } else if (!_draggingContainer && !_resizingWidth) {
+      _syncLiveGeometry(widget.element);
     }
   }
 
   @override
   void dispose() {
+    _text.removeListener(_onTextChanged);
     if (!_committed) {
       widget.controller.registerInlineCommitHook(null);
     }
@@ -103,8 +132,9 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     super.dispose();
   }
 
-  double _estimatedWorldHeightFor(TextElement el) {
-    final contentRect = cardTextContentRect(el.bounds, el.cardTint);
+  double _estimatedWorldHeightFor(TextElement el, double worldW) {
+    final bounds = Rect.fromLTWH(_liveWorldX, _liveWorldY, worldW, el.h);
+    final contentRect = cardTextContentRect(bounds, el.cardTint);
     final padY = (el.h - contentRect.height).clamp(0.0, 24.0);
     final tp = TextPainter(
       text: TextSpan(
@@ -116,12 +146,13 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
       ),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: math.max(40.0, contentRect.width - 4.0));
-    final h = tp.height + 16.0 + padY;
+    final h = tp.height + 18.0 + padY;
     tp.dispose();
     return math.max(el.h, h);
   }
 
-  double _estimatedWorldHeight() => _estimatedWorldHeightFor(widget.element);
+  double _estimatedWorldHeight() =>
+      _estimatedWorldHeightFor(widget.element, _liveWorldW);
 
   void _commit() {
     if (_committed || _openingDialog) return;
@@ -130,6 +161,9 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     widget.controller.commitInlineEditText(
       widget.element.id,
       _text.text,
+      x: _liveWorldX,
+      y: _liveWorldY,
+      width: _liveWorldW,
       height: _estimatedWorldHeight(),
     );
   }
@@ -214,19 +248,23 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
     final scheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final el = widget.element;
+    final isInfinite = widget.controller.meta.isInfinite;
     final scale = math.max(0.25, widget.scale);
-    final rawW = el.w * scale;
-    final rawH = el.h * scale;
-    final width = math.max(120.0, rawW);
+    final estWorldH = _estimatedWorldHeight();
+    final rawW = _liveWorldW * scale;
+    final rawH = estWorldH * scale;
+    final width = math.max(140.0, rawW);
     final minHeight = math.max(44.0, rawH);
-    final left = widget.canvasOffset.dx + el.x * scale - (width - rawW) * 0.5;
-    final top = widget.canvasOffset.dy + el.y * scale;
+    const handleBarH = 20.0;
+    final showOneNoteChrome = isInfinite && normalizeElementRotation(el.rotation) < 1e-3;
+    final left = widget.canvasOffset.dx + _liveWorldX * scale - (width - rawW) * 0.5;
+    final top = widget.canvasOffset.dy +
+        _liveWorldY * scale -
+        (showOneNoteChrome ? handleBarH : 0.0);
     final fontSize = (el.fontSize * scale).clamp(11.0, 72.0);
     final rotRad = normalizeElementRotation(el.rotation) * math.pi / 180.0;
     final maxBoxHeight = math.max(minHeight, widget.viewport.height * 0.65);
 
-    // Choose a surface fill that preserves high contrast with the element ink
-    // and matches any semantic CardTint surface!
     final inkIsLight = el.color.computeLuminance() > 0.45;
     final darkSurface = widget.controller.paperTone.isDark;
     final boxFill = (el.cardTint != CardTint.none
@@ -238,14 +276,12 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                       : widget.controller.paperTone.fillColor))
         .withValues(alpha: 0.96);
 
-    // Position the compact formatting pill right above the text box (or below
-    // if near the top edge), always clamped inside the viewport.
     const pillHeight = 40.0;
     final maxPillW = math.max(140.0, widget.viewport.width - 16.0);
     final pillEstW = math.min(320.0, maxPillW);
     final rawPillTop = (top - pillHeight - 8.0) >= 8.0
         ? top - pillHeight - 8.0
-        : top + minHeight + 8.0;
+        : top + minHeight + (showOneNoteChrome ? handleBarH : 0.0) + 8.0;
     final pillTop = rawPillTop
         .clamp(8.0, math.max(8.0, widget.viewport.height - pillHeight - 8.0))
         .toDouble();
@@ -297,42 +333,141 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
               key: const ValueKey('inline-text-editor-box'),
               color: boxFill,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                side: BorderSide(color: scheme.primary, width: 1.5),
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: scheme.primary.withValues(alpha: 0.65),
+                  width: 1.2,
+                ),
               ),
-              elevation: 2,
-              shadowColor: scheme.shadow.withValues(alpha: 0.16),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: minHeight,
-                  maxHeight: maxBoxHeight,
-                ),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: TextField(
-                    key: const ValueKey('inline-text-field'),
-                    controller: _text,
-                    focusNode: _focus,
-                    maxLines: null,
-                    textAlign: _mapAlign(el.align),
-                    style: TextStyle(
-                      fontSize: fontSize,
-                      height: el.lineHeight,
-                      color: el.color,
+              elevation: _draggingContainer ? 6 : 2,
+              shadowColor: scheme.shadow.withValues(alpha: 0.14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (showOneNoteChrome)
+                    MouseRegion(
+                      cursor: SystemMouseCursors.grab,
+                      child: GestureDetector(
+                        key: const ValueKey('onenote-container-drag-handle'),
+                        behavior: HitTestBehavior.opaque,
+                        onPanStart: (_) {
+                          setState(() => _draggingContainer = true);
+                        },
+                        onPanUpdate: (details) {
+                          setState(() {
+                            _liveWorldX += details.delta.dx / scale;
+                            _liveWorldY += details.delta.dy / scale;
+                          });
+                        },
+                        onPanEnd: (_) {
+                          setState(() => _draggingContainer = false);
+                          widget.controller.updateTextContainerGeometry(
+                            el.id,
+                            x: _liveWorldX,
+                            y: _liveWorldY,
+                          );
+                        },
+                        child: Container(
+                          height: handleBarH,
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.65,
+                          ),
+                          alignment: Alignment.center,
+                          child: Container(
+                            width: 28,
+                            height: 3.5,
+                            decoration: BoxDecoration(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.45,
+                              ),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    cursorColor: scheme.primary,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: minHeight,
+                            maxHeight: maxBoxHeight,
+                          ),
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: TextField(
+                              key: const ValueKey('inline-text-field'),
+                              controller: _text,
+                              focusNode: _focus,
+                              maxLines: null,
+                              textAlign: _mapAlign(el.align),
+                              style: TextStyle(
+                                fontSize: fontSize,
+                                height: el.lineHeight,
+                                color: el.color,
+                              ),
+                              cursorColor: scheme.primary,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (showOneNoteChrome)
+                        MouseRegion(
+                          cursor: SystemMouseCursors.resizeLeftRight,
+                          child: GestureDetector(
+                            key: const ValueKey(
+                              'onenote-container-resize-handle',
+                            ),
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragStart: (_) {
+                              setState(() => _resizingWidth = true);
+                            },
+                            onHorizontalDragUpdate: (details) {
+                              setState(() {
+                                _liveWorldW =
+                                    (_liveWorldW + details.delta.dx / scale)
+                                        .clamp(160.0, 960.0)
+                                        .toDouble();
+                              });
+                            },
+                            onHorizontalDragEnd: (_) {
+                              setState(() => _resizingWidth = false);
+                              widget.controller.updateTextContainerGeometry(
+                                el.id,
+                                w: _liveWorldW,
+                              );
+                            },
+                            child: Container(
+                              width: 12,
+                              alignment: Alignment.center,
+                              child: Container(
+                                width: 2.5,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: scheme.outline.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
+                ],
               ),
             ),
           ),
@@ -344,65 +479,65 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
             constraints: BoxConstraints(maxWidth: maxPillW),
             child: Material(
               key: const ValueKey('inline-text-format-pill'),
-            color: scheme.surfaceContainerHigh,
-            elevation: 3,
-            shadowColor: scheme.shadow.withValues(alpha: 0.2),
-            shape: StadiumBorder(
-              side: BorderSide(color: scheme.outlineVariant),
-            ),
-            child: SizedBox(
-              height: pillHeight,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    fmtBtn('h1', 'H1', () => _prefixLine('# ')),
-                    fmtBtn('bold', 'B', () => _wrap('**', '**', 'bold')),
-                    fmtBtn('italic', 'I', () => _wrap('*', '*', 'italic')),
-                    fmtBtn('task', '☑', () => _prefixLine('- [ ] ')),
-                    fmtBtn('math', r'$$', () => _wrap('\$\$\n', '\n\$\$', r'E = mc^2')),
-                    SizedBox(
-                      height: 18,
-                      child: VerticalDivider(
-                        width: 10,
-                        thickness: 1,
-                        color: scheme.outlineVariant,
+              color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.96),
+              elevation: 3,
+              shadowColor: scheme.shadow.withValues(alpha: 0.16),
+              shape: StadiumBorder(
+                side: BorderSide(color: MeowoSurface.dividerColor(scheme)),
+              ),
+              child: SizedBox(
+                height: pillHeight,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      fmtBtn('h1', 'H1', () => _prefixLine('# ')),
+                      fmtBtn('bold', 'B', () => _wrap('**', '**', 'bold')),
+                      fmtBtn('italic', 'I', () => _wrap('*', '*', 'italic')),
+                      fmtBtn('task', '☑', () => _prefixLine('- [ ] ')),
+                      fmtBtn('math', r'$$', () => _wrap('\$\$\n', '\n\$\$', r'E = mc^2')),
+                      SizedBox(
+                        height: 18,
+                        child: VerticalDivider(
+                          width: 10,
+                          thickness: 1,
+                          color: MeowoSurface.dividerColor(scheme),
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      key: const ValueKey('inline-fmt-expand'),
-                      icon: const Icon(Icons.open_in_full_rounded, size: 17),
-                      tooltip: l10n.inlineEditExpand,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
+                      IconButton(
+                        key: const ValueKey('inline-fmt-expand'),
+                        icon: const Icon(Icons.open_in_full_rounded, size: 17),
+                        tooltip: l10n.inlineEditExpand,
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: _openFullDialog,
                       ),
-                      padding: EdgeInsets.zero,
-                      onPressed: _openFullDialog,
-                    ),
-                    IconButton(
-                      key: const ValueKey('inline-fmt-done'),
-                      icon: Icon(
-                        Icons.check_rounded,
-                        size: 18,
-                        color: scheme.primary,
+                      IconButton(
+                        key: const ValueKey('inline-fmt-done'),
+                        icon: Icon(
+                          Icons.check_rounded,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                        tooltip: l10n.done,
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: _commit,
                       ),
-                      tooltip: l10n.done,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: _commit,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             ),
           ),
         ),

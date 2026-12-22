@@ -126,7 +126,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noTrashBody => 'Deleted documents appear here.';
 
   @override
-  String get newDocument => 'New';
+  String get newDocument => 'Add';
 
   @override
   String get newPaged => 'Paged note';
@@ -2085,7 +2085,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pastedFromClipboard => 'Pasted text from clipboard';
 
   @override
-  String get studyHubTitle => 'Study & Flashcards';
+  String get studyHubTitle => 'Study';
 
   @override
   String studyDueCount(int count) {
@@ -2998,24 +2998,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paletteImageOcclusionCard => 'Image occlusion card';
 
   @override
-  String get citationStudioTitle => 'Citation & Obsidian Export';
-
-  @override
-  String get citationAuthor => 'Author';
-
-  @override
-  String get citationYear => 'Year';
-
-  @override
-  String get citationPage => 'Page';
-
-  @override
-  String get copyCitation => 'Copy citation';
-
-  @override
-  String get copyObsidianBundle => 'Copy Obsidian Markdown';
-
-  @override
   String get companionPeekTitle => 'Companion Notes';
 
   @override
@@ -3184,4 +3166,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get insightsDailyGoalPreset => 'Daily goal';
+
+  @override
+  String get splitEmptyPickerTitle => 'Open in split view';
+
+  @override
+  String get splitCreateCompanionNote => 'New companion note';
 }
