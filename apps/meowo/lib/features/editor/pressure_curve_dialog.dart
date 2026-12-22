@@ -1,10 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
+import '../../ui/tokens.dart';
 import 'ink_geometry.dart';
 
 Future<List<Offset>?> showPressureCurveDialog(
@@ -30,10 +34,18 @@ class _PressureCurveDialog extends StatefulWidget {
 }
 
 class _PressureCurveDialogState extends State<_PressureCurveDialog> {
+  static const double _plotPad = 14.0;
   late List<Offset> _points = normalizePressureCurve(widget.curve);
   final FocusNode _chartFocus = FocusNode();
   int _dragging = -1;
   int _focusedPoint = 1;
+
+  Rect _plotRect(Size size) => Rect.fromLTWH(
+    _plotPad,
+    _plotPad,
+    math.max(1.0, size.width - _plotPad * 2),
+    math.max(1.0, size.height - _plotPad * 2),
+  );
 
   @override
   void dispose() {
@@ -90,8 +102,11 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
 
   void _updatePoint(Offset local, Size size) {
     if (_dragging < 0) return;
-    final x = (local.dx / size.width).clamp(0.0, 1.0).toDouble();
-    final y = (1 - local.dy / size.height).clamp(0.0, 1.0).toDouble();
+    final rect = _plotRect(size);
+    final x = ((local.dx - rect.left) / rect.width).clamp(0.0, 1.0).toDouble();
+    final y = (1 - (local.dy - rect.top) / rect.height)
+        .clamp(0.0, 1.0)
+        .toDouble();
     final points = List<Offset>.from(_points);
     final index = _dragging;
     final low = index == 0 ? 0.0 : points[index - 1].dx + 0.02;
@@ -106,10 +121,14 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
   }
 
   void _pickPoint(Offset local, Size size) {
+    final rect = _plotRect(size);
     var nearest = -1;
     var best = double.infinity;
     for (var i = 0; i < _points.length; i++) {
-      final p = Offset(_points[i].dx * size.width, (1 - _points[i].dy) * size.height);
+      final p = Offset(
+        rect.left + _points[i].dx * rect.width,
+        rect.top + (1 - _points[i].dy) * rect.height,
+      );
       final distance = (p - local).distance;
       if (distance < best) {
         best = distance;
@@ -134,7 +153,13 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
     final increasedText = '${focusedIndex + 1}/${_points.length} ${strength((focused.dy + 0.05).clamp(0.0, 1.0))}';
     final decreasedText = '${focusedIndex + 1}/${_points.length} ${strength((focused.dy - 0.05).clamp(0.0, 1.0))}';
     return AlertDialog(
-      title: Text(widget.title),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.show_chart_rounded,
+        title: widget.title,
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -192,6 +217,7 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
                               focusedIndex: focusedIndex,
                               color: widget.color,
                               scheme: scheme,
+                              pad: _plotPad,
                             ),
                           ),
                         );
@@ -200,10 +226,34 @@ class _PressureCurveDialogState extends State<_PressureCurveDialog> {
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(onPressed: _reset, child: Text(l10n.reset)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: MeowoSurface.floatingTileColor(scheme),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      valueText,
+                      style: MeowoType.captionStyle(
+                        scheme.onSurfaceVariant,
+                        weight: FontWeight.w600,
+                        tabularFigures: true,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: _reset,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: Text(l10n.reset),
+                  ),
+                ],
               ),
             ],
           ),
@@ -237,11 +287,13 @@ class _CurvePainter extends CustomPainter {
     required this.focusedIndex,
     required this.color,
     required this.scheme,
+    this.pad = 14.0,
   });
   final List<Offset> points;
   final int focusedIndex;
   final Color color;
   final ColorScheme scheme;
+  final double pad;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -260,21 +312,34 @@ class _CurvePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..color = MeowoSurface.dividerColor(scheme),
     );
+    final plot = Rect.fromLTWH(
+      pad,
+      pad,
+      math.max(1.0, size.width - pad * 2),
+      math.max(1.0, size.height - pad * 2),
+    );
     final grid = Paint()
       ..color = scheme.outlineVariant.withValues(alpha: 0.45)
       ..strokeWidth = 1;
+    canvas.drawRect(
+      plot,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = scheme.outlineVariant.withValues(alpha: 0.35)
+        ..strokeWidth = 1,
+    );
     for (var i = 1; i < 4; i++) {
-      final x = size.width * i / 4;
-      final y = size.height * i / 4;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+      final x = plot.left + plot.width * i / 4;
+      final y = plot.top + plot.height * i / 4;
+      canvas.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), grid);
+      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
     }
     final curveColor =
         (isDark && color.computeLuminance() < 0.25) ? scheme.primary : color;
     final path = Path();
     for (var i = 0; i < points.length; i++) {
-      final x = points[i].dx * size.width;
-      final y = (1 - points[i].dy) * size.height;
+      final x = plot.left + points[i].dx * plot.width;
+      final y = plot.top + (1 - points[i].dy) * plot.height;
       if (i == 0) {
         path.moveTo(x, y);
       } else {
@@ -289,7 +354,10 @@ class _CurvePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, stroke);
     for (var i = 0; i < points.length; i++) {
-      final center = Offset(points[i].dx * size.width, (1 - points[i].dy) * size.height);
+      final center = Offset(
+        plot.left + points[i].dx * plot.width,
+        plot.top + (1 - points[i].dy) * plot.height,
+      );
       if (i == focusedIndex) {
         canvas.drawCircle(
           center,
@@ -311,5 +379,6 @@ class _CurvePainter extends CustomPainter {
       oldDelegate.points != points ||
       oldDelegate.focusedIndex != focusedIndex ||
       oldDelegate.color != color ||
-      oldDelegate.scheme != scheme;
+      oldDelegate.scheme != scheme ||
+      oldDelegate.pad != pad;
 }

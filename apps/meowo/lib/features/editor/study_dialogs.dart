@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/controls.dart';
 import '../../ui/motion.dart';
 
 /// Paper backgrounds natively rendered by `paintInfiniteBackdrop`.
@@ -84,7 +85,13 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
     return AlertDialog(
       key: const ValueKey('page-background-dialog'),
       scrollable: true,
-      title: Text(l10n.pageBackground),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.grid_on_rounded,
+        title: l10n.pageBackground,
+      ),
       content: SizedBox(
         width: width,
         child: Column(
@@ -110,32 +117,39 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
                         button: true,
                         selected: _tone == tone,
                         label: _toneLabel(l10n, tone),
-                        child: InkWell(
-                          key: ValueKey('paper-tone-${tone.name}'),
-                          customBorder: const CircleBorder(),
-                          onTap: () => setState(() => _tone = tone),
-                          child: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: tone.fillColor,
-                              border: Border.all(
-                                color: _tone == tone
-                                    ? scheme.primary
-                                    : scheme.outlineVariant,
-                                width: _tone == tone ? 2.4 : 1.0,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: ValueKey('paper-tone-${tone.name}'),
+                            customBorder: const CircleBorder(),
+                            onTap: () => setState(() => _tone = tone),
+                            child: AnimatedContainer(
+                              duration: MeowoMotion.reduce(context)
+                                  ? Duration.zero
+                                  : MeowoMotion.exitFast,
+                              curve: Curves.easeOutCubic,
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: tone.fillColor,
+                                border: Border.all(
+                                  color: _tone == tone
+                                      ? scheme.primary
+                                      : scheme.outlineVariant,
+                                  width: _tone == tone ? 2.4 : 1.0,
+                                ),
                               ),
+                              child: _tone == tone
+                                  ? Icon(
+                                      Icons.check,
+                                      size: 16,
+                                      color: tone.isDark
+                                          ? Colors.white
+                                          : scheme.primary,
+                                    )
+                                  : null,
                             ),
-                            child: _tone == tone
-                                ? Icon(
-                                    Icons.check,
-                                    size: 16,
-                                    color: tone.isDark
-                                        ? Colors.white
-                                        : scheme.primary,
-                                  )
-                                : null,
                           ),
                         ),
                       ),

@@ -89,7 +89,13 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text(l10n.imageEditTitle),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.crop_rotate_rounded,
+        title: l10n.imageEditTitle,
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -149,6 +155,11 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
                     onPressed: () => setState(() => _flipV = !_flipV),
                     icon: const Icon(Icons.flip_camera_android),
                   ),
+                  IconButton(
+                    tooltip: l10n.reset,
+                    onPressed: _reset,
+                    icon: const Icon(Icons.restart_alt_rounded),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -161,7 +172,6 @@ class _ImageEditDialogState extends State<_ImageEditDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: _reset, child: Text(l10n.reset)),
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.cancel)),
         FilledButton(
           onPressed: () => Navigator.pop(
