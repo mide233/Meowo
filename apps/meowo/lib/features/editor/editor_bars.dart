@@ -50,6 +50,7 @@ class EditorScreenActions {
     required this.onDeletePage,
     required this.onResetInfiniteOrigin,
     required this.onFitInfiniteContent,
+    this.onRelayoutMindmap,
     required this.onFitPage,
     required this.onToggleLayers,
     required this.onEditSelection,
@@ -90,6 +91,7 @@ class EditorScreenActions {
   final VoidCallback onDeletePage;
   final VoidCallback onResetInfiniteOrigin;
   final VoidCallback onFitInfiniteContent;
+  final VoidCallback? onRelayoutMindmap;
   final VoidCallback onFitPage;
   final VoidCallback onToggleLayers;
   final VoidCallback onEditSelection;
@@ -2416,6 +2418,15 @@ class EditorBottomBar extends StatelessWidget {
                           icon: Icons.fit_screen_outlined,
                           onPressed: actions.onFitInfiniteContent,
                         ),
+                        if (controller.pageHasMindmapConnectors &&
+                            !controller.readOnly &&
+                            actions.onRelayoutMindmap != null)
+                          compactIcon(
+                            key: const ValueKey('infinite-relayout-mindmap'),
+                            tooltip: l10n.mindmapRelayoutTree,
+                            icon: Icons.account_tree_outlined,
+                            onPressed: actions.onRelayoutMindmap,
+                          ),
                         compactIcon(
                           key: const ValueKey('page-background-button'),
                           tooltip: l10n.pageBackground,

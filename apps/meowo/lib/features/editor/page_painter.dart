@@ -790,6 +790,7 @@ void paintPageLayers(
   Rect? visibleWorld,
   bool darkSurface = false,
   String? hiddenElementId,
+  Set<String> hiddenElementIds = const {},
   Set<String> revealedTapeIds = const {},
 }) {
   if (!document.isInfinite) paintBody(canvas, page, document);
@@ -797,6 +798,10 @@ void paintPageLayers(
     if (!layer.visible || layer.opacity <= 0.01) continue;
     for (final element in layer.elements) {
       if (hiddenElementId != null && element.id == hiddenElementId) continue;
+      if (hiddenElementIds.isNotEmpty &&
+          hiddenElementIds.contains(element.id)) {
+        continue;
+      }
       if (visibleWorld != null) {
         final bounds = visualElementBounds(element);
         if (!bounds.inflate(24).overlaps(visibleWorld)) continue;
@@ -868,6 +873,7 @@ void paintPagedContent(
   ReadingTheme readingTheme = ReadingTheme.paper,
   PaperTone paperTone = PaperTone.paper,
   String? hiddenElementId,
+  Set<String> hiddenElementIds = const {},
   Set<String> revealedTapeIds = const {},
 }) {
   final pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
@@ -950,6 +956,7 @@ void paintPagedContent(
     paintStrokes: paintStrokes,
     darkSurface: isBookSource ? activeTheme.isDark : paperTone.isDark,
     hiddenElementId: hiddenElementId,
+    hiddenElementIds: hiddenElementIds,
     revealedTapeIds: revealedTapeIds,
   );
   canvas.restore();

@@ -22,6 +22,7 @@ import 'brush_presets.dart';
 import 'brush_state.dart';
 import 'ink_geometry.dart';
 import 'markdown_text.dart';
+import 'mindmap_tree_logic.dart';
 import 'page_render.dart';
 import 'page_thumbnail_cache.dart';
 import 'reader_page_labels.dart';
@@ -341,6 +342,102 @@ class EditorController extends ChangeNotifier {
   final Set<String> _revealedTapeIds = {};
   Set<String> get revealedTapeIds => UnmodifiableSetView(_revealedTapeIds);
 
+  // Interactive Mindmap Studio 2.0 (non-destructive UI-level subtree folding).
+  final Set<String> _foldedMindmapRoots = {};
+  PageModel? _cachedMindmapPage;
+  MindmapGraph? _cachedMindmapGraph;
+  Set<String>? _cachedHiddenMindmapIds;
+  Map<String, int>? _cachedFoldableMindmapParents;
+
+  MindmapGraph? _currentMindmapGraph() {
+    final page = _page;
+    if (page == null) return null;
+    if (!identical(_cachedMindmapPage, page) || _cachedMindmapGraph == null) {
+      _cachedMindmapPage = page;
+      _cachedMindmapGraph = MindmapGraph.fromPage(page);
+      _cachedHiddenMindmapIds = null;
+      _cachedFoldableMindmapParents = null;
+    }
+    return _cachedMindmapGraph;
+  }
+
+  void _invalidateMindmapFoldCache() {
+    _cachedHiddenMindmapIds = null;
+    _cachedFoldableMindmapParents = null;
+  }
+
+  Set<String> get foldedMindmapRoots => UnmodifiableSetView(_foldedMindmapRoots);
+
+  bool get pageHasMindmapConnectors {
+    final g = _currentMindmapGraph();
+    return g != null && g.hasConnectors;
+  }
+
+  bool get hasFoldedMindmapBranches => hiddenMindmapElementIds.isNotEmpty;
+
+  Set<String> get hiddenMindmapElementIds {
+    final g = _currentMindmapGraph();
+    if (g == null || _foldedMindmapRoots.isEmpty) return const {};
+    return _cachedHiddenMindmapIds ??= UnmodifiableSetView(
+      g.computeHiddenElementIds(_foldedMindmapRoots),
+    );
+  }
+
+  Map<String, int> get foldableMindmapParents {
+    final g = _currentMindmapGraph();
+    if (g == null || !g.hasConnectors) return const {};
+    return _cachedFoldableMindmapParents ??= Map.unmodifiable(
+      g.visibleFoldableParents(_foldedMindmapRoots),
+    );
+  }
+
+  bool hasMindmapDescendants(String cardId) {
+    final g = _currentMindmapGraph();
+    if (g == null) return false;
+    return (g.childrenById[cardId]?.isNotEmpty ?? false);
+  }
+
+  /// Toggles non-destructive collapse/expand of the Mindmap subtree rooted at
+  /// [rootId]. Never mutates persisted `.meowo` document data.
+  bool toggleMindmapFold(String rootId) {
+    if (_disposed) return false;
+    final g = _currentMindmapGraph();
+    if (g == null || !(g.childrenById[rootId]?.isNotEmpty ?? false)) {
+      return false;
+    }
+    final collapsed = !_foldedMindmapRoots.remove(rootId);
+    if (collapsed) {
+      _foldedMindmapRoots.add(rootId);
+    }
+    _invalidateMindmapFoldCache();
+    final hidden = hiddenMindmapElementIds;
+    if (hidden.isNotEmpty) {
+      _selectedIds.removeWhere(hidden.contains);
+      if (_inlineEditingElementId != null &&
+          hidden.contains(_inlineEditingElementId)) {
+        cancelInlineEditText();
+      }
+    }
+    _notify();
+    return collapsed;
+  }
+
+  void expandAllMindmapBranches() {
+    if (_disposed || _foldedMindmapRoots.isEmpty) return;
+    _foldedMindmapRoots.clear();
+    _invalidateMindmapFoldCache();
+    _notify();
+  }
+
+  void _pruneFoldedMindmapRoots(PageModel after) {
+    if (_foldedMindmapRoots.isEmpty) return;
+    final g = MindmapGraph.fromPage(after);
+    _foldedMindmapRoots.removeWhere(
+      (id) => !(g.childrenById[id]?.isNotEmpty ?? false),
+    );
+    _invalidateMindmapFoldCache();
+  }
+
   /// True when the active page contains at least one visible Study Tape stroke.
   bool get pageHasTapeStrokes {
     final page = _page;
@@ -443,6 +540,8 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
   String? _inlineEditingElementId;
+  String? _ephemeralNewCardId;
+  String? _ephemeralNewConnectorId;
   VoidCallback? _inlineCommitHook;
   bool _committingInline = false;
   String? get inlineEditingElementId => _inlineEditingElementId;
@@ -479,12 +578,61 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
+  void _discardEphemeralNewCard(String id) {
+    final connectorId = _ephemeralNewConnectorId;
+    _ephemeralNewCardId = null;
+    _ephemeralNewConnectorId = null;
+    final page = _page;
+    if (page == null || readOnly) return;
+    final current = page.elementById(id);
+    if (current is! TextElement || current.markdown.trim().isNotEmpty) return;
+    // If the top undo entry is our just-created card, unwind it cleanly so
+    // cancelling leaves zero ghost card, zero dangling arrow, and clean Undo!
+    if (_undoStack.isNotEmpty &&
+        (_undoStack.last.label == 'mindmap_add_child' ||
+            _undoStack.last.label == 'mindmap_add_sibling' ||
+            _undoStack.last.label == 'quick_canvas_card')) {
+      final entry = _undoStack.removeLast();
+      entry.undo();
+      _selectedIds.remove(id);
+      if (connectorId != null) _selectedIds.remove(connectorId);
+      _notify();
+      return;
+    }
+    final removeIds = <String>{id, ?connectorId};
+    final nextLayers = <PageLayer>[
+      for (final layer in page.layers)
+        layer.locked
+            ? layer
+            : layer.copyWith(
+                elements: [
+                  for (final el in layer.elements)
+                    if (!removeIds.contains(el.id)) el,
+                ],
+              ),
+    ];
+    _selectedIds.removeAll(removeIds);
+    _applyPageChange(
+      page.copyWith(layers: nextLayers),
+      label: 'discard_empty_card',
+    );
+  }
+
   /// Commits inline text edits atomically into one undoable history entry.
   void commitInlineEditText(String id, String markdown, {double? height}) {
     final wasEditing = _inlineEditingElementId == id;
+    final wasEphemeral = _ephemeralNewCardId == id;
     if (wasEditing) {
       _inlineEditingElementId = null;
       _inlineCommitHook = null;
+    }
+    if (wasEphemeral) {
+      if (markdown.trim().isEmpty) {
+        _discardEphemeralNewCard(id);
+        return;
+      }
+      _ephemeralNewCardId = null;
+      _ephemeralNewConnectorId = null;
     }
     if (_disposed || readOnly) {
       if (wasEditing) _notify();
@@ -519,9 +667,14 @@ class EditorController extends ChangeNotifier {
   }
 
   void cancelInlineEditText() {
-    if (_inlineEditingElementId == null) return;
+    final editingId = _inlineEditingElementId;
+    if (editingId == null) return;
     _inlineEditingElementId = null;
     _inlineCommitHook = null;
+    if (_ephemeralNewCardId == editingId) {
+      _discardEphemeralNewCard(editingId);
+      return;
+    }
     _notify();
   }
   Set<String> get selectedIds => UnmodifiableSetView(_selectedIds);
@@ -934,6 +1087,10 @@ class EditorController extends ChangeNotifier {
       _activeLayerId = model.layers.isEmpty ? null : model.layers.first.id;
     }
     _selectedIds.clear();
+    _foldedMindmapRoots.clear();
+    _invalidateMindmapFoldCache();
+    _ephemeralNewCardId = null;
+    _ephemeralNewConnectorId = null;
     _clearTextSelectionState();
     _resetTransformState();
     _resetEraseState();
@@ -1513,11 +1670,13 @@ class EditorController extends ChangeNotifier {
     if (_disposed || readOnly) return false;
     final page = _page;
     if (page == null) return false;
+    final hiddenIds = hiddenMindmapElementIds;
     for (var li = page.layers.length - 1; li >= 0; li--) {
       final layer = page.layers[li];
       if (!layer.visible || layer.locked) continue;
       for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
         final el = layer.elements[ei];
+        if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement) continue;
         final rect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
         final hitIdx = hitTestMarkdownTaskCheckbox(
@@ -1578,11 +1737,13 @@ class EditorController extends ChangeNotifier {
     if (_disposed) return null;
     final page = targetPage ?? _page;
     if (page == null) return null;
+    final hiddenIds = hiddenMindmapElementIds;
     for (var li = page.layers.length - 1; li >= 0; li--) {
       final layer = page.layers[li];
       if (!layer.visible || layer.opacity <= 0.01) continue;
       for (var ei = layer.elements.length - 1; ei >= 0; ei--) {
         final el = layer.elements[ei];
+        if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement ||
             el.opacity <= 0.01 ||
             !el.markdown.contains('[[')) {
@@ -3850,11 +4011,14 @@ class EditorController extends ChangeNotifier {
       _selectedIds.clear();
       return;
     }
+    final hiddenIds = hiddenMindmapElementIds;
     final visibleIds = <String>{};
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
-        visibleIds.add(element.id);
+        if (!hiddenIds.contains(element.id)) {
+          visibleIds.add(element.id);
+        }
       }
     }
     _selectedIds.removeWhere((id) => !visibleIds.contains(id));
@@ -3912,6 +4076,7 @@ class EditorController extends ChangeNotifier {
     _cachePage(normalizedAfter);
     _page = normalizedAfter;
     _pruneDeletedTapeIds(before, normalizedAfter);
+    _pruneFoldedMindmapRoots(normalizedAfter);
     _updateSummaryForPage(normalizedAfter);
     _pruneSelection();
     _pending.absorb(batch);
@@ -3947,6 +4112,7 @@ class EditorController extends ChangeNotifier {
       after,
       annotationCount: _summaryAnnotationCountForPage(after.id),
     );
+    _pruneFoldedMindmapRoots(after);
     _pruneSelection();
     _thumbnails.invalidatePage(after.id);
     _scheduleSave();
@@ -3961,6 +4127,7 @@ class EditorController extends ChangeNotifier {
     _pending.absorb(diffPage(other, target));
     if (_page?.id == target.id) {
       _page = target;
+      _pruneFoldedMindmapRoots(target);
       _pruneSelection();
       _resetTransformState();
       _schedulePageResources(target);
@@ -4406,6 +4573,7 @@ class EditorController extends ChangeNotifier {
     var totalDelta = 0;
     final newLayers = <PageLayer>[];
     final singlePoint = (to - from).distanceSquared <= 1e-6;
+    final hiddenIds = hiddenMindmapElementIds;
     for (final layer in page.layers) {
       if (!candidates.any((candidate) => candidate.id == layer.id)) {
         newLayers.add(layer);
@@ -4415,6 +4583,7 @@ class EditorController extends ChangeNotifier {
       final elements = List<CanvasElement>.from(layer.elements);
       for (var i = elements.length - 1; i >= 0; i--) {
         final element = elements[i];
+        if (hiddenIds.contains(element.id)) continue;
         if (element is! StrokeElement) continue;
         if (_eraserHighlighterOnly && !element.highlighter) continue;
         final radius = element.width * 0.5 + _eraserRadius;
@@ -4482,9 +4651,11 @@ class EditorController extends ChangeNotifier {
     _commitLiveGestures();
     final page = _page;
     if (page == null) return false;
+    final hiddenIds = hiddenMindmapElementIds;
     for (final layer in page.layers.reversed) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements.reversed) {
+        if (hiddenIds.contains(element.id)) continue;
         final bool hit;
         switch (element) {
           case StrokeElement():
@@ -4544,9 +4715,11 @@ class EditorController extends ChangeNotifier {
     if (page == null || polygon.length < 3) return;
     final bounds = boundsOfPoints(polygon);
     final hits = <String>{};
+    final hiddenIds = hiddenMindmapElementIds;
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
+        if (hiddenIds.contains(element.id)) continue;
         final bool hit;
         if (element is StrokeElement) {
           hit = rectangle
@@ -4583,10 +4756,13 @@ class EditorController extends ChangeNotifier {
     final page = _page;
     if (page == null) return false;
     final next = <String>{};
+    final hiddenIds = hiddenMindmapElementIds;
     for (final layer in page.layers) {
       if (!layer.visible || layer.locked) continue;
       for (final element in layer.elements) {
-        next.add(element.id);
+        if (!hiddenIds.contains(element.id)) {
+          next.add(element.id);
+        }
       }
     }
     final changed = !setEquals(_selectedIds, next);
@@ -4746,6 +4922,39 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
+  Map<String, CanvasElement> _collectSelectedWithFoldedDescendants(
+    PageModel page,
+  ) {
+    final originals = <String, CanvasElement>{};
+    for (final id in _selectedIds) {
+      final element = page.elementById(id);
+      if (element != null) originals[id] = element;
+    }
+    if (_foldedMindmapRoots.isNotEmpty) {
+      final graph = _currentMindmapGraph();
+      final hidden = hiddenMindmapElementIds;
+      if (graph != null && hidden.isNotEmpty) {
+        final editableIds = <String>{};
+        for (final layer in page.layers) {
+          if (!layer.visible || layer.locked) continue;
+          for (final el in layer.elements) {
+            editableIds.add(el.id);
+          }
+        }
+        for (final id in List<String>.of(originals.keys)) {
+          if (!_foldedMindmapRoots.contains(id)) continue;
+          for (final descId in graph.descendantsOf(id)) {
+            if (hidden.contains(descId) && editableIds.contains(descId)) {
+              final el = page.elementById(descId);
+              if (el != null) originals[descId] = el;
+            }
+          }
+        }
+      }
+    }
+    return originals;
+  }
+
   void beginSelectionTransform() {
     if (_disposed || readOnly) return;
     if (_transformBeforePage != null) endSelectionTransform();
@@ -4754,12 +4963,7 @@ class EditorController extends ChangeNotifier {
     _transformBeforePage = page;
     _transformStartBounds = selectionBounds;
     _transformPivot = _transformStartBounds?.center;
-    final originals = <String, CanvasElement>{};
-    for (final id in _selectedIds) {
-      final element = page.elementById(id);
-      if (element != null) originals[id] = element;
-    }
-    _transformOriginals = originals;
+    _transformOriginals = _collectSelectedWithFoldedDescendants(page);
   }
 
   void updateSelectionRotation(double radians) {
@@ -4961,11 +5165,7 @@ class EditorController extends ChangeNotifier {
     if (!_requireWritable()) return;
     final page = _page;
     if (page == null || _selectedIds.isEmpty) return;
-    final originals = <String, CanvasElement>{};
-    for (final id in _selectedIds) {
-      final element = page.elementById(id);
-      if (element != null) originals[id] = element;
-    }
+    final originals = _collectSelectedWithFoldedDescendants(page);
     if (originals.isEmpty) return;
     final after = _replaceElements(
       page,
@@ -5028,9 +5228,14 @@ class EditorController extends ChangeNotifier {
     if (!hasAffected) return page;
 
     final byId = <String, CanvasElement>{};
+    final outgoingCounts = <String, int>{};
     for (final layer in page.layers) {
       for (final el in layer.elements) {
         byId[el.id] = el;
+        if (el is StrokeElement && el.isConnector) {
+          final fromId = el.fromElementId!;
+          outgoingCounts[fromId] = (outgoingCounts[fromId] ?? 0) + 1;
+        }
       }
     }
 
@@ -5049,12 +5254,31 @@ class EditorController extends ChangeNotifier {
                           movedSet.contains(el.toElementId)) &&
                       byId.containsKey(el.fromElementId) &&
                       byId.containsKey(el.toElementId))
-                    el.copyWith(
-                      points: buildConnectorArrowPoints(
-                        connectorElementBounds(byId[el.fromElementId!]!),
-                        connectorElementBounds(byId[el.toElementId!]!),
-                      ),
-                    )
+                    (() {
+                      final fromB = connectorElementBounds(
+                        byId[el.fromElementId!]!,
+                      );
+                      final toB = connectorElementBounds(
+                        byId[el.toElementId!]!,
+                      );
+                      // Preserve horizontal Mindmap arrow ports for branching
+                      // tree parents (>=2 children) in distinct columns while
+                      // keeping freeform 2-card auto-port switching intact!
+                      final isMindmapBranch =
+                          (outgoingCounts[el.fromElementId!] ?? 0) >= 2;
+                      final preferHorizontal =
+                          _meta.isInfinite &&
+                          isMindmapBranch &&
+                          (fromB.right <= toB.left + 12.0 ||
+                              toB.right <= fromB.left + 12.0);
+                      return el.copyWith(
+                        points: buildConnectorArrowPoints(
+                          fromB,
+                          toB,
+                          forceHorizontal: preferHorizontal,
+                        ),
+                      );
+                    })()
                   else
                     el,
               ],
@@ -5503,6 +5727,336 @@ class EditorController extends ChangeNotifier {
     _viewportFitGeneration++;
     _applyPageChange(after, label: 'synthesize_book_mindmap');
     return newCards.length;
+  }
+
+  ui.Color _mindmapInkColor() =>
+      _paperTone.isDark ? const ui.Color(0xFFE8E6E1) : AppColors.ink;
+
+  ui.Color _mindmapConnectorColor() =>
+      _paperTone.isDark ? const ui.Color(0xFFD98A48) : const ui.Color(0xFFB4692A);
+
+  PageLayer? _findWritableLayer(PageModel page) {
+    final active = _editableLayer();
+    if (active != null) return active;
+    for (final candidate in page.layers) {
+      if (candidate.visible && !candidate.locked) return candidate;
+    }
+    return null;
+  }
+
+  /// Spawns a connected Mindmap child card to the right of [parentId] (or the
+  /// single selected card) with a live horizontal Bézier connector in 1 atomic
+  /// Undo step, automatically unfolding the parent and entering inline editing!
+  TextElement? addMindmapChildCard({
+    String? parentId,
+    String initialMarkdown = '',
+    bool startInlineEdit = true,
+  }) {
+    if (!_requireWritable()) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    final layer = _findWritableLayer(page);
+    if (layer == null) return null;
+    final targetId = parentId ?? singleSelectedElement?.id;
+    if (targetId == null) return null;
+    final parent = page.elementById(targetId);
+    if (parent == null ||
+        (parent is! TextElement &&
+            parent is! ImageElement &&
+            parent is! AttachmentElement)) {
+      return null;
+    }
+    // Expand parent if folded so the new child is immediately visible!
+    if (_foldedMindmapRoots.remove(parent.id)) {
+      _invalidateMindmapFoldCache();
+    }
+    final hiddenIds = hiddenMindmapElementIds;
+    const cardW = 244.0;
+    const cardH = 64.0;
+    final origin = computeNextChildCardOrigin(
+      page,
+      parent,
+      cardWidth: cardW,
+      cardHeight: cardH,
+      hiddenIds: hiddenIds,
+    );
+    final child = TextElement(
+      id: IdGenerator.next(),
+      x: _meta.isInfinite
+          ? origin.dx
+          : origin.dx.clamp(24.0, math.max(24.0, page.width - cardW - 24.0)),
+      y: _meta.isInfinite
+          ? origin.dy
+          : origin.dy.clamp(24.0, math.max(24.0, page.height - cardH - 24.0)),
+      w: cardW,
+      h: cardH,
+      markdown: initialMarkdown,
+      fontSize: 15.0,
+      lineHeight: 1.42,
+      color: _mindmapInkColor(),
+      align: TextAlignment.left,
+      opacity: 1.0,
+    );
+    final connector = StrokeElement(
+      id: IdGenerator.next(),
+      color: _mindmapConnectorColor(),
+      width: 2.2,
+      opacity: 0.85,
+      highlighter: false,
+      points: buildConnectorArrowPoints(
+        connectorElementBounds(parent),
+        connectorElementBounds(child),
+        forceHorizontal: true,
+      ),
+      fromElementId: parent.id,
+      toElementId: child.id,
+    );
+    final nextLayer = layer.copyWith(
+      elements: [...layer.elements, connector, child],
+    );
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds
+      ..clear()
+      ..add(child.id);
+    _applyPageChange(after, label: 'mindmap_add_child');
+    if (startInlineEdit) {
+      if (initialMarkdown.trim().isEmpty) {
+        _ephemeralNewCardId = child.id;
+        _ephemeralNewConnectorId = connector.id;
+      }
+      beginInlineEditText(child.id);
+    }
+    return child;
+  }
+
+  /// Spawns a sibling Mindmap card directly beneath [siblingId] (or the single
+  /// selected card). If [siblingId] has a Mindmap parent, connects the new
+  /// sibling from that same parent automatically!
+  TextElement? addMindmapSiblingCard({
+    String? siblingId,
+    String initialMarkdown = '',
+    bool startInlineEdit = true,
+  }) {
+    if (!_requireWritable()) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    final layer = _findWritableLayer(page);
+    if (layer == null) return null;
+    final targetId = siblingId ?? singleSelectedElement?.id;
+    if (targetId == null) return null;
+    final sibling = page.elementById(targetId);
+    if (sibling == null ||
+        (sibling is! TextElement &&
+            sibling is! ImageElement &&
+            sibling is! AttachmentElement)) {
+      return null;
+    }
+    final graph = _currentMindmapGraph();
+    final parentId = graph?.primaryParentOf(sibling.id);
+    final parentEl = parentId != null ? page.elementById(parentId) : null;
+
+    final hiddenIds = hiddenMindmapElementIds;
+    const cardW = 244.0;
+    const cardH = 64.0;
+    final origin = computeNextSiblingCardOrigin(
+      page,
+      sibling,
+      cardWidth: cardW,
+      cardHeight: cardH,
+      hiddenIds: hiddenIds,
+    );
+    final nextCard = TextElement(
+      id: IdGenerator.next(),
+      x: _meta.isInfinite
+          ? origin.dx
+          : origin.dx.clamp(24.0, math.max(24.0, page.width - cardW - 24.0)),
+      y: _meta.isInfinite
+          ? origin.dy
+          : origin.dy.clamp(24.0, math.max(24.0, page.height - cardH - 24.0)),
+      w: cardW,
+      h: cardH,
+      markdown: initialMarkdown,
+      fontSize: 15.0,
+      lineHeight: 1.42,
+      color: _mindmapInkColor(),
+      align: TextAlignment.left,
+      opacity: 1.0,
+    );
+    StrokeElement? createdConnector;
+    final added = <CanvasElement>[];
+    if (parentEl != null) {
+      createdConnector = StrokeElement(
+        id: IdGenerator.next(),
+        color: _mindmapConnectorColor(),
+        width: 2.2,
+        opacity: 0.85,
+        highlighter: false,
+        points: buildConnectorArrowPoints(
+          connectorElementBounds(parentEl),
+          connectorElementBounds(nextCard),
+          forceHorizontal: true,
+        ),
+        fromElementId: parentEl.id,
+        toElementId: nextCard.id,
+      );
+      added.add(createdConnector);
+    }
+    added.add(nextCard);
+    final nextLayer = layer.copyWith(elements: [...layer.elements, ...added]);
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds
+      ..clear()
+      ..add(nextCard.id);
+    _applyPageChange(after, label: 'mindmap_add_sibling');
+    if (startInlineEdit) {
+      if (initialMarkdown.trim().isEmpty) {
+        _ephemeralNewCardId = nextCard.id;
+        _ephemeralNewConnectorId = createdConnector?.id;
+      }
+      beginInlineEditText(nextCard.id);
+    }
+    return nextCard;
+  }
+
+  /// Double-tap empty Infinite Canvas quick card: spawns a crisp Markdown card
+  /// centered at [worldPoint] and immediately enters inline editing!
+  TextElement? addQuickCanvasCard(
+    ui.Offset worldPoint, {
+    String initialMarkdown = '',
+    bool startInlineEdit = true,
+  }) {
+    if (!_requireWritable() || !_meta.isInfinite) return null;
+    if (!worldPoint.dx.isFinite || !worldPoint.dy.isFinite) return null;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return null;
+    final layer = _findWritableLayer(page);
+    if (layer == null) return null;
+    const cardW = 248.0;
+    const cardH = 68.0;
+    final card = TextElement(
+      id: IdGenerator.next(),
+      x: worldPoint.dx - cardW * 0.5,
+      y: worldPoint.dy - cardH * 0.5,
+      w: cardW,
+      h: cardH,
+      markdown: initialMarkdown,
+      fontSize: 15.0,
+      lineHeight: 1.42,
+      color: _mindmapInkColor(),
+      align: TextAlignment.left,
+      opacity: 1.0,
+    );
+    final nextLayer = layer.copyWith(elements: [...layer.elements, card]);
+    final after = page.copyWith(
+      layers: [for (final l in page.layers) l.id == layer.id ? nextLayer : l],
+    );
+    _selectedIds
+      ..clear()
+      ..add(card.id);
+    _applyPageChange(after, label: 'quick_canvas_card');
+    if (startInlineEdit) {
+      if (initialMarkdown.trim().isEmpty) {
+        _ephemeralNewCardId = card.id;
+        _ephemeralNewConnectorId = null;
+      }
+      beginInlineEditText(card.id);
+    }
+    return card;
+  }
+
+  /// Selects [rootId] (or the single selected card) PLUS all of its currently
+  /// visible Mindmap descendants so dragging moves the whole branch together!
+  int selectMindmapBranch({String? rootId}) {
+    if (_disposed) return 0;
+    final page = _page;
+    final graph = _currentMindmapGraph();
+    if (page == null || graph == null) return 0;
+    final targetId = rootId ?? singleSelectedElement?.id;
+    if (targetId == null || !graph.cardsById.containsKey(targetId)) return 0;
+    final hidden = hiddenMindmapElementIds;
+    if (hidden.contains(targetId)) return 0;
+    final editableIds = <String>{};
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final el in layer.elements) {
+        editableIds.add(el.id);
+      }
+    }
+    final branch = <String>{targetId};
+    for (final d in graph.descendantsOf(targetId)) {
+      if (!hidden.contains(d) && editableIds.contains(d)) {
+        branch.add(d);
+      }
+    }
+    _selectedIds
+      ..clear()
+      ..addAll(branch);
+    _resetTransformState();
+    _notify();
+    return branch.length;
+  }
+
+  /// Re-lays out all visible connected Mindmap trees on the active Infinite
+  /// Study Board into a crisp, zero-overlap left-to-right tree with horizontal
+  /// Bézier connectors in 1 atomic Undoable step, and auto-fits the camera!
+  int relayoutMindmapTree() {
+    if (!_requireWritable() || !_meta.isInfinite) return 0;
+    _commitLiveGestures();
+    final page = _page;
+    if (page == null) return 0;
+    final hidden = hiddenMindmapElementIds;
+    final result = computeMindmapTreeRelayout(
+      page,
+      hiddenIds: hidden,
+      foldedRoots: _foldedMindmapRoots,
+      editableOnly: true,
+    );
+    if (result.nodeCount == 0 || result.isEmpty) return 0;
+
+    final nextLayers = <PageLayer>[];
+    var changed = false;
+    for (final layer in page.layers) {
+      if (!layer.visible || layer.locked) {
+        nextLayers.add(layer);
+        continue;
+      }
+      var layerChanged = false;
+      final nextElements = <CanvasElement>[];
+      for (final el in layer.elements) {
+        final delta = result.cardDeltas[el.id];
+        if (delta != null) {
+          nextElements.add(el.translated(delta));
+          layerChanged = true;
+          changed = true;
+          continue;
+        }
+        if (el is StrokeElement) {
+          final rerouted = result.reroutedConnectors[el.id];
+          if (rerouted != null) {
+            nextElements.add(el.copyWith(points: rerouted));
+            layerChanged = true;
+            changed = true;
+            continue;
+          }
+        }
+        nextElements.add(el);
+      }
+      nextLayers.add(
+        layerChanged ? layer.copyWith(elements: nextElements) : layer,
+      );
+    }
+    if (!changed) return 0;
+    final after = page.copyWith(layers: nextLayers);
+    _viewportFitGeneration++;
+    _applyPageChange(after, label: 'mindmap_relayout_tree');
+    return result.nodeCount;
   }
 
   /// Builds a topologically sorted Markdown synthesis outline from the
@@ -6453,6 +7007,10 @@ class EditorController extends ChangeNotifier {
     _pageIndex = afterIndex;
     _activeLayerId = afterActiveLayer;
     _selectedIds.clear();
+    _foldedMindmapRoots.clear();
+    _invalidateMindmapFoldCache();
+    _ephemeralNewCardId = null;
+    _ephemeralNewConnectorId = null;
     _clearTextSelectionState();
     _resetTransformState();
     _resetEraseState();

@@ -2721,4 +2721,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorLayerLocked => '学习白板上的图层已全部锁定或隐藏。';
+
+  @override
+  String get mindmapAddChild => '添加子节点';
+
+  @override
+  String get mindmapAddSibling => '添加同级节点';
+
+  @override
+  String get mindmapSelectBranch => '选中整支';
+
+  @override
+  String get mindmapRelayoutTree => '一键重排导图';
+
+  @override
+  String mindmapRelayoutDone(int count) {
+    return '已重排 $count 个导图节点';
+  }
+
+  @override
+  String mindmapCollapseBranch(int count) {
+    return '折叠分支 ($count)';
+  }
+
+  @override
+  String mindmapExpandBranch(int count) {
+    return '展开分支 ($count)';
+  }
+
+  @override
+  String get mindmapExpandAll => '展开全部导图分支';
+
+  @override
+  String mindmapBranchSelected(int count) {
+    return '已选中分支中 $count 个节点';
+  }
 }

@@ -424,6 +424,7 @@ class EditorScreenState extends State<EditorScreen>
       onDeletePage: _deletePage,
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
+      onRelayoutMindmap: _relayoutMindmapTree,
       onFitPage: () => _canvasState?.animateResetToFit(),
       onToggleLayers: _toggleLayers,
       onEditSelection: _editSelection,
@@ -561,6 +562,28 @@ class EditorScreenState extends State<EditorScreen>
           const SingleActivator(LogicalKeyboardKey.keyL): () {
             if (_isTextInputFocused) return;
             if (!controller.readerMode) controller.setTool(EditorTool.laser);
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyL,
+            control: true,
+            shift: true,
+            includeRepeats: false,
+          ): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts && controller.meta.isInfinite) {
+              _relayoutMindmapTree();
+            }
+          },
+          const SingleActivator(
+            LogicalKeyboardKey.keyL,
+            meta: true,
+            shift: true,
+            includeRepeats: false,
+          ): () {
+            if (_isTextInputFocused) return;
+            if (canEditShortcuts && controller.meta.isInfinite) {
+              _relayoutMindmapTree();
+            }
           },
           const SingleActivator(LogicalKeyboardKey.keyZ): () {
             if (_isTextInputFocused) return;
@@ -2538,6 +2561,43 @@ class EditorScreenState extends State<EditorScreen>
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
+      case LogicalKeyboardKey.tab:
+        if (event is KeyDownEvent &&
+            node.hasPrimaryFocus &&
+            !_isTextInputFocused &&
+            !controller.readOnly &&
+            !controller.readerMode &&
+            !controller.isInlineEditing &&
+            controller.meta.isInfinite &&
+            controller.singleSelectedElement != null &&
+            !HardwareKeyboard.instance.isShiftPressed &&
+            !HardwareKeyboard.instance.isControlPressed &&
+            !HardwareKeyboard.instance.isMetaPressed &&
+            !HardwareKeyboard.instance.isAltPressed) {
+          if (controller.addMindmapChildCard() != null) {
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+        if (event is KeyDownEvent &&
+            node.hasPrimaryFocus &&
+            !_isTextInputFocused &&
+            !controller.readOnly &&
+            !controller.readerMode &&
+            !controller.isInlineEditing &&
+            controller.meta.isInfinite &&
+            controller.singleSelectedElement != null &&
+            !HardwareKeyboard.instance.isShiftPressed &&
+            !HardwareKeyboard.instance.isControlPressed &&
+            !HardwareKeyboard.instance.isMetaPressed &&
+            !HardwareKeyboard.instance.isAltPressed) {
+          if (controller.addMindmapSiblingCard() != null) {
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
       case LogicalKeyboardKey.space:
         if (!controller.readerMode || controller.kind == DocumentKind.infinite) {
           return KeyEventResult.ignored;
@@ -3211,6 +3271,14 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   void _resetInfiniteOrigin() => _canvasState?.resetInfiniteOrigin();
+
+  void _relayoutMindmapTree() {
+    if (controller.readOnly || !controller.meta.isInfinite) return;
+    final count = controller.relayoutMindmapTree();
+    if (count > 0 && mounted) {
+      _showSnack(context.l10n.mindmapRelayoutDone(count));
+    }
+  }
 
   void _fitInfiniteContent() {
     final fitted = _canvasState?.fitInfiniteContent() ?? false;

@@ -2775,4 +2775,39 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get errorLayerLocked =>
       'All layers on the Study Board are locked or hidden.';
+
+  @override
+  String get mindmapAddChild => 'Add child card';
+
+  @override
+  String get mindmapAddSibling => 'Add sibling card';
+
+  @override
+  String get mindmapSelectBranch => 'Select branch';
+
+  @override
+  String get mindmapRelayoutTree => 'Re-layout mindmap';
+
+  @override
+  String mindmapRelayoutDone(int count) {
+    return 'Re-laid out $count mindmap node(s)';
+  }
+
+  @override
+  String mindmapCollapseBranch(int count) {
+    return 'Collapse branch ($count)';
+  }
+
+  @override
+  String mindmapExpandBranch(int count) {
+    return 'Expand branch ($count)';
+  }
+
+  @override
+  String get mindmapExpandAll => 'Expand all branches';
+
+  @override
+  String mindmapBranchSelected(int count) {
+    return 'Selected $count node(s) in branch';
+  }
 }

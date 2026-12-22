@@ -22,6 +22,7 @@ import 'page_painter.dart';
 import 'reader_overlays.dart';
 import 'reader_scroll_view.dart';
 import 'snap_guides.dart';
+import 'study_board_logic.dart';
 
 const double kInfiniteMinZoom = 0.1;
 const double kInfiniteMaxZoom = 8.0;
@@ -148,6 +149,8 @@ class CanvasViewState extends State<CanvasView>
   DateTime? _lastSelectTapTime;
   Offset? _lastSelectTapPos;
   String? _lastSelectTapId;
+  DateTime? _lastEmptyCanvasTapTime;
+  Offset? _lastEmptyCanvasTapPos;
 
   // Zoom Window target box drag state.
   bool _draggingZoomBox = false;
@@ -640,7 +643,10 @@ class CanvasViewState extends State<CanvasView>
           final page = controller.page;
           if (page == null || _viewportSize.isEmpty) return;
           setState(() {
-            if (hasInfiniteContent(page)) {
+            if (hasInfiniteContent(
+              page,
+              hiddenIds: controller.hiddenMindmapElementIds,
+            )) {
               _fitInfiniteContent(_viewportSize, page);
             } else {
               _zoom = 1.0;
@@ -1123,7 +1129,11 @@ class CanvasViewState extends State<CanvasView>
   }
 
   void _fitInfiniteContent(Size viewport, PageModel page) {
-    final content = infiniteContentBounds(page, padding: 48);
+    final content = infiniteContentBounds(
+      page,
+      padding: 48,
+      hiddenIds: controller.hiddenMindmapElementIds,
+    );
     final availableWidth = math.max(1.0, viewport.width - 96);
     final availableHeight = math.max(1.0, viewport.height - 96);
     final fitted = math
@@ -1418,7 +1428,10 @@ class CanvasViewState extends State<CanvasView>
           if (_needsFit || _fittedPageId != page.id) {
             _zoom = 1.0;
             _lastScale = 1.0;
-            if (hasInfiniteContent(page)) {
+            if (hasInfiniteContent(
+              page,
+              hiddenIds: controller.hiddenMindmapElementIds,
+            )) {
               _fitInfiniteContent(viewport, page);
             } else {
               _offset = _clampInfiniteOffset(kInfiniteOriginScreen, 1);
@@ -1662,6 +1675,18 @@ class CanvasViewState extends State<CanvasView>
                   ),
                 ),
                 ),
+                if (!controller.readerMode &&
+                    !controller.isInlineEditing &&
+                    _isInfinite &&
+                    controller.pageHasMindmapConnectors &&
+                    !_drawing &&
+                    _lasso.isEmpty &&
+                    _toolPointer == null)
+                  ..._buildMindmapFoldPills(
+                    context,
+                    page: page,
+                    viewport: viewport,
+                  ),
                 if (!controller.readOnly &&
                     !controller.readerMode &&
                     !controller.isInlineEditing &&
@@ -1689,30 +1714,78 @@ class CanvasViewState extends State<CanvasView>
                     scale: _lastScale,
                     viewport: viewport,
                   ),
-                if (controller.pageHasTapeStrokes && !controller.isInlineEditing)
+                if ((controller.pageHasTapeStrokes ||
+                        (_isInfinite && controller.hasFoldedMindmapBranches)) &&
+                    !controller.isInlineEditing)
                   Positioned(
                     top: 12,
                     right: 12,
-                    child: ActionChip(
-                      key: const ValueKey('canvas-tape-toggle-pill'),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      avatar: Icon(
-                        controller.allPageTapeRevealed
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 16,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.max(120.0, viewport.width - 24.0),
                       ),
-                      label: Text(
-                        controller.allPageTapeRevealed
-                            ? context.l10n.tapeCoverAll
-                            : context.l10n.tapeRevealAll,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (controller.pageHasTapeStrokes)
+                            ActionChip(
+                              key: const ValueKey('canvas-tape-toggle-pill'),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              avatar: Icon(
+                                controller.allPageTapeRevealed
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                controller.allPageTapeRevealed
+                                    ? context.l10n.tapeCoverAll
+                                    : context.l10n.tapeRevealAll,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.toggleAllTapeVisibility();
+                              },
+                            ),
+                          if (_isInfinite &&
+                              controller.hasFoldedMindmapBranches) ...[
+                            if (controller.pageHasTapeStrokes)
+                              const SizedBox(height: 6),
+                            ActionChip(
+                              key: const ValueKey('canvas-mindmap-expand-all'),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              avatar: const Icon(
+                                Icons.unfold_more_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                context.l10n.mindmapExpandAll,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.expandAllMindmapBranches();
+                              },
+                            ),
+                          ],
+                        ],
                       ),
-                      onPressed: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        controller.toggleAllTapeVisibility();
-                      },
                     ),
                   ),
                 Positioned(
@@ -1809,6 +1882,10 @@ class CanvasViewState extends State<CanvasView>
         (!controller.readOnly && !controller.readerMode)
             ? controller.inlineEditingElementId
             : null;
+    final hiddenMindmapIds = controller.hiddenMindmapElementIds;
+    final hiddenMindmapToken = hiddenMindmapIds.isEmpty
+        ? ''
+        : (hiddenMindmapIds.toList()..sort()).join(',');
     final revealedTapeIds = controller.revealedTapeIds;
     final revealedTapeList = revealedTapeIds.toList()..sort();
     final revealedTapeToken = revealedTapeList.join(',');
@@ -1824,6 +1901,7 @@ class CanvasViewState extends State<CanvasView>
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
       hiddenElementId: hiddenElementId,
+      hiddenElementsToken: hiddenMindmapToken,
       revealedTapeToken: revealedTapeToken,
     );
     if (_staticPicture != null && _staticKey == key) return _staticPicture!;
@@ -1851,6 +1929,7 @@ class CanvasViewState extends State<CanvasView>
         images: images,
         paintStrokes: true,
         hiddenElementId: hiddenElementId,
+        hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
         darkSurface: controller.paperTone.isDark,
       );
@@ -1868,6 +1947,7 @@ class CanvasViewState extends State<CanvasView>
         readingTheme: controller.readingTheme,
         paperTone: controller.paperTone,
         hiddenElementId: hiddenElementId,
+        hiddenElementIds: hiddenMindmapIds,
         revealedTapeIds: revealedTapeIds,
       );
     }
@@ -1887,6 +1967,118 @@ class CanvasViewState extends State<CanvasView>
     return _staticPicture!;
   }
 
+  List<Widget> _buildMindmapFoldPills(
+    BuildContext context, {
+    required PageModel page,
+    required Size viewport,
+  }) {
+    final parents = controller.foldableMindmapParents;
+    if (parents.isEmpty || _lastScale < 0.14) return const [];
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final folded = controller.foldedMindmapRoots;
+    final pills = <Widget>[];
+    for (final entry in parents.entries) {
+      if (pills.length >= 40) break; // Bound overlay count for 120Hz fluidity.
+      final el = page.elementById(entry.key);
+      if (el == null) continue;
+      final b = connectorElementBounds(el);
+      final rightPx = _offset.dx + b.right * _lastScale;
+      final centerYPx = _offset.dy + b.center.dy * _lastScale;
+      if (rightPx < -24 ||
+          rightPx > viewport.width + 24 ||
+          centerYPx < -24 ||
+          centerYPx > viewport.height + 24) {
+        continue;
+      }
+      final isFolded = folded.contains(entry.key);
+      final isSelected = controller.selectedIds.contains(entry.key);
+      final count = entry.value;
+      // Center the 44dp touch target right on the arrow exit port (`rightPx`)
+      // so expanded `-` dots NEVER drift onto the next column's text at low
+      // zoom, while still clearing the right text-reflow handle when selected!
+      final anchorX = rightPx + (isFolded ? 12.0 : (isSelected ? 14.0 : 2.0));
+      pills.add(
+        Positioned(
+          left: anchorX - 22.0,
+          top: centerYPx - 22.0,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.4,
+            child: Semantics(
+              button: true,
+              label: isFolded
+                  ? l10n.mindmapExpandBranch(count)
+                  : l10n.mindmapCollapseBranch(count),
+              child: GestureDetector(
+                key: ValueKey('mindmap-fold-${entry.key}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  controller.toggleMindmapFold(entry.key);
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: MeowoMotion.exitFast,
+                      constraints: BoxConstraints(
+                        minWidth: isFolded ? 22 : 16,
+                        minHeight: isFolded ? 18 : 16,
+                      ),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isFolded ? 5 : 3,
+                        vertical: isFolded ? 1.5 : 0.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isFolded
+                            ? scheme.primaryContainer
+                            : scheme.surfaceContainerHigh.withValues(
+                                alpha: 0.90,
+                              ),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: isFolded
+                              ? scheme.primary
+                              : scheme.outlineVariant.withValues(alpha: 0.85),
+                          width: 0.9,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: scheme.shadow.withValues(alpha: 0.12),
+                            blurRadius: 2.5,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        isFolded ? '+$count' : '−',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: isFolded ? 10.5 : 10,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                          color: isFolded
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return pills;
+  }
+
   Widget _buildSelectionFloatingPill(
     BuildContext context, {
     required Rect bounds,
@@ -1901,6 +2093,16 @@ class CanvasViewState extends State<CanvasView>
     final centerX = (leftPx + rightPx) * 0.5;
     final singleEl = controller.singleSelectedElement;
     final hasTextEdit = singleEl is TextElement;
+    final singleCardId =
+        (singleEl is TextElement ||
+            singleEl is ImageElement ||
+            singleEl is AttachmentElement)
+        ? singleEl!.id
+        : null;
+    final showMindmapBranchActions = _isInfinite && singleCardId != null;
+    final showSelectBranch =
+        showMindmapBranchActions &&
+        controller.hasMindmapDescendants(singleCardId);
     final canConnect = controller.selectedConnectableCount >= 2;
     final hasSelectedTextCards = controller.selectedTextElements.isNotEmpty;
     final hasOcclusionImages = controller.hasSelectedOcclusionImage;
@@ -1913,6 +2115,8 @@ class CanvasViewState extends State<CanvasView>
     final actionCount =
         3 + // duplicate + bringToFront + delete
         (hasTextEdit ? 1 : 0) +
+        (showMindmapBranchActions ? 2 : 0) + // +child +sibling
+        (showSelectBranch ? 1 : 0) +
         (canConnect ? 2 : 0) + // connect + auto-arrange
         (showOutline ? 1 : 0) +
         (showFlashcards ? 1 : 0);
@@ -1989,6 +2193,44 @@ class CanvasViewState extends State<CanvasView>
                       onTap: () {
                         unawaited(HapticFeedback.selectionClick());
                         controller.beginInlineEditText(singleEl.id);
+                      },
+                    ),
+                  if (showMindmapBranchActions) ...[
+                    pillAction(
+                      key: const ValueKey('selection-pill-add-child'),
+                      semanticLabel: l10n.mindmapAddChild,
+                      icon: Icons.subdirectory_arrow_right_rounded,
+                      color: scheme.primary,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.addMindmapChildCard(parentId: singleCardId);
+                      },
+                    ),
+                    pillAction(
+                      key: const ValueKey('selection-pill-add-sibling'),
+                      semanticLabel: l10n.mindmapAddSibling,
+                      icon: Icons.add_box_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        controller.addMindmapSiblingCard(
+                          siblingId: singleCardId,
+                        );
+                      },
+                    ),
+                  ],
+                  if (showSelectBranch)
+                    pillAction(
+                      key: const ValueKey('selection-pill-select-branch'),
+                      semanticLabel: l10n.mindmapSelectBranch,
+                      icon: Icons.account_tree_outlined,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        final count = controller.selectMindmapBranch(
+                          rootId: singleCardId,
+                        );
+                        if (count > 1) {
+                          _showFeedbackBadge(l10n.mindmapBranchSelected(count));
+                        }
                       },
                     ),
                   if (canConnect) ...[
@@ -3154,9 +3396,11 @@ class CanvasViewState extends State<CanvasView>
         if (!controller.readOnly) {
           final page = controller.page;
           if (page != null) {
+            final hiddenIds = controller.hiddenMindmapElementIds;
             for (final layer in page.layers.reversed) {
               if (!layer.visible || layer.locked) continue;
               for (final el in layer.elements.reversed) {
+                if (hiddenIds.contains(el.id)) continue;
                 if (el is TextElement &&
                     rotatedRectContains(el.bounds, el.rotation, pagePoint, inflate: 4)) {
                   unawaited(HapticFeedback.selectionClick());
@@ -3471,10 +3715,11 @@ class CanvasViewState extends State<CanvasView>
       final page = controller.page;
       if (page != null) {
         final selected = controller.selectedIds;
+        final hiddenIds = controller.hiddenMindmapElementIds;
         for (final layer in page.layers) {
           if (!layer.visible) continue;
           for (final el in layer.elements) {
-            if (!selected.contains(el.id)) {
+            if (!selected.contains(el.id) && !hiddenIds.contains(el.id)) {
               final b = el.visualBounds;
               if (!b.isEmpty && b.isFinite) siblings.add(b);
             }
@@ -3668,7 +3913,30 @@ class CanvasViewState extends State<CanvasView>
       } else if (_selectAdditive) {
         controller.selectAt(start ?? point, additive: true);
       } else {
-        controller.selectAt(point);
+        final hit = controller.selectAt(point);
+        if (!hit &&
+            _isInfinite &&
+            !controller.readOnly &&
+            !controller.readerMode) {
+          final now = DateTime.now();
+          if (_lastEmptyCanvasTapTime != null &&
+              _lastEmptyCanvasTapPos != null &&
+              now.difference(_lastEmptyCanvasTapTime!) <=
+                  const Duration(milliseconds: 360) &&
+              (point - _lastEmptyCanvasTapPos!).distance <=
+                  24 / math.max(_lastScale, 0.25)) {
+            _lastEmptyCanvasTapTime = null;
+            _lastEmptyCanvasTapPos = null;
+            unawaited(HapticFeedback.selectionClick());
+            controller.addQuickCanvasCard(point);
+          } else {
+            _lastEmptyCanvasTapTime = now;
+            _lastEmptyCanvasTapPos = point;
+          }
+        } else {
+          _lastEmptyCanvasTapTime = null;
+          _lastEmptyCanvasTapPos = null;
+        }
       }
     }
     _resetSelectionGesture();
@@ -3771,6 +4039,7 @@ class _StaticSceneKey {
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
     this.hiddenElementId,
+    this.hiddenElementsToken = '',
     this.revealedTapeToken = '',
   });
 
@@ -3785,6 +4054,7 @@ class _StaticSceneKey {
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
   final String? hiddenElementId;
+  final String hiddenElementsToken;
   final String revealedTapeToken;
 
   @override
@@ -3795,6 +4065,7 @@ class _StaticSceneKey {
         readingTheme != other.readingTheme ||
         paperTone != other.paperTone ||
         hiddenElementId != other.hiddenElementId ||
+        hiddenElementsToken != other.hiddenElementsToken ||
         revealedTapeToken != other.revealedTapeToken ||
         !identical(paper, other.paper) ||
         !identical(brushes, other.brushes) ||

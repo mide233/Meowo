@@ -1080,6 +1080,35 @@
   },
   "synthesizeMindmapEmptyNotice": "暂未检测到可生成导图的章节或文字高亮/笔记，请先添加文字高亮或批注笔记。",
   "errorLayerLocked": "学习白板上的图层已全部锁定或隐藏。",
+  "mindmapAddChild": "添加子节点",
+  "mindmapAddSibling": "添加同级节点",
+  "mindmapSelectBranch": "选中整支",
+  "mindmapRelayoutTree": "一键重排导图",
+  "mindmapRelayoutDone": "已重排 {count} 个导图节点",
+  "@mindmapRelayoutDone": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapCollapseBranch": "折叠分支 ({count})",
+  "@mindmapCollapseBranch": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapExpandBranch": "展开分支 ({count})",
+  "@mindmapExpandBranch": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapExpandAll": "展开全部导图分支",
+  "mindmapBranchSelected": "已选中分支中 {count} 个节点",
+  "@mindmapBranchSelected": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

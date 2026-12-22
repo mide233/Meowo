@@ -966,17 +966,23 @@ bool rotatedRectIntersectsPolygon(
   return false;
 }
 
-bool hasInfiniteContent(PageModel page) {
+bool hasInfiniteContent(PageModel page, {Set<String> hiddenIds = const {}}) {
   for (final layer in page.layers) {
     if (!layer.visible) continue;
-    if (layer.elements.isNotEmpty) return true;
+    for (final element in layer.elements) {
+      if (hiddenIds.isEmpty || !hiddenIds.contains(element.id)) return true;
+    }
   }
   return false;
 }
 
 /// Visible content bounds of an infinite canvas, padded and converted to a
 /// sane fallback box when the canvas is empty.
-Rect infiniteContentBounds(PageModel page, {double padding = 32}) {
+Rect infiniteContentBounds(
+  PageModel page, {
+  double padding = 32,
+  Set<String> hiddenIds = const {},
+}) {
   Rect? result;
   void include(Rect bounds) {
     result = result == null ? bounds : result!.expandToInclude(bounds);
@@ -985,6 +991,7 @@ Rect infiniteContentBounds(PageModel page, {double padding = 32}) {
   for (final layer in page.layers) {
     if (!layer.visible) continue;
     for (final element in layer.elements) {
+      if (hiddenIds.isNotEmpty && hiddenIds.contains(element.id)) continue;
       include(visualElementBounds(element));
     }
   }

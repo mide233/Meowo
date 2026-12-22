@@ -5155,6 +5155,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All layers on the Study Board are locked or hidden.'**
   String get errorLayerLocked;
+
+  /// No description provided for @mindmapAddChild.
+  ///
+  /// In en, this message translates to:
+  /// **'Add child card'**
+  String get mindmapAddChild;
+
+  /// No description provided for @mindmapAddSibling.
+  ///
+  /// In en, this message translates to:
+  /// **'Add sibling card'**
+  String get mindmapAddSibling;
+
+  /// No description provided for @mindmapSelectBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Select branch'**
+  String get mindmapSelectBranch;
+
+  /// No description provided for @mindmapRelayoutTree.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-layout mindmap'**
+  String get mindmapRelayoutTree;
+
+  /// No description provided for @mindmapRelayoutDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-laid out {count} mindmap node(s)'**
+  String mindmapRelayoutDone(int count);
+
+  /// No description provided for @mindmapCollapseBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse branch ({count})'**
+  String mindmapCollapseBranch(int count);
+
+  /// No description provided for @mindmapExpandBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand branch ({count})'**
+  String mindmapExpandBranch(int count);
+
+  /// No description provided for @mindmapExpandAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand all branches'**
+  String get mindmapExpandAll;
+
+  /// No description provided for @mindmapBranchSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected {count} node(s) in branch'**
+  String mindmapBranchSelected(int count);
 }
 
 class _AppLocalizationsDelegate

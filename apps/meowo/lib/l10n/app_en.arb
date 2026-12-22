@@ -1080,6 +1080,35 @@
   },
   "synthesizeMindmapEmptyNotice": "No chapters or text highlights/notes were found to map yet. Add a text highlight or margin note first.",
   "errorLayerLocked": "All layers on the Study Board are locked or hidden.",
+  "mindmapAddChild": "Add child card",
+  "mindmapAddSibling": "Add sibling card",
+  "mindmapSelectBranch": "Select branch",
+  "mindmapRelayoutTree": "Re-layout mindmap",
+  "mindmapRelayoutDone": "Re-laid out {count} mindmap node(s)",
+  "@mindmapRelayoutDone": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapCollapseBranch": "Collapse branch ({count})",
+  "@mindmapCollapseBranch": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapExpandBranch": "Expand branch ({count})",
+  "@mindmapExpandBranch": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "mindmapExpandAll": "Expand all branches",
+  "mindmapBranchSelected": "Selected {count} node(s) in branch",
+  "@mindmapBranchSelected": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",
     "placeholders": {

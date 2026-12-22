@@ -125,6 +125,7 @@ Rect connectorElementBounds(CanvasElement element) {
   final double rotDeg = switch (element) {
     TextElement() => element.rotation,
     ImageElement() => element.rotation,
+    AttachmentElement() => element.rotation,
     _ => 0.0,
   };
   if (rotDeg.abs() < 1e-3) return raw;
