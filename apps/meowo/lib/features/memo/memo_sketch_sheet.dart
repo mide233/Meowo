@@ -389,7 +389,7 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
                 children: [
                   for (var idx = 0; idx < _palette.length; idx++)
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.only(right: 6),
                       child: Semantics(
                         button: true,
                         selected: _color == _palette[idx],
@@ -426,10 +426,10 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
                         ),
                       ),
                     ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   for (var i = 0; i < _widths.length; i++)
                     Padding(
-                      padding: const EdgeInsets.only(left: 6),
+                      padding: const EdgeInsets.only(left: 5),
                       child: Semantics(
                         button: true,
                         selected: _width == _widths[i],
@@ -465,11 +465,14 @@ class _MemoSketchSheetState extends State<_MemoSketchSheet> {
                         ),
                       ),
                     ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   IconButton.filledTonal(
                     tooltip: _brush == BrushKind.fountain
                         ? l10n.brushFountain
                         : l10n.brushBallpoint,
+                    style: const ButtonStyle(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     constraints: const BoxConstraints(
                       minWidth: 38,
                       minHeight: 38,

@@ -113,18 +113,31 @@ class DocumentNavPanel extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 6, 0),
               child: Row(
                 children: [
-                  Icon(
-                    activeIcon,
-                    size: MeowoIconSize.md,
-                    color: scheme.primary,
+                  MeowoIconSwap(
+                    child: Icon(
+                      activeIcon,
+                      key: ValueKey(effectiveTab),
+                      size: MeowoIconSize.md,
+                      color: scheme.primary,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      activeTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
+                    child: AnimatedSwitcher(
+                      duration: MeowoMotion.reduce(context)
+                          ? Duration.zero
+                          : MeowoMotion.enterFast,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: AlignmentDirectional.centerStart,
+                        children: [...previousChildren, ?currentChild],
+                      ),
+                      child: Text(
+                        activeTitle,
+                        key: ValueKey(effectiveTab),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
                   ),
                   IconButton(

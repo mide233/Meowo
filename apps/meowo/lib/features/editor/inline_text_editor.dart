@@ -482,7 +482,7 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
             constraints: BoxConstraints(maxWidth: maxPillW),
             child: Material(
               key: const ValueKey('inline-text-format-pill'),
-              color: MeowoSurface.cardColor(scheme).withValues(alpha: 0.96),
+              color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.96),
               elevation: 3,
               shadowColor: scheme.shadow.withValues(alpha: 0.16),
               shape: StadiumBorder(
@@ -490,10 +490,14 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
               ),
               child: SizedBox(
                 height: pillHeight,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
+                child: MeowoHorizontalFade(
+                  fadeColor: MeowoSurface.floatingColor(scheme),
+                  leadingWidth: 10,
+                  trailingWidth: 12,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       fmtBtn('h1', 'H1', () => _prefixLine('# ')),
@@ -514,6 +518,9 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                         icon: const Icon(Icons.open_in_full_rounded, size: 17),
                         tooltip: l10n.inlineEditExpand,
                         visualDensity: VisualDensity.compact,
+                        style: const ButtonStyle(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                         constraints: const BoxConstraints(
                           minWidth: 36,
                           minHeight: 36,
@@ -530,6 +537,9 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                         ),
                         tooltip: l10n.done,
                         visualDensity: VisualDensity.compact,
+                        style: const ButtonStyle(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                         constraints: const BoxConstraints(
                           minWidth: 36,
                           minHeight: 36,
@@ -539,6 +549,7 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                       ),
                     ],
                   ),
+                ),
                 ),
               ),
             ),

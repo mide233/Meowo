@@ -277,8 +277,11 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     );
     final preview = Container(
       decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border.all(color: colorScheme.outlineVariant),
+        color: MeowoSurface.cardColor(colorScheme),
+        border: Border.all(
+          color: MeowoSurface.dividerColor(colorScheme),
+          width: 0.8,
+        ),
         borderRadius: BorderRadius.circular(14),
       ),
       padding: const EdgeInsets.all(14),
@@ -327,7 +330,14 @@ class _MarkdownEditorDialogState extends State<_MarkdownEditorDialog> {
     }
 
     return AlertDialog(
-      title: Text(widget.title),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+      title: MeowoDialogHeader(
+        icon: Icons.edit_note_rounded,
+        title: widget.title,
+      ),
       content: SizedBox(width: dialogWidth, height: dialogHeight, child: content),
       actions: [
         TextButton(
