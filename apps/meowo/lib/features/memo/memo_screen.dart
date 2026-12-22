@@ -56,6 +56,12 @@ class _MemoScreenState extends State<MemoScreen> {
   bool _didInitialScroll = false;
   bool _rediscoverDismissed = false;
   String? _rediscoverMemoId;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = {};
+  final Map<String, GlobalKey> _memoItemKeys = {};
+  int _handledFocusGen = 0;
+  String? _highlightedMemoId;
+  Timer? _highlightTimer;
   final math.Random _rng = math.Random();
   ThemeData? _cachedStyleTheme;
   MarkdownStyleSheet? _cachedBubbleStyleSheet;
@@ -71,6 +77,9 @@ class _MemoScreenState extends State<MemoScreen> {
 
   MemoController get memoController => widget.workspace.memoController;
 
+  GlobalKey _keyForMemo(String id) =>
+      _memoItemKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'memo-$id'));
+
   @override
   void initState() {
     super.initState();
@@ -78,23 +87,113 @@ class _MemoScreenState extends State<MemoScreen> {
       memoController.refresh();
     }
     _search.text = memoController.query;
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _scrollToBottom(jump: true),
-    );
+    memoController.addListener(_onMemoControllerChanged);
+    if (memoController.pendingFocusMemoId != null) {
+      _didInitialScroll = true;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_handlePendingFocus()),
+      );
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToBottom(jump: true),
+      );
+    }
   }
 
   @override
   void didUpdateWidget(covariant MemoScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.memoController.removeListener(
+        _onMemoControllerChanged,
+      );
       if (!memoController.initialized) memoController.refresh();
       _search.text = memoController.query;
       _didInitialScroll = false;
+      _selectionMode = false;
+      _selectedIds.clear();
+      _handledFocusGen = 0;
+      memoController.addListener(_onMemoControllerChanged);
+      if (memoController.pendingFocusMemoId != null) {
+        _didInitialScroll = true;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => unawaited(_handlePendingFocus()),
+        );
+      }
     }
+  }
+
+  void _onMemoControllerChanged() {
+    if (!mounted) return;
+    if (memoController.pendingFocusMemoId != null &&
+        memoController.focusGeneration != _handledFocusGen) {
+      unawaited(_handlePendingFocus());
+    }
+  }
+
+  Future<void> _handlePendingFocus() async {
+    if (!mounted) return;
+    final targetId = memoController.consumePendingFocusMemoId();
+    if (targetId == null || targetId.isEmpty) return;
+    _handledFocusGen = memoController.focusGeneration;
+    _didInitialScroll = true;
+    final found = await memoController.revealMemo(targetId);
+    if (!mounted) return;
+    if (_search.text != memoController.query) {
+      _search.text = memoController.query;
+    }
+    if (!found) return;
+    _highlightTimer?.cancel();
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+      _highlightedMemoId = targetId;
+    });
+    _highlightTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted && _highlightedMemoId == targetId) {
+        setState(() => _highlightedMemoId = null);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToMemo(targetId),
+    );
+  }
+
+  void _scrollToMemo(String memoId, {int attempt = 0}) {
+    if (!mounted) return;
+    final itemCtx = _memoItemKeys[memoId]?.currentContext;
+    if (itemCtx != null) {
+      unawaited(
+        Scrollable.ensureVisible(
+          itemCtx,
+          alignment: 0.35,
+          duration: MeowoMotion.reduce(context)
+              ? Duration.zero
+              : MeowoMotion.enterMedium,
+          curve: MeowoMotion.standard,
+        ),
+      );
+      return;
+    }
+    if (!_scroll.hasClients || attempt >= 5) return;
+    final entries = _timelineEntriesFor(context.l10n, memoController.memos);
+    final idx = entries.indexWhere((e) => e.memo?.id == memoId);
+    if (idx < 0 || entries.isEmpty) return;
+    final total = entries.length + (memoController.hasMore ? 1 : 0);
+    final fraction =
+        ((idx + (memoController.hasMore ? 1 : 0)) / math.max(1, total - 1))
+            .clamp(0.0, 1.0);
+    final maxExtent = _scroll.position.maxScrollExtent;
+    _scroll.jumpTo((fraction * maxExtent).clamp(0.0, maxExtent));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToMemo(memoId, attempt: attempt + 1),
+    );
   }
 
   @override
   void dispose() {
+    memoController.removeListener(_onMemoControllerChanged);
+    _highlightTimer?.cancel();
     _searchDebounce?.cancel();
     for (final s in _staged) {
       unawaited(discardPickedFile(s.picked));
@@ -287,6 +386,240 @@ class _MemoScreenState extends State<MemoScreen> {
       }
       memoController.deleteMemo(memo.id);
     });
+  }
+
+  void _enterSelectionMode([String? initialId]) {
+    if (memoController.readOnly) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _selectionMode = true;
+      if (initialId != null) _selectedIds.add(initialId);
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (!_selectionMode && _selectedIds.isEmpty) return;
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectMemo(String id) {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      if (!_selectedIds.remove(id)) {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  Future<void> _confirmBatchDeleteMemos(List<MemoItemModel> selected) async {
+    if (selected.isEmpty) return;
+    final l10n = context.l10n;
+    final ok = await showMeowoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.memoDelete),
+        content: Text(l10n.memoDeleteSelectedConfirm(selected.length)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _guard(() async {
+      final docIds = {for (final m in selected) m.documentId};
+      final tabsToClose = widget.workspace.tabs
+          .where((t) => docIds.contains(t.documentId))
+          .toList(growable: false);
+      for (final tab in tabsToClose) {
+        await widget.workspace.closeTab(tab);
+      }
+      memoController.batchDelete(selected.map((m) => m.id));
+      if (mounted) _exitSelectionMode();
+    });
+  }
+
+  Widget _buildSelectionHeaderBar(
+    BuildContext context, {
+    required List<MemoItemModel> memos,
+    required List<MemoItemModel> selectedMemos,
+    required bool wide,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final allSelected =
+        memos.isNotEmpty && selectedMemos.length == memos.length;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 6),
+      child: Container(
+        key: const ValueKey('memo-selection-header'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          border: Border.all(
+            color: scheme.primary.withValues(alpha: 0.35),
+            width: 0.85,
+          ),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              key: const ValueKey('memo-select-close'),
+              tooltip: l10n.close,
+              visualDensity: VisualDensity.compact,
+              onPressed: _exitSelectionMode,
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                l10n.selectedCount(selectedMemos.length),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MeowoType.labelStyle(
+                  scheme.onSurface,
+                  weight: FontWeight.w600,
+                  tabularFigures: true,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('memo-select-all'),
+              onPressed: memos.isEmpty
+                  ? null
+                  : () {
+                      setState(() {
+                        if (allSelected) {
+                          _selectedIds.clear();
+                        } else {
+                          _selectedIds
+                            ..clear()
+                            ..addAll(memos.map((m) => m.id));
+                        }
+                      });
+                    },
+              child: Text(allSelected ? l10n.clearSelection : l10n.selectAll),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(
+    BuildContext context, {
+    required List<MemoItemModel> selectedMemos,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final hasSelection = selectedMemos.isNotEmpty;
+    final shouldPin = selectedMemos.any((m) => !m.pinned);
+
+    Widget actionBtn({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required VoidCallback? onPressed,
+      bool destructive = false,
+    }) {
+      final fg = destructive ? scheme.error : scheme.onSurface;
+      return TextButton.icon(
+        key: key,
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: fg,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+        icon: Icon(icon, size: MeowoIconSize.sm),
+        label: Text(label),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: Container(
+        key: const ValueKey('memo-batch-bar'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(20),
+          border: MeowoSurface.hairlineBorder(context, strong: true),
+          boxShadow: MeowoSurface.elevatedShadows(context),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              actionBtn(
+                key: const ValueKey('memo-batch-pin'),
+                icon: shouldPin ? Icons.push_pin : Icons.push_pin_outlined,
+                label: shouldPin ? l10n.memoPin : l10n.memoUnpin,
+                onPressed: !hasSelection
+                    ? null
+                    : () => _guard(() {
+                        memoController.batchSetPinned(
+                          selectedMemos.map((m) => m.id),
+                          shouldPin,
+                        );
+                        _exitSelectionMode();
+                      }),
+              ),
+              actionBtn(
+                key: const ValueKey('memo-batch-copy'),
+                icon: Icons.copy_outlined,
+                label: l10n.memoCopyMarkdown,
+                onPressed: !hasSelection
+                    ? null
+                    : () {
+                        final combined = selectedMemos
+                            .map((m) {
+                              final detail = m.detailMarkdown.trim();
+                              return detail.isNotEmpty
+                                  ? '${m.basicMarkdown}\n\n$detail'
+                                  : m.basicMarkdown;
+                            })
+                            .where((s) => s.trim().isNotEmpty)
+                            .join('\n\n---\n\n');
+                        unawaited(
+                          Clipboard.setData(ClipboardData(text: combined)),
+                        );
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(content: Text(l10n.copied)),
+                          );
+                        _exitSelectionMode();
+                      },
+              ),
+              actionBtn(
+                key: const ValueKey('memo-batch-delete'),
+                icon: Icons.delete_outline,
+                label: l10n.delete,
+                destructive: true,
+                onPressed: !hasSelection
+                    ? null
+                    : () => unawaited(_confirmBatchDeleteMemos(selectedMemos)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _promoteMemo(MemoItemModel memo) async {
@@ -868,6 +1201,15 @@ class _MemoScreenState extends State<MemoScreen> {
           );
         }
 
+        final visibleMemoIds = {for (final m in memos) m.id};
+        _memoItemKeys.removeWhere((id, _) => !visibleMemoIds.contains(id));
+        final selectedMemos = _selectionMode
+            ? [
+                for (final m in memos)
+                  if (_selectedIds.contains(m.id)) m,
+              ]
+            : const <MemoItemModel>[];
+
         final entries = _timelineEntriesFor(l10n, memos);
 
         return ColoredBox(
@@ -902,6 +1244,23 @@ class _MemoScreenState extends State<MemoScreen> {
                           ],
                         ),
                       ),
+                      if (!memoController.readOnly && memos.isNotEmpty) ...[
+                        IconButton(
+                          key: const ValueKey('memo-select-toggle'),
+                          tooltip: _selectionMode ? l10n.close : l10n.select,
+                          onPressed: _selectionMode
+                              ? _exitSelectionMode
+                              : _enterSelectionMode,
+                          icon: Icon(
+                            _selectionMode
+                                ? Icons.close_rounded
+                                : Icons.checklist_rounded,
+                            size: MeowoIconSize.md,
+                            color: _selectionMode ? scheme.primary : null,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       _buildPinFilterSwitch(context),
                       const SizedBox(width: 10),
                       SizedBox(
@@ -945,11 +1304,37 @@ class _MemoScreenState extends State<MemoScreen> {
                           ),
                         ),
                       ),
+                      if (!memoController.readOnly && memos.isNotEmpty) ...[
+                        IconButton(
+                          key: const ValueKey('memo-select-toggle'),
+                          tooltip: _selectionMode ? l10n.close : l10n.select,
+                          visualDensity: VisualDensity.compact,
+                          constraints: MeowoControl.toolbarIconConstraints,
+                          onPressed: _selectionMode
+                              ? _exitSelectionMode
+                              : _enterSelectionMode,
+                          icon: Icon(
+                            _selectionMode
+                                ? Icons.close_rounded
+                                : Icons.checklist_rounded,
+                            size: MeowoIconSize.md,
+                            color: _selectionMode ? scheme.primary : null,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                       _buildPinFilterSwitch(context),
                     ],
                   ),
                 ),
               ],
+              if (_selectionMode)
+                _buildSelectionHeaderBar(
+                  context,
+                  memos: memos,
+                  selectedMemos: selectedMemos,
+                  wide: wide,
+                ),
               _buildTagFilterStrip(context, wide: wide),
               if (memoController.tags.isNotEmpty ||
                   memoController.selectedTag != null)
@@ -1194,6 +1579,9 @@ class _MemoScreenState extends State<MemoScreen> {
                             );
                           }
                           final memo = entry.memo!;
+                          final isSelected =
+                              _selectionMode && _selectedIds.contains(memo.id);
+                          final isHighlighted = _highlightedMemoId == memo.id;
                           final nextEntry = index + 1 < entries.length
                               ? entries[index + 1]
                               : null;
@@ -1210,7 +1598,21 @@ class _MemoScreenState extends State<MemoScreen> {
                             styleSheet: bubbleStyleSheet,
                             timeLabel: _timeLabel(memo.createdAt),
                             readOnly: memoController.readOnly,
-                            onTap: () => _openDetail(memo),
+                            selectionMode: _selectionMode,
+                            selected: isSelected,
+                            highlighted: isHighlighted,
+                            onTap: _selectionMode
+                                ? () => _toggleSelectMemo(memo.id)
+                                : () => _openDetail(memo),
+                            onLongPress: memoController.readOnly
+                                ? null
+                                : () {
+                                    if (!_selectionMode) {
+                                      _enterSelectionMode(memo.id);
+                                    } else {
+                                      _toggleSelectMemo(memo.id);
+                                    }
+                                  },
                             onWikiLinkTap: (target) => unawaited(
                               openOrCreateWikiLink(
                                 context,
@@ -1249,57 +1651,62 @@ class _MemoScreenState extends State<MemoScreen> {
                             onPromoteToNote: () => _promoteMemo(memo),
                             onDelete: () => _confirmDeleteMemo(memo),
                           );
-                          return Padding(
-                            padding: EdgeInsets.only(bottom: bottomGap),
-                            child: MeowoSwipeActionTile(
-                              key: ValueKey('memo-swipe-${memo.id}'),
-                              actionRadius: MeowoRadius.lg,
-                              triggerExtent: 68.0,
-                              maxExtent: 112.0,
-                              startAction: memoController.readOnly
-                                  ? null
-                                  : MeowoSwipeAction(
-                                      icon: memo.pinned
-                                          ? Icons.push_pin_outlined
-                                          : Icons.push_pin,
-                                      label: memo.pinned
-                                          ? l10n.memoUnpin
-                                          : l10n.memoPin,
-                                      backgroundColor:
-                                          scheme.primaryContainer,
-                                      foregroundColor:
-                                          scheme.onPrimaryContainer,
-                                      onTriggered: () async {
-                                        unawaited(
-                                          HapticFeedback.selectionClick(),
-                                        );
-                                        await _guard(
-                                          () => memoController
-                                              .togglePinned(memo),
-                                        );
-                                      },
-                                    ),
-                              endAction: MeowoSwipeAction(
-                                icon: Icons.edit_note_rounded,
-                                label: l10n.memoDetailTitle,
-                                backgroundColor: scheme.secondaryContainer,
-                                foregroundColor:
-                                    scheme.onSecondaryContainer,
-                                onTriggered: () {
-                                  unawaited(HapticFeedback.lightImpact());
-                                  unawaited(_openDetail(memo));
-                                },
-                              ),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: bubbleCard,
+                          return KeyedSubtree(
+                            key: _keyForMemo(memo.id),
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: bottomGap),
+                              child: MeowoSwipeActionTile(
+                                key: ValueKey('memo-swipe-${memo.id}'),
+                                actionRadius: MeowoRadius.lg,
+                                triggerExtent: 68.0,
+                                maxExtent: 112.0,
+                                startAction:
+                                    (memoController.readOnly || _selectionMode)
+                                        ? null
+                                        : MeowoSwipeAction(
+                                            icon: Icons.delete_outline,
+                                            label: l10n.delete,
+                                            backgroundColor:
+                                                scheme.errorContainer,
+                                            foregroundColor:
+                                                scheme.onErrorContainer,
+                                            onTriggered: () async {
+                                              unawaited(
+                                                HapticFeedback.mediumImpact(),
+                                              );
+                                              await _confirmDeleteMemo(memo);
+                                            },
+                                          ),
+                                endAction: _selectionMode
+                                    ? null
+                                    : MeowoSwipeAction(
+                                        icon: Icons.edit_note_rounded,
+                                        label: l10n.memoDetailTitle,
+                                        backgroundColor:
+                                            scheme.secondaryContainer,
+                                        foregroundColor:
+                                            scheme.onSecondaryContainer,
+                                        onTriggered: () {
+                                          unawaited(
+                                            HapticFeedback.lightImpact(),
+                                          );
+                                          unawaited(_openDetail(memo));
+                                        },
+                                      ),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: bubbleCard,
+                                ),
                               ),
                             ),
                           );
                         },
                       ),
               ),
-              _buildComposer(context),
+              if (_selectionMode)
+                _buildBatchActionBar(context, selectedMemos: selectedMemos)
+              else
+                _buildComposer(context),
             ],
           ),
         );
@@ -1367,7 +1774,11 @@ class _MemoBubbleCard extends StatelessWidget {
     required this.styleSheet,
     required this.timeLabel,
     required this.readOnly,
+    this.selectionMode = false,
+    this.selected = false,
+    this.highlighted = false,
     required this.onTap,
+    this.onLongPress,
     this.onWikiLinkTap,
     required this.onTogglePin,
     required this.onCopyMarkdown,
@@ -1385,7 +1796,11 @@ class _MemoBubbleCard extends StatelessWidget {
   final MarkdownStyleSheet styleSheet;
   final String timeLabel;
   final bool readOnly;
+  final bool selectionMode;
+  final bool selected;
+  final bool highlighted;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final ValueChanged<String>? onWikiLinkTap;
   final VoidCallback onTogglePin;
   final VoidCallback onCopyMarkdown;
@@ -1419,7 +1834,12 @@ class _MemoBubbleCard extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isLight = scheme.brightness == Brightness.light;
-    final bubbleColor = memo.pinned
+    final bubbleColor = (selected || highlighted)
+        ? Color.alphaBlend(
+            scheme.primaryContainer.withValues(alpha: isLight ? 0.55 : 0.42),
+            MeowoSurface.cardColor(scheme),
+          )
+        : memo.pinned
         ? Color.alphaBlend(
             scheme.primaryContainer.withValues(alpha: isLight ? 0.36 : 0.26),
             MeowoSurface.cardColor(scheme),
@@ -1438,15 +1858,20 @@ class _MemoBubbleCard extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: _kMemoBubbleRadius,
           side: BorderSide(
-            color: memo.pinned
+            color: (selected || highlighted)
+                ? scheme.primary
+                : memo.pinned
                 ? scheme.primary.withValues(alpha: 0.42)
                 : MeowoSurface.dividerColor(scheme),
-            width: memo.pinned ? 1.15 : 0.75,
+            width: highlighted
+                ? 2.0
+                : (selected ? 1.6 : (memo.pinned ? 1.15 : 0.75)),
           ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
                 onTap: onTap,
+                onLongPress: onLongPress,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 12, 8),
                   child: Column(
@@ -1616,6 +2041,18 @@ class _MemoBubbleCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(
                         children: [
+                          if (selectionMode) ...[
+                            Icon(
+                              selected
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked,
+                              size: 18,
+                              color: selected
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           if (memo.pinned) ...[
                             Icon(
                               Icons.push_pin,

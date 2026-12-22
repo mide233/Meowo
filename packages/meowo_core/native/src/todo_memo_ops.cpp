@@ -1257,7 +1257,8 @@ json Workspace::update_todo_item(const json& request) {
   json source_ref = cur["sourceRef"];
   json recurrence = cur["recurrence"];
 
-  if (optional_bool_field(request, "clearList", false)) {
+  if (optional_bool_field(request, "clearList", false) ||
+      optional_bool_field(request, "clearListId", false)) {
     list_id.reset();
   } else if (auto lid = optional_string_field(request, "listId")) {
     if (lid->empty()) list_id.reset();
@@ -1280,7 +1281,8 @@ json Workspace::update_todo_item(const json& request) {
   if (request.contains("important") && !request["important"].is_null()) {
     important = optional_bool_field(request, "important", important);
   }
-  if (optional_bool_field(request, "clearMyDay", false)) {
+  if (optional_bool_field(request, "clearMyDay", false) ||
+      optional_bool_field(request, "clearMyDayDate", false)) {
     my_day.reset();
   } else if (auto md = optional_string_field(request, "myDayDate")) {
     my_day = trim(*md).empty() ? std::nullopt

@@ -414,3 +414,39 @@ TEST(TodoMemoTest, ListDocumentBacklinksAggregatesAndFiltersByPage) {
       core.call({{"op", "list_document_backlinks"}, {"documentId", "../bad"}}),
       "bad_request");
 }
+
+TEST(TodoMemoTest, ClearMyDayAndListAcceptsCanonicalAndLegacyKeys) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json lst = core.call({{"op", "create_todo_list"}, {"name", "Work"}});
+  const std::string list_id = lst["list"]["id"];
+
+  const json t1 = core.call({{"op", "create_todo_item"},
+                             {"title", "Task A"},
+                             {"listId", list_id},
+                             {"myDayDate", "2026-12-22"}});
+  const std::string id1 = t1["item"]["id"];
+  ASSERT_EQ(t1["item"]["myDayDate"], "2026-12-22");
+  ASSERT_EQ(t1["item"]["listId"], list_id);
+
+  // Canonical clearMyDay / clearList keys
+  const json u1 = core.call({{"op", "update_todo_item"},
+                             {"id", id1},
+                             {"clearMyDay", true},
+                             {"clearList", true}});
+  EXPECT_TRUE(u1["item"]["myDayDate"].is_null());
+  EXPECT_TRUE(u1["item"]["listId"].is_null());
+
+  // Legacy alias clearMyDayDate / clearListId keys
+  core.call({{"op", "update_todo_item"},
+             {"id", id1},
+             {"listId", list_id},
+             {"myDayDate", "2026-12-22"}});
+  const json u2 = core.call({{"op", "update_todo_item"},
+                             {"id", id1},
+                             {"clearMyDayDate", true},
+                             {"clearListId", true}});
+  EXPECT_TRUE(u2["item"]["myDayDate"].is_null());
+  EXPECT_TRUE(u2["item"]["listId"].is_null());
+}

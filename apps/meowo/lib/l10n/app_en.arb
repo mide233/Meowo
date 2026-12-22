@@ -583,7 +583,18 @@
   "todoEmptyTitle": "All clear",
   "todoEmptyBody": "Add a task below to start organizing your day.",
   "todoAddToMyDay": "Add to My Day",
+  "todoRemoveFromMyDay": "Remove from My Day",
   "todoAddedToMyDay": "Added to My Day",
+  "todoMarkComplete": "Complete",
+  "todoMarkIncomplete": "Reopen",
+  "todoDeleteSelectedConfirm": "Delete {count} selected task(s) permanently?",
+  "@todoDeleteSelectedConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "todoAddDueDate": "Add due date",
   "todoDueToday": "Today",
   "todoDueTomorrow": "Tomorrow",
@@ -631,6 +642,14 @@
   "memoPromotedSuccess": "Moved to Library notes",
   "memoDelete": "Delete memo",
   "memoDeleteConfirm": "Delete this memo and all its attachments permanently?",
+  "memoDeleteSelectedConfirm": "Delete {count} selected memo(s) and all their attachments permanently?",
+  "@memoDeleteSelectedConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "memoToday": "Today",
   "memoYesterday": "Yesterday",
   "memoImagesCount": "{count} image(s)",

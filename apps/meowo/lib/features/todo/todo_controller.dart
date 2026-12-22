@@ -438,6 +438,83 @@ class TodoController extends ChangeNotifier {
     refresh();
   }
 
+  TodoItemModel? itemById(String id) {
+    for (final item in items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  void batchSetCompleted(Iterable<String> ids, bool completed) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final existing = itemById(id);
+      if (existing != null && existing.completed == completed) continue;
+      repository.updateTodoItem(
+        id: id,
+        completed: completed,
+        today: today,
+      );
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
+  void batchSetImportant(Iterable<String> ids, bool important) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final existing = itemById(id);
+      if (existing != null && existing.important == important) continue;
+      repository.updateTodoItem(id: id, important: important);
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
+  void batchSetMyDay(Iterable<String> ids, bool inMyDay) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final existing = itemById(id);
+      if (existing != null && existing.isInMyDay(today) == inMyDay) continue;
+      repository.updateTodoItem(
+        id: id,
+        myDayDate: inMyDay ? today : null,
+        clearMyDayDate: !inMyDay,
+      );
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
+  void batchMoveToList(Iterable<String> ids, String? listId) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final existing = itemById(id);
+      if (existing != null && existing.listId == listId) continue;
+      repository.updateTodoItem(
+        id: id,
+        listId: listId,
+        clearListId: listId == null,
+      );
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
+  void batchDelete(Iterable<String> ids) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      repository.deleteTodoItem(id);
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
   @override
   void dispose() {
     _disposed = true;

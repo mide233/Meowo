@@ -1798,7 +1798,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoAddToMyDay => '添加到「我的一天」';
 
   @override
+  String get todoRemoveFromMyDay => '移出「我的一天」';
+
+  @override
   String get todoAddedToMyDay => '已加入我的一天';
+
+  @override
+  String get todoMarkComplete => '标为完成';
+
+  @override
+  String get todoMarkIncomplete => '标为未完成';
+
+  @override
+  String todoDeleteSelectedConfirm(int count) {
+    return '永久删除已选中的 $count 条待办任务？';
+  }
 
   @override
   String get todoAddDueDate => '添加截止日期';
@@ -1922,6 +1936,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoDeleteConfirm => '永久删除这条便签及其全部图片和附件？';
+
+  @override
+  String memoDeleteSelectedConfirm(int count) {
+    return '永久删除已选中的 $count 条便签及其全部附件？';
+  }
 
   @override
   String get memoToday => '今天';

@@ -246,6 +246,7 @@ class _MeowoShellState extends State<MeowoShell>
   String? _lastActiveDocId;
   _ShellTransitionKind _shellTransition = _ShellTransitionKind.enterDocument;
   bool _pendingCloseToLibrary = false;
+  bool _pendingEnterForward = false;
   bool _legacyNoticeScheduled = false;
   Timer? _openTempCleanupTimer;
   bool _openTempCleanupInFlight = false;
@@ -410,7 +411,7 @@ class _MeowoShellState extends State<MeowoShell>
     super.dispose();
   }
 
-  void _captureClosingEditorSnapshot() {
+  Future<void> _captureClosingEditorSnapshot() async {
     if (!mounted || MeowoMotion.reduce(context)) return;
     final renderObject = _editorRepaintKey.currentContext?.findRenderObject();
     if (renderObject is! RenderRepaintBoundary ||
@@ -419,9 +420,15 @@ class _MeowoShellState extends State<MeowoShell>
       return;
     }
     try {
+      // Async downsampled raster capture avoids a synchronous multi-megabyte
+      // GPU readback stall on high-DPI tablet screens (e.g. 2560x1600).
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final ratio = dpr >= 2.5 ? 0.75 : 1.0;
-      final image = renderObject.toImageSync(pixelRatio: ratio);
+      final ratio = (dpr >= 2.0 ? 0.4 : 0.6).clamp(0.35, 0.75);
+      final image = await renderObject.toImage(pixelRatio: ratio);
+      if (!mounted) {
+        image.dispose();
+        return;
+      }
       final previous = _closingEditorSnapshot;
       _closingEditorSnapshot = image;
       _retireClosingEditorSnapshot(previous);
@@ -644,7 +651,7 @@ class _MeowoShellState extends State<MeowoShell>
                 );
               } else if (closingLastActive) {
                 _pendingCloseToLibrary = true;
-                _captureClosingEditorSnapshot();
+                await _captureClosingEditorSnapshot();
               }
               try {
                 await workspace.closeTab(tab);
@@ -798,6 +805,7 @@ class _MeowoShellState extends State<MeowoShell>
             }
 
             if (reducedNow) {
+              _pendingEnterForward = false;
               _shellTransitionController.value = enteringDoc ? 1.0 : 0.0;
               if (!enteringDoc) {
                 _renderedEditorTab = null;
@@ -807,17 +815,44 @@ class _MeowoShellState extends State<MeowoShell>
               }
             } else if (enteringDoc) {
               _shellTransitionController.duration = Duration(
-                milliseconds: viewportWidth < 760 ? 220 : 200,
+                milliseconds: viewportWidth < 760 ? 220 : 210,
               );
-              _shellTransitionController.forward();
+              if (_shellTransitionController.isDismissed) {
+                // Let Frame 0 mount, lay out, and paint EditorScreen inside its
+                // RepaintBoundary while still offscreen at Offset(1, 0), then
+                // start the GPU slide cleanly on the next vsync so Frame 0 work
+                // never eats half the animation clock.
+                _pendingEnterForward = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted || !_pendingEnterForward) return;
+                  _pendingEnterForward = false;
+                  if (workspace.activeTab != null &&
+                      !MeowoMotion.reduce(context)) {
+                    _shellTransitionController.forward();
+                  }
+                });
+              } else {
+                _pendingEnterForward = false;
+                _shellTransitionController.forward();
+              }
             } else {
-              _shellTransitionController.reverseDuration = Duration(
-                milliseconds:
-                    _shellTransition == _ShellTransitionKind.closeDocument
-                        ? 170
-                        : (viewportWidth < 760 ? 200 : 180),
-              );
-              _shellTransitionController.reverse();
+              _pendingEnterForward = false;
+              if (_shellTransitionController.isDismissed) {
+                _tabsFlightActive = false;
+                _tabsSlotVisibility.visible = true;
+                _renderedEditorTab = null;
+                _renderedSecondaryTab = null;
+                _retireClosingEditorSnapshot();
+                workspace.releaseBackgroundTabResources();
+              } else {
+                _shellTransitionController.reverseDuration = Duration(
+                  milliseconds:
+                      _shellTransition == _ShellTransitionKind.closeDocument
+                          ? 170
+                          : (viewportWidth < 760 ? 200 : 190),
+                );
+                _shellTransitionController.reverse();
+              }
             }
           }
           _hadTabsInPreviousBuild = workspace.tabs.isNotEmpty;
@@ -1210,32 +1245,38 @@ class _MeowoShellState extends State<MeowoShell>
               editorSurface != null &&
               (currentTab != null || !_shellTransitionController.isDismissed);
 
-          final usePhoneParallaxSlide =
-              viewportWidth < 760 && !isCloseTransition && !useExitSnapshot;
+          // Use zero-FBO opaque horizontal parallax slide + hardware scissor
+          // clipping across BOTH phones and tablets (except Close-Last-Tab
+          // snapshot dismiss). This avoids full-screen OpacityLayer FBOs and
+          // cuts QHD+ tablet overdraw from ~3.5x down to 1.0x per frame.
+          final useOpaqueParallaxSlide =
+              !isCloseTransition && !useExitSnapshot;
           final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-          final libraryContent = KeyedSubtree(
-            key: _libraryRootKey,
-            child: _HomeWorkspaceHost(
-              workspace: workspace,
-              topTabsBar: libTabs,
-              wide: viewportWidth >= 760,
-              keyboardOpen: keyboardOpen,
+          final libraryContent = RepaintBoundary(
+            child: KeyedSubtree(
+              key: _libraryRootKey,
+              child: _HomeWorkspaceHost(
+                workspace: workspace,
+                topTabsBar: libTabs,
+                wide: viewportWidth >= 760,
+                keyboardOpen: keyboardOpen,
+              ),
             ),
           );
-          final Widget animatedLibrary = usePhoneParallaxSlide
+          final Widget animatedLibrary = useOpaqueParallaxSlide
               ? AnimatedBuilder(
                   animation: _shellCurve,
                   child: SlideTransition(
                     position: Tween<Offset>(
                       begin: Offset.zero,
-                      end: const Offset(-0.18, 0),
+                      end: Offset(viewportWidth < 760 ? -0.18 : -0.10, 0),
                     ).animate(_shellCurve),
                     child: libraryContent,
                   ),
                   builder: (context, child) {
                     // Hardware scissor-clip Library to the exact strip not yet
                     // covered by the opaque sliding Editor (0ms GPU cost,
-                    // cuts QHD+ overdraw in half during Enter/Return).
+                    // eliminates double-screen QHD+ overdraw on Enter/Return).
                     final exposedFraction =
                         (1.0 - _shellCurve.value).clamp(0.0, 1.0);
                     return ClipRect(
@@ -1247,13 +1288,7 @@ class _MeowoShellState extends State<MeowoShell>
                     );
                   },
                 )
-              : ScaleTransition(
-                  scale: Tween<double>(
-                    begin: 1.0,
-                    end: 0.982,
-                  ).animate(_shellCurve),
-                  child: libraryContent,
-                );
+              : libraryContent;
 
           return PopScope(
             canPop:
@@ -1299,37 +1334,12 @@ class _MeowoShellState extends State<MeowoShell>
                                   offstage: !showLibraryLayer,
                                   child: IgnorePointer(
                                     ignoring: currentTab != null,
-                                    // Zero-FBO Library layer: slides/scales
-                                    // directly without full-screen OpacityLayer
-                                    // FBO, darkened by a cheap translucent scrim.
                                     child: animatedLibrary,
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                          if (showLibraryLayer &&
-                              !_shellTransitionController.isDismissed)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: AnimatedBuilder(
-                                  animation: _shellCurve,
-                                  builder: (context, _) {
-                                    final a =
-                                        (_shellCurve.value * 0.14).clamp(
-                                          0.0,
-                                          0.14,
-                                        );
-                                    if (a <= 0.002) {
-                                      return const SizedBox.shrink();
-                                    }
-                                    return ColoredBox(
-                                      color: Colors.black.withValues(alpha: a),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
                           if (showEditorLayer)
                             ExcludeFocus(
                               excluding: currentTab == null,
@@ -1356,10 +1366,7 @@ class _MeowoShellState extends State<MeowoShell>
                                             child: editorSurface,
                                           ),
                                         )
-                                      : usePhoneParallaxSlide
-                                      // Zero-FBO, zero-readback native slide
-                                      // on narrow phones (60fps on Adreno 630).
-                                      ? SlideTransition(
+                                      : SlideTransition(
                                           position: Tween<Offset>(
                                             begin: const Offset(1.0, 0),
                                             end: Offset.zero,
@@ -1367,34 +1374,6 @@ class _MeowoShellState extends State<MeowoShell>
                                           child: RepaintBoundary(
                                             key: _editorRepaintKey,
                                             child: editorSurface,
-                                          ),
-                                        )
-                                      : FadeTransition(
-                                          opacity: isCloseTransition
-                                              ? _editorFadeClose
-                                              : _editorFadeEnter,
-                                          child: SlideTransition(
-                                            position: Tween<Offset>(
-                                              begin: Offset(
-                                                0,
-                                                isCloseTransition
-                                                    ? 0.045
-                                                    : 0.024,
-                                              ),
-                                              end: Offset.zero,
-                                            ).animate(_shellCurve),
-                                            child: ScaleTransition(
-                                              scale: Tween<double>(
-                                                begin: isCloseTransition
-                                                    ? 0.93
-                                                    : 0.968,
-                                                end: 1.0,
-                                              ).animate(_shellCurve),
-                                              child: RepaintBoundary(
-                                                key: _editorRepaintKey,
-                                                child: editorSurface,
-                                              ),
-                                            ),
                                           ),
                                         ),
                                 ),

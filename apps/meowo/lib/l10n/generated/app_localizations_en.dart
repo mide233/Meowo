@@ -1837,7 +1837,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get todoAddToMyDay => 'Add to My Day';
 
   @override
+  String get todoRemoveFromMyDay => 'Remove from My Day';
+
+  @override
   String get todoAddedToMyDay => 'Added to My Day';
+
+  @override
+  String get todoMarkComplete => 'Complete';
+
+  @override
+  String get todoMarkIncomplete => 'Reopen';
+
+  @override
+  String todoDeleteSelectedConfirm(int count) {
+    return 'Delete $count selected task(s) permanently?';
+  }
 
   @override
   String get todoAddDueDate => 'Add due date';
@@ -1963,6 +1977,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get memoDeleteConfirm =>
       'Delete this memo and all its attachments permanently?';
+
+  @override
+  String memoDeleteSelectedConfirm(int count) {
+    return 'Delete $count selected memo(s) and all their attachments permanently?';
+  }
 
   @override
   String get memoToday => 'Today';

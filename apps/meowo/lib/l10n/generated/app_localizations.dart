@@ -3458,11 +3458,35 @@ abstract class AppLocalizations {
   /// **'Add to My Day'**
   String get todoAddToMyDay;
 
+  /// No description provided for @todoRemoveFromMyDay.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from My Day'**
+  String get todoRemoveFromMyDay;
+
   /// No description provided for @todoAddedToMyDay.
   ///
   /// In en, this message translates to:
   /// **'Added to My Day'**
   String get todoAddedToMyDay;
+
+  /// No description provided for @todoMarkComplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Complete'**
+  String get todoMarkComplete;
+
+  /// No description provided for @todoMarkIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Reopen'**
+  String get todoMarkIncomplete;
+
+  /// No description provided for @todoDeleteSelectedConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {count} selected task(s) permanently?'**
+  String todoDeleteSelectedConfirm(int count);
 
   /// No description provided for @todoAddDueDate.
   ///
@@ -3703,6 +3727,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Delete this memo and all its attachments permanently?'**
   String get memoDeleteConfirm;
+
+  /// No description provided for @memoDeleteSelectedConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {count} selected memo(s) and all their attachments permanently?'**
+  String memoDeleteSelectedConfirm(int count);
 
   /// No description provided for @memoToday.
   ///

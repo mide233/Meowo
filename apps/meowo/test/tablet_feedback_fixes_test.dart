@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/app/meowo_app.dart';
@@ -9,6 +12,7 @@ import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/editor_panels.dart';
 import 'package:meowo/features/editor/excerpt_capture_sheet.dart';
 import 'package:meowo/features/editor/reader_page_labels.dart';
+import 'package:meowo/features/memo/memo_controller.dart';
 import 'package:meowo/features/memo/memo_screen.dart';
 import 'package:meowo/features/memo/memo_sketch_sheet.dart';
 import 'package:meowo/l10n/count_text.dart';
@@ -623,6 +627,150 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('memo-sketch-close')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('memo-sketch-canvas')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Memo thumbnails decode & render RawImage, right-swipe deletes, deep-link locates memo, My Day clears, and Todo/Memo multi-select batching work',
+      (tester) async {
+        setTestSurface(tester, const Size(1280, 800));
+        final harness = await tester.runAsync(createHarness);
+        addTearDown(() async => harness!.dispose());
+        final workspace = harness!.workspace;
+
+        // 1. Real 1x1 PNG uploaded into a Memo must decode cleanly without
+        // ImmutableBuffer double-dispose and render RawImage in MemoImageThumbTile.
+        final pngBytes = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        );
+        late MemoItemModel imgMemo;
+        late MemoItemModel secondMemo;
+        late TodoItemModel t1;
+        late TodoItemModel t2;
+        await tester.runAsync(() async {
+          final pngFile = File('${harness.dir.path}/tiny.png');
+          await pngFile.writeAsBytes(pngBytes, flush: true);
+
+          imgMemo = await workspace.memoController.sendMemo(
+            basicMarkdown: 'Memo with real photo',
+            attachments: [
+              StagedMemoAttachment(
+                picked: PickedFile(
+                  path: pngFile.path,
+                  name: 'tiny.png',
+                  mime: 'image/png',
+                  size: pngBytes.length,
+                ),
+                isImage: true,
+              ),
+            ],
+          );
+          secondMemo = await workspace.memoController.sendMemo(
+            basicMarkdown: 'Second memo #pinned_test',
+          );
+          workspace.memoController.togglePinned(secondMemo);
+
+          // 2. Verify TodoController.toggleMyDay removes task from My Day and persists.
+          final list = workspace.todoController.createList(name: 'Projects');
+          t1 = workspace.todoController.addTask(
+            title: 'Daily Standup',
+            myDayDate: workspace.todoController.today,
+            listId: list.id,
+          );
+          t2 = workspace.todoController.addTask(
+            title: 'Write Docs',
+            myDayDate: workspace.todoController.today,
+          );
+        });
+        expect(t1.isInMyDay(workspace.todoController.today), isTrue);
+        final removedMyDay = workspace.todoController.toggleMyDay(t1);
+        expect(removedMyDay.isInMyDay(workspace.todoController.today), isFalse);
+        workspace.todoController.refresh();
+        expect(
+          workspace.todoController.itemById(t1.id)?.isInMyDay(
+            workspace.todoController.today,
+          ),
+          isFalse,
+        );
+
+        // 3. Pump full app and verify Memo thumbnail renders RawImage + right-swipe is Delete.
+        workspace.setHomeSection(HomeSection.memo);
+        await tester.pumpWidget(MeowoApp(workspace: workspace));
+        await tester.pumpAndSettle();
+
+        expect(imgMemo.basicImages, hasLength(1));
+        expect(find.byType(MemoImageThumbTile), findsOneWidget);
+        final notifier = workspace.memoController.thumbNotifierFor(
+          imgMemo.documentId,
+          imgMemo.basicAssets.first.assetId,
+        );
+        // Pump real async frames + FakeAsync microtasks for native worker extraction + codec decode.
+        for (var i = 0; i < 40 && notifier.value == null; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(notifier.value, isNotNull);
+        expect(
+          find.descendant(
+            of: find.byType(MemoImageThumbTile),
+            matching: find.byType(RawImage),
+          ),
+          findsOneWidget,
+        );
+
+        // Right-swipe action (startAction) on Memo tile must be Delete (errorContainer).
+        final swipeTile = tester.widget<MeowoSwipeActionTile>(
+          find.byKey(ValueKey('memo-swipe-${imgMemo.id}')),
+        );
+        expect(swipeTile.startAction, isNotNull);
+        expect(swipeTile.startAction!.icon, Icons.delete_outline);
+
+        // 4. Deep-link to imgMemo while pinnedOnly filter hides it -> clears filter & reveals imgMemo.
+        workspace.memoController.setPinnedOnly(true);
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('memo-bubble-${imgMemo.id}')), findsNothing);
+
+        final jumped = await workspace.openSourceRef(
+          SourceRef(memoId: imgMemo.id, documentTitle: 'Memo'),
+        );
+        expect(jumped, isTrue);
+        await tester.pumpAndSettle();
+        expect(workspace.memoController.pinnedOnly, isFalse);
+        expect(
+          find.byKey(ValueKey('memo-bubble-${imgMemo.id}')),
+          findsOneWidget,
+        );
+
+        // 5. Memo multi-select & batch pin.
+        await tester.tap(find.byKey(const ValueKey('memo-select-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('memo-batch-bar')), findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('memo-bubble-${imgMemo.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('memo-batch-pin')));
+        await tester.pumpAndSettle();
+        expect(workspace.memoController.memoById(imgMemo.id)?.pinned, isTrue);
+
+        // 6. Todo multi-select & batch remove from My Day.
+        workspace.setHomeSection(HomeSection.todo);
+        workspace.todoController.selectSmartFilter(TodoSmartFilter.all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('todo-select-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('todo-batch-bar')), findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('todo-item-${t2.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('todo-batch-myday')));
+        await tester.pumpAndSettle();
+        expect(
+          workspace.todoController.itemById(t2.id)?.isInMyDay(
+            workspace.todoController.today,
+          ),
+          isFalse,
+        );
         expect(tester.takeException(), isNull);
       },
     );

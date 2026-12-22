@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -45,6 +46,51 @@ class MemoController extends ChangeNotifier {
   List<MemoTagCount> tags = const [];
   int total = 0;
   bool hasMore = false;
+  String? _pendingFocusMemoId;
+  int _focusGeneration = 0;
+
+  String? get pendingFocusMemoId => _pendingFocusMemoId;
+  int get focusGeneration => _focusGeneration;
+
+  /// Requests that the Memo timeline scroll to and highlight [memoId].
+  void focusMemo(String memoId) {
+    if (_disposed || memoId.trim().isEmpty) return;
+    _pendingFocusMemoId = memoId.trim();
+    _focusGeneration++;
+    _notify();
+  }
+
+  /// Consumes and clears the currently queued focus target, if any.
+  String? consumePendingFocusMemoId() {
+    final target = _pendingFocusMemoId;
+    _pendingFocusMemoId = null;
+    return target;
+  }
+
+  /// Ensures [memoId] is present in [memos], clearing incompatible active
+  /// filters and paginating older memos when necessary.
+  Future<bool> revealMemo(String memoId) async {
+    if (_disposed) return false;
+    if (!_initialized) {
+      refresh();
+    }
+    if (memoById(memoId) != null) return true;
+    if (query.isNotEmpty || selectedTag != null || pinnedOnly) {
+      query = '';
+      selectedTag = null;
+      pinnedOnly = false;
+      refresh();
+      if (memoById(memoId) != null) return true;
+    }
+    var pagesLoaded = 0;
+    while (!_disposed && memoById(memoId) == null && hasMore && pagesLoaded < 25) {
+      final beforeCount = memos.length;
+      await loadMoreOlder();
+      pagesLoaded++;
+      if (memos.length <= beforeCount) break;
+    }
+    return !_disposed && memoById(memoId) != null;
+  }
 
   // Bounded LRU cache of decoded image thumbnails extracted to temp files
   // via streaming file-path decoding (ImmutableBuffer.fromFilePath).
@@ -531,17 +577,33 @@ class MemoController extends ChangeNotifier {
       );
       final filePath = extracted.path.isNotEmpty ? extracted.path : target;
       final buffer = await ui.ImmutableBuffer.fromFilePath(filePath);
+      ui.ImageDescriptor? descriptor;
       ui.Codec? codec;
       ui.FrameInfo? frame;
       try {
-        codec = await ui.instantiateImageCodecFromBuffer(
-          buffer,
-          targetWidth: 720,
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
+        final iw = descriptor.width;
+        final ih = descriptor.height;
+        if (iw <= 0 || ih <= 0) {
+          throw StateError('Invalid image dimensions');
+        }
+        int? targetW;
+        int? targetH;
+        const maxSide = 720;
+        if (iw > maxSide || ih > maxSide) {
+          final scale = maxSide / math.max(iw, ih);
+          targetW = math.max(1, (iw * scale).round());
+          targetH = math.max(1, (ih * scale).round());
+        }
+        codec = await descriptor.instantiateCodec(
+          targetWidth: targetW,
+          targetHeight: targetH,
         );
         frame = await codec.getNextFrame();
       } finally {
-        buffer.dispose();
         codec?.dispose();
+        descriptor?.dispose();
+        buffer.dispose();
       }
       if (_disposed) {
         frame.image.dispose();
@@ -556,7 +618,10 @@ class MemoController extends ChangeNotifier {
         _pruneThumbNotifier(oldest);
         _retireImage(evicted);
       }
-    } catch (_) {
+    } catch (e, st) {
+      if (kDebugMode) {
+        debugPrint('MemoController._loadThumb failed for $key: $e\n$st');
+      }
       _failedThumbs.add(key);
     } finally {
       _loadingThumbs.remove(key);
@@ -574,15 +639,43 @@ class MemoController extends ChangeNotifier {
     final target = memoById(id);
     repository.deleteMemo(id);
     if (target != null) {
-      final prefix = '${target.documentId}:';
-      final removeKeys =
-          _thumbs.keys.where((k) => k.startsWith(prefix)).toList();
-      for (final k in removeKeys) {
-        _pruneThumbNotifier(k);
-        _retireImage(_thumbs.remove(k));
-      }
+      _evictMemoThumbs(target.documentId);
     }
     refresh();
+  }
+
+  void _evictMemoThumbs(String documentId) {
+    final prefix = '$documentId:';
+    final removeKeys =
+        _thumbs.keys.where((k) => k.startsWith(prefix)).toList();
+    for (final k in removeKeys) {
+      _pruneThumbNotifier(k);
+      _retireImage(_thumbs.remove(k));
+    }
+  }
+
+  void batchSetPinned(Iterable<String> ids, bool pinned) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final existing = memoById(id);
+      if (existing != null && existing.pinned == pinned) continue;
+      repository.updateMemo(id: id, pinned: pinned);
+      mutated = true;
+    }
+    if (mutated) refresh();
+  }
+
+  void batchDelete(Iterable<String> ids) {
+    if (_disposed || readOnly) return;
+    var mutated = false;
+    for (final id in ids) {
+      final target = memoById(id);
+      repository.deleteMemo(id);
+      if (target != null) _evictMemoThumbs(target.documentId);
+      mutated = true;
+    }
+    if (mutated) refresh();
   }
 
   ({String id, String title}) promoteMemoToNote(

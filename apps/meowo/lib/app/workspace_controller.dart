@@ -2156,6 +2156,7 @@ class WorkspaceController extends ChangeNotifier {
         }
         if (activeTab != null) return false;
       }
+      memoController.focusMemo(ref.memoId!);
       setHomeSection(HomeSection.memo);
       return true;
     }

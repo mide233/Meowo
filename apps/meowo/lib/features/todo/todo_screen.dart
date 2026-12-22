@@ -61,6 +61,8 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   bool _quickMyDay = false;
   String? _quickDueDate;
   String? _selectedTaskId;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = {};
   late String _lastObservedDay;
   bool get _showEmbeddedView => todo.showEmbeddedTasks;
   set _showEmbeddedView(bool value) => todo.setShowEmbeddedTasks(value);
@@ -1486,30 +1488,53 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     TodoItemModel item, {
     required String today,
     required bool inlineDetail,
+    bool allowLongPressSelect = true,
   }) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final isMultiSelected = _selectionMode && _selectedIds.contains(item.id);
     final tile = _TodoTaskTile(
       key: ValueKey('todo-item-${item.id}'),
       item: item,
       today: today,
       list: item.listId != null ? todo.listById(item.listId) : null,
-      selected: inlineDetail && _selectedTaskId == item.id,
+      selected: inlineDetail && !_selectionMode && _selectedTaskId == item.id,
+      multiSelectMode: _selectionMode,
+      multiSelected: isMultiSelected,
       readOnly: todo.readOnly,
-      onTap: () => _openTaskDetail(item, inlineDetail: inlineDetail),
+      onTap: _selectionMode
+          ? () => _toggleSelectTask(item.id)
+          : () => _openTaskDetail(item, inlineDetail: inlineDetail),
+      onLongPress: (todo.readOnly || !allowLongPressSelect)
+          ? null
+          : () {
+              if (!_selectionMode) {
+                _enterSelectionMode(item.id);
+              } else {
+                _toggleSelectTask(item.id);
+              }
+            },
       onToggleComplete: () {
+        if (_selectionMode) {
+          _toggleSelectTask(item.id);
+          return;
+        }
         unawaited(HapticFeedback.selectionClick());
         unawaited(_guard(() => todo.toggleCompleted(item)));
       },
       onToggleImportant: () {
+        if (_selectionMode) {
+          _toggleSelectTask(item.id);
+          return;
+        }
         unawaited(HapticFeedback.selectionClick());
         unawaited(_guard(() => todo.toggleImportant(item)));
       },
-      onOpenSourceRef: item.sourceRef != null
+      onOpenSourceRef: (!_selectionMode && item.sourceRef != null)
           ? () => unawaited(_openSourceRef(item.sourceRef!))
           : null,
     );
-    if (todo.readOnly) {
+    if (todo.readOnly || _selectionMode) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: tile,
@@ -1556,6 +1581,322 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _enterSelectionMode([String? initialId]) {
+    if (todo.readOnly || _showEmbeddedView) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _selectionMode = true;
+      _selectedTaskId = null;
+      if (initialId != null) _selectedIds.add(initialId);
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (!_selectionMode && _selectedIds.isEmpty) return;
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectTask(String id) {
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      if (!_selectedIds.remove(id)) {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  Future<void> _confirmBatchDeleteTasks(List<TodoItemModel> selected) async {
+    if (selected.isEmpty) return;
+    final l10n = context.l10n;
+    final ok = await showMeowoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.todoDeleteTask),
+        content: Text(l10n.todoDeleteSelectedConfirm(selected.length)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _guard(() {
+      final ids = selected.map((i) => i.id).toList(growable: false);
+      todo.batchDelete(ids);
+      if (_selectedTaskId != null && ids.contains(_selectedTaskId)) {
+        _selectedTaskId = null;
+      }
+      _exitSelectionMode();
+    });
+  }
+
+  Future<void> _showBatchMoveListSheet(List<TodoItemModel> selected) async {
+    if (selected.isEmpty) return;
+    final l10n = context.l10n;
+    const clearSentinel = '__meowo_default_tasks_list__';
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                child: Text(
+                  l10n.todoMoveToList,
+                  style: Theme.of(sheetCtx)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    ListTile(
+                      key: const ValueKey('todo-batch-move-default'),
+                      leading: const Icon(Icons.home_outlined),
+                      title: Text(l10n.todoTasks),
+                      onTap: () => Navigator.of(sheetCtx).pop(clearSentinel),
+                    ),
+                    for (final list in todo.lists)
+                      ListTile(
+                        key: ValueKey('todo-batch-move-${list.id}'),
+                        leading: Icon(
+                          Icons.list_rounded,
+                          color: list.color != null ? Color(list.color!) : null,
+                        ),
+                        title: Text(
+                          list.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => Navigator.of(sheetCtx).pop(list.id),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _guard(() {
+      todo.batchMoveToList(
+        selected.map((i) => i.id),
+        picked == clearSentinel ? null : picked,
+      );
+      _exitSelectionMode();
+    });
+  }
+
+  Widget _buildSelectionHeaderBar(
+    BuildContext context, {
+    required List<TodoItemModel> allVisible,
+    required List<TodoItemModel> selectedItems,
+    required bool wide,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final allSelected =
+        allVisible.isNotEmpty && selectedItems.length == allVisible.length;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 14, 2, wide ? 28 : 14, 6),
+      child: Container(
+        key: const ValueKey('todo-selection-header'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          border: Border.all(
+            color: scheme.primary.withValues(alpha: 0.35),
+            width: 0.85,
+          ),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              key: const ValueKey('todo-select-close'),
+              tooltip: l10n.close,
+              visualDensity: VisualDensity.compact,
+              onPressed: _exitSelectionMode,
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                l10n.selectedCount(selectedItems.length),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: MeowoType.labelStyle(
+                  scheme.onSurface,
+                  weight: FontWeight.w600,
+                  tabularFigures: true,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('todo-select-all'),
+              onPressed: allVisible.isEmpty
+                  ? null
+                  : () {
+                      setState(() {
+                        if (allSelected) {
+                          _selectedIds.clear();
+                        } else {
+                          _selectedIds
+                            ..clear()
+                            ..addAll(allVisible.map((i) => i.id));
+                        }
+                      });
+                    },
+              child: Text(allSelected ? l10n.clearSelection : l10n.selectAll),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(
+    BuildContext context, {
+    required List<TodoItemModel> selectedItems,
+    required String today,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final hasSelection = selectedItems.isNotEmpty;
+    final shouldComplete = selectedItems.any((i) => !i.completed);
+    final shouldImportant = selectedItems.any((i) => !i.important);
+    final shouldAddMyDay = selectedItems.any((i) => !i.isInMyDay(today));
+
+    Widget actionBtn({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required VoidCallback? onPressed,
+      bool destructive = false,
+    }) {
+      final fg = destructive ? scheme.error : scheme.onSurface;
+      return TextButton.icon(
+        key: key,
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: fg,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        ),
+        icon: Icon(icon, size: MeowoIconSize.sm),
+        label: Text(label),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: Container(
+        key: const ValueKey('todo-batch-bar'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: MeowoSurface.cardColor(scheme),
+          borderRadius: BorderRadius.circular(20),
+          border: MeowoSurface.hairlineBorder(context, strong: true),
+          boxShadow: MeowoSurface.elevatedShadows(context),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              actionBtn(
+                key: const ValueKey('todo-batch-complete'),
+                icon: shouldComplete
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.radio_button_unchecked,
+                label: shouldComplete
+                    ? l10n.todoMarkComplete
+                    : l10n.todoMarkIncomplete,
+                onPressed: !hasSelection
+                    ? null
+                    : () => _guard(() {
+                        todo.batchSetCompleted(
+                          selectedItems.map((i) => i.id),
+                          shouldComplete,
+                        );
+                        _exitSelectionMode();
+                      }),
+              ),
+              actionBtn(
+                key: const ValueKey('todo-batch-important'),
+                icon: shouldImportant ? Icons.star_rounded : Icons.star_outline,
+                label: l10n.todoImportant,
+                onPressed: !hasSelection
+                    ? null
+                    : () => _guard(() {
+                        todo.batchSetImportant(
+                          selectedItems.map((i) => i.id),
+                          shouldImportant,
+                        );
+                        _exitSelectionMode();
+                      }),
+              ),
+              actionBtn(
+                key: const ValueKey('todo-batch-myday'),
+                icon: Icons.wb_sunny_outlined,
+                label: shouldAddMyDay
+                    ? l10n.todoAddToMyDay
+                    : l10n.todoRemoveFromMyDay,
+                onPressed: !hasSelection
+                    ? null
+                    : () => _guard(() {
+                        todo.batchSetMyDay(
+                          selectedItems.map((i) => i.id),
+                          shouldAddMyDay,
+                        );
+                        _exitSelectionMode();
+                      }),
+              ),
+              actionBtn(
+                key: const ValueKey('todo-batch-move'),
+                icon: Icons.drive_file_move_outlined,
+                label: l10n.todoMoveToList,
+                onPressed: !hasSelection
+                    ? null
+                    : () => unawaited(_showBatchMoveListSheet(selectedItems)),
+              ),
+              actionBtn(
+                key: const ValueKey('todo-batch-delete'),
+                icon: Icons.delete_outline,
+                label: l10n.delete,
+                destructive: true,
+                onPressed: !hasSelection
+                    ? null
+                    : () => unawaited(_confirmBatchDeleteTasks(selectedItems)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMainColumn(
     BuildContext context, {
     required bool wide,
@@ -1582,6 +1923,16 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final displayTotalCount = _showEmbeddedView
         ? visibleEmbedded.length
         : (active.length + completed.length);
+    final allVisibleTasks = _showEmbeddedView
+        ? const <TodoItemModel>[]
+        : [...active, if (todo.showCompleted) ...completed];
+    final effectiveSelectionMode = _selectionMode && !_showEmbeddedView;
+    final selectedTasks = effectiveSelectionMode
+        ? [
+            for (final item in allVisibleTasks)
+              if (_selectedIds.contains(item.id)) item,
+          ]
+        : const <TodoItemModel>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1617,6 +1968,25 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+                if (!todo.readOnly &&
+                    !_showEmbeddedView &&
+                    displayTotalCount > 0) ...[
+                  IconButton(
+                    key: const ValueKey('todo-select-toggle'),
+                    tooltip: effectiveSelectionMode ? l10n.close : l10n.select,
+                    onPressed: effectiveSelectionMode
+                        ? _exitSelectionMode
+                        : _enterSelectionMode,
+                    icon: Icon(
+                      effectiveSelectionMode
+                          ? Icons.close_rounded
+                          : Icons.checklist_rounded,
+                      size: MeowoIconSize.md,
+                      color: effectiveSelectionMode ? scheme.primary : null,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 _buildCompletionRing(
                   context,
                   completedCount: displayCompletedCount,
@@ -1749,6 +2119,27 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(width: 4),
                 ],
+                if (!todo.readOnly &&
+                    !_showEmbeddedView &&
+                    displayTotalCount > 0) ...[
+                  IconButton(
+                    key: const ValueKey('todo-select-toggle'),
+                    tooltip: effectiveSelectionMode ? l10n.close : l10n.select,
+                    constraints: MeowoControl.toolbarIconConstraints,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: effectiveSelectionMode
+                        ? _exitSelectionMode
+                        : _enterSelectionMode,
+                    icon: Icon(
+                      effectiveSelectionMode
+                          ? Icons.close_rounded
+                          : Icons.checklist_rounded,
+                      size: MeowoIconSize.md,
+                      color: effectiveSelectionMode ? scheme.primary : null,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 _buildCompletionRing(
                   context,
                   completedCount: displayCompletedCount,
@@ -1791,6 +2182,13 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           _buildCompactFilterStrip(context),
           const SizedBox(height: 6),
         ],
+        if (effectiveSelectionMode)
+          _buildSelectionHeaderBar(
+            context,
+            allVisible: allVisibleTasks,
+            selectedItems: selectedTasks,
+            wide: wide,
+          ),
         Expanded(
           child: _showEmbeddedView
               ? _buildEmbeddedTasksBody(
@@ -1840,6 +2238,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
               : CustomScrollView(
                   slivers: [
                     if (!todo.readOnly &&
+                        !effectiveSelectionMode &&
                         todo.query.isEmpty &&
                         todo.filter != TodoSmartFilter.planned &&
                         active.length > 1)
@@ -1878,6 +2277,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                                 item,
                                 today: today,
                                 inlineDetail: inlineDetail,
+                                allowLongPressSelect: false,
                               ),
                             );
                           },
@@ -1984,7 +2384,14 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                   ],
                 ),
         ),
-        if (!_showEmbeddedView) _buildQuickAddBar(context),
+        if (effectiveSelectionMode)
+          _buildBatchActionBar(
+            context,
+            selectedItems: selectedTasks,
+            today: today,
+          )
+        else if (!_showEmbeddedView)
+          _buildQuickAddBar(context),
       ],
     );
   }
@@ -2195,8 +2602,11 @@ class _TodoTaskTile extends StatelessWidget {
     required this.item,
     required this.today,
     required this.selected,
+    this.multiSelectMode = false,
+    this.multiSelected = false,
     required this.readOnly,
     required this.onTap,
+    this.onLongPress,
     required this.onToggleComplete,
     required this.onToggleImportant,
     this.onOpenSourceRef,
@@ -2207,8 +2617,11 @@ class _TodoTaskTile extends StatelessWidget {
   final String today;
   final TodoListModel? list;
   final bool selected;
+  final bool multiSelectMode;
+  final bool multiSelected;
   final bool readOnly;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback onToggleComplete;
   final VoidCallback onToggleImportant;
   final VoidCallback? onOpenSourceRef;
@@ -2219,6 +2632,7 @@ class _TodoTaskTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final overdue = item.isOverdue(today);
     final dueToday = item.isDueToday(today);
+    final highlighted = selected || multiSelected;
     final hasMeta =
         list != null ||
         item.isInMyDay(today) ||
@@ -2230,27 +2644,42 @@ class _TodoTaskTile extends StatelessWidget {
 
     return MeowoPressScale(
       child: Material(
-        color: selected
+        color: highlighted
             ? scheme.primaryContainer.withValues(alpha: 0.36)
             : MeowoSurface.cardColor(scheme),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(MeowoRadius.md),
           side: BorderSide(
-            color: selected
+            color: highlighted
                 ? scheme.primary
                 : MeowoSurface.dividerColor(scheme),
-            width: selected ? 1.4 : 0.75,
+            width: highlighted ? 1.4 : 0.75,
           ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Semantics(
+                if (multiSelectMode)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      multiSelected
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                      size: 20,
+                      color: multiSelected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  )
+                else
+                  Semantics(
                   button: true,
                   checked: item.completed,
                   label: item.title,
