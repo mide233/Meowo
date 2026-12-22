@@ -408,6 +408,18 @@ Future<void> openFileWithSystem({required String path, required String mime}) as
     }
     return;
   }
+  if (Platform.isWindows) {
+    try {
+      await Process.start(
+        'cmd',
+        ['/c', 'start', '', path],
+        mode: ProcessStartMode.detached,
+      );
+    } on ProcessException catch (error) {
+      throw MeowoException('attachment_open_failed', error.message);
+    }
+    return;
+  }
   throw MeowoException(
     'attachment_open_unsupported',
     'Opening attachments is not supported on this platform yet.',

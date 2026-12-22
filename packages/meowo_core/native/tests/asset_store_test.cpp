@@ -71,9 +71,26 @@ TEST(AssetStore, StreamsLargeAssetAndExtractsByteForByte) {
   EXPECT_EQ(asset["size"].get<int64_t>(), static_cast<int64_t>(fs::file_size(source)));
   EXPECT_EQ(asset["kind"], "attachment");
   const std::string asset_id = asset["id"];
+  EXPECT_EQ(asset_id.size(), 64u);
+  expect_blob_matches_file(temp.path, asset_id, source);
 
-  expect_asset_matches_file(temp.path / "documents" / (id + ".meowo"), asset_id, source);
+  // Content-addressed BlobStore deduplicates identical uploads in O(1).
+  const json dup = core.call({{"op", "add_asset_file"},
+                              {"documentId", id},
+                              {"sourcePath", source.string()},
+                              {"name", "big-copy.bin"},
+                              {"mime", "application/octet-stream"},
+                              {"kind", "attachment"}});
+  EXPECT_EQ(dup["id"], asset_id);
+  EXPECT_EQ(dup["deduplicated"], true);
 
+  const fs::path missing_dir_target = temp.path / "no_such_cache" / "extracted.bin";
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
+                               {"assetId", asset_id},
+                               {"targetPath", missing_dir_target.string()}}),
+                    "target_directory_missing");
+
+  fs::create_directories(temp.path / "cache");
   const fs::path extracted = temp.path / "cache" / "extracted.bin";
   const json out = core.call({{"op", "extract_asset"}, {"documentId", id},
                               {"assetId", asset_id}, {"targetPath", extracted.string()}});
@@ -83,19 +100,22 @@ TEST(AssetStore, StreamsLargeAssetAndExtractsByteForByte) {
   EXPECT_TRUE(files_equal(source, extracted));
 
   const json info = core.call({{"op", "asset_info"}, {"documentId", id}, {"assetId", asset_id}});
-  EXPECT_EQ(info["name"], "big.bin");
-  const json listed = core.call({{"op", "list_assets"}, {"documentId", id}});
-  ASSERT_EQ(listed["assets"].size(), 1u);
-  EXPECT_EQ(listed["assets"][0]["referenced"], false);
+  EXPECT_EQ(info["id"], asset_id);
+  EXPECT_EQ(info["sha256"], asset_id);
+  EXPECT_EQ(info["kind"], "attachment");
+  EXPECT_EQ(info["localState"], "local");
+  EXPECT_EQ(info["size"].get<int64_t>(), asset["size"].get<int64_t>());
 
-  EXPECT_EQ(core.call({{"op", "search"}, {"query", "big.bin"}})["items"].size(), 1u);
-  core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}});
+  // Unreferenced workspace blobs do not appear in per-document list_assets until attached.
   EXPECT_TRUE(core.call({{"op", "list_assets"}, {"documentId", id}})["assets"].empty());
+
+  core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}});
+  EXPECT_FALSE(fs::exists(temp.path / "blobs" / asset_id.substr(0, 2) / asset_id));
   EXPECT_CORE_ERROR(core.call({{"op", "asset_info"}, {"documentId", id}, {"assetId", asset_id}}),
                     "asset_not_found");
 }
 
-TEST(AssetStore, ProtectsReferencedAssetsIncludingMarkdownLinks) {
+TEST(AssetStore, ProtectsReferencedAssetsAcrossElementsAndMemos) {
   TempDir temp;
   Core core(temp.path);
   const std::string id = create_doc(core);
@@ -123,32 +143,36 @@ TEST(AssetStore, ProtectsReferencedAssetsIncludingMarkdownLinks) {
                             {"opacity", 1.0}}}}})}});
   const json listed = core.call({{"op", "list_assets"}, {"documentId", id}});
   ASSERT_EQ(listed["assets"].size(), 1u);
+  EXPECT_EQ(listed["assets"][0]["id"], asset_id);
   EXPECT_EQ(listed["assets"][0]["referenced"], true);
   EXPECT_EQ(listed["assets"][0]["referenceCount"], 1);
   EXPECT_EQ(listed["assets"][0]["references"][0]["pageIndex"], 0);
   EXPECT_EQ(listed["assets"][0]["references"][0]["type"], "attachment");
+  EXPECT_EQ(core.call({{"op", "search"}, {"query", "note.txt"}})["items"].size(), 1u);
   EXPECT_CORE_ERROR(core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}}),
                     "asset_in_use");
 
   core.call({{"op", "save_document"}, {"documentId", id},
              {"deleteElements", json::array({"att-1"})}});
-  // Add a text element that links to the asset in Markdown; that also counts.
-  core.call({{"op", "save_document"},
-             {"documentId", id},
-             {"upsertElements", json::array({json{
-                  {"id", "txt-link"}, {"layerId", layer}, {"index", 0},
-                  {"data", {{"id", "txt-link"}, {"type", "text"}, {"x", 10.0}, {"y", 10.0},
-                            {"w", 200.0}, {"h", 60.0},
-                            {"markdown", "see [file](meowo://asset/" + asset_id + ")"}}}}})}});
-  const json linked = core.call({{"op", "list_assets"}, {"documentId", id}});
-  EXPECT_EQ(linked["assets"][0]["references"][0]["type"], "markdown");
+  // Referencing the same blob from a memo also protects it from deletion.
+  const json memo = core.call({{"op", "create_memo"},
+                               {"basicMarkdown", "memo with attachment"},
+                               {"basicAssets",
+                                json::array({{{"assetId", asset_id},
+                                              {"name", "note.txt"},
+                                              {"mime", "text/plain"},
+                                              {"size", 5},
+                                              {"isImage", false}}})}});
+  const std::string memo_id = memo["memo"]["id"];
   EXPECT_CORE_ERROR(core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}}),
                     "asset_in_use");
 
-  core.call({{"op", "save_document"}, {"documentId", id},
-             {"deleteElements", json::array({"txt-link"})}});
+  // Detach from memo, then delete_asset succeeds and removes the blob cleanly.
+  core.call({{"op", "update_memo"}, {"id", memo_id}, {"basicAssets", json::array()}});
   core.call({{"op", "delete_asset"}, {"documentId", id}, {"assetId", asset_id}});
   EXPECT_TRUE(core.call({{"op", "list_assets"}, {"documentId", id}})["assets"].empty());
+  EXPECT_CORE_ERROR(core.call({{"op", "asset_info"}, {"assetId", asset_id}}),
+                    "asset_not_found");
 }
 
 TEST(AssetStore, RejectsOversizedFilesBeforeStreaming) {
@@ -178,15 +202,15 @@ TEST(AssetStore, RejectsDirectoriesFifosAndDevicesAsSources) {
   fs::create_directories(dir);
   EXPECT_CORE_ERROR(core.call({{"op", "add_asset_file"}, {"documentId", id},
                                {"sourcePath", dir.string()}}),
-                    "file_unreadable");
+                    "file_not_found");
   const fs::path fifo = temp.path / "pipe.txt";
   ASSERT_EQ(::mkfifo(fifo.string().c_str(), 0644), 0);
   EXPECT_CORE_ERROR(core.call({{"op", "add_asset_file"}, {"documentId", id},
                                {"sourcePath", fifo.string()}}),
-                    "file_unreadable");
+                    "file_not_found");
   EXPECT_CORE_ERROR(core.call({{"op", "add_asset_file"}, {"documentId", id},
                                {"sourcePath", "/dev/null"}}),
-                    "file_unreadable");
+                    "file_not_found");
   EXPECT_TRUE(core.call({{"op", "list_assets"}, {"documentId", id}})["assets"].empty());
 
   const fs::path empty = temp.path / "empty.bin";
@@ -211,7 +235,7 @@ TEST(AssetStore, ExtractPreservesExistingTargetAndRejectsSpecialTargets) {
   fs::create_directories(empty_dir);
   EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
                                {"assetId", aid}, {"targetPath", empty_dir.string()}}),
-                    "file_write_failed");
+                    "target_exists");
   EXPECT_TRUE(fs::is_directory(empty_dir));
 
   const fs::path victim = temp.path / "victim.txt";
@@ -220,17 +244,21 @@ TEST(AssetStore, ExtractPreservesExistingTargetAndRejectsSpecialTargets) {
   fs::create_symlink(victim, link);
   EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
                                {"assetId", aid}, {"targetPath", link.string()}}),
-                    "file_write_failed");
+                    "target_exists");
   EXPECT_TRUE(fs::is_symlink(link));
   EXPECT_EQ(fs::file_size(victim), 6u);
 
   const fs::path target = temp.path / "preserve_target.bin";
   write_binary_file(target, "OLD");
-  const fs::path doc_path = temp.path / "documents" / (id + ".meowo");
-  set_asset_size_metadata(doc_path, aid, static_cast<int64_t>(asset["size"].get<int64_t>()) + 5);
   EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
                                {"assetId", aid}, {"targetPath", target.string()}}),
-                    "asset_corrupt");
+                    "target_exists");
+  // Removing the on-disk blob file behind SQLite's back fails cleanly and preserves target.
+  fs::remove(temp.path / "blobs" / aid.substr(0, 2) / aid);
+  EXPECT_CORE_ERROR(core.call({{"op", "extract_asset"}, {"documentId", id},
+                               {"assetId", aid}, {"targetPath", target.string()},
+                               {"overwrite", true}}),
+                    "asset_not_found");
   std::ifstream kept(target, std::ios::binary);
   std::string kept_bytes((std::istreambuf_iterator<char>(kept)),
                          std::istreambuf_iterator<char>());
@@ -254,18 +282,21 @@ TEST(AssetStore, DeleteAssetReferenceCheckIsAtomicWithConcurrentWriter) {
   const json asset = core.call({{"op", "add_asset_file"}, {"documentId", id},
                                 {"sourcePath", source.string()}, {"kind", "attachment"}});
   const std::string aid = asset["id"];
-  const fs::path doc_path = temp.path / "documents" / (id + ".meowo");
+  const fs::path ws_path = temp.path / "workspace.sqlite";
 
   sqlite3* writer = nullptr;
-  ASSERT_EQ(sqlite3_open(doc_path.string().c_str(), &writer), SQLITE_OK);
+  ASSERT_EQ(sqlite3_open(ws_path.string().c_str(), &writer), SQLITE_OK);
   ASSERT_EQ(sqlite3_exec(writer, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr),
             SQLITE_OK);
   ASSERT_EQ(sqlite3_exec(writer, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr), SQLITE_OK);
   sqlite3_stmt* insert = nullptr;
   ASSERT_EQ(sqlite3_prepare_v2(
                 writer,
-                "INSERT INTO elements(id,layer_id,element_index,kind,data_json) "
-                "VALUES('race-elem',?,0,'attachment',?);",
+                "INSERT INTO elements(id,layer_id,page_id,document_id,sort_key,"
+                "element_index,kind,data_json,blob_sha256,plain_text,updated_at,"
+                "hlc,local_seq,deleted_at) "
+                "VALUES('race-elem',?,?,?,'a00000',0,'attachment',?,?,'race.bin',"
+                "1,'0-0-dev',999,NULL);",
                 -1, &insert, nullptr),
             SQLITE_OK);
   const std::string data_json =
@@ -274,7 +305,10 @@ TEST(AssetStore, DeleteAssetReferenceCheckIsAtomicWithConcurrentWriter) {
            {"x", 0.0}, {"y", 0.0}, {"w", 10.0}, {"h", 10.0}, {"opacity", 1.0}}
           .dump();
   sqlite3_bind_text(insert, 1, layer.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(insert, 2, data_json.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(insert, 2, page_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(insert, 3, id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(insert, 4, data_json.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(insert, 5, aid.c_str(), -1, SQLITE_TRANSIENT);
   ASSERT_EQ(sqlite3_step(insert), SQLITE_DONE);
   sqlite3_finalize(insert);
 

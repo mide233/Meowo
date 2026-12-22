@@ -404,6 +404,222 @@ class _OpenTempCleanup {
   }
 }
 
+/// Prefixes of temporary work directories created during export/clip/sketch
+/// flows that may be left orphaned after an abrupt crash or force-kill.
+const List<String> orphanWorkDirPrefixes = <String>[
+  'meowo-export-',
+  'meowo-pdf-export-',
+  'meowo-clip-',
+  'meowo-sketch-',
+];
+
+/// Default age threshold before sweeping orphaned work directories.
+const Duration orphanWorkDirMaxAge = Duration(hours: 24);
+
+/// Best-effort bounded cleanup of orphaned `meowo-export-*`,
+/// `meowo-pdf-export-*`, `meowo-clip-*`, and `meowo-sketch-*` directories in
+/// [tempRoot] older than [maxAge].
+///
+/// Only real directories matching [orphanWorkDirPrefixes] are inspected and
+/// removed without following symlinks; bounded by [maxEntries] and
+/// [maxDeletions], respecting [OpenTempRegistry] protections and swallowing
+/// all filesystem errors.
+Future<OpenTempCleanupReport> sweepOrphanWorkDirs({
+  Directory? tempRoot,
+  DateTime? now,
+  Duration maxAge = orphanWorkDirMaxAge,
+  int maxEntries = openTempMaxEntries,
+  int maxDeletions = openTempMaxDeletions,
+  Iterable<String>? protectedPaths,
+  OpenTempRegistry? registry,
+}) async {
+  final protections = <String>[];
+  final activeRegistry = registry ?? OpenTempRegistry.instance;
+  if (protectedPaths != null) {
+    for (final path in protectedPaths) {
+      final normalized = normalizeOpenTempPath(path);
+      if (normalized.isNotEmpty) protections.add(normalized);
+    }
+  }
+  final runner = _OrphanWorkDirCleanup(
+    tempRoot: tempRoot ?? Directory.systemTemp,
+    now: now ?? DateTime.now(),
+    maxAge: maxAge.isNegative ? Duration.zero : maxAge,
+    maxEntries: maxEntries,
+    maxDeletions: maxDeletions,
+    activeRegistry: activeRegistry,
+    protectedPaths: protections,
+  );
+  return runner.run();
+}
+
+class _OrphanWorkDirCleanup {
+  _OrphanWorkDirCleanup({
+    required this.tempRoot,
+    required this.now,
+    required this.maxAge,
+    required this.maxEntries,
+    required this.maxDeletions,
+    required this.activeRegistry,
+    required this.protectedPaths,
+  }) : _remainingEntries = maxEntries < 0 ? 0 : maxEntries;
+
+  final Directory tempRoot;
+  final DateTime now;
+  final Duration maxAge;
+  final int maxEntries;
+  final int maxDeletions;
+  final OpenTempRegistry activeRegistry;
+  final List<String> protectedPaths;
+
+  int _remainingEntries;
+  int _scannedEntries = 0;
+  int _deletedLeaves = 0;
+  int _protectedLeaves = 0;
+  int _skippedLeaves = 0;
+
+  OpenTempCleanupReport get _report => OpenTempCleanupReport(
+    scannedEntries: _scannedEntries,
+    deletedLeaves: _deletedLeaves,
+    protectedLeaves: _protectedLeaves,
+    skippedLeaves: _skippedLeaves,
+  );
+
+  bool get _shouldStop => _remainingEntries <= 0 || _deletedLeaves >= maxDeletions;
+
+  bool _consumeEntry() {
+    if (_remainingEntries <= 0) return false;
+    _remainingEntries--;
+    _scannedEntries++;
+    return true;
+  }
+
+  bool _isProtectedNow(String dirPath) {
+    final normalized = normalizeOpenTempPath(dirPath);
+    if (normalized.isEmpty) return false;
+    if (activeRegistry.isProtected(normalized)) return true;
+    return _overlapsAny(normalized, protectedPaths);
+  }
+
+  static bool _matchesOrphanPrefix(String name) {
+    for (final prefix in orphanWorkDirPrefixes) {
+      if (name.startsWith(prefix) && name.length > prefix.length) return true;
+    }
+    return false;
+  }
+
+  Future<OpenTempCleanupReport> run() async {
+    if (maxEntries <= 0 || maxDeletions <= 0) return _report;
+    if (await _entityType(tempRoot.path) != FileSystemEntityType.directory) {
+      return _report;
+    }
+    try {
+      await for (final entity in tempRoot.list(followLinks: false)) {
+        if (_shouldStop) break;
+        if (!_consumeEntry()) break;
+        final name = _baseName(entity.path);
+        if (!_matchesOrphanPrefix(name)) continue;
+        if (await _entityType(entity.path) != FileSystemEntityType.directory) {
+          continue;
+        }
+        await _considerOrphanDir(entity.path);
+        if (_shouldStop) break;
+      }
+    } catch (_) {
+      // Best effort: never surface filesystem errors.
+    }
+    return _report;
+  }
+
+  Future<void> _considerOrphanDir(String dirPath) async {
+    if (_isProtectedNow(dirPath)) {
+      _protectedLeaves++;
+      return;
+    }
+    DateTime modified;
+    try {
+      final stat = await FileStat.stat(dirPath);
+      if (stat.type != FileSystemEntityType.directory) {
+        _skippedLeaves++;
+        return;
+      }
+      modified = stat.modified;
+    } catch (_) {
+      _skippedLeaves++;
+      return;
+    }
+    if (modified.isAfter(now)) {
+      _skippedLeaves++;
+      return;
+    }
+    final age = now.difference(modified);
+    if (age.isNegative || age < maxAge) {
+      _skippedLeaves++;
+      return;
+    }
+    if (_deletedLeaves >= maxDeletions) return;
+    final result = await _deleteDirNonFollowing(dirPath);
+    switch (result) {
+      case _LeafDeleteResult.deleted:
+        _deletedLeaves++;
+      case _LeafDeleteResult.protected:
+        _protectedLeaves++;
+      case _LeafDeleteResult.failed:
+        _skippedLeaves++;
+    }
+  }
+
+  Future<_LeafDeleteResult> _deleteDirNonFollowing(String rootDir) async {
+    if (await _entityType(rootDir) != FileSystemEntityType.directory) {
+      return _LeafDeleteResult.failed;
+    }
+    if (_isProtectedNow(rootDir)) return _LeafDeleteResult.protected;
+
+    final files = <String>[];
+    final directories = <String>[];
+    final pending = <String>[rootDir];
+    try {
+      while (pending.isNotEmpty) {
+        final dirPath = pending.removeLast();
+        directories.add(dirPath);
+        final dir = Directory(dirPath);
+        await for (final entity in dir.list(followLinks: false)) {
+          if (!_consumeEntry()) return _LeafDeleteResult.failed;
+          final type = await _entityType(entity.path);
+          if (type == FileSystemEntityType.directory) {
+            pending.add(entity.path);
+          } else if (type == FileSystemEntityType.file) {
+            files.add(entity.path);
+          } else {
+            // Skip directories containing symlinks or special entries.
+            return _LeafDeleteResult.failed;
+          }
+        }
+      }
+      if (_isProtectedNow(rootDir)) return _LeafDeleteResult.protected;
+      for (final filePath in files) {
+        if (_isProtectedNow(rootDir)) return _LeafDeleteResult.protected;
+        try {
+          await File(filePath).delete();
+        } catch (_) {
+          return _LeafDeleteResult.failed;
+        }
+      }
+      for (final dirPath in directories.reversed) {
+        if (_isProtectedNow(rootDir)) return _LeafDeleteResult.protected;
+        try {
+          await Directory(dirPath).delete(recursive: false);
+        } catch (_) {
+          return _LeafDeleteResult.failed;
+        }
+      }
+      return _LeafDeleteResult.deleted;
+    } catch (_) {
+      return _LeafDeleteResult.failed;
+    }
+  }
+}
+
 enum _LeafDeleteResult { deleted, protected, failed }
 
 Future<FileSystemEntityType> _entityType(String path) async {

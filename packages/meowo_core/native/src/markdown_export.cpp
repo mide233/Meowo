@@ -2,17 +2,12 @@
 
 #include "common/error.h"
 #include "common/platform_fs.h"
-#include "common/sqlite.h"
 #include "common/util.h"
-#include "document_store.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <limits>
 #include <string>
-#include <system_error>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -21,504 +16,367 @@ namespace meowo {
 
 namespace {
 
-constexpr size_t kMaxPageTextExportBytes = 256ull * 1024ull;
+constexpr size_t kMaxSourceTextBytes = 256ull * 1024ull;
 
-struct Utf8Scalar {
-  uint32_t cp = 0xFFFDu;
-  size_t offset = 0;
-  size_t length = 1;
-};
-
-Utf8Scalar decode_scalar(const std::string& text, size_t index) {
-  const unsigned char lead = static_cast<unsigned char>(text[index]);
-  if (lead < 0x80u) return {lead, index, 1};
-  size_t length = 0;
-  uint32_t value = 0;
-  if ((lead & 0xE0u) == 0xC0u) {
-    length = 2;
-    value = lead & 0x1Fu;
-  } else if ((lead & 0xF0u) == 0xE0u) {
-    length = 3;
-    value = lead & 0x0Fu;
-  } else if ((lead & 0xF8u) == 0xF0u) {
-    length = 4;
-    value = lead & 0x07u;
-  } else {
-    return {0xFFFDu, index, 1};
-  }
-  if (index + length > text.size()) return {0xFFFDu, index, 1};
-  for (size_t i = 1; i < length; ++i) {
-    const unsigned char byte = static_cast<unsigned char>(text[index + i]);
-    if ((byte & 0xC0u) != 0x80u) return {0xFFFDu, index, 1};
-    value = (value << 6) | (byte & 0x3Fu);
-  }
-  bool valid = true;
-  if (length == 2) {
-    valid = lead >= 0xC2u;
-  } else if (length == 3) {
-    if (lead == 0xE0u) valid = value >= 0x800u;
-    else if (lead == 0xEDu) valid = value <= 0xD7FFu;
-  } else {
-    valid = value >= 0x10000u && value <= 0x10FFFFu;
-  }
-  if (!valid) return {0xFFFDu, index, 1};
-  return {value, index, length};
-}
-
-bool is_single_line_space(uint32_t cp) {
-  if (cp == ' ') return true;
-  if (cp < 0x20u || cp == 0x7Fu || (cp >= 0x80u && cp <= 0x9Fu)) return true;
-  return cp == 0x2028u || cp == 0x2029u;
-}
-
-// Folds CR/LF/C0/C1 controls and Unicode line separators to single spaces,
-// collapses space runs, trims, and guarantees valid UTF-8. Used for headings
-// and book metadata so stored text can never inject extra Markdown lines.
-std::string sanitize_single_line(const std::string& raw) {
-  const std::string clean = sanitize_utf8(raw);
+std::string collapse_single_line(std::string_view raw,
+                                 const std::string& fallback = "") {
+  const std::string clean = sanitize_utf8(std::string(raw));
   std::string out;
   out.reserve(clean.size());
-  bool pending_space = false;
+  bool prev_space = true;
   for (size_t i = 0; i < clean.size();) {
-    const Utf8Scalar scalar = decode_scalar(clean, i);
-    if (is_single_line_space(scalar.cp)) {
-      if (!out.empty()) pending_space = true;
-    } else {
-      if (pending_space) {
+    const unsigned char c = static_cast<unsigned char>(clean[i]);
+    // Collapse U+2028 (E2 80 A8) and U+2029 (E2 80 A9) as spaces.
+    if (c == 0xE2u && i + 2 < clean.size() &&
+        static_cast<unsigned char>(clean[i + 1]) == 0x80u &&
+        (static_cast<unsigned char>(clean[i + 2]) == 0xA8u ||
+         static_cast<unsigned char>(clean[i + 2]) == 0xA9u)) {
+      if (!prev_space) {
         out.push_back(' ');
-        pending_space = false;
+        prev_space = true;
       }
-      out.append(clean, scalar.offset, scalar.length);
+      i += 3;
+      continue;
     }
-    i += scalar.length;
+    if (c <= 0x20u || c == 0x7Fu) {
+      if (!prev_space) {
+        out.push_back(' ');
+        prev_space = true;
+      }
+      ++i;
+      continue;
+    }
+    out.push_back(static_cast<char>(c));
+    prev_space = false;
+    ++i;
   }
-  return out;
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out.empty() ? fallback : out;
 }
 
-bool is_unicode_space(uint32_t cp) {
-  if (cp == ' ' || (cp >= 0x09u && cp <= 0x0Du)) return true;
-  if (cp == 0x85u || cp == 0xA0u || cp == 0x1680u) return true;
-  if (cp >= 0x2000u && cp <= 0x200Au) return true;
-  return cp == 0x2028u || cp == 0x2029u || cp == 0x202Fu ||
-         cp == 0x205Fu || cp == 0x3000u;
-}
-
-bool is_blank_text(const std::string& text) {
-  for (size_t i = 0; i < text.size();) {
-    const Utf8Scalar scalar = decode_scalar(text, i);
-    if (!is_unicode_space(scalar.cp)) return false;
-    i += scalar.length;
+bool is_blank_text(std::string_view text) {
+  for (unsigned char c : text) {
+    if (c > 0x20u) return false;
   }
   return true;
 }
 
-size_t longest_backtick_run(const std::string& content) {
+std::string adaptive_fence(std::string_view text) {
   size_t longest = 0;
-  size_t current = 0;
-  for (const char c : content) {
+  size_t cur = 0;
+  for (char c : text) {
     if (c == '`') {
-      ++current;
-      if (current > longest) longest = current;
+      ++cur;
+      if (cur > longest) longest = cur;
     } else {
-      current = 0;
+      cur = 0;
     }
   }
-  return longest;
+  return std::string(std::max<size_t>(3, longest + 1), '`');
 }
 
-// Streams Markdown blocks directly to an exclusively created temporary file in
-// the target directory. Memory is bounded per page: at most one body Markdown
-// string, the current page's visible text box strings, and (for book source
-// pages) stored source text sanitized/truncated to 256 KiB are held at a time.
-// SQL projections never select stroke/image/attachment data_json (no stroke
-// points), blobs, or source assets; the document is never assembled into one
-// in-memory string.
-class MarkdownStream {
- public:
-  explicit MarkdownStream(const fs::path& path) {
-    std::string io_err;
-    if (!file_.open_exclusive(path, false, io_err)) {
-      throw CoreError("storage_export_failed",
-                      "Unable to create Markdown export file: " + io_err);
-    }
-  }
-
-  ~MarkdownStream() = default;
-
-  MarkdownStream(const MarkdownStream&) = delete;
-  MarkdownStream& operator=(const MarkdownStream&) = delete;
-
-  // Writes |text| verbatim (already UTF-8 sanitized) as one Markdown block.
-  void block(const std::string& text) {
-    begin_block();
-    write_bytes(text.data(), text.size());
-    ensure_newline();
-  }
-
-  void fenced_block(const std::string& content, size_t delimiter_length) {
-    const std::string delimiter(delimiter_length, '`');
-    begin_block();
-    write_bytes(delimiter.data(), delimiter.size());
-    write_bytes("\n", 1);
-    if (!content.empty()) {
-      write_bytes(content.data(), content.size());
-      ensure_newline();
-    }
-    write_bytes(delimiter.data(), delimiter.size());
-    ensure_newline();
-  }
-
-  int64_t finish() {
-    ensure_newline();
-    flush_buffer();
-    std::string io_err;
-    if (!file_.sync_and_close(io_err)) {
-      throw CoreError("storage_export_failed",
-                      "Unable to finalize Markdown export: " + io_err);
-    }
-    return bytes_;
-  }
-
- private:
-  static constexpr size_t kWriteBufferCapacity = 32ull * 1024ull;
-  ExclusiveFile file_;
-  int64_t bytes_ = 0;
-  bool has_block_ = false;
-  bool last_newline_ = true;
-  std::string buffer_;
-
-  void begin_block() {
-    if (has_block_) write_bytes("\n", 1);
-    has_block_ = true;
-  }
-
-  void ensure_newline() {
-    if (bytes_ > 0 && !last_newline_) write_bytes("\n", 1);
-  }
-
-  void flush_buffer() {
-    if (buffer_.empty()) return;
-    write_raw(buffer_.data(), buffer_.size());
-    buffer_.clear();
-  }
-
-  void write_bytes(const char* data, size_t length) {
-    if (length == 0) return;
-    if (bytes_ > std::numeric_limits<int64_t>::max() -
-                    static_cast<int64_t>(length)) {
-      throw CoreError("storage_export_failed",
-                      "Markdown export is too large");
-    }
-    bytes_ += static_cast<int64_t>(length);
-    last_newline_ = data[length - 1] == '\n';
-    if (length >= kWriteBufferCapacity) {
-      flush_buffer();
-      write_raw(data, length);
-      return;
-    }
-    if (buffer_.size() + length > kWriteBufferCapacity) {
-      flush_buffer();
-    }
-    buffer_.append(data, length);
-  }
-
-  void write_raw(const char* data, size_t length) {
-    std::string io_err;
-    if (!file_.write_all(data, length, io_err)) {
-      throw CoreError("storage_export_failed",
-                      "Unable to write Markdown export: " + io_err);
-    }
-  }
-};
-
-struct PageListRow {
+struct TextBoxEntry {
   std::string id;
-  int64_t page_index = 0;
-  bool is_note = false;
-};
-
-struct PageCounts {
-  int64_t stroke = 0;
-  int64_t text = 0;
-  int64_t image = 0;
-  int64_t attachment = 0;
-
-  int64_t total() const { return stroke + text + image + attachment; }
-};
-
-struct TextBox {
   double x = 40.0;
   double y = 40.0;
-  std::string id;
   std::string markdown;
 };
 
-void write_header(MarkdownStream& out, const json& meta, const std::string& kind) {
-  std::string title = sanitize_single_line(json_string(meta, "title"));
-  if (title.empty()) title = "Untitled";
-  out.block("# " + title);
+struct PageCounts {
+  int64_t strokes = 0;
+  int64_t texts = 0;
+  int64_t images = 0;
+  int64_t attachments = 0;
+  int64_t total() const { return strokes + texts + images + attachments; }
+};
 
-  if (kind != "book" || !meta.contains("book") || !meta["book"].is_object()) {
-    return;
+class MarkdownWriter {
+ public:
+  explicit MarkdownWriter(const fs::path& path) : temp_path_(path) {
+    std::string err;
+    if (!file_.open_exclusive(path, false, err)) {
+      throw CoreError("storage_export_failed",
+                      "Unable to create Markdown export temp file: " + err);
+    }
+    guard_.set(path, true);
   }
-  const json& book = meta["book"];
-  std::string metadata;
-  const auto add_line = [&](const std::string& line) {
-    if (!metadata.empty()) metadata.push_back('\n');
-    metadata += line;
-  };
-  const std::string author = sanitize_single_line(json_string(book, "author"));
-  if (!author.empty()) add_line("> Author: " + author);
-  const std::string original_title =
-      sanitize_single_line(json_string(book, "title"));
-  if (!original_title.empty()) add_line("> Original title: " + original_title);
 
-  const std::string format = json_string(book, "format");
-  std::string format_label;
-  if (format == "pdf") {
-    format_label = "PDF";
-  } else if (format == "epub") {
-    format_label = "EPUB";
-  } else {
-    format_label = sanitize_single_line(format);
+  void append(std::string_view s) {
+    if (s.empty()) return;
+    buf_.append(s);
+    if (buf_.size() >= 64 * 1024) flush();
   }
-  int64_t page_count = 0;
-  if (book.contains("pageCount") && book["pageCount"].is_number_integer()) {
-    const auto count = optional_int64_field(book, "pageCount");
-    if (count && *count > 0) page_count = *count;
-  }
-  std::string source = format_label;
-  if (page_count > 0) {
-    if (!source.empty()) source += " \xC2\xB7 ";
-    source += std::to_string(page_count);
-    source += page_count == 1 ? " page" : " pages";
-  }
-  if (!source.empty()) add_line("> Source: " + source);
-  if (!metadata.empty()) out.block(metadata);
-}
 
-void append_counts_block(MarkdownStream& out, const PageCounts& counts) {
-  if (counts.total() == 0) return;
-  out.block("Annotations: " + std::to_string(counts.stroke) +
-            " stroke(s), " + std::to_string(counts.text) +
-            " text box(es), " + std::to_string(counts.image) +
-            " image(s), " + std::to_string(counts.attachment) +
-            " attachment(s)");
+  void flush() {
+    if (buf_.empty()) return;
+    std::string err;
+    if (!file_.write_all(buf_.data(), buf_.size(), err)) {
+      file_.close_quietly();
+      throw CoreError("storage_export_failed",
+                      "Unable to write Markdown export: " + err);
+    }
+    written_ += static_cast<int64_t>(buf_.size());
+    buf_.clear();
+  }
+
+  int64_t finish() {
+    flush();
+    std::string err;
+    if (!file_.sync_and_close(err)) {
+      throw CoreError("storage_export_failed",
+                      "Unable to sync Markdown export: " + err);
+    }
+    guard_.release();
+    return written_;
+  }
+
+ private:
+  fs::path temp_path_;
+  ExclusiveFile file_;
+  TempPath guard_;
+  std::string buf_;
+  int64_t written_ = 0;
+};
+
+std::string plural(int64_t n, const char* singular, const char* plural_form) {
+  return std::to_string(n) + " " + (n == 1 ? singular : plural_form);
 }
 
 }  // namespace
 
-int64_t write_markdown_notes_export(const fs::path& document_path,
+int64_t write_markdown_notes_export(Database& db,
+                                    const std::string& document_id,
                                     const fs::path& temp_target) {
-  Database db = open_document_db(document_path, true);
-  // A deferred read transaction pins one consistent snapshot of document meta,
-  // pages and visible elements for the whole export.
-  db.exec("BEGIN;");
-  try {
-    TempPath temp_cleanup;
-    MarkdownStream out(temp_target);
-    // Arm cleanup only after the exclusive open succeeded so an EEXIST
-    // collision at temp_target (pre-existing file/symlink/directory) is never
-    // removed by this export. On later failures only the file we created is
-    // cleaned up; on success ownership transfers to the caller.
-    temp_cleanup.set(temp_target);
-    const json meta = load_document_meta(db);
-    const std::string kind = json_string(meta, "kind", "paged");
-    const bool is_book = kind == "book";
-    write_header(out, meta, kind);
+  // Verify document exists and load header metadata.
+  std::string title;
+  std::string kind;
+  std::string book_format;
+  std::string author;
+  std::string orig_title;
+  int page_count = 0;
 
-    std::vector<PageListRow> pages;
-    {
-      Statement stmt(db.get(),
-                     "SELECT id, page_index, typeof(page_index), is_note_page "
-                     "FROM pages ORDER BY page_index, id;");
-      int64_t expected_index = 0;
-      while (stmt.step_row()) {
-        if (stmt.column_text(2) != "integer") {
-          throw CoreError("invalid_document_format", "Page index is invalid");
-        }
-        const int64_t index = stmt.column_int64(1);
-        if (index < 0 || index != expected_index) {
-          throw CoreError("invalid_document_format",
-                          "Page indexes must be contiguous from 0");
-        }
-        if (expected_index == std::numeric_limits<int64_t>::max()) {
-          throw CoreError("invalid_document_format", "Page index is invalid");
-        }
-        ++expected_index;
-        pages.push_back(PageListRow{stmt.column_text(0), index,
-                                    stmt.column_int(3) != 0});
-      }
+  {
+    Statement stmt(
+        db,
+        "SELECT title, kind, COALESCE(book_format, ''), author, "
+        "original_title, page_count FROM documents "
+        "WHERE id = ? AND deleted_at IS NULL LIMIT 1;");
+    stmt.bind_text_static(1, document_id);
+    if (!stmt.step_row()) {
+      throw CoreError("document_not_found", "Document not found");
     }
-
-    Statement content_stmt(
-        db.get(),
-        "SELECT "
-        "CASE WHEN body_json IS NULL THEN 1 "
-        "     WHEN json_valid(body_json) != 1 THEN 0 "
-        "     WHEN json_type(body_json) != 'object' THEN 0 "
-        "     WHEN json_type(body_json, '$.markdown') IS NOT 'text' THEN 0 "
-        "     ELSE 1 END, "
-        "CASE WHEN body_json IS NULL THEN NULL "
-        "     WHEN json_valid(body_json) != 1 THEN NULL "
-        "     WHEN json_type(body_json) != 'object' THEN NULL "
-        "     WHEN json_type(body_json, '$.markdown') = 'text' "
-        "       THEN json_extract(body_json, '$.markdown') "
-        "     ELSE NULL END, "
-        "CASE WHEN ? THEN text_content ELSE NULL END "
-        "FROM pages WHERE id=?;");
-    Statement count_stmt(
-        db.get(),
-        "SELECT e.kind, COUNT(*) FROM elements e "
-        "JOIN layers l ON l.id = e.layer_id "
-        "WHERE l.page_id=? AND l.visible=1 GROUP BY e.kind;");
-    Statement text_stmt(
-        db.get(),
-        "SELECT e.id, e.data_json FROM elements e "
-        "JOIN layers l ON l.id = e.layer_id "
-        "WHERE l.page_id=? AND l.visible=1 AND e.kind='text' "
-        "ORDER BY e.element_index, e.id;");
-
-    for (const auto& page : pages) {
-      const bool is_note = page.is_note;
-      // Count visible elements first so unannotated book source pages never
-      // read/sanitize/truncate up to 256 KiB of text_content only to drop it.
-      PageCounts counts;
-      count_stmt.reset();
-      count_stmt.bind_text(1, page.id);
-      while (count_stmt.step_row()) {
-        const std::string element_kind = count_stmt.column_text(0);
-        const int64_t count = count_stmt.column_int64(1);
-        if (element_kind == "stroke") {
-          counts.stroke += count;
-        } else if (element_kind == "text") {
-          counts.text += count;
-        } else if (element_kind == "image") {
-          counts.image += count;
-        } else if (element_kind == "attachment") {
-          counts.attachment += count;
-        } else {
-          throw CoreError("invalid_document_format",
-                          "Invalid element kind: " + element_kind);
-        }
-      }
-      count_stmt.reset();
-
-      // Stored source text is only read for annotated book source pages; notes,
-      // unannotated source pages, and regular documents never read text_content.
-      const bool source_page = is_book && !is_note;
-      const bool need_source_text = source_page && counts.total() > 0;
-      content_stmt.reset();
-      content_stmt.bind_int(1, need_source_text ? 1 : 0);
-      content_stmt.bind_text(2, page.id);
-      if (!content_stmt.step_row()) {
-        throw CoreError("invalid_document_format",
-                        "Page row is missing");
-      }
-      const bool body_valid = content_stmt.column_int(0) != 0;
-      std::string body_markdown =
-          content_stmt.is_null(1) ? std::string() : content_stmt.column_text(1);
-      std::string source_text =
-          content_stmt.is_null(2) ? std::string() : content_stmt.column_text(2);
-      content_stmt.reset();
-      if (!body_valid) {
-        throw CoreError("invalid_document_format",
-                        "Invalid JSON metadata in pages.body_json");
-      }
-      body_markdown = sanitize_utf8(body_markdown);
-      if (need_source_text) {
-        source_text = truncate_utf8(sanitize_utf8(source_text),
-                                    kMaxPageTextExportBytes);
-      } else {
-        source_text.clear();
-      }
-
-      std::vector<TextBox> boxes;
-      text_stmt.reset();
-      text_stmt.bind_text(1, page.id);
-      while (text_stmt.step_row()) {
-        const std::string element_id = text_stmt.column_text(0);
-        const std::string raw_data = text_stmt.column_text(1);
-        const json data = json::parse(raw_data, nullptr, false);
-        if (data.is_discarded() || !data.is_object() ||
-            json_string(data, "id") != element_id ||
-            json_string(data, "type") != "text") {
-          throw CoreError("invalid_document_format",
-                          "Element metadata does not match its row");
-        }
-        const auto read_coordinate = [&](const char* key) {
-          if (!data.contains(key) || data[key].is_null()) return 40.0;
-          if (!data[key].is_number()) {
-            throw CoreError("invalid_document_format",
-                            "Text element coordinates are invalid");
-          }
-          const double value = data[key].get<double>();
-          if (!std::isfinite(value)) {
-            throw CoreError("invalid_document_format",
-                            "Text element coordinates are invalid");
-          }
-          return value;
-        };
-        TextBox box;
-        box.x = read_coordinate("x");
-        box.y = read_coordinate("y");
-        box.id = element_id;
-        if (data.contains("markdown") && !data["markdown"].is_null()) {
-          if (!data["markdown"].is_string()) {
-            throw CoreError("invalid_document_format",
-                            "Text element markdown is invalid");
-          }
-          box.markdown = data["markdown"].get<std::string>();
-        }
-        box.markdown = sanitize_utf8(box.markdown);
-        if (!is_blank_text(box.markdown)) boxes.push_back(std::move(box));
-      }
-      text_stmt.reset();
-
-      std::sort(boxes.begin(), boxes.end(),
-                [](const TextBox& a, const TextBox& b) {
-                  if (a.y < b.y) return true;
-                  if (a.y > b.y) return false;
-                  if (a.x < b.x) return true;
-                  if (a.x > b.x) return false;
-                  return a.id < b.id;
-                });
-
-      const bool body_present = !is_blank_text(body_markdown);
-      const bool annotations_present = counts.total() > 0;
-      if (!body_present && boxes.empty() && !annotations_present) {
-        // Empty/whitespace-only pages (and zero-annotation book source pages,
-        // even when stored text_content exists) are omitted deterministically.
-        continue;
-      }
-
-      std::string heading = "## Page " + std::to_string(page.page_index + 1);
-      if (is_book) heading += is_note ? " (Note)" : " (Source)";
-      out.block(heading);
-      if (body_present) out.block(body_markdown);
-      for (const auto& box : boxes) out.block(box.markdown);
-      append_counts_block(out, counts);
-      // Book source stored text is a fallback only alongside visible
-      // annotations; it is fenced adaptively and never extracted via MuPDF.
-      if (source_page && annotations_present && !is_blank_text(source_text)) {
-        out.block("Source text:");
-        const size_t delimiter =
-            std::max<size_t>(3, longest_backtick_run(source_text) + 1);
-        out.fenced_block(source_text, delimiter);
-      }
-    }
-
-    const int64_t bytes = out.finish();
-    db.exec("COMMIT;");
-    temp_cleanup.release();
-    return bytes;
-  } catch (...) {
-    try {
-      db.exec("ROLLBACK;");
-    } catch (...) {
-    }
-    throw;
+    title = collapse_single_line(stmt.column_text_view(0), "Untitled");
+    kind = stmt.column_text(1);
+    book_format = stmt.column_text(2);
+    author = collapse_single_line(stmt.column_text_view(3));
+    orig_title = collapse_single_line(stmt.column_text_view(4));
+    page_count = stmt.column_int(5);
   }
+
+  MarkdownWriter out(temp_target);
+  out.append("# ");
+  out.append(title);
+  out.append("\n");
+
+  const bool is_book = (kind == "book");
+  if (is_book) {
+    bool wrote_meta = false;
+    auto write_quote = [&](std::string_view label, std::string_view val) {
+      if (val.empty()) return;
+      if (!wrote_meta) {
+        out.append("\n");
+        wrote_meta = true;
+      }
+      out.append("> ");
+      out.append(label);
+      out.append(": ");
+      out.append(val);
+      out.append("\n");
+    };
+    write_quote("Author", author);
+    if (!orig_title.empty() && orig_title != title) {
+      write_quote("Original title", orig_title);
+    }
+    if (!book_format.empty()) {
+      const std::string fmt_upper = (book_format == "epub") ? "EPUB" : "PDF";
+      write_quote("Source",
+                  fmt_upper + " \xC2\xB7 " + plural(page_count, "page", "pages"));
+    }
+  }
+
+  // Stream pages in order (never reads stroke/image/attachment blobs!).
+  Statement p_stmt(
+      db,
+      "SELECT p.id, p.page_index, typeof(p.page_index), p.is_note_page, "
+      "p.source_index, p.body_markdown, COALESCE(b.text_content, '') "
+      "FROM pages p "
+      "LEFT JOIN book_page_texts b "
+      "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
+      "WHERE p.document_id = ? AND p.deleted_at IS NULL "
+      "ORDER BY p.page_index, p.sort_key, p.id;");
+  p_stmt.bind_text_static(1, document_id);
+
+  Statement count_stmt(
+      db,
+      "SELECT e.kind, COUNT(*) FROM elements e "
+      "JOIN layers l ON l.id = e.layer_id "
+      "WHERE e.page_id = ? AND e.deleted_at IS NULL "
+      "  AND l.deleted_at IS NULL AND l.visible != 0 "
+      "GROUP BY e.kind;");
+
+  Statement text_stmt(
+      db,
+      "SELECT e.id, e.data_json FROM elements e "
+      "JOIN layers l ON l.id = e.layer_id "
+      "WHERE e.page_id = ? AND e.kind = 'text' AND e.deleted_at IS NULL "
+      "  AND l.deleted_at IS NULL AND l.visible != 0;");
+
+  int64_t expected_page_index = 0;
+  while (p_stmt.step_row()) {
+    const std::string pid = p_stmt.column_text(0);
+    if (p_stmt.column_text_view(2) != "integer") {
+      throw CoreError("invalid_document_format",
+                      "Page index must be an integer");
+    }
+    const int64_t raw_page_index = p_stmt.column_int64(1);
+    if (raw_page_index < 0 || raw_page_index != expected_page_index ||
+        raw_page_index >= std::numeric_limits<int>::max()) {
+      throw CoreError("invalid_document_format",
+                      "Page indexes must be contiguous starting from 0");
+    }
+    ++expected_page_index;
+    const int page_index = static_cast<int>(raw_page_index);
+    const bool is_note = p_stmt.column_int(3) != 0;
+    const std::string body_md = sanitize_utf8(p_stmt.column_text(5));
+    const std::string src_text =
+        truncate_utf8(sanitize_utf8(p_stmt.column_text(6)), kMaxSourceTextBytes);
+
+    PageCounts counts;
+    count_stmt.reset();
+    count_stmt.bind_text_static(1, pid);
+    while (count_stmt.step_row()) {
+      const std::string k = count_stmt.column_text(0);
+      const int64_t n = count_stmt.column_int64(1);
+      if (k == "stroke") counts.strokes = n;
+      else if (k == "text") counts.texts = n;
+      else if (k == "image") counts.images = n;
+      else if (k == "attachment") counts.attachments = n;
+    }
+
+    std::vector<TextBoxEntry> boxes;
+    text_stmt.reset();
+    text_stmt.bind_text_static(1, pid);
+    while (text_stmt.step_row()) {
+      const std::string eid = text_stmt.column_text(0);
+      const json data = json::parse(text_stmt.column_text(1), nullptr, false);
+      if (data.is_discarded() || !data.is_object()) {
+        throw CoreError("invalid_document_format",
+                        "Invalid text element JSON during Markdown export");
+      }
+      double x = 40.0;
+      double y = 40.0;
+      if (data.contains("x") && !data["x"].is_null()) {
+        if (!data["x"].is_number() || !std::isfinite(data["x"].get<double>())) {
+          throw CoreError("invalid_document_format", "Invalid text x");
+        }
+        x = data["x"].get<double>();
+      }
+      if (data.contains("y") && !data["y"].is_null()) {
+        if (!data["y"].is_number() || !std::isfinite(data["y"].get<double>())) {
+          throw CoreError("invalid_document_format", "Invalid text y");
+        }
+        y = data["y"].get<double>();
+      }
+      const std::string md = sanitize_utf8(json_string(data, "markdown"));
+      if (!is_blank_text(md)) {
+        boxes.push_back(TextBoxEntry{eid, x, y, md});
+      }
+    }
+    std::sort(boxes.begin(), boxes.end(),
+              [](const TextBoxEntry& a, const TextBoxEntry& b) {
+                if (a.y != b.y) return a.y < b.y;
+                if (a.x != b.x) return a.x < b.x;
+                return a.id < b.id;
+              });
+
+    const bool has_body = !is_blank_text(body_md);
+    if (!has_body && boxes.empty() && counts.total() == 0) continue;
+
+    out.append("\n## Page ");
+    out.append(std::to_string(page_index + 1));
+    if (is_book) {
+      out.append(is_note ? " (Note)" : " (Source)");
+    }
+    out.append("\n");
+
+    if (has_body) {
+      out.append("\n");
+      out.append(body_md);
+      if (body_md.back() != '\n') out.append("\n");
+    }
+
+    for (const auto& box : boxes) {
+      out.append("\n");
+      out.append(box.markdown);
+      if (box.markdown.back() != '\n') out.append("\n");
+    }
+
+    if (counts.total() > 0) {
+      out.append("\nAnnotations: ");
+      out.append(std::to_string(counts.strokes) + " stroke(s), ");
+      out.append(std::to_string(counts.texts) + " text box(es), ");
+      out.append(std::to_string(counts.images) + " image(s), ");
+      out.append(std::to_string(counts.attachments) + " attachment(s)\n");
+    }
+
+    if (is_book && !is_note && counts.total() > 0 && !is_blank_text(src_text)) {
+      const std::string fence = adaptive_fence(src_text);
+      out.append("\nSource text:\n");
+      out.append(fence);
+      out.append("\n");
+      out.append(src_text);
+      if (src_text.back() != '\n') out.append("\n");
+      out.append(fence);
+      out.append("\n");
+    }
+  }
+
+  // EPUB semantic highlights & notes (from epub_annotations).
+  if (is_book && book_format == "epub") {
+    Statement ann_stmt(
+        db,
+        "SELECT chapter_index, quote_exact, note_markdown "
+        "FROM epub_annotations "
+        "WHERE document_id = ? AND deleted_at IS NULL "
+        "ORDER BY chapter_index, start_offset, id;");
+    ann_stmt.bind_text_static(1, document_id);
+    bool wrote_header = false;
+    while (ann_stmt.step_row()) {
+      const int chap = ann_stmt.column_int(0);
+      const std::string quote = sanitize_utf8(ann_stmt.column_text(1));
+      const std::string note = sanitize_utf8(ann_stmt.column_text(2));
+      if (is_blank_text(quote) && is_blank_text(note)) continue;
+      if (!wrote_header) {
+        out.append("\n## Highlights & Notes\n");
+        wrote_header = true;
+      }
+      out.append("\n### Chapter ");
+      out.append(std::to_string(chap + 1));
+      out.append("\n");
+      if (!is_blank_text(quote)) {
+        out.append("\n> ");
+        out.append(collapse_single_line(quote));
+        out.append("\n");
+      }
+      if (!is_blank_text(note)) {
+        out.append("\n");
+        out.append(note);
+        if (note.back() != '\n') out.append("\n");
+      }
+    }
+  }
+
+  return out.finish();
 }
 
 }  // namespace meowo

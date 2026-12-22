@@ -44,6 +44,7 @@ class WorkspaceController extends ChangeNotifier {
   final List<DocumentSummary> _documents = [];
   final List<FolderInfo> _folders = [];
   final List<EditorController> _tabs = [];
+  final Set<VoidCallback> _backgroundFlushHooks = <VoidCallback>{};
   final Map<String, ReadingPosition> _readingPositions = {};
   final Set<String> _purgedDocumentIds = {};
   final Map<String, DocumentSummary> _knownActiveDocs = {};
@@ -254,6 +255,9 @@ class WorkspaceController extends ChangeNotifier {
   void closeSplitScreen() {
     if (_disposed || (!splitScreenOpen && secondaryTab == null)) return;
     final closing = secondaryTab;
+    if (closing != null && !closing.isDisposed && closing.hasUnsavedChanges) {
+      closing.flushSync();
+    }
     secondaryTab = null;
     splitScreenOpen = false;
     splitFocusSecondary = false;
@@ -407,6 +411,12 @@ class WorkspaceController extends ChangeNotifier {
   /// Releases heavy GPU raster/vector/thumbnail caches on tabs that are not
   /// currently displayed onscreen (used on tab switches and OS memory pressure).
   void releaseBackgroundTabResources({bool includeAll = false}) {
+    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
+      try {
+        hook();
+      } catch (_) {}
+    }
+    _backgroundFlushHooks.clear();
     for (final tab in _tabs) {
       if (tab.isDisposed) continue;
       if (!includeAll &&
@@ -1646,12 +1656,53 @@ class WorkspaceController extends ChangeNotifier {
     await _activateController(tab, touchOpened: true);
   }
 
+  /// Registers a synchronous flush callback invoked when the app transitions
+  /// to background (`paused`/`hidden`), exits, or disposes (e.g. pending
+  /// debounced edits in `MemoDetailScreen`).
+  void registerBackgroundFlushHook(VoidCallback hook) {
+    if (_disposed) return;
+    _backgroundFlushHooks.add(hook);
+  }
+
+  /// Unregisters a previously registered background flush callback.
+  void unregisterBackgroundFlushHook(VoidCallback hook) {
+    _backgroundFlushHooks.remove(hook);
+  }
+
+  /// Synchronously flushes every registered background hook and every open tab.
+  /// Used on `AppLifecycleState.paused` / `hidden` so abrupt process suspension
+  /// cannot drop pending debounced edits.
+  bool flushAllTabsSync() {
+    if (_disposed) return true;
+    var allSaved = true;
+    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
+      try {
+        hook();
+      } catch (_) {
+        allSaved = false;
+      }
+    }
+    final snapshot = List<EditorController>.of(_tabs);
+    for (final tab in snapshot) {
+      if (tab.isDisposed) continue;
+      if (!tab.flushSync()) allSaved = false;
+    }
+    return allSaved;
+  }
+
   /// Flushes every open tab (used before app exit). Always attempts to flush
   /// every tab even if an earlier tab fails so unrelated edits are never lost.
   Future<bool> flushAllTabs() async {
     if (_disposed) return true;
-    final snapshot = List<EditorController>.of(_tabs);
     var allSaved = true;
+    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
+      try {
+        hook();
+      } catch (_) {
+        allSaved = false;
+      }
+    }
+    final snapshot = List<EditorController>.of(_tabs);
     for (final tab in snapshot) {
       if (tab.isDisposed) continue;
       final saved = await tab.flush();
@@ -2177,6 +2228,12 @@ class WorkspaceController extends ChangeNotifier {
     _catalogGeneration++;
     _importGeneration++;
     _importPollTimer?.cancel();
+    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
+      try {
+        hook();
+      } catch (_) {}
+    }
+    _backgroundFlushHooks.clear();
     for (final tab in _tabs) {
       // Flush pending debounced edits synchronously before disposing so
       // EditorController.flush()'s async suspension cannot race with dispose().

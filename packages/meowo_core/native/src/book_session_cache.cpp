@@ -1,25 +1,22 @@
 #include "book_session_cache.h"
 
 #include "common/error.h"
-#include "common/sqlite.h"
 #include "common/util.h"
-#include "document_store.h"
-#include "mupdf_blob_stream.h"
-
-#include <sqlite3.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <list>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifdef MEOWO_HAS_MUPDF
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 #endif
 
 namespace meowo {
@@ -28,280 +25,18 @@ namespace meowo {
 
 namespace {
 
-constexpr size_t kMaxCachedSessions = 2;
+constexpr size_t kMaxCachedSessions = 3;
 constexpr size_t kMaxDisplayListsPerSession = 8;
-constexpr size_t kTransientBlobBufBytes = 16384;
+constexpr size_t kMaxReaderPagesPerSession = 8;
+constexpr size_t kSessionStoreBytes = 48ull * 1024ull * 1024ull;  // 48 MiB
 constexpr int32_t kMaxTileDimension = 4096;
 constexpr int64_t kMaxTilePixels = 16ll * 1024ll * 1024ll;  // 64 MiB RGBA cap
 constexpr double kMinRenderScale = 0.05;
 constexpr double kMaxRenderScale = 12.0;
-constexpr size_t kMaxEpubSvgBytes = 24ull * 1024ull * 1024ull;
+constexpr double kEpubDefaultWidth = 595.276;
+constexpr double kEpubDefaultHeight = 841.89;
+constexpr double kEpubDefaultFontSize = 12.0;
 constexpr size_t kMaxEpubTextBytes = 256ull * 1024ull;
-constexpr int kMaxSvgUnresolvedUseRefs = 800;
-constexpr double kEpubFixedWidth = 595.276;
-constexpr double kEpubFixedHeight = 841.89;
-constexpr double kEpubFixedFontSize = 12.0;
-
-std::string make_sqlite_immutable_uri(const std::filesystem::path& path) {
-  std::string raw = path.string();
-  std::string encoded = "file:";
-  encoded.reserve(raw.size() + 32);
-  for (unsigned char ch : raw) {
-    if (ch == '\\') {
-      encoded.push_back('/');
-    } else if (ch == '?') {
-      encoded += "%3F";
-    } else if (ch == '#') {
-      encoded += "%23";
-    } else if (ch == '%') {
-      encoded += "%25";
-    } else {
-      encoded.push_back(static_cast<char>(ch));
-    }
-  }
-  encoded += "?immutable=1";
-  return encoded;
-}
-
-// Reopenable SQLite BLOB stream for MuPDF.
-//
-// Between render calls, `db` and `blob` are both NULL (zero SQLite read locks,
-// zero open file descriptors). Whenever MuPDF invokes `next`, if `blob` is not
-// open yet, it lazily opens a read-only SQLite connection + sqlite3_blob_open.
-// At the end of every render call, `TransientBlobGuard` closes both `blob` and
-// `db` immediately while MuPDF's parsed document/xref/display-lists stay hot.
-struct ReopenableBlobState {
-  char* db_path = nullptr;
-  char* immutable_uri = nullptr;
-  int use_immutable = 0;
-  sqlite3_int64 rowid = 0;
-  int64_t size = 0;
-  int64_t pos = 0;
-  sqlite3* db = nullptr;
-  sqlite3_blob* blob = nullptr;
-  unsigned char buffer[kTransientBlobBufBytes];
-};
-
-void close_reopenable_handles(ReopenableBlobState* state) noexcept {
-  if (!state) return;
-  if (state->blob) {
-    sqlite3_blob_close(state->blob);
-    state->blob = nullptr;
-  }
-  if (state->db) {
-    sqlite3_close(state->db);
-    state->db = nullptr;
-  }
-}
-
-void ensure_reopenable_blob_open(fz_context* ctx, ReopenableBlobState* state) {
-  if (state->blob) return;
-  sqlite3* db = nullptr;
-  int rc = SQLITE_ERROR;
-  if (state->use_immutable && state->immutable_uri) {
-    rc = sqlite3_open_v2(state->immutable_uri, &db,
-                         SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr);
-  } else if (state->db_path) {
-    rc = sqlite3_open_v2(state->db_path, &db, SQLITE_OPEN_READONLY, nullptr);
-  }
-  if (rc != SQLITE_OK || !db) {
-    if (db) sqlite3_close(db);
-    fz_throw(ctx, FZ_ERROR_SYSTEM, "unable to reopen book sqlite db: %d", rc);
-  }
-  sqlite3_busy_timeout(db, 3000);
-  sqlite3_blob* blob = nullptr;
-  rc = sqlite3_blob_open(db, "main", "assets", "bytes", state->rowid, 0, &blob);
-  if (rc != SQLITE_OK || !blob) {
-    if (blob) sqlite3_blob_close(blob);
-    sqlite3_close(db);
-    fz_throw(ctx, FZ_ERROR_SYSTEM, "unable to reopen book source blob: %d", rc);
-  }
-  const int actual_size = sqlite3_blob_bytes(blob);
-  if (actual_size != state->size) {
-    sqlite3_blob_close(blob);
-    sqlite3_close(db);
-    fz_throw(ctx, FZ_ERROR_SYSTEM, "book source blob size changed");
-  }
-  state->db = db;
-  state->blob = blob;
-}
-
-int next_reopenable_blob(fz_context* ctx, fz_stream* stm, size_t /*max*/) {
-  auto* state = static_cast<ReopenableBlobState*>(stm->state);
-  if (!state) return EOF;
-  if (state->pos >= state->size) {
-    stm->rp = state->buffer;
-    stm->wp = state->buffer;
-    return EOF;
-  }
-  ensure_reopenable_blob_open(ctx, state);
-  const int64_t remaining = state->size - state->pos;
-  const int to_read = static_cast<int>(
-      std::min<int64_t>(remaining, static_cast<int64_t>(sizeof(state->buffer))));
-  if (to_read <= 0) {
-    stm->rp = state->buffer;
-    stm->wp = state->buffer;
-    return EOF;
-  }
-  const int rc = sqlite3_blob_read(state->blob, state->buffer, to_read,
-                                   static_cast<int>(state->pos));
-  if (rc != SQLITE_OK) {
-    close_reopenable_handles(state);
-    fz_throw(ctx, FZ_ERROR_SYSTEM, "sqlite3_blob_read failed: %d", rc);
-  }
-  state->pos += to_read;
-  stm->rp = state->buffer;
-  stm->wp = state->buffer + to_read;
-  stm->pos = state->pos;
-  return *stm->rp++;
-}
-
-void seek_reopenable_blob(fz_context* ctx, fz_stream* stm, int64_t offset,
-                          int whence) {
-  auto* state = static_cast<ReopenableBlobState*>(stm->state);
-  if (!state) fz_throw(ctx, FZ_ERROR_SYSTEM, "invalid blob stream state");
-  int64_t target = 0;
-  if (whence == SEEK_SET) {
-    target = offset;
-  } else if (whence == SEEK_CUR) {
-    const int64_t logical = stm->pos - static_cast<int64_t>(stm->wp - stm->rp);
-    target = logical + offset;
-  } else if (whence == SEEK_END) {
-    target = state->size + offset;
-  } else {
-    fz_throw(ctx, FZ_ERROR_ARGUMENT, "invalid seek whence");
-  }
-  if (target < 0) target = 0;
-  if (target > state->size) target = state->size;
-  state->pos = target;
-  stm->pos = target;
-  stm->rp = state->buffer;
-  stm->wp = state->buffer;
-}
-
-void drop_reopenable_blob(fz_context* ctx, void* raw_state) {
-  auto* state = static_cast<ReopenableBlobState*>(raw_state);
-  if (!state) return;
-  close_reopenable_handles(state);
-  std::free(state->db_path);
-  std::free(state->immutable_uri);
-  fz_free(ctx, state);
-}
-
-struct TransientBlobGuard {
-  ReopenableBlobState* state = nullptr;
-  explicit TransientBlobGuard(ReopenableBlobState* s) : state(s) {}
-  ~TransientBlobGuard() { close_reopenable_handles(state); }
-};
-
-// Minimal SVG font <use> inliner (shared logic for cached EPUB reflow SVG).
-bool inline_svg_font_uses(const std::string& svg, std::string& out,
-                          std::string& error) {
-  std::unordered_map<std::string, std::string> glyphs;
-  size_t pos = 0;
-  while ((pos = svg.find("<path id=\"font_", pos)) != std::string::npos) {
-    const size_t id_start = pos + 10;
-    const size_t id_end = svg.find('"', id_start);
-    const size_t tag_end = svg.find("/>", pos);
-    if (id_end == std::string::npos || tag_end == std::string::npos ||
-        id_end > tag_end) {
-      error = "SVG 字体路径格式无效";
-      return false;
-    }
-    const size_t d_key = svg.find(" d=\"", id_end);
-    if (d_key == std::string::npos || d_key > tag_end) {
-      pos = tag_end + 2;
-      continue;
-    }
-    const size_t d_start = d_key + 4;
-    const size_t d_end = svg.find('"', d_start);
-    if (d_end == std::string::npos || d_end > tag_end) {
-      error = "SVG 字体路径数据无效";
-      return false;
-    }
-    glyphs.emplace(svg.substr(id_start, id_end - id_start),
-                   svg.substr(d_start, d_end - d_start));
-    pos = tag_end + 2;
-  }
-
-  out.clear();
-  out.reserve(svg.size());
-  size_t cursor = 0;
-  int remaining_uses = 0;
-  while (cursor < svg.size()) {
-    const size_t use_pos = svg.find("<use ", cursor);
-    const size_t defs_pos = svg.find("<defs>", cursor);
-    if (defs_pos != std::string::npos &&
-        (use_pos == std::string::npos || defs_pos < use_pos)) {
-      const size_t defs_end = svg.find("</defs>", defs_pos);
-      if (defs_end != std::string::npos) {
-        const std::string_view block(svg.data() + defs_pos,
-                                     defs_end + 7 - defs_pos);
-        if (block.find("id=\"font_") != std::string_view::npos &&
-            block.find("<clipPath") == std::string_view::npos &&
-            block.find("<mask") == std::string_view::npos &&
-            block.find("<image") == std::string_view::npos &&
-            block.find("<pattern") == std::string_view::npos) {
-          out.append(svg, cursor, defs_pos - cursor);
-          cursor = defs_end + 7;
-          continue;
-        }
-      }
-      out.append(svg, cursor, defs_pos + 6 - cursor);
-      cursor = defs_pos + 6;
-      continue;
-    }
-    if (use_pos == std::string::npos) {
-      out.append(svg, cursor, svg.size() - cursor);
-      break;
-    }
-    const size_t tag_end = svg.find("/>", use_pos);
-    if (tag_end == std::string::npos) {
-      out.append(svg, cursor, svg.size() - cursor);
-      break;
-    }
-    out.append(svg, cursor, use_pos - cursor);
-    const std::string_view tag(svg.data() + use_pos, tag_end + 2 - use_pos);
-    const size_t href_pos = tag.find("xlink:href=\"#font_");
-    if (href_pos == std::string_view::npos) {
-      out.append(tag);
-      ++remaining_uses;
-      cursor = tag_end + 2;
-      continue;
-    }
-    const size_t id_start = href_pos + 13;
-    const size_t id_end = tag.find('"', id_start);
-    if (id_end == std::string_view::npos) {
-      out.append(tag);
-      ++remaining_uses;
-      cursor = tag_end + 2;
-      continue;
-    }
-    const auto found = glyphs.find(std::string(tag.substr(id_start, id_end - id_start)));
-    if (found == glyphs.end()) {
-      out.append(tag);
-      ++remaining_uses;
-      cursor = tag_end + 2;
-      continue;
-    }
-    out.append("<path ");
-    out.append(tag.substr(5, href_pos - 5));
-    out.append("d=\"");
-    out.append(found->second);
-    out.append("\"");
-    out.append(tag.substr(id_end + 1));
-    if (out.size() > kMaxEpubSvgBytes) {
-      error = "SVG 输出超出单页限制";
-      return false;
-    }
-    cursor = tag_end + 2;
-  }
-  if (remaining_uses > kMaxSvgUnresolvedUseRefs) {
-    error = "SVG 引用数量超出安全限制";
-    return false;
-  }
-  return true;
-}
 
 struct CachedDisplayList {
   int32_t page_index = -1;
@@ -354,873 +89,966 @@ bool display_list_has_scalable_image(fz_context* ctx, fz_display_list* list) {
   }
   fz_catch(ctx) {
     found = false;
+    fz_ignore_error(ctx);
   }
   return found;
 }
 
+struct CachedReaderPage {
+  int page_index = -1;
+  MuPdfPageReaderData data;
+};
+
 struct BookSession {
   std::string document_id;
-  std::string asset_id;
-  std::string format;  // "pdf" or "epub"
-  std::filesystem::path doc_path;
-  sqlite3_int64 rowid = 0;
-  int64_t blob_size = 0;
-  bool use_immutable = false;
+  std::string sha256;
+  std::string format;  // "pdf" | "epub"
+  std::filesystem::path blob_path;
+  std::string password;
 
   fz_context* ctx = nullptr;
   fz_document* doc = nullptr;
-  // Non-owning pointer into fz_stream's state; valid while `doc` holds the
-  // stream alive. Cleared before `fz_drop_document`.
-  ReopenableBlobState* blob_state = nullptr;
   int32_t page_count = 0;
 
-  // For EPUB reflow sessions:
+  // EPUB layout tracking
   bool epub_laid_out = false;
-  double epub_width = 0.0;
-  double epub_height = 0.0;
-  double epub_font_size = 0.0;
+  double layout_width = 0.0;
+  double layout_height = 0.0;
+  double layout_font_size = 0.0;
 
-  // MRU-front display-list LRU for PDF/fixed-page rendering.
+  // Bounded display-list LRU (most recent at front)
   std::list<CachedDisplayList> display_lists;
+  // Bounded structured reader-data LRU (most recent at front)
+  std::list<CachedReaderPage> reader_pages;
 
-  ~BookSession() {
-    if (ctx) {
-      for (auto& entry : display_lists) {
-        if (entry.list) {
-          fz_drop_display_list(ctx, entry.list);
-          entry.list = nullptr;
-        }
-      }
+  ~BookSession() { close(); }
+
+  void clear_display_lists() {
+    if (!ctx) {
       display_lists.clear();
-      if (blob_state) {
-        close_reopenable_handles(blob_state);
-        blob_state = nullptr;
-      }
-      if (doc) {
-        fz_drop_document(ctx, doc);
-        doc = nullptr;
-      }
+      return;
+    }
+    for (auto& entry : display_lists) {
+      if (entry.list) fz_drop_display_list(ctx, entry.list);
+    }
+    display_lists.clear();
+  }
+
+  void close() {
+    clear_display_lists();
+    reader_pages.clear();
+    if (ctx && doc) {
+      fz_drop_document(ctx, doc);
+      doc = nullptr;
+    }
+    if (ctx) {
       fz_drop_context(ctx);
       ctx = nullptr;
     }
+    page_count = 0;
+    epub_laid_out = false;
   }
 };
-
-std::unique_ptr<BookSession> open_book_session(
-    const std::filesystem::path& doc_path,
-    const std::string& document_id,
-    const std::string& asset_id,
-    const std::string& format,
-    std::string& error_code,
-    std::string& error_message) {
-  sqlite3_int64 rowid = 0;
-  int64_t blob_size = 0;
-  bool use_immutable = false;
-  try {
-    const bool has_sidecars =
-        path_entry_exists(std::filesystem::path(doc_path.string() + "-wal")) ||
-        path_entry_exists(std::filesystem::path(doc_path.string() + "-shm"));
-    Database db = open_document_db(doc_path, true);
-    if (!resolve_sqlite_blob_asset(db.get(), asset_id, kMaxAssetBytes, rowid,
-                                   blob_size)) {
-      error_code = "source_unavailable";
-      error_message = "Book source asset cannot be streamed";
-      return nullptr;
-    }
-    // Check if normal readonly open works (vs immutable fallback).
-    sqlite3* probe = nullptr;
-    if (sqlite3_open_v2(doc_path.string().c_str(), &probe,
-                        SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
-        probe) {
-      sqlite3_close(probe);
-      use_immutable = false;
-    } else {
-      if (probe) sqlite3_close(probe);
-      use_immutable = !has_sidecars;
-    }
-  } catch (const CoreError& e) {
-    error_code = e.code();
-    error_message = e.message();
-    return nullptr;
-  } catch (const std::exception& e) {
-    error_code = "source_open_failed";
-    error_message = e.what();
-    return nullptr;
-  }
-
-  auto session = std::make_unique<BookSession>();
-  session->document_id = document_id;
-  session->asset_id = asset_id;
-  session->format = format;
-  session->doc_path = doc_path;
-  session->rowid = rowid;
-  session->blob_size = blob_size;
-  session->use_immutable = use_immutable;
-
-  // Bounded 32 MiB MuPDF store per session so peak RSS stays compact on mobile.
-  session->ctx = fz_new_context(nullptr, nullptr, 32ull * 1024ull * 1024ull);
-  if (!session->ctx) {
-    error_code = "source_open_failed";
-    error_message = "Unable to allocate MuPDF context";
-    return nullptr;
-  }
-
-  const std::string path_str = doc_path.string();
-  const std::string uri_str =
-      use_immutable ? make_sqlite_immutable_uri(doc_path) : std::string();
-  const char* magic = (format == "epub") ? "source.epub" : "source.pdf";
-
-  ReopenableBlobState* state = nullptr;
-  fz_stream* stm = nullptr;
-  bool ok = false;
-  std::string caught;
-  fz_var(state);
-  fz_var(stm);
-  fz_var(ok);
-
-  fz_try(session->ctx) {
-    fz_register_document_handlers(session->ctx);
-    state = fz_malloc_struct(session->ctx, ReopenableBlobState);
-    state->db_path = static_cast<char*>(std::malloc(path_str.size() + 1));
-    if (!state->db_path) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "OOM");
-    std::memcpy(state->db_path, path_str.c_str(), path_str.size() + 1);
-    if (use_immutable) {
-      state->immutable_uri =
-          static_cast<char*>(std::malloc(uri_str.size() + 1));
-      if (!state->immutable_uri) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "OOM");
-      std::memcpy(state->immutable_uri, uri_str.c_str(), uri_str.size() + 1);
-    }
-    state->use_immutable = use_immutable ? 1 : 0;
-    state->rowid = rowid;
-    state->size = blob_size;
-    state->pos = 0;
-
-    stm = fz_new_stream(session->ctx, state, next_reopenable_blob,
-                        drop_reopenable_blob);
-    stm->seek = seek_reopenable_blob;
-    // Ownership of `state` now belongs to `stm`.
-    session->blob_state = state;
-
-    fz_try(session->ctx) {
-      session->doc = fz_open_document_with_stream(session->ctx, magic, stm);
-    }
-    fz_always(session->ctx) {
-      fz_drop_stream(session->ctx, stm);
-      stm = nullptr;
-    }
-    fz_catch(session->ctx) {
-      session->blob_state = nullptr;
-      fz_rethrow(session->ctx);
-    }
-    if (!session->doc) {
-      fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "MuPDF unable to open book");
-    }
-    if (fz_needs_password(session->ctx, session->doc)) {
-      fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Encrypted book requires password");
-    }
-    if (format == "pdf") {
-      session->page_count = fz_count_pages(session->ctx, session->doc);
-      if (session->page_count <= 0) {
-        fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Book has no pages");
-      }
-    }
-    ok = true;
-  }
-  fz_catch(session->ctx) {
-    const char* msg = fz_caught_message(session->ctx);
-    caught = msg ? msg : "Unable to open book";
-    ok = false;
-  }
-
-  // Always close transient SQLite handles before leaving open_book_session!
-  if (session->blob_state) close_reopenable_handles(session->blob_state);
-
-  if (!ok) {
-    error_code = "source_open_failed";
-    error_message = caught.empty() ? "Unable to open book" : caught;
-    return nullptr;
-  }
-  return session;
-}
-
-CachedDisplayList* get_or_build_display_list(BookSession& session,
-                                             int32_t page_index,
-                                             uint64_t& hit_counter,
-                                             std::string& error_out) {
-  for (auto it = session.display_lists.begin();
-       it != session.display_lists.end(); ++it) {
-    if (it->page_index == page_index) {
-      ++hit_counter;
-      if (it != session.display_lists.begin()) {
-        session.display_lists.splice(session.display_lists.begin(),
-                                     session.display_lists, it);
-      }
-      return &session.display_lists.front();
-    }
-  }
-
-  fz_page* page = nullptr;
-  fz_display_list* list = nullptr;
-  fz_device* dev = nullptr;
-  fz_rect bounds = fz_empty_rect;
-  bool ok = false;
-  fz_var(page);
-  fz_var(list);
-  fz_var(dev);
-  fz_var(bounds);
-  fz_var(ok);
-
-  fz_try(session.ctx) {
-    page = fz_load_page(session.ctx, session.doc, page_index);
-    if (!page) fz_throw(session.ctx, FZ_ERROR_ARGUMENT, "Unable to load page");
-    bounds = fz_bound_page(session.ctx, page);
-    const float w = bounds.x1 - bounds.x0;
-    const float h = bounds.y1 - bounds.y0;
-    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) || !(h > 0.0f)) {
-      fz_throw(session.ctx, FZ_ERROR_ARGUMENT, "Invalid page dimensions");
-    }
-    list = fz_new_display_list(session.ctx, bounds);
-    dev = fz_new_list_device(session.ctx, list);
-    fz_run_page(session.ctx, page, dev, fz_identity, nullptr);
-    fz_close_device(session.ctx, dev);
-    ok = true;
-  }
-  fz_always(session.ctx) {
-    if (dev) fz_drop_device(session.ctx, dev);
-    if (page) fz_drop_page(session.ctx, page);
-    if (!ok && list) {
-      fz_drop_display_list(session.ctx, list);
-      list = nullptr;
-    }
-  }
-  fz_catch(session.ctx) {
-    const char* msg = fz_caught_message(session.ctx);
-    error_out = msg ? msg : "Unable to build page display list";
-    ok = false;
-  }
-  if (!ok || !list) return nullptr;
-
-  const bool scalable = display_list_has_scalable_image(session.ctx, list);
-  while (session.display_lists.size() >= kMaxDisplayListsPerSession) {
-    auto& back = session.display_lists.back();
-    if (back.list) fz_drop_display_list(session.ctx, back.list);
-    session.display_lists.pop_back();
-  }
-  session.display_lists.push_front(
-      CachedDisplayList{page_index, list, bounds, scalable});
-  return &session.display_lists.front();
-}
-
-bool ensure_epub_layout(BookSession& session, double width, double height,
-                        double font_size, uint64_t* hit_counter,
-                        std::string& error_out) {
-  const bool layout_matches =
-      session.epub_laid_out &&
-      std::abs(session.epub_width - width) < 0.5 &&
-      std::abs(session.epub_height - height) < 0.5 &&
-      std::abs(session.epub_font_size - font_size) < 0.05;
-  if (layout_matches) {
-    if (hit_counter) ++(*hit_counter);
-    return true;
-  }
-
-  // Re-layout invalidates any cached display lists from a different geometry.
-  for (auto& entry : session.display_lists) {
-    if (entry.list) fz_drop_display_list(session.ctx, entry.list);
-  }
-  session.display_lists.clear();
-
-  bool ok = false;
-  std::string caught;
-  fz_var(ok);
-  fz_try(session.ctx) {
-    if (fz_is_document_reflowable(session.ctx, session.doc)) {
-      fz_layout_document(session.ctx, session.doc,
-                         static_cast<float>(width),
-                         static_cast<float>(height),
-                         static_cast<float>(font_size));
-    }
-    const int count = fz_count_pages(session.ctx, session.doc);
-    if (count <= 0) {
-      fz_throw(session.ctx, FZ_ERROR_ARGUMENT, "EPUB has no renderable pages");
-    }
-    session.page_count = count;
-    session.epub_laid_out = true;
-    session.epub_width = width;
-    session.epub_height = height;
-    session.epub_font_size = font_size;
-    ok = true;
-  }
-  fz_catch(session.ctx) {
-    const char* msg = fz_caught_message(session.ctx);
-    caught = msg ? msg : "Unable to layout EPUB";
-    ok = false;
-  }
-  if (!ok) {
-    error_out = caught;
-    return false;
-  }
-  return true;
-}
 
 }  // namespace
 
 struct BookSessionCache::Impl {
-  // MRU at front, LRU at back.
+  mutable std::mutex mutex;
   std::list<std::unique_ptr<BookSession>> sessions;
-  uint64_t epub_hits = 0;
-  uint64_t dlist_hits = 0;
+  uint64_t epub_layout_hits = 0;
+  uint64_t display_list_hits = 0;
 
-  BookSession* acquire(const std::filesystem::path& doc_path,
-                       const std::string& document_id,
-                       const std::string& asset_id,
-                       const std::string& format,
-                       std::string& error_code,
-                       std::string& error_message) {
+  BookSession* find_session_locked(const std::string& doc_id) {
     for (auto it = sessions.begin(); it != sessions.end(); ++it) {
-      BookSession* s = it->get();
-      if (s->document_id == document_id && s->asset_id == asset_id &&
-          s->format == format && s->doc_path == doc_path) {
+      if ((*it)->document_id == doc_id) {
         if (it != sessions.begin()) {
           sessions.splice(sessions.begin(), sessions, it);
         }
-        return s;
+        return sessions.front().get();
       }
     }
-    auto fresh = open_book_session(doc_path, document_id, asset_id, format,
-                                   error_code, error_message);
-    if (!fresh) return nullptr;
+    return nullptr;
+  }
+
+  BookSession* get_or_open_locked(const std::filesystem::path& blob_path,
+                                  const std::string& document_id,
+                                  const std::string& sha256,
+                                  const std::string& format,
+                                  const std::string& password,
+                                  std::string& error_code,
+                                  std::string& error_msg) {
+    if (BookSession* existing = find_session_locked(document_id)) {
+      if (existing->sha256 == sha256 && existing->format == format &&
+          existing->blob_path == blob_path &&
+          (password.empty() || existing->password == password)) {
+        return existing;
+      }
+      // Underlying blob or password changed: drop stale session.
+      for (auto it = sessions.begin(); it != sessions.end(); ++it) {
+        if ((*it)->document_id == document_id) {
+          sessions.erase(it);
+          break;
+        }
+      }
+    }
+
+    auto session = std::make_unique<BookSession>();
+    session->document_id = document_id;
+    session->sha256 = sha256;
+    session->format = format;
+    session->blob_path = blob_path;
+    session->password = password;
+
+    session->ctx = fz_new_context(nullptr, nullptr, kSessionStoreBytes);
+    if (!session->ctx) {
+      error_code = "out_of_memory";
+      error_msg = "Out of memory creating MuPDF session context";
+      return nullptr;
+    }
+
+    fz_context* ctx = session->ctx;
+    const char* magic = (format == "epub") ? "book.epub" : "book.pdf";
+    fz_document* doc = nullptr;
+    bool needs_pw = false;
+    bool wrong_pw = false;
+    bool ok = false;
+    fz_var(magic);
+    fz_var(doc);
+    fz_var(needs_pw);
+    fz_var(wrong_pw);
+    fz_var(ok);
+
+    fz_try(ctx) {
+      fz_register_document_handlers(ctx);
+      fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
+      if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open book blob file");
+      fz_try(ctx) { doc = fz_open_document_with_stream(ctx, magic, stm); }
+      fz_always(ctx) { fz_drop_stream(ctx, stm); }
+      fz_catch(ctx) { fz_rethrow(ctx); }
+
+      if (!doc) fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unable to open book document");
+      if (fz_needs_password(ctx, doc)) {
+        if (password.empty()) {
+          needs_pw = true;
+          fz_throw(ctx, FZ_ERROR_ARGUMENT, "Password required");
+        }
+        if (!fz_authenticate_password(ctx, doc, password.c_str())) {
+          wrong_pw = true;
+          fz_throw(ctx, FZ_ERROR_ARGUMENT, "Incorrect password");
+        }
+      }
+      if (format == "epub") {
+        fz_layout_document(ctx, doc, static_cast<float>(kEpubDefaultWidth),
+                           static_cast<float>(kEpubDefaultHeight),
+                           static_cast<float>(kEpubDefaultFontSize));
+        session->epub_laid_out = true;
+        session->layout_width = kEpubDefaultWidth;
+        session->layout_height = kEpubDefaultHeight;
+        session->layout_font_size = kEpubDefaultFontSize;
+      }
+      session->page_count = fz_count_pages(ctx, doc);
+      if (session->page_count <= 0) {
+        fz_throw(ctx, FZ_ERROR_ARGUMENT, "Document has zero pages");
+      }
+      ok = true;
+    }
+    fz_catch(ctx) {
+      const char* msg = fz_caught_message(ctx);
+      error_msg = msg ? msg : "Unable to open book session";
+      if (wrong_pw) error_code = "book_password_invalid";
+      else if (needs_pw) error_code = "book_password_required";
+      else error_code = "render_failed";
+      fz_ignore_error(ctx);
+    }
+
+    if (!ok) {
+      if (doc) fz_drop_document(ctx, doc);
+      return nullptr;
+    }
+    session->doc = doc;
+
     while (sessions.size() >= kMaxCachedSessions) {
       sessions.pop_back();
     }
-    sessions.push_front(std::move(fresh));
+    sessions.push_front(std::move(session));
     return sessions.front().get();
   }
 
-  void evict(const std::string& document_id) {
-    sessions.remove_if([&](const std::unique_ptr<BookSession>& s) {
-      return s && s->document_id == document_id;
-    });
+  bool get_or_build_display_list(BookSession* session, int32_t page_index,
+                                 fz_display_list*& list_out,
+                                 fz_rect& bounds_out, bool& has_scalable_out,
+                                 std::string& error_out) {
+    for (auto it = session->display_lists.begin();
+         it != session->display_lists.end(); ++it) {
+      if (it->page_index == page_index) {
+        if (it != session->display_lists.begin()) {
+          session->display_lists.splice(session->display_lists.begin(),
+                                        session->display_lists, it);
+        }
+        ++display_list_hits;
+        list_out = session->display_lists.front().list;
+        bounds_out = session->display_lists.front().bounds;
+        has_scalable_out = session->display_lists.front().has_scalable_image;
+        return true;
+      }
+    }
+
+    fz_context* ctx = session->ctx;
+    fz_page* page = nullptr;
+    fz_display_list* dlist = nullptr;
+    fz_device* dev = nullptr;
+    fz_rect bounds = fz_empty_rect;
+    bool ok = false;
+    fz_var(page);
+    fz_var(dlist);
+    fz_var(dev);
+    fz_var(bounds);
+    fz_var(ok);
+
+    fz_try(ctx) {
+      page = fz_load_page(ctx, session->doc, page_index);
+      if (!page) fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unable to load page");
+      bounds = fz_bound_page(ctx, page);
+      dlist = fz_new_display_list(ctx, bounds);
+      dev = fz_new_list_device(ctx, dlist);
+      fz_run_page(ctx, page, dev, fz_identity, nullptr);
+      fz_close_device(ctx, dev);
+      ok = true;
+    }
+    fz_always(ctx) {
+      if (dev) fz_drop_device(ctx, dev);
+      if (page) fz_drop_page(ctx, page);
+    }
+    fz_catch(ctx) {
+      if (dlist) {
+        fz_drop_display_list(ctx, dlist);
+        dlist = nullptr;
+      }
+      const char* msg = fz_caught_message(ctx);
+      error_out = msg ? msg : "Unable to build page display list";
+      fz_ignore_error(ctx);
+    }
+
+    if (!ok || !dlist) return false;
+    const bool has_scalable =
+        (session->format == "epub") &&
+        display_list_has_scalable_image(ctx, dlist);
+    while (session->display_lists.size() >= kMaxDisplayListsPerSession) {
+      auto& back = session->display_lists.back();
+      if (back.list) fz_drop_display_list(ctx, back.list);
+      session->display_lists.pop_back();
+    }
+    session->display_lists.push_front(
+        CachedDisplayList{page_index, dlist, bounds, has_scalable});
+    list_out = dlist;
+    bounds_out = bounds;
+    has_scalable_out = has_scalable;
+    return true;
   }
 
-  void clear() { sessions.clear(); }
+  // Zero-copy RGBA render directly into malloc output buffer via
+  // fz_new_pixmap_with_bbox_and_data!
+  RgbaRenderResult render_session_rgba(BookSession* session, int32_t page_index,
+                                       double scale, int32_t clip_x,
+                                       int32_t clip_y, int32_t clip_w,
+                                       int32_t clip_h) {
+    RgbaRenderResult res;
+    if (!session || !session->ctx || !session->doc) {
+      res.error_code = "render_failed";
+      res.error_message = "Book session is not open";
+      return res;
+    }
+    if (page_index < 0 || page_index >= session->page_count) {
+      res.error_code = "page_not_found";
+      res.error_message = "Book page index out of range";
+      return res;
+    }
+    if (!std::isfinite(scale) || scale < kMinRenderScale ||
+        scale > kMaxRenderScale) {
+      res.error_code = "bad_request";
+      res.error_message = "Render scale out of range";
+      return res;
+    }
+
+    fz_display_list* dlist = nullptr;
+    fz_rect page_bounds = fz_empty_rect;
+    bool has_scalable = false;
+    std::string dl_err;
+    if (!get_or_build_display_list(session, page_index, dlist, page_bounds,
+                                   has_scalable, dl_err)) {
+      res.error_code = "render_failed";
+      res.error_message = dl_err;
+      return res;
+    }
+
+    const float fscale = static_cast<float>(scale);
+    const fz_matrix ctm =
+        fz_concat(fz_translate(-page_bounds.x0, -page_bounds.y0),
+                  fz_scale(fscale, fscale));
+    const fz_irect full_bbox =
+        fz_round_rect(fz_transform_rect(page_bounds, ctm));
+    fz_irect bbox = full_bbox;
+    const bool is_clipped = (clip_w > 0 && clip_h > 0);
+    if (is_clipped) {
+      fz_irect req = fz_make_irect(full_bbox.x0 + clip_x, full_bbox.y0 + clip_y,
+                                   full_bbox.x0 + clip_x + clip_w,
+                                   full_bbox.y0 + clip_y + clip_h);
+      bbox = fz_intersect_irect(full_bbox, req);
+    }
+
+    const int32_t w = bbox.x1 - bbox.x0;
+    const int32_t h = bbox.y1 - bbox.y0;
+    if (w <= 0 || h <= 0) {
+      res.error_code = "bad_request";
+      res.error_message = "Empty render clip region";
+      return res;
+    }
+    if (w > kMaxTileDimension || h > kMaxTileDimension ||
+        static_cast<int64_t>(w) * static_cast<int64_t>(h) > kMaxTilePixels) {
+      res.error_code = "bad_request";
+      res.error_message = "Requested render tile exceeds safety pixel cap";
+      return res;
+    }
+
+    fz_context* ctx = session->ctx;
+    fz_pixmap* pix = nullptr;
+    fz_device* dev = nullptr;
+    bool ok = false;
+    fz_var(pix);
+    fz_var(dev);
+    fz_var(ok);
+
+    // MuPDF scalable SVG images inside EPUB pages mis-offset when drawn into a
+    // non-zero-origin clipped pixmap; render the full page and crop those tiles.
+    if (is_clipped && has_scalable) {
+      constexpr float kMaxFullScalableDim = 3800.0f;
+      const float pw = std::max(1.0f, page_bounds.x1 - page_bounds.x0);
+      const float ph = std::max(1.0f, page_bounds.y1 - page_bounds.y0);
+      const float rscale =
+          std::min(fscale, kMaxFullScalableDim / std::max(pw, ph));
+      const fz_matrix full_ctm =
+          fz_concat(fz_translate(-page_bounds.x0, -page_bounds.y0),
+                    fz_scale(rscale, rscale));
+      const fz_irect fb = fz_round_rect(fz_transform_rect(page_bounds, full_ctm));
+      const int32_t fw = fb.x1 - fb.x0;
+      const int32_t fh = fb.y1 - fb.y0;
+      uint8_t* pixels = nullptr;
+      int32_t crop_w = 0;
+      int32_t crop_h = 0;
+      int32_t stride = 0;
+      fz_var(pixels);
+      fz_var(crop_w);
+      fz_var(crop_h);
+      fz_var(stride);
+      fz_try(ctx) {
+        if (fw <= 0 || fh <= 0) {
+          fz_throw(ctx, FZ_ERROR_ARGUMENT, "Empty scalable page bounds");
+        }
+        pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), fb, nullptr, 1);
+        fz_clear_pixmap_with_value(ctx, pix, 0xFF);
+        dev = fz_new_draw_device(ctx, fz_identity, pix);
+        fz_run_display_list(ctx, dlist, dev, full_ctm, fz_rect_from_irect(fb),
+                            nullptr);
+        fz_close_device(ctx, dev);
+        const double ratio =
+            static_cast<double>(rscale) / static_cast<double>(fscale);
+        const int32_t cx0 = std::clamp(
+            static_cast<int32_t>(std::lround((bbox.x0 - full_bbox.x0) * ratio)),
+            0, std::max(0, fw - 1));
+        const int32_t cy0 = std::clamp(
+            static_cast<int32_t>(std::lround((bbox.y0 - full_bbox.y0) * ratio)),
+            0, std::max(0, fh - 1));
+        const int32_t cx1 = std::clamp(
+            static_cast<int32_t>(std::lround((bbox.x1 - full_bbox.x0) * ratio)),
+            cx0 + 1, fw);
+        const int32_t cy1 = std::clamp(
+            static_cast<int32_t>(std::lround((bbox.y1 - full_bbox.y0) * ratio)),
+            cy0 + 1, fh);
+        crop_w = cx1 - cx0;
+        crop_h = cy1 - cy0;
+        stride = crop_w * 4;
+        pixels = static_cast<uint8_t*>(
+            std::malloc(static_cast<size_t>(stride) * static_cast<size_t>(crop_h)));
+        if (!pixels) fz_throw(ctx, FZ_ERROR_SYSTEM, "Out of memory");
+        const unsigned char* src = fz_pixmap_samples(ctx, pix);
+        const ptrdiff_t src_stride = fz_pixmap_stride(ctx, pix);
+        for (int32_t row = 0; row < crop_h; ++row) {
+          std::memcpy(pixels + static_cast<size_t>(row) * stride,
+                      src + static_cast<ptrdiff_t>(cy0 + row) * src_stride +
+                          static_cast<ptrdiff_t>(cx0) * 4,
+                      static_cast<size_t>(stride));
+        }
+        ok = true;
+      }
+      fz_always(ctx) {
+        if (dev) fz_drop_device(ctx, dev);
+        if (pix) fz_drop_pixmap(ctx, pix);
+      }
+      fz_catch(ctx) {
+        if (pixels) {
+          std::free(pixels);
+          pixels = nullptr;
+        }
+        const char* msg = fz_caught_message(ctx);
+        res.error_code = "render_failed";
+        res.error_message = msg ? msg : "MuPDF draw failed";
+        fz_ignore_error(ctx);
+      }
+      if (!ok) return res;
+      res.ok = true;
+      res.pixels = pixels;
+      res.width = crop_w;
+      res.height = crop_h;
+      res.stride = stride;
+      return res;
+    }
+
+    const int32_t stride = w * 4;
+    const size_t total_bytes =
+        static_cast<size_t>(stride) * static_cast<size_t>(h);
+    uint8_t* pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
+    if (!pixels) {
+      res.error_code = "out_of_memory";
+      res.error_message = "Out of memory allocating RGBA render buffer";
+      return res;
+    }
+    // Pre-fill opaque white background.
+    std::memset(pixels, 0xFF, total_bytes);
+
+    fz_try(ctx) {
+      pix = fz_new_pixmap_with_bbox_and_data(ctx, fz_device_rgb(ctx), bbox,
+                                             nullptr, 1, pixels);
+      dev = fz_new_draw_device(ctx, fz_identity, pix);
+      fz_run_display_list(ctx, dlist, dev, ctm, fz_rect_from_irect(bbox),
+                          nullptr);
+      fz_close_device(ctx, dev);
+      ok = true;
+    }
+    fz_always(ctx) {
+      if (dev) fz_drop_device(ctx, dev);
+      if (pix) fz_drop_pixmap(ctx, pix);
+    }
+    fz_catch(ctx) {
+      const char* msg = fz_caught_message(ctx);
+      res.error_code = "render_failed";
+      res.error_message = msg ? msg : "MuPDF draw failed";
+      fz_ignore_error(ctx);
+    }
+
+    if (!ok) {
+      std::free(pixels);
+      return res;
+    }
+    res.ok = true;
+    res.pixels = pixels;
+    res.width = w;
+    res.height = h;
+    res.stride = stride;
+    return res;
+  }
 };
 
 BookSessionCache::BookSessionCache() : impl_(std::make_unique<Impl>()) {}
 BookSessionCache::~BookSessionCache() = default;
 
+bool BookSessionCache::has_session(const std::string& document_id) const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  for (const auto& s : impl_->sessions) {
+    if (s->document_id == document_id) return true;
+  }
+  return false;
+}
+
+RgbaRenderResult BookSessionCache::render_cached_session_rgba(
+    const std::string& document_id, int32_t page_index, double scale,
+    int32_t clip_x, int32_t clip_y, int32_t clip_w, int32_t clip_h) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  BookSession* s = impl_->find_session_locked(document_id);
+  if (!s) {
+    return RgbaRenderResult{false, "session_evicted", "Session not cached"};
+  }
+  return impl_->render_session_rgba(s, page_index, scale, clip_x, clip_y,
+                                    clip_w, clip_h);
+}
+
 RgbaRenderResult BookSessionCache::render_page_rgba(
-    const std::filesystem::path& doc_path,
-    const std::string& document_id,
-    const std::string& asset_id,
-    const std::string& format,
-    int32_t page_index,
-    double scale,
-    int32_t clip_x,
-    int32_t clip_y,
-    int32_t clip_w,
-    int32_t clip_h) {
-  RgbaRenderResult out;
-  if (!std::isfinite(scale) || scale < kMinRenderScale ||
-      scale > kMaxRenderScale) {
-    out.error_code = "bad_request";
-    out.error_message = "Render scale is out of range";
-    return out;
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password, int32_t page_index, double scale,
+    int32_t clip_x, int32_t clip_y, int32_t clip_w, int32_t clip_h) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) {
+    return RgbaRenderResult{false, ec, em};
   }
-  if (page_index < 0) {
-    out.error_code = "bad_request";
-    out.error_message = "pageIndex must be non-negative";
-    return out;
-  }
+  return impl_->render_session_rgba(s, page_index, scale, clip_x, clip_y,
+                                    clip_w, clip_h);
+}
 
-  BookSession* session =
-      impl_->acquire(doc_path, document_id, asset_id, format, out.error_code,
-                     out.error_message);
-  if (!session) return out;
-
-  TransientBlobGuard blob_guard(session->blob_state);
-
-  if (format == "epub") {
-    std::string layout_err;
-    if (!ensure_epub_layout(*session, kEpubFixedWidth, kEpubFixedHeight,
-                            kEpubFixedFontSize, nullptr, layout_err)) {
-      out.error_code = "source_open_failed";
-      out.error_message = layout_err;
-      return out;
+UnlockSessionResult BookSessionCache::unlock_session(
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  // Evict any existing locked/stale session first.
+  for (auto it = impl_->sessions.begin(); it != impl_->sessions.end(); ++it) {
+    if ((*it)->document_id == document_id) {
+      impl_->sessions.erase(it);
+      break;
     }
   }
-
-  if (page_index >= session->page_count) {
-    out.error_code = "page_not_found";
-    out.error_message = "Page index out of range";
-    return out;
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) {
+    return UnlockSessionResult{false, ec == "book_password_invalid", em};
   }
-
-  std::string dl_error;
-  CachedDisplayList* dl =
-      get_or_build_display_list(*session, page_index, impl_->dlist_hits, dl_error);
-  if (!dl) {
-    out.error_code = "render_failed";
-    out.error_message = dl_error.empty() ? "Unable to prepare page" : dl_error;
-    return out;
-  }
-
-  // Translate page origin to (0, 0) before scaling so PDFs with non-zero
-  // CropBox/MediaBox origin render predictably in [0..w*scale, 0..h*scale].
-  const float fscale = static_cast<float>(scale);
-  const fz_matrix ctm =
-      fz_concat(fz_translate(-dl->bounds.x0, -dl->bounds.y0),
-                fz_scale(fscale, fscale));
-  const fz_rect transformed = fz_transform_rect(dl->bounds, ctm);
-  fz_irect page_bbox = fz_round_rect(transformed);
-  if (page_bbox.x1 <= page_bbox.x0 || page_bbox.y1 <= page_bbox.y0) {
-    out.error_code = "render_failed";
-    out.error_message = "Scaled page bounds are empty";
-    return out;
-  }
-
-  fz_irect target_bbox = page_bbox;
-  if (clip_w > 0 && clip_h > 0) {
-    const int32_t x0 = std::clamp(clip_x, page_bbox.x0, page_bbox.x1);
-    const int32_t y0 = std::clamp(clip_y, page_bbox.y0, page_bbox.y1);
-    const int64_t x1_64 =
-        std::min<int64_t>(static_cast<int64_t>(clip_x) + clip_w, page_bbox.x1);
-    const int64_t y1_64 =
-        std::min<int64_t>(static_cast<int64_t>(clip_y) + clip_h, page_bbox.y1);
-    const int32_t x1 = static_cast<int32_t>(std::max<int64_t>(x0, x1_64));
-    const int32_t y1 = static_cast<int32_t>(std::max<int64_t>(y0, y1_64));
-    if (x1 <= x0 || y1 <= y0) {
-      out.error_code = "bad_request";
-      out.error_message = "Clip rectangle is outside page bounds";
-      return out;
-    }
-    target_bbox = fz_make_irect(x0, y0, x1, y1);
-  }
-
-  const int32_t out_w = target_bbox.x1 - target_bbox.x0;
-  const int32_t out_h = target_bbox.y1 - target_bbox.y0;
-  if (out_w <= 0 || out_h <= 0 || out_w > kMaxTileDimension ||
-      out_h > kMaxTileDimension ||
-      static_cast<int64_t>(out_w) * static_cast<int64_t>(out_h) >
-          kMaxTilePixels) {
-    out.error_code = "bad_request";
-    out.error_message = "Requested render dimensions exceed safety limit";
-    return out;
-  }
-
-  fz_pixmap* pix = nullptr;
-  fz_device* dev = nullptr;
-  uint8_t* pixels = nullptr;
-  int32_t stride = 0;
-  bool ok = false;
-  std::string caught;
-  fz_var(pix);
-  fz_var(dev);
-  fz_var(pixels);
-  fz_var(stride);
-  fz_var(ok);
-
-  // MuPDF 1.26.3's `fz_get_pixmap_from_image` for `image->scalable` (inline
-  // <svg> in fixed-layout EPUBs) returns a subarea pixmap without updating
-  // `local_ctm`, causing clipped tiles to stretch/misalign. EPUB pages can also
-  // wrap scalable SVG/HTML boxes inside clip/group nodes. When a clipped tile
-  // is requested on a scalable-image page or any EPUB page, render the full
-  // page at a bounded high-res scale (never triggering subarea cropping inside
-  // MuPDF) and crop the exact target sub-rectangle in memory.
-  const bool is_clipped = (clip_w > 0 && clip_h > 0) &&
-                          (target_bbox.x0 != page_bbox.x0 ||
-                           target_bbox.y0 != page_bbox.y0 ||
-                           target_bbox.x1 != page_bbox.x1 ||
-                           target_bbox.y1 != page_bbox.y1);
-  bool use_full_then_crop =
-      is_clipped && (dl->has_scalable_image || format == "epub");
-  fz_var(use_full_then_crop);
-
-  fz_try(session->ctx) {
-    if (use_full_then_crop) {
-      constexpr float kMaxFullScalableDim = 3800.0f;
-      const float page_w_pts = std::max(1.0f, dl->bounds.x1 - dl->bounds.x0);
-      const float page_h_pts = std::max(1.0f, dl->bounds.y1 - dl->bounds.y0);
-      const float render_scale =
-          std::min(fscale, kMaxFullScalableDim / std::max(page_w_pts, page_h_pts));
-      const fz_matrix full_ctm =
-          fz_concat(fz_translate(-dl->bounds.x0, -dl->bounds.y0),
-                    fz_scale(render_scale, render_scale));
-      const fz_irect full_bbox =
-          fz_round_rect(fz_transform_rect(dl->bounds, full_ctm));
-      const int32_t full_w = full_bbox.x1 - full_bbox.x0;
-      const int32_t full_h = full_bbox.y1 - full_bbox.y0;
-      if (full_w <= 0 || full_h <= 0) {
-        fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Empty scalable page bounds");
-      }
-
-      pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
-                                    full_bbox, nullptr, 1);
-      fz_clear_pixmap_with_value(session->ctx, pix, 255);
-      dev = fz_new_draw_device(session->ctx, fz_identity, pix);
-      fz_run_display_list(session->ctx, dl->list, dev, full_ctm,
-                          fz_rect_from_irect(full_bbox), nullptr);
-      fz_close_device(session->ctx, dev);
-
-      const double ratio = static_cast<double>(render_scale) /
-                           static_cast<double>(fscale);
-      const int32_t cx0 = std::clamp(
-          static_cast<int32_t>(
-              std::lround((target_bbox.x0 - page_bbox.x0) * ratio)),
-          0, std::max(0, full_w - 1));
-      const int32_t cy0 = std::clamp(
-          static_cast<int32_t>(
-              std::lround((target_bbox.y0 - page_bbox.y0) * ratio)),
-          0, std::max(0, full_h - 1));
-      const int32_t cx1 = std::clamp(
-          static_cast<int32_t>(
-              std::lround((target_bbox.x1 - page_bbox.x0) * ratio)),
-          cx0 + 1, full_w);
-      const int32_t cy1 = std::clamp(
-          static_cast<int32_t>(
-              std::lround((target_bbox.y1 - page_bbox.y0) * ratio)),
-          cy0 + 1, full_h);
-      const int32_t crop_w = cx1 - cx0;
-      const int32_t crop_h = cy1 - cy0;
-      const int32_t n = fz_pixmap_components(session->ctx, pix);
-      const ptrdiff_t src_stride = fz_pixmap_stride(session->ctx, pix);
-      if (crop_w <= 0 || crop_h <= 0 || n != 4) {
-        fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Unexpected pixmap format");
-      }
-      stride = crop_w * 4;
-      const size_t total_bytes =
-          static_cast<size_t>(stride) * static_cast<size_t>(crop_h);
-      pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
-      if (!pixels) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Out of memory");
-      const unsigned char* src = fz_pixmap_samples(session->ctx, pix);
-      for (int32_t row = 0; row < crop_h; ++row) {
-        std::memcpy(pixels + static_cast<size_t>(row) * stride,
-                    src + static_cast<ptrdiff_t>(cy0 + row) * src_stride +
-                        static_cast<ptrdiff_t>(cx0) * 4,
-                    static_cast<size_t>(stride));
-      }
-      out.width = crop_w;
-      out.height = crop_h;
-      out.stride = stride;
-      out.pixels = pixels;
-      pixels = nullptr;
-      ok = true;
-    } else {
-      // alpha=1 produces tightly packed RGBA8888 (4 bytes/pixel) which Flutter
-      // ui.decodeImageFromPixels accepts natively with zero channel swizzling.
-      pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
-                                    target_bbox, nullptr, 1);
-      fz_clear_pixmap_with_value(session->ctx, pix, 255);
-      dev = fz_new_draw_device(session->ctx, fz_identity, pix);
-      fz_run_display_list(session->ctx, dl->list, dev, ctm,
-                          fz_rect_from_irect(target_bbox), nullptr);
-      fz_close_device(session->ctx, dev);
-
-      const int32_t w = fz_pixmap_width(session->ctx, pix);
-      const int32_t h = fz_pixmap_height(session->ctx, pix);
-      const int32_t n = fz_pixmap_components(session->ctx, pix);
-      const ptrdiff_t src_stride = fz_pixmap_stride(session->ctx, pix);
-      if (w <= 0 || h <= 0 || n != 4) {
-        fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Unexpected pixmap format");
-      }
-      stride = w * 4;
-      const size_t total_bytes =
-          static_cast<size_t>(stride) * static_cast<size_t>(h);
-      pixels = static_cast<uint8_t*>(std::malloc(total_bytes));
-      if (!pixels) fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Out of memory");
-      const unsigned char* src = fz_pixmap_samples(session->ctx, pix);
-      if (src_stride == stride) {
-        std::memcpy(pixels, src, total_bytes);
-      } else {
-        for (int32_t row = 0; row < h; ++row) {
-          std::memcpy(pixels + static_cast<size_t>(row) * stride,
-                      src + static_cast<ptrdiff_t>(row) * src_stride,
-                      static_cast<size_t>(stride));
-        }
-      }
-      out.width = w;
-      out.height = h;
-      out.stride = stride;
-      out.pixels = pixels;
-      pixels = nullptr;
-      ok = true;
-    }
-  }
-  fz_always(session->ctx) {
-    if (dev) fz_drop_device(session->ctx, dev);
-    if (pix) fz_drop_pixmap(session->ctx, pix);
-    if (pixels) std::free(pixels);
-  }
-  fz_catch(session->ctx) {
-    const char* msg = fz_caught_message(session->ctx);
-    caught = msg ? msg : "Unable to render PDF page";
-    ok = false;
-  }
-
-  if (!ok) {
-    out.error_code = "render_failed";
-    out.error_message = caught;
-    return out;
-  }
-  out.ok = true;
-  return out;
+  return UnlockSessionResult{true, false, {}};
 }
 
 MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
-    const std::filesystem::path& doc_path,
-    const std::string& document_id,
-    const std::string& asset_id,
-    int32_t page_index,
-    double width,
-    double height,
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, int32_t page_index, double width, double height,
     double font_size) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
   MuPdfEpubReflowPage out;
-  std::string err_code;
-  std::string err_msg;
-  BookSession* session =
-      impl_->acquire(doc_path, document_id, asset_id, "epub", err_code, err_msg);
-  if (!session) {
-    out.error = err_msg.empty() ? "Unable to open EPUB" : err_msg;
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             "epub", "", ec, em);
+  if (!s) {
+    out.error = em;
     return out;
   }
 
-  TransientBlobGuard blob_guard(session->blob_state);
+  const double w = std::clamp(width, 200.0, 2400.0);
+  const double h = std::clamp(height, 200.0, 3200.0);
+  const double fs = std::clamp(font_size, 6.0, 48.0);
 
-  std::string layout_err;
-  if (!ensure_epub_layout(*session, width, height, font_size, &impl_->epub_hits,
-                          layout_err)) {
-    out.error = layout_err;
+  if (s->epub_laid_out && std::abs(s->layout_width - w) < 0.5 &&
+      std::abs(s->layout_height - h) < 0.5 &&
+      std::abs(s->layout_font_size - fs) < 0.05) {
+    ++impl_->epub_layout_hits;
+  } else {
+    fz_context* ctx = s->ctx;
+    bool ok = false;
+    fz_var(ok);
+    fz_try(ctx) {
+      s->clear_display_lists();
+      s->reader_pages.clear();
+      fz_layout_document(ctx, s->doc, static_cast<float>(w),
+                         static_cast<float>(h), static_cast<float>(fs));
+      s->page_count = fz_count_pages(ctx, s->doc);
+      s->epub_laid_out = true;
+      s->layout_width = w;
+      s->layout_height = h;
+      s->layout_font_size = fs;
+      ok = true;
+    }
+    fz_catch(ctx) {
+      const char* msg = fz_caught_message(ctx);
+      out.error = msg ? msg : "Unable to layout EPUB";
+      fz_ignore_error(ctx);
+    }
+    if (!ok) return out;
+  }
+
+  if (s->page_count <= 0) {
+    out.error = "EPUB has zero pages";
+    return out;
+  }
+  const int32_t clamped = std::clamp(page_index, 0, s->page_count - 1);
+  out.ok = true;
+  out.pageCount = s->page_count;
+  out.pageIndex = clamped;
+  out.width = w;
+  out.height = h;
+  out.text = extract_book_page_text_doc(s->ctx, s->doc, clamped,
+                                        kMaxEpubTextBytes);
+  return out;
+}
+
+MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password, const std::vector<int>& page_indexes,
+    int page_count) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  MuPdfPageReaderBatch out;
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) {
+    out.status = (ec == "book_password_required" || ec == "book_password_invalid")
+                     ? MuPdfReaderOpenStatus::kEncrypted
+                     : MuPdfReaderOpenStatus::kOpenFailed;
+    out.error = em;
     return out;
   }
 
-  const int clamped_index =
-      std::clamp(static_cast<int>(page_index), 0, session->page_count - 1);
-  out.pageCount = session->page_count;
-  out.pageIndex = clamped_index;
-
-  fz_page* page = nullptr;
-  fz_buffer* svg_buf = nullptr;
-  fz_document_writer* writer = nullptr;
-  fz_stext_page* stext = nullptr;
-  fz_buffer* text_buf = nullptr;
-  std::string raw_svg;
-  std::string raw_text;
-  float page_w = 0.0f;
-  float page_h = 0.0f;
-  bool ok = false;
-  std::string caught;
-
-  fz_var(page);
-  fz_var(svg_buf);
-  fz_var(writer);
-  fz_var(stext);
-  fz_var(text_buf);
-  fz_var(page_w);
-  fz_var(page_h);
-  fz_var(ok);
-
-  fz_try(session->ctx) {
-    page = fz_load_page(session->ctx, session->doc, clamped_index);
-    if (!page) fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Unable to load page");
-    const fz_rect bounds = fz_bound_page(session->ctx, page);
-    page_w = bounds.x1 - bounds.x0;
-    page_h = bounds.y1 - bounds.y0;
-    if (!std::isfinite(page_w) || !std::isfinite(page_h) ||
-        !(page_w > 0.0f) || !(page_h > 0.0f)) {
-      fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "Invalid EPUB page bounds");
-    }
-
-    svg_buf = fz_new_buffer(session->ctx, 32768);
-    writer = fz_new_document_writer_with_buffer(session->ctx, svg_buf, "svg",
-                                                "text=path");
-    fz_device* dev = fz_begin_page(session->ctx, writer, bounds);
-    fz_run_page(session->ctx, page, dev, fz_identity, nullptr);
-    fz_end_page(session->ctx, writer);
-    fz_close_document_writer(session->ctx, writer);
-    fz_drop_document_writer(session->ctx, writer);
-    writer = nullptr;
-
-    unsigned char* data = nullptr;
-    const size_t len = fz_buffer_storage(session->ctx, svg_buf, &data);
-    if (!data || len == 0 || len > kMaxEpubSvgBytes) {
-      fz_throw(session->ctx, FZ_ERROR_ARGUMENT, "EPUB SVG output invalid or too large");
-    }
-    raw_svg.assign(reinterpret_cast<const char*>(data), len);
-
-    // Best-effort plain text extraction.
-    stext = fz_new_stext_page_from_page(session->ctx, page, nullptr);
-    if (stext) {
-      text_buf = fz_new_buffer_from_stext_page(session->ctx, stext);
-      if (text_buf) {
-        unsigned char* tptr = nullptr;
-        const size_t tlen = fz_buffer_storage(session->ctx, text_buf, &tptr);
-        if (tptr && tlen > 0) {
-          raw_text.assign(reinterpret_cast<const char*>(tptr),
-                          std::min(tlen, kMaxEpubTextBytes));
+  out.status = MuPdfReaderOpenStatus::kOk;
+  std::unordered_map<int, MuPdfPageReaderData> fetched;
+  std::vector<int> misses;
+  for (int idx : page_indexes) {
+    if (fetched.count(idx)) continue;
+    bool hit = false;
+    for (auto it = s->reader_pages.begin(); it != s->reader_pages.end(); ++it) {
+      if (it->page_index == idx) {
+        if (it != s->reader_pages.begin()) {
+          s->reader_pages.splice(s->reader_pages.begin(), s->reader_pages, it);
         }
+        fetched.emplace(idx, it->data);
+        hit = true;
+        break;
       }
     }
-    ok = true;
-  }
-  fz_always(session->ctx) {
-    if (writer) fz_drop_document_writer(session->ctx, writer);
-    if (text_buf) fz_drop_buffer(session->ctx, text_buf);
-    if (stext) fz_drop_stext_page(session->ctx, stext);
-    if (svg_buf) fz_drop_buffer(session->ctx, svg_buf);
-    if (page) fz_drop_page(session->ctx, page);
-  }
-  fz_catch(session->ctx) {
-    const char* msg = fz_caught_message(session->ctx);
-    caught = msg ? msg : "Unable to render reflowable EPUB page";
-    ok = false;
+    if (!hit) misses.push_back(idx);
   }
 
-  if (!ok) {
-    out.error = caught;
-    return out;
+  if (!misses.empty()) {
+    const int eff_count = std::max(page_count, s->page_count);
+    MuPdfPageReaderBatch fresh =
+        read_book_reader_pages_doc(s->ctx, s->doc, misses, eff_count);
+    for (auto& p : fresh.pages) {
+      while (s->reader_pages.size() >= kMaxReaderPagesPerSession) {
+        s->reader_pages.pop_back();
+      }
+      s->reader_pages.push_front(CachedReaderPage{p.index, p});
+      fetched.emplace(p.index, std::move(p));
+    }
+    for (auto& f : fresh.failures) out.failures.push_back(std::move(f));
   }
+  std::unordered_set<int> emitted;
+  for (int idx : page_indexes) {
+    if (!emitted.insert(idx).second) continue;
+    auto it = fetched.find(idx);
+    if (it != fetched.end()) {
+      out.pages.push_back(std::move(it->second));
+    }
+  }
+  return out;
+}
 
-  std::string flattened;
-  std::string flatten_error;
-  if (!inline_svg_font_uses(raw_svg, flattened, flatten_error)) {
-    out.error = flatten_error.empty() ? "EPUB SVG flatten failed" : flatten_error;
-    return out;
+MuPdfBookSearchResult BookSessionCache::search_pages(
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password, const std::string& query,
+    const std::vector<int>& candidate_pages, int page_count,
+    const std::string& cancel_path) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) {
+    MuPdfBookSearchResult r;
+    r.status = (ec == "book_password_required" || ec == "book_password_invalid")
+                   ? MuPdfReaderOpenStatus::kEncrypted
+                   : MuPdfReaderOpenStatus::kOpenFailed;
+    r.error = em;
+    return r;
   }
-  out.width = page_w;
-  out.height = page_h;
-  out.svg = std::move(flattened);
-  out.text = truncate_utf8(sanitize_utf8(raw_text), kMaxEpubTextBytes);
-  out.ok = true;
+  const int eff_count = std::max(page_count, s->page_count);
+  return search_book_text_doc(s->ctx, s->doc, query, candidate_pages, eff_count,
+                              cancel_path);
+}
+
+std::vector<std::pair<int, std::string>>
+BookSessionCache::extract_page_texts_range(
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password, int start_page, int count,
+    size_t max_bytes_per_page) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::vector<std::pair<int, std::string>> out;
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) return out;
+
+  const int end = std::min(s->page_count, start_page + count);
+  for (int i = std::max(0, start_page); i < end; ++i) {
+    out.emplace_back(
+        i, extract_book_page_text_doc(s->ctx, s->doc, i, max_bytes_per_page));
+  }
   return out;
 }
 
 bool BookSessionCache::render_page_png_bytes(
-    const std::filesystem::path& doc_path,
-    const std::string& document_id,
-    const std::string& asset_id,
-    const std::string& format,
-    int32_t page_index,
-    double dpi,
-    std::string& png_out,
-    std::string& error_out) {
-  std::string err_code;
-  BookSession* session =
-      impl_->acquire(doc_path, document_id, asset_id, format, err_code, error_out);
-  if (!session) return false;
-
-  TransientBlobGuard blob_guard(session->blob_state);
-  if (format == "epub") {
-    if (!ensure_epub_layout(*session, kEpubFixedWidth, kEpubFixedHeight,
-                            kEpubFixedFontSize, nullptr, error_out)) {
-      return false;
-    }
+    const std::filesystem::path& blob_path, const std::string& document_id,
+    const std::string& sha256, const std::string& format,
+    const std::string& password, int32_t page_index, double dpi,
+    std::string& png_out, std::string& error_out) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::string ec, em;
+  BookSession* s = impl_->get_or_open_locked(blob_path, document_id, sha256,
+                                             format, password, ec, em);
+  if (!s) {
+    error_out = em;
+    return false;
   }
-  if (page_index < 0 || page_index >= session->page_count) {
+  if (page_index < 0 || page_index >= s->page_count) {
     error_out = "Page index out of range";
     return false;
   }
+  const double scale = std::clamp(dpi / 72.0, kMinRenderScale, 4.0);
+  fz_display_list* dlist = nullptr;
+  fz_rect bounds = fz_empty_rect;
+  bool has_scalable = false;
+  if (!impl_->get_or_build_display_list(s, page_index, dlist, bounds,
+                                        has_scalable, error_out)) {
+    return false;
+  }
+  (void)has_scalable;
 
-  CachedDisplayList* dl =
-      get_or_build_display_list(*session, page_index, impl_->dlist_hits, error_out);
-  if (!dl) return false;
-
-  const float w = dl->bounds.x1 - dl->bounds.x0;
-  const float h = dl->bounds.y1 - dl->bounds.y0;
-  const float requested_scale = static_cast<float>(dpi / 72.0);
-  const float cap_scale =
-      static_cast<float>(kMaxTileDimension) / std::max(1.0f, std::max(w, h));
-  const float scale = std::clamp(std::min(requested_scale, cap_scale), 0.1f, 4.0f);
-  const fz_matrix ctm =
-      fz_concat(fz_translate(-dl->bounds.x0, -dl->bounds.y0),
-                fz_scale(scale, scale));
-  const fz_irect bbox = fz_round_rect(fz_transform_rect(dl->bounds, ctm));
-
+  fz_context* ctx = s->ctx;
   fz_pixmap* pix = nullptr;
-  fz_device* dev = nullptr;
   fz_buffer* buf = nullptr;
+  fz_output* out = nullptr;
+  fz_device* dev = nullptr;
   bool ok = false;
   fz_var(pix);
-  fz_var(dev);
   fz_var(buf);
+  fz_var(out);
+  fz_var(dev);
   fz_var(ok);
 
-  fz_try(session->ctx) {
-    pix = fz_new_pixmap_with_bbox(session->ctx, fz_device_rgb(session->ctx),
-                                  bbox, nullptr, 0);
-    fz_clear_pixmap_with_value(session->ctx, pix, 255);
-    dev = fz_new_draw_device(session->ctx, fz_identity, pix);
-    fz_run_display_list(session->ctx, dl->list, dev, ctm,
-                        fz_rect_from_irect(bbox), nullptr);
-    fz_close_device(session->ctx, dev);
-    buf = fz_new_buffer_from_pixmap_as_png(session->ctx, pix,
-                                           fz_default_color_params);
-    unsigned char* ptr = nullptr;
-    const size_t len = fz_buffer_storage(session->ctx, buf, &ptr);
-    if (!ptr || len == 0) {
-      fz_throw(session->ctx, FZ_ERROR_SYSTEM, "Empty PNG output");
-    }
-    png_out.assign(reinterpret_cast<const char*>(ptr), len);
+  fz_try(ctx) {
+    const fz_matrix ctm =
+        fz_concat(fz_translate(-bounds.x0, -bounds.y0),
+                  fz_scale(static_cast<float>(scale), static_cast<float>(scale)));
+    const fz_irect bbox = fz_round_rect(fz_transform_rect(bounds, ctm));
+    pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), bbox, nullptr, 0);
+    fz_clear_pixmap_with_value(ctx, pix, 0xFF);
+    dev = fz_new_draw_device(ctx, fz_identity, pix);
+    fz_run_display_list(ctx, dlist, dev, ctm, fz_rect_from_irect(bbox),
+                        nullptr);
+    fz_close_device(ctx, dev);
+    fz_drop_device(ctx, dev);
+    dev = nullptr;
+
+    buf = fz_new_buffer(ctx, 16384);
+    out = fz_new_output_with_buffer(ctx, buf);
+    fz_write_pixmap_as_png(ctx, out, pix);
+    fz_close_output(ctx, out);
+    unsigned char* data = nullptr;
+    const size_t len = fz_buffer_storage(ctx, buf, &data);
+    png_out.assign(reinterpret_cast<const char*>(data), len);
     ok = true;
   }
-  fz_always(session->ctx) {
-    if (buf) fz_drop_buffer(session->ctx, buf);
-    if (dev) fz_drop_device(session->ctx, dev);
-    if (pix) fz_drop_pixmap(session->ctx, pix);
+  fz_always(ctx) {
+    if (dev) fz_drop_device(ctx, dev);
+    if (out) fz_drop_output(ctx, out);
+    if (buf) fz_drop_buffer(ctx, buf);
+    if (pix) fz_drop_pixmap(ctx, pix);
   }
-  fz_catch(session->ctx) {
-    const char* msg = fz_caught_message(session->ctx);
-    error_out = msg ? msg : "Unable to encode PNG fallback";
-    ok = false;
+  fz_catch(ctx) {
+    const char* msg = fz_caught_message(ctx);
+    error_out = msg ? msg : "PNG render failed";
+    fz_ignore_error(ctx);
   }
   return ok;
 }
 
-void BookSessionCache::evict(const std::string& document_id) {
-  impl_->evict(document_id);
+bool BookSessionCache::bake_epub_to_pdf_file(
+    const std::filesystem::path& blob_path,
+    const std::filesystem::path& temp_pdf_path, double width, double height,
+    double font_size, int& page_count_out, std::string& error_out) {
+  const double w = std::clamp(width, 200.0, 2400.0);
+  const double h = std::clamp(height, 200.0, 3200.0);
+  const double fs = std::clamp(font_size, 6.0, 48.0);
+
+  fz_context* ctx = fz_new_context(nullptr, nullptr, kSessionStoreBytes);
+  if (!ctx) {
+    error_out = "Out of memory creating MuPDF context";
+    return false;
+  }
+  fz_document* src = nullptr;
+  pdf_document* dst = nullptr;
+  bool ok = false;
+  fz_var(src);
+  fz_var(dst);
+  fz_var(ok);
+
+  fz_try(ctx) {
+    fz_register_document_handlers(ctx);
+    fz_stream* stm = fz_open_file(ctx, blob_path.string().c_str());
+    if (!stm) fz_throw(ctx, FZ_ERROR_SYSTEM, "Unable to open EPUB blob");
+    fz_try(ctx) { src = fz_open_document_with_stream(ctx, "book.epub", stm); }
+    fz_always(ctx) { fz_drop_stream(ctx, stm); }
+    fz_catch(ctx) { fz_rethrow(ctx); }
+
+    fz_layout_document(ctx, src, static_cast<float>(w), static_cast<float>(h),
+                       static_cast<float>(fs));
+    const int n = fz_count_pages(ctx, src);
+    if (n <= 0) fz_throw(ctx, FZ_ERROR_ARGUMENT, "EPUB has zero pages");
+
+    dst = pdf_create_document(ctx);
+    int i = 0;
+    fz_var(i);
+    for (i = 0; i < n; ++i) {
+      fz_page* page = nullptr;
+      pdf_obj* resources = nullptr;
+      fz_buffer* content = nullptr;
+      fz_device* dev = nullptr;
+      pdf_obj* page_obj = nullptr;
+      pdf_obj* page_ref = nullptr;
+      fz_var(page);
+      fz_var(resources);
+      fz_var(content);
+      fz_var(dev);
+      fz_var(page_obj);
+      fz_var(page_ref);
+
+      fz_try(ctx) {
+        page = fz_load_page(ctx, src, i);
+        const fz_rect bounds = fz_bound_page(ctx, page);
+        const float pw = std::max(1.0f, bounds.x1 - bounds.x0);
+        const float ph = std::max(1.0f, bounds.y1 - bounds.y0);
+        // Flip top-left display coordinates to bottom-left PDF coordinates.
+        const fz_matrix flip = fz_concat(fz_scale(1.0f, -1.0f),
+                                         fz_translate(0.0f, ph));
+        resources = pdf_new_dict(ctx, dst, 4);
+        content = fz_new_buffer(ctx, 4096);
+        dev = pdf_new_pdf_device(ctx, dst, flip, resources, content);
+        fz_run_page(ctx, page, dev, fz_identity, nullptr);
+        fz_close_device(ctx, dev);
+        fz_drop_device(ctx, dev);
+        dev = nullptr;
+
+        page_obj = pdf_new_dict(ctx, dst, 6);
+        pdf_dict_put(ctx, page_obj, PDF_NAME(Type), PDF_NAME(Page));
+        pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox),
+                          fz_make_rect(0, 0, pw, ph));
+        pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Resources), resources);
+        resources = nullptr;
+        pdf_dict_put_drop(ctx, page_obj, PDF_NAME(Contents),
+                          pdf_add_stream(ctx, dst, content, nullptr, 1));
+        page_ref = pdf_add_object_drop(ctx, dst, page_obj);
+        page_obj = nullptr;
+        pdf_insert_page(ctx, dst, -1, page_ref);
+      }
+      fz_always(ctx) {
+        if (dev) fz_drop_device(ctx, dev);
+        if (content) fz_drop_buffer(ctx, content);
+        if (resources) pdf_drop_obj(ctx, resources);
+        if (page_ref) pdf_drop_obj(ctx, page_ref);
+        if (page_obj) pdf_drop_obj(ctx, page_obj);
+        if (page) fz_drop_page(ctx, page);
+      }
+      fz_catch(ctx) { fz_rethrow(ctx); }
+    }
+
+    pdf_write_options opts = pdf_default_write_options;
+    opts.do_compress = 1;
+    opts.do_garbage = 2;
+    pdf_save_document(ctx, dst, temp_pdf_path.string().c_str(), &opts);
+    page_count_out = n;
+    ok = true;
+  }
+  fz_always(ctx) {
+    if (dst) pdf_drop_document(ctx, dst);
+    if (src) fz_drop_document(ctx, src);
+  }
+  fz_catch(ctx) {
+    const char* msg = fz_caught_message(ctx);
+    error_out = msg ? msg : "Unable to bake EPUB to PDF";
+    fz_ignore_error(ctx);
+  }
+
+  fz_drop_context(ctx);
+  return ok;
 }
 
-void BookSessionCache::clear() { impl_->clear(); }
+void BookSessionCache::evict(const std::string& document_id) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  for (auto it = impl_->sessions.begin(); it != impl_->sessions.end(); ++it) {
+    if ((*it)->document_id == document_id) {
+      impl_->sessions.erase(it);
+      return;
+    }
+  }
+}
+
+void BookSessionCache::clear() {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->sessions.clear();
+}
 
 size_t BookSessionCache::active_session_count() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->sessions.size();
 }
 
-uint64_t BookSessionCache::epub_layout_hits() const { return impl_->epub_hits; }
-
-uint64_t BookSessionCache::display_list_hits() const {
-  return impl_->dlist_hits;
+uint64_t BookSessionCache::epub_layout_hits() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->epub_layout_hits;
 }
 
-#else  // !MEOWO_HAS_MUPDF
+uint64_t BookSessionCache::display_list_hits() const {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  return impl_->display_list_hits;
+}
+
+#else
 
 struct BookSessionCache::Impl {};
 BookSessionCache::BookSessionCache() : impl_(std::make_unique<Impl>()) {}
 BookSessionCache::~BookSessionCache() = default;
-
+bool BookSessionCache::has_session(const std::string&) const { return false; }
+RgbaRenderResult BookSessionCache::render_cached_session_rgba(
+    const std::string&, int32_t, double, int32_t, int32_t, int32_t, int32_t) {
+  return RgbaRenderResult{false, "mupdf_disabled", "MuPDF not compiled"};
+}
 RgbaRenderResult BookSessionCache::render_page_rgba(
     const std::filesystem::path&, const std::string&, const std::string&,
-    const std::string&, int32_t, double, int32_t, int32_t, int32_t, int32_t) {
-  RgbaRenderResult out;
-  out.error_code = "mupdf_unavailable";
-  out.error_message = "MuPDF support is disabled";
-  return out;
+    const std::string&, const std::string&, int32_t, double, int32_t, int32_t,
+    int32_t, int32_t) {
+  return RgbaRenderResult{false, "mupdf_disabled", "MuPDF not compiled"};
 }
-
+UnlockSessionResult BookSessionCache::unlock_session(
+    const std::filesystem::path&, const std::string&, const std::string&,
+    const std::string&, const std::string&) {
+  return UnlockSessionResult{false, false, "MuPDF not compiled"};
+}
 MuPdfEpubReflowPage BookSessionCache::render_epub_reflow_page(
     const std::filesystem::path&, const std::string&, const std::string&,
     int32_t, double, double, double) {
-  MuPdfEpubReflowPage out;
-  out.error = "MuPDF support is disabled";
-  return out;
+  return MuPdfEpubReflowPage{false, "MuPDF not compiled"};
 }
-
+MuPdfPageReaderBatch BookSessionCache::read_page_reader_data(
+    const std::filesystem::path&, const std::string&, const std::string&,
+    const std::string&, const std::string&, const std::vector<int>&, int) {
+  return MuPdfPageReaderBatch{};
+}
+MuPdfBookSearchResult BookSessionCache::search_pages(
+    const std::filesystem::path&, const std::string&, const std::string&,
+    const std::string&, const std::string&, const std::string&,
+    const std::vector<int>&, int, const std::string&) {
+  return MuPdfBookSearchResult{};
+}
+std::vector<std::pair<int, std::string>>
+BookSessionCache::extract_page_texts_range(const std::filesystem::path&,
+                                           const std::string&,
+                                           const std::string&,
+                                           const std::string&,
+                                           const std::string&, int, int,
+                                           size_t) {
+  return {};
+}
 bool BookSessionCache::render_page_png_bytes(
     const std::filesystem::path&, const std::string&, const std::string&,
-    const std::string&, int32_t, double, std::string&, std::string& error_out) {
-  error_out = "MuPDF support is disabled";
+    const std::string&, const std::string&, int32_t, double, std::string&,
+    std::string& err) {
+  err = "MuPDF not compiled";
   return false;
 }
-
+bool BookSessionCache::bake_epub_to_pdf_file(
+    const std::filesystem::path&, const std::filesystem::path&, double, double,
+    double, int&, std::string& err) {
+  err = "MuPDF not compiled";
+  return false;
+}
 void BookSessionCache::evict(const std::string&) {}
 void BookSessionCache::clear() {}
 size_t BookSessionCache::active_session_count() const { return 0; }

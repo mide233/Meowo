@@ -1,11 +1,14 @@
 #pragma once
 
+#include "mupdf_import.h"
+#include "mupdf_reader.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
-
-#include "mupdf_import.h"
+#include <utility>
+#include <vector>
 
 namespace meowo {
 
@@ -21,18 +24,15 @@ struct RgbaRenderResult {
   int32_t stride = 0;
 };
 
-// Bounded LRU cache of open MuPDF document sessions (PDF + EPUB) owned by one
-// Workspace instance (serialized under Workspace::invoke_mutex_).
-//
-// Key architectural invariants:
-// 1. Zero persistent SQLite locks or file handles between calls: the underlying
-//    read-only SQLite connection and sqlite3_blob are opened lazily on demand
-//    ONLY for the duration of a single MuPDF render call, then closed before
-//    returning. This prevents SQLITE_BUSY on WAL transition/writes and prevents
-//    file-locking errors on Windows.
-// 2. Hot in-memory MuPDF state: fz_document, xref, fz_store (decoded fonts &
-//    images), bounded fz_display_list LRU (8 pages per PDF session), and
-//    laid-out EPUB dimensions stay warm in RAM across page turns and zoom tiles.
+struct UnlockSessionResult {
+  bool ok = false;
+  bool wrong_password = false;
+  std::string error;
+};
+
+// Thread-safe bounded LRU cache of open MuPDF document sessions (PDF + EPUB)
+// reading directly from immutable content-addressed `blobs/<sha256>` files via
+// `fz_open_file` (zero SQLite locks, bounded 48 MiB fz_store, decoupled mutex).
 class BookSessionCache {
  public:
   BookSessionCache();
@@ -40,12 +40,25 @@ class BookSessionCache {
   BookSessionCache(const BookSessionCache&) = delete;
   BookSessionCache& operator=(const BookSessionCache&) = delete;
 
-  // Renders a full page (when clip_w <= 0 || clip_h <= 0) or a viewport-clipped
-  // high-DPI tile in scaled pixel coordinates to an RGBA8888 buffer.
-  RgbaRenderResult render_page_rgba(const std::filesystem::path& doc_path,
+  // Fast check whether a session is already warm for |document_id|.
+  bool has_session(const std::string& document_id) const;
+
+  // Renders from an already-cached session without touching SQLite.
+  RgbaRenderResult render_cached_session_rgba(const std::string& document_id,
+                                              int32_t page_index,
+                                              double scale,
+                                              int32_t clip_x,
+                                              int32_t clip_y,
+                                              int32_t clip_w,
+                                              int32_t clip_h);
+
+  // Renders a full page (clip_w <= 0 || clip_h <= 0) or viewport-clipped tile
+  // directly into a malloc-allocated RGBA8888 buffer (zero-copy pixmap).
+  RgbaRenderResult render_page_rgba(const std::filesystem::path& blob_path,
                                     const std::string& document_id,
-                                    const std::string& asset_id,
+                                    const std::string& sha256,
                                     const std::string& format,
+                                    const std::string& password,
                                     int32_t page_index,
                                     double scale,
                                     int32_t clip_x,
@@ -53,35 +66,81 @@ class BookSessionCache {
                                     int32_t clip_w,
                                     int32_t clip_h);
 
-  // Renders one reflowable EPUB page, reusing the cached laid-out fz_document
-  // whenever (document_id, asset_id, width, height, font_size) match.
+  // Authenticates an encrypted PDF in memory and caches the unlocked session.
+  UnlockSessionResult unlock_session(const std::filesystem::path& blob_path,
+                                     const std::string& document_id,
+                                     const std::string& sha256,
+                                     const std::string& format,
+                                     const std::string& password);
+
+  // Layouts & extracts reflowable EPUB page metadata + text (no SVG!).
   MuPdfEpubReflowPage render_epub_reflow_page(
-      const std::filesystem::path& doc_path,
+      const std::filesystem::path& blob_path,
       const std::string& document_id,
-      const std::string& asset_id,
+      const std::string& sha256,
       int32_t page_index,
       double width,
       double height,
       double font_size);
 
-  // Renders a single source page directly to PNG bytes (used as an on-demand
-  // raster fallback for lazy-imported PDFs during PDF export).
-  bool render_page_png_bytes(const std::filesystem::path& doc_path,
+  // Extracts structured text/links via the hot MuPDF session (with 8-page LRU).
+  MuPdfPageReaderBatch read_page_reader_data(
+      const std::filesystem::path& blob_path,
+      const std::string& document_id,
+      const std::string& sha256,
+      const std::string& format,
+      const std::string& password,
+      const std::vector<int>& page_indexes,
+      int page_count);
+
+  // Searches via the hot MuPDF session (optionally restricted to FTS5-filtered
+  // |candidate_pages|).
+  MuPdfBookSearchResult search_pages(const std::filesystem::path& blob_path,
+                                     const std::string& document_id,
+                                     const std::string& sha256,
+                                     const std::string& format,
+                                     const std::string& password,
+                                     const std::string& query,
+                                     const std::vector<int>& candidate_pages,
+                                     int page_count,
+                                     const std::string& cancel_path);
+
+  // Extracts plain text for a contiguous batch of pages (used by background
+  // incremental 16-page FTS5 indexer).
+  std::vector<std::pair<int, std::string>> extract_page_texts_range(
+      const std::filesystem::path& blob_path,
+      const std::string& document_id,
+      const std::string& sha256,
+      const std::string& format,
+      const std::string& password,
+      int start_page,
+      int count,
+      size_t max_bytes_per_page);
+
+  // Renders a single source page directly to PNG bytes (raster fallback).
+  bool render_page_png_bytes(const std::filesystem::path& blob_path,
                              const std::string& document_id,
-                             const std::string& asset_id,
+                             const std::string& sha256,
                              const std::string& format,
+                             const std::string& password,
                              int32_t page_index,
                              double dpi,
                              std::string& png_out,
                              std::string& error_out);
 
-  // Evicts any cached session for document_id (called before delete/purge).
-  void evict(const std::string& document_id);
+  // Vector-renders an EPUB at (width, height, font_size) into a standalone
+  // fixed-layout PDF file via MuPDF pdf_new_pdf_device.
+  bool bake_epub_to_pdf_file(const std::filesystem::path& blob_path,
+                             const std::filesystem::path& temp_pdf_path,
+                             double width,
+                             double height,
+                             double font_size,
+                             int& page_count_out,
+                             std::string& error_out);
 
-  // Drops all cached sessions (called on empty_trash / workspace teardown).
+  void evict(const std::string& document_id);
   void clear();
 
-  // Observability for tests and diagnostics.
   size_t active_session_count() const;
   uint64_t epub_layout_hits() const;
   uint64_t display_list_hits() const;

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -81,8 +82,8 @@ std::string annotated_pdf_bytes() {
 }
 
 std::string create_text_paged_document(Core& core) {
-  const json created =
-      core.call({{"op", "create_document"}, {"title", "Overlay"}, {"kind", "paged"}});
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "Overlay"}, {"kind", "paged"}});
   const std::string id = created["document"]["id"];
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   const std::string page_id = opened["pages"][0]["id"];
@@ -118,27 +119,32 @@ int count_green_pixels(const RgbImage& image) {
 
 }  // namespace
 
-TEST(MupdfExport, FlattensVisibleAnnotationAppearances) {
+TEST(MupdfExport, PreservesVisibleAnnotationsInGraftedAndFlattenedModes) {
   TempDir temp;
   Core core(temp.path);
   const fs::path pdf = temp / "annotated.pdf";
   write_binary_file(pdf, annotated_pdf_bytes());
-  const json imported = core.call({{"op", "import_book"},
-                                   {"sourcePath", pdf.string()},
-                                   {"preRenderSnapshots", true}});
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
   const std::string id = imported["id"];
-  const fs::path target = temp / "annotated-out.pdf";
-  const json result = core.call({{"op", "export_pdf"},
-                                 {"documentId", id},
-                                 {"targetPath", target.string()},
-                                 {"pageIndexes", json::array({0})}});
-  EXPECT_EQ(result["vectorPages"], json::array({1}));
-  EXPECT_TRUE(result["fallbackPages"].empty());
-  ASSERT_TRUE(fs::exists(target));
-  const RgbImage rendered = render_pdf_page(target, 0);
-  ASSERT_EQ(rendered.width, 300);
-  ASSERT_EQ(rendered.height, 400);
-  EXPECT_GT(count_green_pixels(rendered), 1000);
+
+  // Verify both lossless grafting (preserves /Annots) and flattened vector replay.
+  for (bool preserve_text : {true, false}) {
+    const fs::path target =
+        temp / (preserve_text ? "annotated-graft.pdf" : "annotated-flat.pdf");
+    const json result = core.call({{"op", "export_pdf"},
+                                   {"documentId", id},
+                                   {"targetPath", target.string()},
+                                   {"preserveTextLayer", preserve_text},
+                                   {"pageIndexes", json::array({0})}});
+    EXPECT_EQ(result["vectorPages"], json::array({1}));
+    EXPECT_TRUE(result["fallbackPages"].empty());
+    ASSERT_TRUE(fs::exists(target));
+    const RgbImage rendered = render_pdf_page(target, 0);
+    ASSERT_EQ(rendered.width, 300);
+    ASSERT_EQ(rendered.height, 400);
+    EXPECT_GT(count_green_pixels(rendered), 1000);
+  }
 }
 
 TEST(MupdfExport, EmptyOverlayFileProducesWarningInsteadOfSilentSkip) {
@@ -238,44 +244,45 @@ TEST(MupdfExport, DirectBuilderCancelsDuringPageAndNeverCreatesTarget) {
   EXPECT_FALSE(fs::exists(target));
 }
 
-TEST(MupdfExport, CorruptSourceFallsBackToStoredPng) {
+TEST(MupdfExport, DirectBuilderCorruptSourceFallsBackToCallbackPng) {
   TempDir temp;
-  Core core(temp.path);
-  const fs::path pdf = temp / "source.pdf";
-  write_vector_pdf(pdf);
-  const json imported = core.call({{"op", "import_book"},
-                                   {"sourcePath", pdf.string()},
-                                   {"preRenderSnapshots", true}});
-  const std::string id = imported["id"];
-
-  const fs::path garbage = temp / "garbage.bin";
+  const fs::path garbage = temp / "corrupt.pdf";
   write_binary_file(garbage, std::string(256, 'x'));
-  const json added = core.call({{"op", "add_asset_file"},
-                                {"documentId", id},
-                                {"sourcePath", garbage.string()},
-                                {"kind", "attachment"}});
-  const fs::path db = temp.path / "documents" / (id + ".meowo");
-  modify_book_json(db, [&](json& book) {
-    book["assetId"] = added["id"];
-    book["format"] = "pdf";
-    book["vector"] = "svg";
-    book["vectorFallbackReason"] = "";
-    book["encrypted"] = false;
-  });
+  const fs::path target = temp / "corrupt-fallback.pdf";
 
-  const fs::path target = temp / "fallback.pdf";
-  const json result = core.call({{"op", "export_pdf"},
-                                 {"documentId", id},
-                                 {"targetPath", target.string()},
-                                 {"pageIndexes", json::array({0})}});
-  EXPECT_EQ(result["ok"], true);
-  EXPECT_TRUE(result["vectorPages"].empty());
-  ASSERT_EQ(result["fallbackPages"].size(), 1u);
-  EXPECT_EQ(result["fallbackPages"][0]["reason"], "source_open_failed");
+  meowo::BookExportRequest request;
+  request.targetPath = target.string();
+  request.sourcePath = garbage.string();
+  request.preserveTextLayer = true;
+  meowo::BookExportPage page;
+  page.pageNumber = 1;
+  page.documentPageIndex = 0;
+  page.notePage = false;
+  page.width = 300.0;
+  page.height = 400.0;
+  page.sourceIndex = 0;
+  page.loadFallbackPng = []() { return png_top_red_bottom_blue(); };
+  request.pages.push_back(page);
+
+  const meowo::BookExportResult result = meowo::build_book_pdf(request);
+  ASSERT_TRUE(result.ok) << result.error;
+  EXPECT_TRUE(result.vectorPages.empty());
+  ASSERT_EQ(result.fallbackPages.size(), 1u);
+  EXPECT_EQ(result.fallbackPages[0].reason, "source_open_failed");
   ASSERT_TRUE(fs::exists(target));
+
+  // Verify fallback bitmap keeps upright orientation (top red, bottom blue).
   const RgbImage rendered = render_pdf_page(target, 0);
-  EXPECT_EQ(rendered.width, 300);
-  EXPECT_EQ(rendered.height, 400);
+  ASSERT_EQ(rendered.width, 300);
+  ASSERT_EQ(rendered.height, 400);
+  const unsigned char* top = rendered.pixel(150, 8);
+  EXPECT_GT(top[0], 180);
+  EXPECT_LT(top[1], 80);
+  EXPECT_LT(top[2], 80);
+  const unsigned char* bottom = rendered.pixel(150, 392);
+  EXPECT_LT(bottom[0], 80);
+  EXPECT_LT(bottom[1], 80);
+  EXPECT_GT(bottom[2], 180);
 }
 
 TEST(MupdfExport, CancelDuringLastPageDoesNotOverwriteExistingTarget) {
@@ -283,9 +290,8 @@ TEST(MupdfExport, CancelDuringLastPageDoesNotOverwriteExistingTarget) {
   Core core(temp.path);
   const fs::path pdf = temp / "slow.pdf";
   write_binary_file(pdf, rect_pages_pdf_bytes(150000));
-  const json imported = core.call({{"op", "import_book"},
-                                   {"sourcePath", pdf.string()},
-                                   {"preRenderSnapshots", true}});
+  const json imported =
+      core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
   const std::string id = imported["id"];
 
   const std::string old_bytes = "OLD_PDF_BYTES";
@@ -309,9 +315,12 @@ TEST(MupdfExport, CancelDuringLastPageDoesNotOverwriteExistingTarget) {
   json result;
   std::string failure;
   try {
+    // Use preserveTextLayer: false so FlattenDevice replays the 150k-rect page
+    // and checks CancelState mid-page before publishing.
     result = core.call({{"op", "export_pdf"},
                         {"documentId", id},
                         {"targetPath", target.string()},
+                        {"preserveTextLayer", false},
                         {"pageIndexes", json::array({0})},
                         {"overwrite", true},
                         {"progressPath", progress.string()},
@@ -467,8 +476,7 @@ TEST(MupdfExport, StudyTapeExportModesCoveredRevealedHidden) {
   auto count_non_white = [](const RgbImage& img) -> int {
     int count = 0;
     for (size_t i = 0; i + 2 < img.rgb.size(); i += 3) {
-      if (img.rgb[i] < 245 || img.rgb[i + 1] < 245 ||
-          img.rgb[i + 2] < 245) {
+      if (img.rgb[i] < 245 || img.rgb[i + 1] < 245 || img.rgb[i + 2] < 245) {
         ++count;
       }
     }

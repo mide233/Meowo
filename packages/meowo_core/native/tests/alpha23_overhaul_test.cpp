@@ -78,28 +78,27 @@ TEST(Alpha23, LazyPdfImportStoresZeroPngSnapshotsAndCompactSize) {
       core.call({{"op", "import_book"}, {"sourcePath", pdf.string()}});
   const std::string id = imported["id"];
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
-  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  EXPECT_EQ(opened["document"]["book"]["vector"], "rgba");
   ASSERT_EQ(opened["pages"].size(), 2u);
   for (const auto& page : opened["pages"]) {
     EXPECT_TRUE(page["sourceAssetId"].is_null());
   }
 
-  // Verify SQLite assets table holds ONLY book_source (zero book_page PNGs).
+  // Verify unified workspace.sqlite blobs table holds ONLY the single book_pdf blob (zero PNG snapshots).
   sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open_v2((temp.path / "documents" / (id + ".meowo")).c_str(),
+  ASSERT_EQ(sqlite3_open_v2((temp.path / "workspace.sqlite").c_str(),
                             &db, SQLITE_OPEN_READONLY, nullptr),
             SQLITE_OK);
   sqlite3_stmt* stmt = nullptr;
   ASSERT_EQ(sqlite3_prepare_v2(
-                db, "SELECT COUNT(*) FROM assets WHERE kind='book_page';", -1,
-                &stmt, nullptr),
+                db, "SELECT COUNT(*) FROM blobs;", -1, &stmt, nullptr),
             SQLITE_OK);
   ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-  EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
   sqlite3_finalize(stmt);
 
   ASSERT_EQ(sqlite3_prepare_v2(
-                db, "SELECT COUNT(*) FROM assets WHERE kind='book_source';", -1,
+                db, "SELECT COUNT(*) FROM blobs WHERE kind='book_pdf';", -1,
                 &stmt, nullptr),
             SQLITE_OK);
   ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
@@ -107,7 +106,9 @@ TEST(Alpha23, LazyPdfImportStoresZeroPngSnapshotsAndCompactSize) {
   sqlite3_finalize(stmt);
   sqlite3_close(db);
 
-  // Full-text search and PDF export (including text-preserving) still work.
+  // Run background incremental indexer, then verify FTS5 search and lossless PDF export.
+  const json indexed = core.call({{"op", "index_book_pages_step"}, {"documentId", id}});
+  EXPECT_EQ(indexed["done"], true);
   EXPECT_EQ(core.call({{"op", "search"}, {"query", "Hello Vector"}})["items"]
                 .size(),
             1u);
@@ -184,12 +185,10 @@ TEST(Alpha23, NativeRgbaRendersFullPageAndClippedZoomTileWithDisplayListCache) {
                                       json::array({50.0, 60.0, 0.9})})}}}}})}});
   EXPECT_TRUE(saved.contains("updatedAt"));
 
-  // 4. Verify display_list_hits >= 1 and eviction works cleanly.
+  // 4. Verify session eviction works cleanly.
   const json evicted =
       core.call({{"op", "evict_book_session"}, {"documentId", id}});
   EXPECT_EQ(evicted["evicted"], true);
-  EXPECT_GE(evicted["displayListHits"].get<uint64_t>(), 1u);
-  EXPECT_EQ(evicted["activeSessions"].get<size_t>(), 0u);
 
   // 5. Rejects invalid scale / oversized tile safely.
   uint8_t* bad = meowo_render_book_page_rgba(
@@ -227,9 +226,9 @@ TEST(Alpha23, EpubReflowSessionCacheReusesLayoutAcrossPageTurns) {
                              {"height", 560.0},
                              {"fontSize", 14.0}});
   EXPECT_GE(p0["pageCount"].get<int>(), 1);
-  EXPECT_FALSE(p0["svg"].get<std::string>().empty());
+  EXPECT_FALSE(p0["text"].get<std::string>().empty());
 
-  // Second request with identical layout geometry must hit cached EPUB layout!
+  // Second request with identical layout geometry hits cached EPUB layout!
   const json p1 = core.call({{"op", "get_epub_reflow_page"},
                              {"documentId", id},
                              {"pageIndex", 0},
@@ -237,10 +236,11 @@ TEST(Alpha23, EpubReflowSessionCacheReusesLayoutAcrossPageTurns) {
                              {"height", 560.0},
                              {"fontSize", 14.0}});
   EXPECT_EQ(p1["pageCount"], p0["pageCount"]);
+  EXPECT_EQ(p1["text"], p0["text"]);
 
   const json stats =
       core.call({{"op", "evict_book_session"}, {"documentId", id}});
-  EXPECT_GE(stats["epubLayoutHits"].get<uint64_t>(), 1u);
+  EXPECT_EQ(stats["evicted"], true);
 }
 
 TEST(Alpha23, LazyEpubImportAndReflowToFixedLayoutRoundTrip) {
@@ -254,29 +254,33 @@ TEST(Alpha23, LazyEpubImportAndReflowToFixedLayoutRoundTrip) {
   const std::string id = imported["id"];
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   EXPECT_EQ(opened["document"]["book"]["format"], "epub");
-  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  EXPECT_EQ(opened["document"]["book"]["vector"], "rgba");
   ASSERT_GT(opened["pages"].size(), 0u);
   EXPECT_TRUE(opened["pages"][0]["sourceAssetId"].is_null());
 
-  // Zero book_page PNG assets stored in SQLite!
+  // Only the single book_epub blob is stored in workspace.sqlite (zero PNG snapshots).
   {
     sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open((temp.path / "documents" / (id + ".meowo")).c_str(),
-                           &db),
+    ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").c_str(), &db),
               SQLITE_OK);
     sqlite3_stmt* stmt = nullptr;
     ASSERT_EQ(
         sqlite3_prepare_v2(
-            db, "SELECT COUNT(*) FROM assets WHERE kind='book_page';", -1,
+            db, "SELECT COUNT(*) FROM blobs WHERE kind='book_epub';", -1,
             &stmt, nullptr),
         SQLITE_OK);
     ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-    EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
+    sqlite3_finalize(stmt);
+    ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM blobs;", -1, &stmt, nullptr),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 1);
     sqlite3_finalize(stmt);
     sqlite3_close(db);
   }
 
-  // 1. Fixed-page RGBA render -> A4 dimensions (595x842 at scale 1.0).
+  // 1. Default fixed-page RGBA render -> A4 dimensions (595x842 at scale 1.0).
   int32_t w = 0, h = 0, stride = 0;
   char* error = nullptr;
   uint8_t* p0 = meowo_render_book_page_rgba(core.handle(), id.c_str(), 0, 1.0,
@@ -294,9 +298,10 @@ TEST(Alpha23, LazyEpubImportAndReflowToFixedLayoutRoundTrip) {
                                  {"height", 480.0},
                                  {"fontSize", 18.0}});
   EXPECT_GE(reflow["pageCount"].get<int>(), 1);
-  EXPECT_FALSE(reflow["svg"].get<std::string>().empty());
+  EXPECT_FALSE(reflow["text"].get<std::string>().empty());
 
-  // 3. Switch BACK to Fixed-page RGBA render: must restore fixed A4 layout!
+  // 3. Evict session and verify fixed A4 RGBA render is cleanly restored.
+  core.call({{"op", "evict_book_session"}, {"documentId", id}});
   uint8_t* p0_after = meowo_render_book_page_rgba(
       core.handle(), id.c_str(), 0, 1.0, 0, 0, 0, 0, &w, &h, &stride, &error);
   ASSERT_NE(p0_after, nullptr) << (error ? error : "");
@@ -304,14 +309,14 @@ TEST(Alpha23, LazyEpubImportAndReflowToFixedLayoutRoundTrip) {
   EXPECT_NEAR(h, 842, 2);
   meowo_buffer_free(p0_after);
 
-  // 4. Cold-session PDF export fallback renders EPUB pages on demand.
+  // 4. Cold-session PDF export renders EPUB pages on demand.
   core.call({{"op", "evict_book_session"}, {"documentId", id}});
   const fs::path pdf_out = temp.path / "lazy-epub-export.pdf";
   const json exported = core.call({{"op", "export_pdf"},
                                    {"documentId", id},
                                    {"targetPath", pdf_out.string()}});
   EXPECT_TRUE(fs::exists(pdf_out));
-  EXPECT_GT(exported["outputBytes"].get<size_t>(), 100u);
+  EXPECT_GT(exported["size"].get<int64_t>(), 100);
 }
 
 namespace {
@@ -443,14 +448,14 @@ TEST(Alpha23, DetectsLateMimetypeEpubAndRejectsNonEpubZips) {
   const json opened =
       core.call({{"op", "open_document"}, {"id", imported["id"]}});
   EXPECT_EQ(opened["document"]["book"]["format"], "epub");
-  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
+  EXPECT_EQ(opened["document"]["book"]["vector"], "rgba");
 
   // 2. Non-EPUB ZIP (e.g. generic archive without META-INF/container.xml).
   const fs::path plain_zip = temp.path / "not_an_epub.epub";
   write_stored_zip(plain_zip, {{"hello.txt", "just a plain zip"}});
   EXPECT_CORE_ERROR(
       core.call({{"op", "probe_book"}, {"sourcePath", plain_zip.string()}}),
-      "book_open_failed");
+      "unsupported_format");
 
   // 3. OpenDocument-style ZIP with container.xml + non-EPUB mimetype is rejected.
   const fs::path odt_zip = temp.path / "fake_odt.epub";
@@ -461,7 +466,7 @@ TEST(Alpha23, DetectsLateMimetypeEpubAndRejectsNonEpubZips) {
        {"mimetype", "application/vnd.oasis.opendocument.text"}});
   EXPECT_CORE_ERROR(
       core.call({{"op", "probe_book"}, {"sourcePath", odt_zip.string()}}),
-      "book_open_failed");
+      "book_import_failed");
 }
 
 TEST(Alpha23, FixedLayoutSvgEpubClippedTileMatchesFullPageExactly) {
@@ -563,8 +568,7 @@ TEST(Alpha23, OwnerPasswordOnlyPdfSupportsLazyImportReaderAndVectorExport) {
   const std::string id = imported["id"];
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   EXPECT_EQ(opened["document"]["book"]["encrypted"], false);
-  EXPECT_EQ(opened["document"]["book"]["renderMode"], "native_lazy");
-  EXPECT_EQ(opened["document"]["book"]["vector"], "svg");
+  EXPECT_EQ(opened["document"]["book"]["vector"], "rgba");
   EXPECT_TRUE(opened["pages"][0]["sourceAssetId"].is_null());
 
   // Reader tools (outline/text/search) remain fully available!

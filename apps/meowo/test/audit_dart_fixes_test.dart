@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show Color, Offset, Rect;
+import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/errors.dart';
@@ -12,7 +12,7 @@ import 'package:meowo/data/export_models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/asset_cache.dart';
-import 'package:meowo/features/editor/book_vector.dart';
+import 'package:meowo/features/editor/book_raster.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
 import 'package:meowo/features/editor/page_thumbnail_cache.dart';
@@ -28,6 +28,20 @@ Future<EditorController> _openEditor(MeowoRepository repository, String docId) a
   );
   await controller.initialize();
   return controller;
+}
+
+class _FailingPageRepository extends MeowoRepository {
+  _FailingPageRepository({required super.core, required super.libraryRoot});
+
+  bool failGetPage = false;
+
+  @override
+  PageModel getPage(String documentId, {String? pageId, int? pageIndex}) {
+    if (failGetPage) {
+      throw MeowoException('storage_open_failed', 'Simulated page load failure');
+    }
+    return super.getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+  }
 }
 
 class _CountingRepository extends MeowoRepository {
@@ -135,7 +149,11 @@ void main() {
   test('goToPage load failure leaves page index and page unchanged', () async {
     final harness = await createHarness();
     addTearDown(harness.dispose);
-    final repo = harness.repository;
+    final repo = _FailingPageRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    addTearDown(repo.dispose);
     final created = repo.createDocument(title: 'Nav', kind: DocumentKind.paged);
     final docId = created.document.id;
     final setup = await _openEditor(repo, docId);
@@ -147,7 +165,7 @@ void main() {
     addTearDown(controller.dispose);
     final firstPageId = controller.page!.id;
     expect(controller.pageIndex, 0);
-    File('${harness.dir.path}/documents/$docId.meowo').deleteSync();
+    repo.failGetPage = true;
     await controller.goToPage(1);
     expect(controller.pageIndex, 0);
     expect(controller.page!.id, firstPageId);
@@ -447,12 +465,13 @@ void main() {
     expect(cache.peek('k'), [2]);
   });
 
-  test('BookVectorCache retain restores recently retired pictures', () async {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-        '<rect width="10" height="10" fill="#ff0000"/></svg>';
-    final cache = BookVectorCache();
+  test('BookRasterCache retain restores recently retired rasters', () async {
+    final cache = BookRasterCache();
     addTearDown(cache.dispose);
-    final page = await cache.load('a', svg);
+    final page = await cache.load('a', () async {
+      final img = await decodeRgbaImage(Uint8List(16), 2, 2);
+      return BookRasterCache.wrap(img, const Size(10, 10), 1.0);
+    });
     expect(page, isNotNull);
     cache.retain({'b'});
     expect(cache['a'], isNull);

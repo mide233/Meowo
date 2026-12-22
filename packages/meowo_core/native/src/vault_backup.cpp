@@ -2,696 +2,426 @@
 
 #include "common/error.h"
 #include "common/platform_fs.h"
-#include "document_store.h"
+#include "common/sha256.h"
+#include "common/sync_clock.h"
+#include "common/zip_stream.h"
+#include "workspace_schema.h"
 
 #include <algorithm>
-#include <array>
-#include <cstring>
-#include <fstream>
-#include <limits>
-#include <unordered_set>
-
-namespace meowo {
-namespace {
+#include <system_error>
+#include <unordered_map>
 
 namespace fs = std::filesystem;
 
-constexpr std::array<uint8_t, 8> kVaultHeaderMagic = {
-    'M', 'W', 'V', 'T', 'V', '0', '0', '1'};
-constexpr std::array<uint8_t, 8> kVaultFooterMagic = {
-    'M', 'W', 'V', 'T', 'E', 'N', 'D', '1'};
-constexpr uint32_t kVaultFormatVersion = 1;
-constexpr uint8_t kEntryKindCatalog = 1;
-constexpr uint8_t kEntryKindDocument = 2;
-constexpr uint32_t kMaxVaultEntries = 100000;
-constexpr uint64_t kMaxSingleEntryBytes = 2ull * 1024ull * 1024ull * 1024ull;
-constexpr uint64_t kMaxTotalVaultBytes = 16ull * 1024ull * 1024ull * 1024ull;
+namespace meowo {
 
-// Standard IEEE 802.3 CRC32 (polynomial 0xEDB88320).
-const std::array<uint32_t, 256>& crc32_table() {
-  static const auto table = [] {
-    std::array<uint32_t, 256> t{};
-    for (uint32_t i = 0; i < 256; ++i) {
-      uint32_t c = i;
-      for (int bit = 0; bit < 8; ++bit) {
-        c = (c & 1u) ? (0xEDB88320u ^ (c >> 1u)) : (c >> 1u);
-      }
-      t[i] = c;
-    }
-    return t;
-  }();
-  return table;
-}
+namespace {
 
-uint32_t crc32_update(uint32_t crc, const uint8_t* data, size_t len) {
-  const auto& t = crc32_table();
-  uint32_t c = crc ^ 0xFFFFFFFFu;
-  for (size_t i = 0; i < len; ++i) {
-    c = t[(c ^ data[i]) & 0xFFu] ^ (c >> 8u);
-  }
-  return c ^ 0xFFFFFFFFu;
-}
+constexpr const char* kVaultFormat = "meowo-vault-zip";
+constexpr uint32_t kVaultFormatVersion = 2;
+constexpr uint64_t kMaxSnapshotDbBytes = 4ull * 1024ull * 1024ull * 1024ull;
 
-void write_u16_le(std::vector<uint8_t>& buf, uint16_t v) {
-  buf.push_back(static_cast<uint8_t>(v & 0xFFu));
-  buf.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-}
-
-void write_u32_le(std::vector<uint8_t>& buf, uint32_t v) {
-  for (int i = 0; i < 4; ++i) {
-    buf.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+void write_vault_progress(const std::string& path, const char* phase,
+                          int completed, int total) {
+  if (path.empty()) return;
+  try {
+    const fs::path target(path);
+    ensure_directory(target.parent_path());
+    const json payload{{"phase", phase},
+                       {"completed", completed},
+                       {"total", total}};
+    write_progress_json_atomic(target, payload.dump());
+  } catch (...) {
   }
 }
 
-void write_u64_le(std::vector<uint8_t>& buf, uint64_t v) {
-  for (int i = 0; i < 8; ++i) {
-    buf.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
-  }
-}
-
-uint16_t read_u16_le(const uint8_t* p) {
-  return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8u);
-}
-
-uint32_t read_u32_le(const uint8_t* p) {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
-         (static_cast<uint32_t>(p[2]) << 16u) |
-         (static_cast<uint32_t>(p[3]) << 24u);
-}
-
-uint64_t read_u64_le(const uint8_t* p) {
-  uint64_t v = 0;
-  for (int i = 0; i < 8; ++i) {
-    v |= static_cast<uint64_t>(p[i]) << (i * 8);
-  }
-  return v;
-}
-
-bool valid_backup_entry_name(uint8_t kind, const std::string& name) {
-  if (name.empty() || name.size() > 256 || has_nul_byte(name) ||
-      !is_valid_utf8(name)) {
-    return false;
-  }
-  if (name.find('/') != std::string::npos ||
-      name.find('\\') != std::string::npos ||
-      name.find("..") != std::string::npos) {
-    return false;
-  }
-  if (kind == kEntryKindCatalog) {
-    return name == "workspace.sqlite";
-  }
-  if (kind == kEntryKindDocument) {
-    constexpr std::string_view kExt = ".meowo";
-    if (name.size() <= kExt.size() ||
-        name.compare(name.size() - kExt.size(), kExt.size(), kExt) != 0) {
-      return false;
-    }
-    const std::string stem = name.substr(0, name.size() - kExt.size());
-    return safe_id(stem);
-  }
-  return false;
-}
-
-constexpr std::array<uint8_t, 16> kSqliteHeaderMagic = {
-    'S', 'Q', 'L', 'i', 't', 'e', ' ', 'f',
-    'o', 'r', 'm', 'a', 't', ' ', '3', '\0'};
-
-// Removes a temporary SQLite database and any transient sidecar files on scope exit.
-struct SqliteTempGuard {
-  fs::path path;
-  explicit SqliteTempGuard(fs::path p) : path(std::move(p)) {}
-  ~SqliteTempGuard() {
-    if (path.empty()) return;
-    remove_path_quietly(path);
-    remove_path_quietly(fs::path(path.string() + "-wal"));
-    remove_path_quietly(fs::path(path.string() + "-shm"));
-    remove_path_quietly(fs::path(path.string() + "-journal"));
-  }
+struct ParsedManifest {
+  uint32_t version = 0;
+  uint32_t schema_version = 0;
+  int64_t created_at_ms = 0;
+  int64_t document_count = 0;
+  int64_t blob_count = 0;
+  struct Entry {
+    std::string name;
+    std::string kind;
+    uint64_t size = 0;
+    std::string sha256;
+  };
+  std::vector<Entry> entries;
+  std::unordered_map<std::string, size_t> by_name;
 };
 
-// Snapshots an open SQLite DB into |dest_path| (creating |dest_path|
-// exclusively first to prevent symlink attacks).
-void snapshot_sqlite_online(sqlite3* src_db, const fs::path& dest_path) {
-  {
-    ExclusiveFile f;
-    std::string err;
-    if (!f.open_exclusive(dest_path, true, err)) {
-      throw CoreError("storage_export_failed",
-                      "Unable to create snapshot temp file: " + err);
+ParsedManifest parse_vault_manifest(const ZipReader& reader) {
+  const ZipReadEntry* me = reader.find("manifest.json");
+  if (!me) {
+    throw CoreError("invalid_backup", "Backup archive is missing manifest.json");
+  }
+  const std::string raw = reader.read_entry_bytes(*me, 16ull * 1024ull * 1024ull);
+  const json j = json::parse(raw, nullptr, false);
+  if (j.is_discarded() || !j.is_object() ||
+      j.value("format", "") != kVaultFormat || !j.contains("entries") ||
+      !j["entries"].is_array()) {
+    throw CoreError("invalid_backup", "Invalid vault backup manifest.json");
+  }
+  ParsedManifest out;
+  out.version = j.value("version", 0u);
+  out.schema_version = j.value("schemaVersion", 0u);
+  out.created_at_ms = j.value("createdAt", int64_t{0});
+  out.document_count = j.value("documentCount", int64_t{0});
+  out.blob_count = j.value("blobCount", int64_t{0});
+  if (out.version != kVaultFormatVersion ||
+      out.schema_version != static_cast<uint32_t>(kWorkspaceSchemaVNext)) {
+    throw CoreError("invalid_backup", "Unsupported vault backup version");
+  }
+  for (const auto& item : j["entries"]) {
+    if (!item.is_object() || !item.contains("name") || !item["name"].is_string() ||
+        !item.contains("sha256") || !item["sha256"].is_string() ||
+        !item.contains("size") || !item["size"].is_number_unsigned()) {
+      throw CoreError("invalid_backup", "Malformed entry in vault manifest");
     }
-    if (!f.close_only(err)) {
-      throw CoreError("storage_export_failed",
-                      "Unable to finalize snapshot temp file: " + err);
+    ParsedManifest::Entry e;
+    e.name = item["name"].get<std::string>();
+    e.kind = item.value("kind", "blob");
+    e.size = item["size"].get<uint64_t>();
+    e.sha256 = item["sha256"].get<std::string>();
+    if (!Sha256::is_valid_hex(e.sha256)) {
+      throw CoreError("invalid_backup",
+                      "Invalid SHA-256 in vault manifest for " + e.name);
     }
-  }
-  sqlite3* raw_dst = nullptr;
-  const int rc = sqlite3_open_v2(
-      dest_path.string().c_str(), &raw_dst,
-      SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr);
-  struct DbCloser {
-    sqlite3* db = nullptr;
-    ~DbCloser() {
-      if (db) sqlite3_close(db);
+    if (out.by_name.count(e.name)) {
+      throw CoreError("invalid_backup",
+                      "Duplicate manifest entry: " + e.name);
     }
-  } closer{raw_dst};
-  if (rc != SQLITE_OK || !raw_dst) {
-    throw CoreError("storage_export_failed",
-                    "Unable to open snapshot destination SQLite DB");
+    out.by_name[e.name] = out.entries.size();
+    out.entries.push_back(std::move(e));
   }
-  sqlite3_backup* backup = sqlite3_backup_init(raw_dst, "main", src_db, "main");
-  if (!backup) {
-    throw CoreError("storage_export_failed",
-                    std::string("sqlite3_backup_init failed: ") +
-                        sqlite3_errmsg(raw_dst));
+  if (!out.by_name.count("workspace.sqlite")) {
+    throw CoreError("invalid_backup",
+                    "Vault manifest is missing workspace.sqlite");
   }
-  int step_rc = SQLITE_OK;
-  int busy_retries = 0;
-  constexpr int kMaxBusyRetries = 300;  // 300 * 10ms = 3s cap.
-  do {
-    step_rc = sqlite3_backup_step(backup, 256);
-    if (step_rc == SQLITE_BUSY || step_rc == SQLITE_LOCKED) {
-      if (++busy_retries > kMaxBusyRetries) break;
-      sqlite3_sleep(10);
-    }
-  } while (step_rc == SQLITE_OK || step_rc == SQLITE_BUSY ||
-           step_rc == SQLITE_LOCKED);
-  const int finish_rc = sqlite3_backup_finish(backup);
-  if (step_rc != SQLITE_DONE || finish_rc != SQLITE_OK) {
-    throw CoreError("storage_export_failed",
-                    std::string("SQLite online backup failed: ") +
-                        sqlite3_errmsg(raw_dst));
-  }
-}
-
-void snapshot_document_file(const fs::path& src_doc_path,
-                            const fs::path& dest_path,
-                            bool workspace_read_only) {
-  // Never follow symlinks when backing up documents.
-  std::error_code ec;
-  const auto st = fs::symlink_status(src_doc_path, ec);
-  if (ec || !fs::is_regular_file(st)) {
-    throw CoreError("storage_export_failed",
-                    "Document entry is not a regular file");
-  }
-  const bool has_sidecars =
-      path_entry_exists(fs::path(src_doc_path.string() + "-wal")) ||
-      path_entry_exists(fs::path(src_doc_path.string() + "-shm"));
-  // When backing up a read-only workspace without WAL/SHM sidecars, open with
-  // immutable=1 directly so SQLite never attempts creating a -shm file inside
-  // the workspace root. Otherwise use open_document_db(read_only=true), which
-  // reads WAL cleanly without ever silently dropping uncommitted frames.
-  if (workspace_read_only && !has_sidecars) {
-    Database src = Database::open_readonly_immutable(src_doc_path);
-    snapshot_sqlite_online(src.get(), dest_path);
-    return;
-  }
-  Database src = open_document_db(src_doc_path, /*read_only=*/true);
-  snapshot_sqlite_online(src.get(), dest_path);
-}
-
-uint32_t compute_file_crc32(const fs::path& path, uint64_t& out_size) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    throw CoreError("storage_export_failed",
-                    "Unable to open snapshot file for checksum");
-  }
-  std::vector<uint8_t> buf(kAssetCopyChunkBytes);
-  uint32_t crc = 0;
-  uint64_t total = 0;
-  while (in) {
-    in.read(reinterpret_cast<char*>(buf.data()),
-            static_cast<std::streamsize>(buf.size()));
-    const auto got = static_cast<size_t>(in.gcount());
-    if (got > 0) {
-      crc = crc32_update(crc, buf.data(), got);
-      total += got;
-    }
-  }
-  if (in.bad()) {
-    throw CoreError("storage_export_failed",
-                    "Read error while checksumming snapshot file");
-  }
-  out_size = total;
-  return crc;
-}
-
-void append_entry_to_vault(ExclusiveFile& out,
-                           uint8_t kind,
-                           const std::string& name,
-                           const fs::path& payload_path,
-                           uint32_t& running_manifest_crc,
-                           int64_t& total_written) {
-  if (!valid_backup_entry_name(kind, name)) {
-    throw CoreError("storage_export_failed", "Invalid vault entry name");
-  }
-  uint64_t payload_size = 0;
-  const uint32_t payload_crc = compute_file_crc32(payload_path, payload_size);
-  if (payload_size > kMaxSingleEntryBytes) {
-    throw CoreError("storage_export_failed",
-                    "Entry exceeds maximum backup size");
-  }
-  if (static_cast<uint64_t>(total_written) + payload_size + 64 >
-      kMaxTotalVaultBytes) {
-    throw CoreError("storage_export_failed",
-                    "Workspace exceeds maximum backup size");
-  }
-
-  std::vector<uint8_t> entry_hdr;
-  entry_hdr.reserve(1 + 2 + name.size() + 8 + 4);
-  entry_hdr.push_back(kind);
-  write_u16_le(entry_hdr, static_cast<uint16_t>(name.size()));
-  entry_hdr.insert(entry_hdr.end(), name.begin(), name.end());
-  write_u64_le(entry_hdr, payload_size);
-  write_u32_le(entry_hdr, payload_crc);
-
-  std::string err;
-  if (!out.write_all(entry_hdr.data(), entry_hdr.size(), err)) {
-    throw CoreError("storage_export_failed", err);
-  }
-  total_written += static_cast<int64_t>(entry_hdr.size());
-  running_manifest_crc =
-      crc32_update(running_manifest_crc, entry_hdr.data(), entry_hdr.size());
-
-  std::ifstream in(payload_path, std::ios::binary);
-  if (!in) {
-    throw CoreError("storage_export_failed",
-                    "Unable to stream snapshot payload into vault");
-  }
-  std::vector<uint8_t> buf(kAssetCopyChunkBytes);
-  uint64_t remaining = payload_size;
-  while (remaining > 0) {
-    const size_t want = static_cast<size_t>(
-        std::min<uint64_t>(remaining, static_cast<uint64_t>(buf.size())));
-    in.read(reinterpret_cast<char*>(buf.data()),
-            static_cast<std::streamsize>(want));
-    const auto got = static_cast<size_t>(in.gcount());
-    if (got == 0) {
-      throw CoreError("storage_export_failed",
-                      "Unexpected EOF streaming snapshot payload");
-    }
-    if (!out.write_all(buf.data(), got, err)) {
-      throw CoreError("storage_export_failed", err);
-    }
-    remaining -= got;
-    total_written += static_cast<int64_t>(got);
-  }
-}
-
-bool read_exact(std::ifstream& in, uint8_t* dst, size_t len) {
-  in.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(len));
-  return in.good() && static_cast<size_t>(in.gcount()) == len;
-}
-
-VaultBackupInfo parse_vault_backup_impl(const fs::path& source_path,
-                                        const fs::path* extract_dir) {
-  VaultBackupInfo info;
-  std::error_code ec;
-  const auto st = fs::symlink_status(source_path, ec);
-  if (ec || !fs::is_regular_file(st)) {
-    info.error_message = "Backup file not found or not a regular file";
-    return info;
-  }
-  const auto file_size_u = fs::file_size(source_path, ec);
-  if (ec || file_size_u < 48 || file_size_u > kMaxTotalVaultBytes) {
-    info.error_message = "Backup file size is invalid";
-    return info;
-  }
-  info.total_bytes = static_cast<int64_t>(file_size_u);
-
-  std::ifstream in(source_path, std::ios::binary);
-  if (!in) {
-    info.error_message = "Unable to open backup file";
-    return info;
-  }
-
-  std::array<uint8_t, 32> hdr{};
-  if (!read_exact(in, hdr.data(), hdr.size())) {
-    info.error_message = "Truncated vault header";
-    return info;
-  }
-  if (std::memcmp(hdr.data(), kVaultHeaderMagic.data(), 8) != 0) {
-    info.error_message = "Unrecognized backup format header";
-    return info;
-  }
-  info.version = read_u32_le(hdr.data() + 8);
-  info.schema_version = read_u32_le(hdr.data() + 12);
-  info.created_at_ms = static_cast<int64_t>(read_u64_le(hdr.data() + 16));
-  const uint32_t entry_count = read_u32_le(hdr.data() + 24);
-  if (info.version != kVaultFormatVersion) {
-    info.error_message = "Unsupported backup format version";
-    return info;
-  }
-  if (info.schema_version == 0 ||
-      info.schema_version > static_cast<uint32_t>(kWorkspaceSchemaVersion)) {
-    info.error_message = "Backup schema version is newer than this app";
-    return info;
-  }
-  if (entry_count == 0 || entry_count > kMaxVaultEntries) {
-    info.error_message = "Backup entry count is invalid";
-    return info;
-  }
-
-  uint32_t manifest_crc = crc32_update(0, hdr.data(), hdr.size());
-  bool saw_catalog = false;
-  std::unordered_set<std::string> seen_names;
-  std::vector<uint8_t> buf(kAssetCopyChunkBytes);
-
-  if (extract_dir) {
-    ensure_directory(*extract_dir);
-    ensure_directory(*extract_dir / "documents");
-  }
-
-  for (uint32_t idx = 0; idx < entry_count; ++idx) {
-    std::array<uint8_t, 3> prefix{};
-    if (!read_exact(in, prefix.data(), prefix.size())) {
-      info.error_message = "Truncated entry header";
-      return info;
-    }
-    const uint8_t kind = prefix[0];
-    const uint16_t name_len = read_u16_le(prefix.data() + 1);
-    if (name_len == 0 || name_len > 256) {
-      info.error_message = "Invalid entry name length";
-      return info;
-    }
-    std::string name(name_len, '\0');
-    if (!read_exact(in, reinterpret_cast<uint8_t*>(name.data()), name_len)) {
-      info.error_message = "Truncated entry name";
-      return info;
-    }
-    std::array<uint8_t, 12> meta{};
-    if (!read_exact(in, meta.data(), meta.size())) {
-      info.error_message = "Truncated entry metadata";
-      return info;
-    }
-    const uint64_t payload_size = read_u64_le(meta.data());
-    const uint32_t expected_crc = read_u32_le(meta.data() + 8);
-    if (!valid_backup_entry_name(kind, name)) {
-      info.error_message = "Unsafe or invalid entry name in backup";
-      return info;
-    }
-    if (!seen_names.insert(name).second) {
-      info.error_message = "Duplicate entry name in backup";
-      return info;
-    }
-    if (payload_size > kMaxSingleEntryBytes) {
-      info.error_message = "Entry payload exceeds size limit";
-      return info;
-    }
-    if (kind == kEntryKindCatalog && payload_size < 100) {
-      info.error_message = "Catalog entry is too small to be a valid SQLite database";
-      return info;
-    }
-    const auto raw_pos = in.tellg();
-    if (raw_pos < 0) {
-      info.error_message = "Unable to read backup stream offset";
-      return info;
-    }
-    const auto cur_pos = static_cast<uint64_t>(raw_pos);
-    if (cur_pos > file_size_u || file_size_u - cur_pos < 16 ||
-        payload_size > file_size_u - cur_pos - 16) {
-      info.error_message = "Truncated entry payload";
-      return info;
-    }
-
-    manifest_crc = crc32_update(manifest_crc, prefix.data(), prefix.size());
-    manifest_crc = crc32_update(
-        manifest_crc, reinterpret_cast<const uint8_t*>(name.data()),
-        name.size());
-    manifest_crc = crc32_update(manifest_crc, meta.data(), meta.size());
-
-    ExclusiveFile out_file;
-    if (extract_dir) {
-      const fs::path dst = (kind == kEntryKindCatalog)
-                               ? (*extract_dir / "workspace.sqlite")
-                               : (*extract_dir / "documents" / name);
-      std::string err;
-      if (!out_file.open_exclusive(dst, true, err)) {
-        info.error_message = "Unable to stage extracted file: " + err;
-        return info;
-      }
-    }
-
-    uint32_t actual_crc = 0;
-    uint64_t remaining = payload_size;
-    bool checked_sqlite_magic = (kind != kEntryKindCatalog);
-    while (remaining > 0) {
-      const size_t want = static_cast<size_t>(
-          std::min<uint64_t>(remaining, static_cast<uint64_t>(buf.size())));
-      if (!read_exact(in, buf.data(), want)) {
-        info.error_message = "Unexpected EOF inside entry payload";
-        return info;
-      }
-      if (!checked_sqlite_magic) {
-        if (want < kSqliteHeaderMagic.size() ||
-            std::memcmp(buf.data(), kSqliteHeaderMagic.data(),
-                        kSqliteHeaderMagic.size()) != 0) {
-          info.error_message =
-              "Catalog entry does not have a valid SQLite header";
-          return info;
-        }
-        checked_sqlite_magic = true;
-      }
-      actual_crc = crc32_update(actual_crc, buf.data(), want);
-      if (extract_dir) {
-        std::string err;
-        if (!out_file.write_all(buf.data(), want, err)) {
-          info.error_message = "Failed writing staged file: " + err;
-          return info;
-        }
-      }
-      remaining -= want;
-    }
-    if (extract_dir) {
-      std::string err;
-      if (!out_file.sync_and_close(err)) {
-        info.error_message = "Failed syncing staged file: " + err;
-        return info;
-      }
-    }
-    if (actual_crc != expected_crc) {
-      info.error_message = "CRC32 integrity mismatch for entry: " + name;
-      return info;
-    }
-
-    if (kind == kEntryKindCatalog) {
-      saw_catalog = true;
-    } else if (kind == kEntryKindDocument) {
-      info.document_count++;
-    }
-    info.entries.push_back(VaultBackupEntrySummary{
-        kind, name, static_cast<int64_t>(payload_size), actual_crc});
-  }
-
-  std::array<uint8_t, 16> footer{};
-  if (!read_exact(in, footer.data(), footer.size())) {
-    info.error_message = "Truncated vault footer";
-    return info;
-  }
-  if (std::memcmp(footer.data(), kVaultFooterMagic.data(), 8) != 0) {
-    info.error_message = "Invalid vault footer magic";
-    return info;
-  }
-  if (read_u32_le(footer.data() + 8) != entry_count ||
-      read_u32_le(footer.data() + 12) != manifest_crc) {
-    info.error_message = "Vault manifest checksum mismatch";
-    return info;
-  }
-  const auto end_pos = in.tellg();
-  if (end_pos < 0 || static_cast<uint64_t>(end_pos) != file_size_u) {
-    info.error_message = "Unexpected trailing bytes after vault footer";
-    return info;
-  }
-  if (!saw_catalog) {
-    info.error_message = "Backup is missing workspace catalog database";
-    return info;
-  }
-
-  if (extract_dir) {
-    // Verify extracted catalog passes SQLite quick_check before swap.
-    const fs::path staged_db_path = *extract_dir / "workspace.sqlite";
-    sqlite3* raw = nullptr;
-    const int rc = sqlite3_open_v2(
-        staged_db_path.string().c_str(), &raw,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
-    struct Closer {
-      sqlite3* db = nullptr;
-      ~Closer() {
-        if (db) sqlite3_close(db);
-      }
-    } closer{raw};
-    if (rc != SQLITE_OK || !raw) {
-      info.error_message = "Extracted catalog is not a valid SQLite database";
-      return info;
-    }
-    Statement qc(raw, "PRAGMA quick_check(10);");
-    bool qc_ok = false;
-    while (qc.step_row()) {
-      const std::string msg = qc.column_text(0);
-      if (msg == "ok") {
-        qc_ok = true;
-      } else {
-        info.error_message = "Catalog integrity check failed: " + msg;
-        return info;
-      }
-    }
-    if (!qc_ok) {
-      info.error_message = "Catalog integrity check produced no result";
-      return info;
-    }
-  }
-
-  info.valid = true;
-  return info;
+  return out;
 }
 
 }  // namespace
 
 VaultBackupExportStats write_vault_backup_file(
-    sqlite3* workspace_db,
-    const fs::path& documents_dir,
-    int schema_version,
-    const fs::path& temp_output_path,
-    bool has_todo_memo_tables,
-    bool workspace_read_only) {
-  const fs::path scratch_parent = temp_output_path.parent_path().empty()
-                                      ? fs::path(".")
-                                      : temp_output_path.parent_path();
-  const fs::path catalog_snap_path =
-      scratch_parent / (".meowo-snap-cat-" + new_id() + ".sqlite");
-  SqliteTempGuard catalog_snap_cleanup(catalog_snap_path);
+    Database& workspace_db, const BlobStore& blobs,
+    const fs::path& temp_output_path, const std::string& progress_path,
+    const std::function<bool()>& cancel_check) {
+  if (cancel_check && cancel_check()) {
+    throw CoreError("cancelled", "Backup cancelled");
+  }
+  write_vault_progress(progress_path, "snapshot", 0, 1);
 
-  // Step 1: Online snapshot of active catalog DB (captures live WAL cleanly).
-  snapshot_sqlite_online(workspace_db, catalog_snap_path);
+  // Create online snapshot next to temp_output_path (never writes in workspace_root).
+  const fs::path snapshot_path =
+      fs::path(temp_output_path.string() + ".db-snap-" + new_uuidv7());
+  TempPath snap_guard(snapshot_path);
+  TempPath snap_wal(fs::path(snapshot_path.string() + "-wal"));
+  TempPath snap_shm(fs::path(snapshot_path.string() + "-shm"));
+  TempPath snap_jrn(fs::path(snapshot_path.string() + "-journal"));
 
-  // Step 2: Query consistent list of document IDs from the snapshot DB!
-  std::vector<std::string> doc_ids;
+  workspace_db.backup_to(snapshot_path);
+
+  // Clean journal mode on standalone snapshot and query consistent metadata.
+  int64_t doc_count = 0;
+  struct BlobToPack {
+    std::string sha256;
+    std::string mime;
+    int64_t size = 0;
+  };
+  std::vector<BlobToPack> local_blobs;
   {
-    sqlite3* raw_snap = nullptr;
-    const int rc = sqlite3_open_v2(
-        catalog_snap_path.string().c_str(), &raw_snap,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
-    struct Closer {
-      sqlite3* db = nullptr;
-      ~Closer() {
-        if (db) sqlite3_close(db);
-      }
-    } closer{raw_snap};
-    if (rc != SQLITE_OK || !raw_snap) {
-      throw CoreError("storage_export_failed",
-                      "Unable to inspect catalog snapshot");
-    }
-    std::unordered_set<std::string> seen;
+    Database snap_db(snapshot_path);
+    snap_db.exec("PRAGMA journal_mode=DELETE;");
     {
-      Statement s(raw_snap, "SELECT id FROM documents ORDER BY id ASC;");
-      while (s.step_row()) {
-        const std::string id = s.column_text(0);
-        if (safe_id(id) && seen.insert(id).second) {
-          doc_ids.push_back(id);
-        }
-      }
+      Statement cnt(snap_db,
+                    "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL;");
+      if (cnt.step_row()) doc_count = cnt.column_int64(0);
     }
-    if (has_todo_memo_tables) {
-      // Also include any memo-backed document IDs if present.
-      Statement check_tbl(
-          raw_snap,
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memos';");
-      if (check_tbl.step_row()) {
-        Statement s(raw_snap,
-                    "SELECT document_id FROM memos ORDER BY document_id ASC;");
-        while (s.step_row()) {
-          const std::string id = s.column_text(0);
-          if (safe_id(id) && seen.insert(id).second) {
-            doc_ids.push_back(id);
-          }
-        }
+    {
+      Statement bstmt(
+          snap_db,
+          "SELECT sha256, mime, size FROM blobs WHERE local_state = 'local' "
+          "ORDER BY sha256;");
+      while (bstmt.step_row()) {
+        local_blobs.push_back(BlobToPack{bstmt.column_text(0),
+                                         bstmt.column_text(1),
+                                         bstmt.column_int64(2)});
       }
     }
   }
+  remove_path_quietly(fs::path(snapshot_path.string() + "-wal"));
+  remove_path_quietly(fs::path(snapshot_path.string() + "-shm"));
+  remove_path_quietly(fs::path(snapshot_path.string() + "-journal"));
 
-  // Filter to existing regular (non-symlink) .meowo files on disk.
-  std::vector<std::string> existing_doc_ids;
-  existing_doc_ids.reserve(doc_ids.size());
-  for (const auto& id : doc_ids) {
-    const fs::path p = documents_dir / (id + ".meowo");
-    std::error_code ec;
-    const auto st = fs::symlink_status(p, ec);
-    if (!ec && fs::is_regular_file(st)) {
-      existing_doc_ids.push_back(id);
+  const int total_steps = static_cast<int>(local_blobs.size()) + 2;
+  int completed = 1;
+  write_vault_progress(progress_path, "packing", completed, total_steps);
+
+  ZipWriter writer;
+  writer.open(temp_output_path, false);
+
+  json manifest_entries = json::array();
+  const auto db_stat = writer.write_file(
+      "workspace.sqlite", snapshot_path, ZipCompression::kDeflate, cancel_check);
+  manifest_entries.push_back(json{
+      {"name", "workspace.sqlite"},
+      {"kind", "database"},
+      {"size", db_stat.uncompressed_size},
+      {"sha256", db_stat.sha256},
+  });
+  ++completed;
+  write_vault_progress(progress_path, "packing", completed, total_steps);
+
+  for (const auto& b : local_blobs) {
+    if (cancel_check && cancel_check()) {
+      throw CoreError("cancelled", "Backup cancelled");
+    }
+    const fs::path bp = blobs.path_for(b.sha256);
+    if (!is_regular_file_path(bp)) {
+      throw CoreError("storage_export_failed",
+                      "Local blob missing during vault backup: " + b.sha256);
+    }
+    const std::string entry_name = "blobs/" + b.sha256;
+    const ZipCompression method =
+        ZipWriter::smart_compression_for_mime(b.mime, "");
+    const auto st = writer.write_file(entry_name, bp, method, cancel_check);
+    if (st.sha256 != b.sha256) {
+      throw CoreError("storage_export_failed",
+                      "Blob corrupted on disk during backup: " + b.sha256);
+    }
+    manifest_entries.push_back(json{
+        {"name", entry_name},
+        {"kind", "blob"},
+        {"size", st.uncompressed_size},
+        {"sha256", st.sha256},
+    });
+    ++completed;
+    write_vault_progress(progress_path, "packing", completed, total_steps);
+  }
+
+  const json manifest{
+      {"format", kVaultFormat},
+      {"version", kVaultFormatVersion},
+      {"schemaVersion", kWorkspaceSchemaVNext},
+      {"createdAt", now_ms()},
+      {"documentCount", doc_count},
+      {"blobCount", static_cast<int64_t>(local_blobs.size())},
+      {"entries", std::move(manifest_entries)},
+  };
+  writer.write_string("manifest.json", json_dump(manifest),
+                      ZipCompression::kDeflate);
+  const uint64_t archive_size = writer.finish();
+  write_vault_progress(progress_path, "done", total_steps, total_steps);
+
+  return VaultBackupExportStats{
+      static_cast<int64_t>(archive_size),
+      doc_count,
+      static_cast<int64_t>(local_blobs.size()),
+      static_cast<int64_t>(local_blobs.size() + 1),
+  };
+}
+
+VaultBackupInfo inspect_vault_backup_file(
+    const fs::path& source_path, const std::function<bool()>& cancel_check) {
+  VaultBackupInfo info;
+  try {
+    ZipReader reader;
+    reader.open(source_path);
+    const ParsedManifest manifest = parse_vault_manifest(reader);
+
+    info.version = manifest.version;
+    info.schema_version = manifest.schema_version;
+    info.created_at_ms = manifest.created_at_ms;
+    info.document_count = manifest.document_count;
+    info.blob_count = manifest.blob_count;
+    info.total_bytes = static_cast<int64_t>(reader.archive_size());
+
+    // Every manifest entry must exist in the ZIP and pass full SHA-256 check.
+    for (const auto& me : manifest.entries) {
+      if (cancel_check && cancel_check()) {
+        throw CoreError("cancelled", "Inspection cancelled");
+      }
+      const ZipReadEntry* ze = reader.find(me.name);
+      if (!ze) {
+        throw CoreError("invalid_backup",
+                        "Backup archive missing declared entry: " + me.name);
+      }
+      if (ze->uncompressed_size != me.size) {
+        throw CoreError("invalid_backup",
+                        "Backup entry size mismatch: " + me.name);
+      }
+      const uint64_t limit =
+          (me.name == "workspace.sqlite") ? kMaxSnapshotDbBytes
+                                          : static_cast<uint64_t>(kMaxBookBlobBytes);
+      const std::string actual =
+          reader.verify_entry_sha256(*ze, limit, cancel_check);
+      if (actual != me.sha256) {
+        throw CoreError("invalid_backup",
+                        "Backup entry failed SHA-256 verification: " + me.name);
+      }
+      if (me.kind == "blob") {
+        if (me.name.rfind("blobs/", 0) != 0 ||
+            me.name.substr(6) != me.sha256) {
+          throw CoreError("invalid_backup",
+                          "Blob entry path does not match SHA-256: " + me.name);
+        }
+      }
+      info.entries.push_back(VaultBackupEntrySummary{
+          me.kind, me.name, static_cast<int64_t>(me.size), me.sha256});
+    }
+    info.valid = true;
+  } catch (const CoreError& e) {
+    if (e.code() == "cancelled") throw;
+    info.valid = false;
+    info.error_message = e.message();
+  } catch (const std::exception& e) {
+    info.valid = false;
+    info.error_message = e.what();
+  }
+  return info;
+}
+
+VaultBackupInfo extract_and_verify_vault_backup(
+    const fs::path& source_path, const fs::path& staging_dir,
+    const std::string& progress_path,
+    const std::function<bool()>& cancel_check) {
+  ZipReader reader;
+  reader.open(source_path);
+  const ParsedManifest manifest = parse_vault_manifest(reader);
+
+  ensure_directory(staging_dir, "storage_failed");
+  const fs::path staged_db_path = staging_dir / "workspace.sqlite";
+  const fs::path staged_blobs_dir = staging_dir / "blobs";
+  ensure_directory(staged_blobs_dir, "storage_failed");
+
+  const int total_steps = static_cast<int>(manifest.entries.size()) + 1;
+  int completed = 0;
+  write_vault_progress(progress_path, "extracting", completed, total_steps);
+
+  VaultBackupInfo info;
+  info.version = manifest.version;
+  info.schema_version = manifest.schema_version;
+  info.created_at_ms = manifest.created_at_ms;
+  info.document_count = manifest.document_count;
+  info.blob_count = manifest.blob_count;
+  info.total_bytes = static_cast<int64_t>(reader.archive_size());
+
+  for (const auto& me : manifest.entries) {
+    if (cancel_check && cancel_check()) {
+      throw CoreError("cancelled", "Restore cancelled");
+    }
+    const ZipReadEntry* ze = reader.find(me.name);
+    if (!ze || ze->uncompressed_size != me.size) {
+      throw CoreError("invalid_backup",
+                      "Backup entry missing or size mismatch: " + me.name);
+    }
+
+    fs::path out_path;
+    uint64_t limit = static_cast<uint64_t>(kMaxBookBlobBytes);
+    if (me.name == "workspace.sqlite") {
+      out_path = staged_db_path;
+      limit = kMaxSnapshotDbBytes;
+    } else if (me.name.rfind("blobs/", 0) == 0) {
+      const std::string sha = me.name.substr(6);
+      if (!Sha256::is_valid_hex(sha) || sha != me.sha256) {
+        throw CoreError("invalid_backup",
+                        "Invalid blob path in vault backup: " + me.name);
+      }
+      out_path = staged_blobs_dir / sha.substr(0, 2) / sha;
+      ensure_directory(out_path.parent_path(), "storage_failed");
+    } else {
+      throw CoreError("invalid_backup",
+                      "Unexpected entry in vault backup: " + me.name);
+    }
+
+    std::string actual_sha;
+    reader.extract_entry_to_file(*ze, out_path, limit, actual_sha, cancel_check);
+    if (actual_sha != me.sha256) {
+      throw CoreError("invalid_backup",
+                      "Extracted entry failed SHA-256 check: " + me.name);
+    }
+    info.entries.push_back(VaultBackupEntrySummary{
+        me.kind, me.name, static_cast<int64_t>(me.size), me.sha256});
+    ++completed;
+    write_vault_progress(progress_path, "extracting", completed, total_steps);
+  }
+
+  // Verify extracted workspace.sqlite integrity, schema v4, and blob completeness.
+  write_vault_progress(progress_path, "verifying", completed, total_steps);
+  {
+    Database verify_db = Database::open_readonly(staged_db_path);
+    if (pragma_int(verify_db, "application_id") != kApplicationId ||
+        pragma_int(verify_db, "user_version") != kWorkspaceSchemaVNext) {
+      throw CoreError("invalid_backup",
+                      "Restored workspace.sqlite has incompatible header/version");
+    }
+    if (!validate_workspace_vnext_schema(verify_db)) {
+      throw CoreError("invalid_backup",
+                      "Restored workspace.sqlite schema is incomplete");
+    }
+    {
+      Statement qc(verify_db, "PRAGMA quick_check(10);");
+      if (!qc.step_row() || qc.column_text(0) != "ok") {
+        throw CoreError("invalid_backup",
+                        "Restored workspace.sqlite failed quick_check");
+      }
+    }
+    // Verify every local_state='local' blob row exists on disk with exact size.
+    {
+      Statement bstmt(
+          verify_db,
+          "SELECT sha256, size FROM blobs WHERE local_state = 'local';");
+      while (bstmt.step_row()) {
+        const std::string sha = bstmt.column_text(0);
+        const int64_t expected_sz = bstmt.column_int64(1);
+        if (!Sha256::is_valid_hex(sha)) {
+          throw CoreError("invalid_backup", "Corrupt blob hash in backup DB");
+        }
+        const fs::path bp = staged_blobs_dir / sha.substr(0, 2) / sha;
+        int64_t actual_sz = 0;
+        std::string err;
+        if (!regular_file_size(bp, actual_sz, err) || actual_sz != expected_sz) {
+          throw CoreError("invalid_backup",
+                          "Backup DB references missing blob: " + sha);
+        }
+      }
     }
   }
 
-  const size_t total_entries = 1 + existing_doc_ids.size();
-  if (total_entries > kMaxVaultEntries) {
-    throw CoreError("storage_export_failed",
-                    "Workspace exceeds maximum vault entry limit");
-  }
-  const uint32_t entry_count = static_cast<uint32_t>(total_entries);
-
-  ExclusiveFile out;
-  std::string err;
-  if (!out.open_exclusive(temp_output_path, /*private_mode=*/true, err)) {
-    throw CoreError("storage_export_failed",
-                    "Unable to create vault backup temp file: " + err);
-  }
-  TempPath output_cleanup(temp_output_path);
-
-  std::vector<uint8_t> hdr;
-  hdr.reserve(32);
-  hdr.insert(hdr.end(), kVaultHeaderMagic.begin(), kVaultHeaderMagic.end());
-  write_u32_le(hdr, kVaultFormatVersion);
-  write_u32_le(hdr, static_cast<uint32_t>(schema_version));
-  write_u64_le(hdr, static_cast<uint64_t>(now_ms()));
-  write_u32_le(hdr, entry_count);
-  write_u32_le(hdr, 0u);
-  if (!out.write_all(hdr.data(), hdr.size(), err)) {
-    throw CoreError("storage_export_failed", err);
-  }
-  int64_t total_written = static_cast<int64_t>(hdr.size());
-  uint32_t manifest_crc = crc32_update(0, hdr.data(), hdr.size());
-
-  append_entry_to_vault(out, kEntryKindCatalog, "workspace.sqlite",
-                        catalog_snap_path, manifest_crc, total_written);
-
-  for (const auto& id : existing_doc_ids) {
-    const fs::path doc_src = documents_dir / (id + ".meowo");
-    const fs::path doc_snap =
-        scratch_parent / (".meowo-snap-doc-" + new_id() + ".meowo");
-    SqliteTempGuard doc_snap_cleanup(doc_snap);
-    snapshot_document_file(doc_src, doc_snap, workspace_read_only);
-    append_entry_to_vault(out, kEntryKindDocument, id + ".meowo", doc_snap,
-                          manifest_crc, total_written);
-  }
-
-  std::vector<uint8_t> footer;
-  footer.reserve(16);
-  footer.insert(footer.end(), kVaultFooterMagic.begin(),
-                kVaultFooterMagic.end());
-  write_u32_le(footer, entry_count);
-  write_u32_le(footer, manifest_crc);
-  if (!out.write_all(footer.data(), footer.size(), err)) {
-    throw CoreError("storage_export_failed", err);
-  }
-  total_written += static_cast<int64_t>(footer.size());
-
-  if (!out.sync_and_close(err)) {
-    throw CoreError("storage_export_failed", err);
-  }
-  output_cleanup.release();
-
-  VaultBackupExportStats stats;
-  stats.size = total_written;
-  stats.document_count = static_cast<int64_t>(existing_doc_ids.size());
-  stats.entry_count = static_cast<int64_t>(entry_count);
-  return stats;
+  write_vault_progress(progress_path, "done", total_steps, total_steps);
+  info.valid = true;
+  return info;
 }
 
-VaultBackupInfo inspect_vault_backup_file(const fs::path& source_path) {
-  return parse_vault_backup_impl(source_path, nullptr);
-}
+void prune_pre_restore_backups(const fs::path& backups_dir, size_t max_keep) {
+  std::error_code ec;
+  if (!fs::exists(backups_dir, ec)) return;
 
-VaultBackupInfo extract_and_verify_vault_backup(const fs::path& source_path,
-                                                const fs::path& staging_dir) {
-  return parse_vault_backup_impl(source_path, &staging_dir);
+  struct Entry {
+    fs::path path;
+    std::string filename;
+  };
+  std::vector<Entry> found;
+  for (const auto& entry : fs::directory_iterator(backups_dir, ec)) {
+    if (ec) break;
+    const std::string name = entry.path().filename().string();
+    if (name.rfind("pre-restore-", 0) == 0 &&
+        name.size() >= 12 &&
+        name.compare(name.size() - 12, 12, ".meowo-vault") == 0) {
+      found.push_back(Entry{entry.path(), name});
+    }
+  }
+  if (found.size() <= max_keep) return;
+  // Sort descending by filename (timestamp ms prefix gives newest first).
+  std::sort(found.begin(), found.end(),
+            [](const Entry& a, const Entry& b) {
+              return a.filename > b.filename;
+            });
+  for (size_t i = max_keep; i < found.size(); ++i) {
+    remove_path_quietly(found[i].path);
+  }
 }
 
 }  // namespace meowo

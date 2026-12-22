@@ -17,7 +17,6 @@ import '../../platform/open_temp_cleanup.dart';
 import '../../ui/theme.dart';
 import 'asset_cache.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'brush_presets.dart';
 import 'brush_state.dart';
 import 'document_text_search.dart';
@@ -93,17 +92,14 @@ class EditorController extends ChangeNotifier {
   late final UnmodifiableListView<PageSummary> pages;
   late final AssetImageCache assetCache;
   final BrushState brushState = BrushState();
-  final BookVectorCache _vectors = BookVectorCache();
   final BookRasterCache _rasters = BookRasterCache(maxEntries: 4);
   static const int maxScrollVectorActivePages = 5;
   static const int maxScrollVectorTotalPages = 6;
   static const int maxVectorBatchPages = 8;
-  final BookVectorCache _scrollVectors = BookVectorCache(
-    maxEntries: maxScrollVectorTotalPages,
-  );
   final BookRasterCache _scrollRasters = BookRasterCache(
     maxEntries: maxScrollVectorTotalPages,
   );
+  bool _bookIndexingStarted = false;
   BookRasterTile? _zoomTile;
   int _zoomTileGeneration = 0;
   Timer? _zoomTileTimer;
@@ -939,7 +935,6 @@ class EditorController extends ChangeNotifier {
   Set<String> get selectedIds => UnmodifiableSetView(_selectedIds);
   List<CanvasElement> get clipboard => List.unmodifiable(_clipboard);
   bool get canPaste => _clipboard.isNotEmpty;
-  BookVectorPage? get currentVector => _page == null ? null : _vectors[_page!.id];
   BookRasterPage? get currentRaster => _page == null ? null : _rasters[_page!.id];
   BookRasterTile? get currentZoomTile =>
       (_page != null && _zoomTile != null && _zoomTile!.pageId == _page!.id && !_zoomTile!.isDisposed)
@@ -967,15 +962,15 @@ class EditorController extends ChangeNotifier {
   @visibleForTesting
   int get debugReaderLayoutSwitches => _debugReaderLayoutSwitches;
   @visibleForTesting
-  int get debugReaderScrollVectorActiveCount => _scrollVectors.activeCount;
+  int get debugReaderScrollVectorActiveCount => _scrollRasters.activeCount;
   @visibleForTesting
-  int get debugReaderScrollVectorRetiredCount => _scrollVectors.retiredCount;
+  int get debugReaderScrollVectorRetiredCount => _scrollRasters.retiredCount;
   @visibleForTesting
-  int get debugReaderScrollVectorCachedCount => _scrollVectors.cachedCount;
+  int get debugReaderScrollVectorCachedCount => _scrollRasters.cachedCount;
   @visibleForTesting
-  int get debugReaderPagedVectorActiveCount => _vectors.activeCount;
+  int get debugReaderPagedVectorActiveCount => _rasters.activeCount;
   @visibleForTesting
-  int get debugReaderPagedVectorCachedCount => _vectors.cachedCount;
+  int get debugReaderPagedVectorCachedCount => _rasters.cachedCount;
   @visibleForTesting
   List<int> get debugReaderWindow => List.unmodifiable(_scrollWindow);
   int get scrollAnchorIndex => _scrollAnchorIndex;
@@ -988,7 +983,7 @@ class EditorController extends ChangeNotifier {
   int get debugReaderTextCacheLength => _readerPageCache.length;
   @visibleForTesting
   bool debugReaderScrollVectorUnavailable(String pageId) =>
-      _scrollVectors.isUnavailable(pageId);
+      _scrollRasters.isUnavailable(pageId);
   bool get readerInfoLoading => _readerInfoLoading;
   String? get readerInfoError => _readerInfoError;
 
@@ -1311,6 +1306,28 @@ class EditorController extends ChangeNotifier {
       _loadError = error.toString();
     }
     _notify();
+    if (_meta.isBook && !readOnly && !(_meta.book?.encrypted ?? false)) {
+      unawaited(_runBackgroundBookIndexing());
+    }
+  }
+
+  Future<void> _runBackgroundBookIndexing() async {
+    if (_disposed || _bookIndexingStarted || readOnly) return;
+    final book = _meta.book;
+    if (!_meta.isBook || book == null || book.encrypted) return;
+    _bookIndexingStarted = true;
+    try {
+      while (!_disposed) {
+        final status = await repository.indexBookPagesStep(
+          documentId,
+          batchSize: 16,
+        );
+        if (_disposed || status.done) break;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+    } catch (_) {
+      // Best-effort background full-text indexing: never disrupt reading.
+    }
   }
 
   PageModel _normalizedIndex(PageModel page, int index) =>
@@ -1835,7 +1852,6 @@ class EditorController extends ChangeNotifier {
     if (canRgba) {
       final generation = ++_vectorGeneration;
       _rasters.retain({key});
-      _vectors.retain(const {});
       if (_rasters[key] != null) {
         _notify();
         return;
@@ -1862,48 +1878,10 @@ class EditorController extends ChangeNotifier {
       if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
       if (loaded != null) {
         _notify();
-        return;
       }
-      // Fall through to SVG/PNG fallback if native RGBA returned null.
     } else {
-      _rasters.retain(const {});
-    }
-
-    final eligible =
-        book != null &&
-        book.supportsVector &&
-        !page.isNotePage &&
-        sourceIndex != null &&
-        sourceIndex >= 0 &&
-        sourceIndex < book.pageCount;
-    if (!eligible) {
       _vectorGeneration++;
-      _vectors.retain(const {});
-      return;
-    }
-    final generation = ++_vectorGeneration;
-    _vectors.retain({key});
-    if (_vectors[key] != null) {
-      _notify();
-      return;
-    }
-    try {
-      final result = await repository.renderBookPagesSvg(documentId, [sourceIndex]);
-      if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
-      final svg = result[sourceIndex];
-      if (svg == null) {
-        _vectors.markUnavailable(key);
-        return;
-      }
-      final loaded = await _vectors.load(key, svg);
-      if (_disposed || generation != _vectorGeneration || _page?.id != key) return;
-      if (loaded == null) _vectors.markUnavailable(key);
-      _notify();
-    } catch (_) {
-      if (!_disposed && generation == _vectorGeneration && _page?.id == key) {
-        _vectors.markUnavailable(key);
-        _notify();
-      }
+      _rasters.retain(const {});
     }
   }
 
@@ -2322,7 +2300,6 @@ class EditorController extends ChangeNotifier {
       _scrollAnchorIndex = _pageIndex;
       _readerAnchorGeneration++;
       _scrollWindow.clear();
-      _scrollVectors.retain(const {});
       _scrollRasters.retain(const {});
       _rasters.retain(const {});
       _clearZoomTile();
@@ -2334,7 +2311,6 @@ class EditorController extends ChangeNotifier {
       _readerWindowGeneration++;
       _readerAnchorGeneration++;
       _scrollWindow.clear();
-      _scrollVectors.retain(const {});
       _scrollRasters.retain(const {});
       _clearScrollZoomTiles();
       _readerScrollAnchorCandidatePageId = null;
@@ -2694,39 +2670,20 @@ class EditorController extends ChangeNotifier {
 
   void _scheduleScrollVectors() {
     if (!_isScrollReaderActive) return;
-    final desired = _desiredScrollVectorPages();
-    final desiredIds = {for (final entry in desired) entry.pageId};
-    if (repository.supportsNativeRgbaRender) {
-      _scrollRasters.retain(desiredIds);
-      _scrollVectors.retain(const {});
-      if (_scrollWindow.isEmpty || _scrollVectorInFlight) return;
-      final missing = <({String pageId, int sourceIndex})>[];
-      final seenSource = <int>{};
-      for (final entry in desired) {
-        if (_scrollRasters[entry.pageId] != null) continue;
-        if (_scrollRasters.isUnavailable(entry.pageId)) continue;
-        if (_scrollRasters.isPending(entry.pageId)) continue;
-        if (!seenSource.add(entry.sourceIndex)) continue;
-        missing.add(entry);
-        if (missing.length >= maxVectorBatchPages) break;
-      }
-      if (missing.isEmpty) return;
-      final generation = _scrollVectorGeneration;
-      final requestId = ++_scrollVectorRequestId;
-      _scrollVectorInFlight = true;
-      _debugReaderVectorBatchRequests++;
-      unawaited(_runScrollRasterBatch(missing, generation, requestId));
+    if (!repository.supportsNativeRgbaRender) {
+      _scrollRasters.retain(const {});
       return;
     }
-    _scrollVectors.retain(desiredIds);
-    if (_scrollWindow.isEmpty) return;
-    if (_scrollVectorInFlight) return;
+    final desired = _desiredScrollVectorPages();
+    final desiredIds = {for (final entry in desired) entry.pageId};
+    _scrollRasters.retain(desiredIds);
+    if (_scrollWindow.isEmpty || _scrollVectorInFlight) return;
     final missing = <({String pageId, int sourceIndex})>[];
     final seenSource = <int>{};
     for (final entry in desired) {
-      if (_scrollVectors[entry.pageId] != null) continue;
-      if (_scrollVectors.isUnavailable(entry.pageId)) continue;
-      if (_scrollVectors.isPending(entry.pageId)) continue;
+      if (_scrollRasters[entry.pageId] != null) continue;
+      if (_scrollRasters.isUnavailable(entry.pageId)) continue;
+      if (_scrollRasters.isPending(entry.pageId)) continue;
       if (!seenSource.add(entry.sourceIndex)) continue;
       missing.add(entry);
       if (missing.length >= maxVectorBatchPages) break;
@@ -2736,81 +2693,7 @@ class EditorController extends ChangeNotifier {
     final requestId = ++_scrollVectorRequestId;
     _scrollVectorInFlight = true;
     _debugReaderVectorBatchRequests++;
-    unawaited(
-      _runScrollVectorBatch(missing, generation, requestId),
-    );
-  }
-
-  Future<void> _runScrollVectorBatch(
-    List<({String pageId, int sourceIndex})> batch,
-    int generation,
-    int requestId,
-  ) async {
-    var changed = false;
-    try {
-      final result = await repository.renderBookPagesSvg(
-        documentId,
-        [for (final entry in batch) entry.sourceIndex],
-      );
-      if (_disposed ||
-          generation != _scrollVectorGeneration ||
-          !_isScrollReaderActive) {
-        return;
-      }
-      for (final entry in batch) {
-        final desiredNow = {
-          for (final item in _desiredScrollVectorPages()) item.pageId,
-        };
-        if (!desiredNow.contains(entry.pageId)) continue;
-        final svg = result[entry.sourceIndex];
-        if (svg == null || svg.isEmpty) {
-          _scrollVectors.markUnavailable(entry.pageId);
-          changed = true;
-          continue;
-        }
-        final loaded = await _scrollVectors.load(entry.pageId, svg);
-        if (_disposed ||
-            generation != _scrollVectorGeneration ||
-            !_isScrollReaderActive) {
-          return;
-        }
-        final desiredAfter = {
-          for (final item in _desiredScrollVectorPages()) item.pageId,
-        };
-        if (loaded == null) {
-          if (desiredAfter.contains(entry.pageId)) {
-            _scrollVectors.markUnavailable(entry.pageId);
-            changed = true;
-          }
-        } else if (desiredAfter.contains(entry.pageId)) {
-          changed = true;
-        }
-      }
-    } catch (_) {
-      if (_disposed ||
-          generation != _scrollVectorGeneration ||
-          !_isScrollReaderActive) {
-        return;
-      }
-      final stillDesired = {
-        for (final entry in _desiredScrollVectorPages()) entry.pageId,
-      };
-      for (final entry in batch) {
-        if (!stillDesired.contains(entry.pageId)) continue;
-        if (!_scrollVectors.isUnavailable(entry.pageId)) {
-          _scrollVectors.markUnavailable(entry.pageId);
-          changed = true;
-        }
-      }
-    } finally {
-      if (requestId == _scrollVectorRequestId) {
-        _scrollVectorInFlight = false;
-        if (_isScrollReaderActive) {
-          if (changed) _notify();
-          _scheduleScrollVectors();
-        }
-      }
-    }
+    unawaited(_runScrollRasterBatch(missing, generation, requestId));
   }
 
   Future<void> _runScrollRasterBatch(
@@ -2882,16 +2765,9 @@ class EditorController extends ChangeNotifier {
     return _rasters[pageId];
   }
 
-  BookVectorPage? readerVectorForPage(String pageId) {
-    if (_disposed) return null;
-    final scroll = _scrollVectors[pageId];
-    if (scroll != null) return scroll;
-    return _vectors[pageId];
-  }
-
-  /// Retains embedded assets and book raster/vector media across all visible
-  /// pages of a 2-page spread inside `_scrollRasters`/`_scrollVectors` so
-  /// sibling spread pages never evict each other or drop right-page images.
+  /// Retains embedded assets and book raster media across all visible
+  /// pages of a 2-page spread inside `_scrollRasters` so sibling spread pages
+  /// never evict each other or drop right-page images.
   void retainSpreadPages(List<PageModel> visiblePages) {
     if (_disposed || visiblePages.isEmpty) return;
     final visibleIds = <String>{for (final p in visiblePages) p.id};
@@ -2905,60 +2781,43 @@ class EditorController extends ChangeNotifier {
     }
     if (!_meta.isBook) return;
     _scrollRasters.retain(visibleIds);
-    _scrollVectors.retain(visibleIds);
     final book = _meta.book;
     final canNativeRgba =
         repository.supportsNativeRgbaRender && !(book?.encrypted ?? false);
+    if (!canNativeRgba) return;
     for (final page in visiblePages) {
       if (page.isNotePage) continue;
       final sourceIndex = page.sourceIndex;
       if (sourceIndex == null) continue;
-      if (canNativeRgba) {
-        if (_scrollRasters[page.id] != null || _rasters[page.id] != null) {
-          continue;
-        }
-        final scale = _baseRasterScaleFor(page.width, page.height);
-        unawaited(
-          _scrollRasters
-              .load(page.id, () async {
-                final rendered = await repository.renderBookPageRgba(
-                  documentId,
-                  sourceIndex,
-                  scale: scale,
-                );
-                if (rendered == null) return null;
-                final image = await decodeRgbaImage(
-                  rendered.pixels,
-                  rendered.width,
-                  rendered.height,
-                );
-                return BookRasterCache.wrap(
-                  image,
-                  ui.Size(page.width, page.height),
-                  scale,
-                );
-              })
-              .then((loaded) {
-                if (!_disposed && loaded != null) _notify();
-              })
-              .catchError((_) {}),
-        );
-      } else if (book?.supportsVector ?? false) {
-        if (_scrollVectors[page.id] != null || _vectors[page.id] != null) {
-          continue;
-        }
-        unawaited(
-          repository
-              .renderBookPagesSvg(documentId, [sourceIndex])
-              .then((result) async {
-                final svg = result[sourceIndex];
-                if (_disposed || svg == null || svg.isEmpty) return;
-                final loaded = await _scrollVectors.load(page.id, svg);
-                if (!_disposed && loaded != null) _notify();
-              })
-              .catchError((_) {}),
-        );
+      if (_scrollRasters[page.id] != null || _rasters[page.id] != null) {
+        continue;
       }
+      final scale = _baseRasterScaleFor(page.width, page.height);
+      unawaited(
+        _scrollRasters
+            .load(page.id, () async {
+              final rendered = await repository.renderBookPageRgba(
+                documentId,
+                sourceIndex,
+                scale: scale,
+              );
+              if (rendered == null) return null;
+              final image = await decodeRgbaImage(
+                rendered.pixels,
+                rendered.width,
+                rendered.height,
+              );
+              return BookRasterCache.wrap(
+                image,
+                ui.Size(page.width, page.height),
+                scale,
+              );
+            })
+            .then((loaded) {
+              if (!_disposed && loaded != null) _notify();
+            })
+            .catchError((_) {}),
+      );
     }
   }
 
@@ -3926,7 +3785,7 @@ class EditorController extends ChangeNotifier {
         _readerWindowGeneration++;
         _readerAnchorGeneration++;
         _scrollWindow.clear();
-        _scrollVectors.retain(const {});
+        _scrollRasters.retain(const {});
         _readerScrollAnchorCandidatePageId = null;
         final page = _page;
         if (page != null) {
@@ -4141,8 +4000,6 @@ class EditorController extends ChangeNotifier {
     _readingPace.pause();
     _rasters.clear();
     _scrollRasters.clear();
-    _vectors.retain(const {});
-    _scrollVectors.retain(const {});
     _thumbnails.clear();
     _zoomTileGeneration++;
     _zoomTileTimer?.cancel();
@@ -4158,13 +4015,13 @@ class EditorController extends ChangeNotifier {
     _scrollZoomTiles.clear();
   }
 
-  /// Re-warms the active page's raster/vector representation if GPU caches
+  /// Re-warms the active page's raster representation if GPU caches
   /// were released while this tab was inactive in the background.
   void ensureForegroundResources() {
     if (_disposed) return;
     final page = _page;
     if (page == null) return;
-    if (_rasters[page.id] == null && _vectors[page.id] == null) {
+    if (_rasters[page.id] == null) {
       unawaited(_loadVectorFor(page));
     }
   }
@@ -7952,6 +7809,9 @@ class EditorController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _commitLiveGestures();
+    if (!readOnly && hasUnsavedChanges) {
+      flushSync();
+    }
     if (_isScrollReaderActive) {
       unawaited(_commitPendingScrollAnchorCandidate(loadMissing: false));
     }
@@ -7986,8 +7846,6 @@ class EditorController extends ChangeNotifier {
     _maxSaveTimer = null;
     assetCache.removeListener(_onAssetCacheChanged);
     assetCache.dispose();
-    _vectors.dispose();
-    _scrollVectors.dispose();
     _rasters.dispose();
     _scrollRasters.dispose();
     _clearZoomTile();

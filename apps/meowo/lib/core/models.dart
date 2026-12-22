@@ -386,7 +386,7 @@ class BookInfo {
   final bool encrypted;
 
   bool get isPdf => format == 'pdf';
-  bool get supportsVector => isPdf && vector == 'svg' && !encrypted;
+  bool get supportsVector => (vector == 'rgba' || vector == 'svg') && !encrypted;
 
   factory BookInfo.fromJson(Map<String, dynamic> json) => BookInfo(
     format: readString(json['format'], 'pdf'),
@@ -544,7 +544,7 @@ class EpubReflowPage {
     required this.pageIndex,
     required this.width,
     required this.height,
-    required this.svg,
+    this.svg = '',
     required this.text,
   });
 
@@ -562,6 +562,89 @@ class EpubReflowPage {
     height: readDouble(json['height'], 680),
     svg: readString(json['svg']),
     text: readString(json['text']),
+  );
+}
+
+class EpubAnnotationModel {
+  const EpubAnnotationModel({
+    required this.id,
+    required this.documentId,
+    required this.chapterIndex,
+    required this.startOffset,
+    required this.endOffset,
+    required this.quoteExact,
+    this.quotePrefix = '',
+    this.quoteSuffix = '',
+    this.color = '#FFE066',
+    this.noteMarkdown = '',
+    this.createdAt = 0,
+    this.updatedAt = 0,
+  });
+
+  final String id;
+  final String documentId;
+  final int chapterIndex;
+  final int startOffset;
+  final int endOffset;
+  final String quoteExact;
+  final String quotePrefix;
+  final String quoteSuffix;
+  final String color;
+  final String noteMarkdown;
+  final int createdAt;
+  final int updatedAt;
+
+  factory EpubAnnotationModel.fromJson(Map<String, dynamic> json) =>
+      EpubAnnotationModel(
+        id: readString(json['id']),
+        documentId: readString(json['documentId']),
+        chapterIndex: readInt(json['chapterIndex']),
+        startOffset: readInt(json['startOffset']),
+        endOffset: readInt(json['endOffset']),
+        quoteExact: readString(json['quoteExact']),
+        quotePrefix: readString(json['quotePrefix']),
+        quoteSuffix: readString(json['quoteSuffix']),
+        color: readString(json['color'], '#FFE066'),
+        noteMarkdown: readString(json['noteMarkdown']),
+        createdAt: readInt(json['createdAt']),
+        updatedAt: readInt(json['updatedAt']),
+      );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'documentId': documentId,
+    'chapterIndex': chapterIndex,
+    'startOffset': startOffset,
+    'endOffset': endOffset,
+    'quoteExact': quoteExact,
+    'quotePrefix': quotePrefix,
+    'quoteSuffix': quoteSuffix,
+    'color': color,
+    'noteMarkdown': noteMarkdown,
+  };
+}
+
+class BookIndexStatus {
+  const BookIndexStatus({
+    required this.documentId,
+    required this.status,
+    required this.indexedPages,
+    required this.totalPages,
+    required this.done,
+  });
+
+  final String documentId;
+  final String status;
+  final int indexedPages;
+  final int totalPages;
+  final bool done;
+
+  factory BookIndexStatus.fromJson(Map<String, dynamic> json) => BookIndexStatus(
+    documentId: readString(json['documentId']),
+    status: readString(json['status'], 'done'),
+    indexedPages: readInt(json['indexedPages']),
+    totalPages: readInt(json['totalPages']),
+    done: readBool(json['done'], readString(json['status']) == 'done'),
   );
 }
 

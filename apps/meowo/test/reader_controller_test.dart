@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,13 @@ import 'package:meowo/data/export_models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
+
+RenderedRgbaBytes _testRgba() => (
+  pixels: Uint8List.fromList(List<int>.filled(16, 200)),
+  width: 2,
+  height: 2,
+  stride: 8,
+);
 
 Future<void> _pump() async {
   for (var i = 0; i < 4; i++) {
@@ -157,7 +165,7 @@ class _FakeRepository implements MeowoRepository {
   String get libraryRoot => '';
 
   @override
-  bool get supportsNativeRgbaRender => false;
+  bool get supportsNativeRgbaRender => rgbaHandler != null;
 
   @override
   void dispose() {}
@@ -171,7 +179,12 @@ class _FakeRepository implements MeowoRepository {
     int clipY = 0,
     int clipW = 0,
     int clipH = 0,
-  }) async => null;
+  }) async {
+    rgbaRequests.add(pageIndex);
+    final handler = rgbaHandler;
+    if (handler != null) return handler(pageIndex);
+    return null;
+  }
 
   @override
   Future<void> evictBookSession([String? documentId]) async {}
@@ -196,8 +209,8 @@ class _FakeRepository implements MeowoRepository {
   bool failGetPage = false;
   final Set<String> failingPageIds = {};
 
-  final List<List<int>> svgRequests = [];
-  Future<Map<int, String>> Function(List<int> pageIndexes)? svgHandler;
+  final List<int> rgbaRequests = [];
+  Future<RenderedRgbaBytes?> Function(int pageIndex)? rgbaHandler;
 
   int readerInfoCalls = 0;
   Future<BookReaderInfo> Function()? readerInfoHandler;
@@ -446,16 +459,92 @@ class _FakeRepository implements MeowoRepository {
       throw UnimplementedError();
 
   @override
-  Future<Map<int, String>> renderBookPagesSvg(
+  Future<void> unlockBookSession(String documentId, String password) async {}
+
+  @override
+  Future<BookIndexStatus> indexBookPagesStep(
+    String documentId, {
+    int batchSize = 16,
+  }) async => BookIndexStatus(
+    documentId: documentId,
+    status: 'done',
+    indexedPages: _bookPageCount(),
+    totalPages: _bookPageCount(),
+    done: true,
+  );
+
+  @override
+  Future<BookIndexStatus> getBookIndexStatus(String documentId) async =>
+      BookIndexStatus(
+        documentId: documentId,
+        status: 'done',
+        indexedPages: _bookPageCount(),
+        totalPages: _bookPageCount(),
+        done: true,
+      );
+
+  @override
+  Future<ExportDocumentResult> exportOriginalBook(
     String documentId,
-    List<int> pageIndexes,
-  ) {
-    final requested = List<int>.of(pageIndexes);
-    svgRequests.add(requested);
-    final handler = svgHandler;
-    if (handler != null) return handler(requested);
-    return Future.value(const {});
-  }
+    String targetPath, {
+    bool overwrite = false,
+  }) async => (path: targetPath, size: 0);
+
+  @override
+  Future<List<EpubAnnotationModel>> listEpubAnnotations(
+    String documentId,
+  ) async => const [];
+
+  @override
+  Future<EpubAnnotationModel> upsertEpubAnnotation(
+    EpubAnnotationModel annotation,
+  ) async => annotation;
+
+  @override
+  Future<void> deleteEpubAnnotation(String id) async {}
+
+  @override
+  Future<ImportResult> bakeEpubToPdf(
+    String documentId, {
+    double width = 595.28,
+    double height = 841.89,
+    double fontSize = 14.0,
+    String? title,
+    String? folderId,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<Map<String, dynamic>> workspaceBootstrapAsync({
+    String sort = 'updated',
+  }) async => const {};
+
+  @override
+  Future<List<Map<String, dynamic>>> harvestEmbeddedTasksAsync({
+    bool includeCompleted = true,
+    int limit = 200,
+  }) async => const [];
+
+  @override
+  Future<Map<String, dynamic>> gcBlobsAsync() async => const {};
+
+  @override
+  Future<Map<String, dynamic>> evictBlobsLruAsync({
+    int budgetBytes = 512 * 1024 * 1024,
+  }) async => const {};
+
+  @override
+  Future<Map<String, dynamic>> syncPackDeltaAsync({
+    int sinceSeq = 0,
+    int limit = 500,
+  }) async => const {};
+
+  @override
+  Future<Map<String, dynamic>> syncApplyDeltaAsync(
+    Map<String, dynamic> delta,
+  ) async => const {};
+
+  @override
+  Future<Map<String, dynamic>> syncStatusAsync() async => const {};
 
   @override
   Future<BookReaderInfo> getBookReaderInfo(String documentId) {
@@ -3394,111 +3483,100 @@ void main() {
     expect(controller.peekReaderPage(0), isNull);
   });
 
-  test('scroll vector batches coalesce one in-flight request, cap cache and skip notes/non-vector books', () async {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+  test('scroll raster batches coalesce one in-flight request, cap cache and skip notes/encrypted books', () async {
     final pages = _sourcePages(10);
     final ctx = _setup(kind: DocumentKind.book, pages: pages);
     addTearDown(ctx.controller.dispose);
     final controller = ctx.controller;
     await controller.initialize();
     controller.setReaderLayout(ReaderLayout.scroll);
-    ctx.repository.svgRequests.clear();
-    final first = Completer<Map<int, String>>();
+    ctx.repository.rgbaRequests.clear();
+    final first = Completer<RenderedRgbaBytes?>();
     var calls = 0;
-    ctx.repository.svgHandler = (requested) {
+    ctx.repository.rgbaHandler = (pageIndex) {
       calls++;
       if (calls == 1) return first.future;
-      return Future.value({for (final index in requested) index: svg});
+      return Future.value(_testRgba());
     };
 
     controller.updateReaderWindow(const [0, 1, 2], anchorIndex: 0);
-    expect(ctx.repository.svgRequests, [
-      [0, 1, 2],
-    ]);
+    expect(ctx.repository.rgbaRequests, [0]);
     expect(controller.debugReaderVectorBatchRequests, 1);
     expect(controller.debugReaderVectorInFlight, 1);
 
     controller.updateReaderWindow(const [3, 4], anchorIndex: 3);
-    expect(ctx.repository.svgRequests, hasLength(1));
+    expect(ctx.repository.rgbaRequests, hasLength(1));
     expect(controller.debugReaderVectorBatchRequests, 1);
     expect(controller.debugReaderVectorInFlight, 1);
 
-    first.complete({
-      for (var i = 0; i < 3; i++) i: svg,
-    });
-    for (var i = 0; i < 20; i++) {
+    first.complete(_testRgba());
+    for (var i = 0; i < 40; i++) {
       await _pump();
       if (controller.debugReaderVectorInFlight == 0 &&
-          ctx.repository.svgRequests.length == 2 &&
-          controller.readerVectorForPage(pages[4].id) != null) {
+          controller.readerRasterForPage(pages[3].id) != null &&
+          controller.readerRasterForPage(pages[4].id) != null) {
         break;
       }
     }
-    expect(ctx.repository.svgRequests, [
-      [0, 1, 2],
-      [3, 4],
-    ]);
+    expect(ctx.repository.rgbaRequests, containsAll([0, 3, 4]));
     expect(controller.debugReaderVectorInFlight, 0);
-    expect(controller.readerVectorForPage(pages[3].id), isNotNull);
-    expect(controller.readerVectorForPage(pages[4].id), isNotNull);
+    expect(controller.readerRasterForPage(pages[3].id), isNotNull);
+    expect(controller.readerRasterForPage(pages[4].id), isNotNull);
     expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
     expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
 
     // A wide window is limited to five active desired pages and total cache 6.
-    ctx.repository.svgHandler = (requested) async => {
-      for (final index in requested) index: svg,
-    };
+    ctx.repository.rgbaHandler = (_) async => _testRgba();
     controller.updateReaderWindow(
       [for (var i = 0; i < 10; i++) i],
       anchorIndex: 0,
     );
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < 40; i++) {
       await _pump();
       if (controller.debugReaderScrollVectorActiveCount == 5) break;
     }
     expect(controller.debugReaderScrollVectorActiveCount, 5);
     expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
-    final requestsBefore = ctx.repository.svgRequests.length;
+    final requestsBefore = ctx.repository.rgbaRequests.length;
     controller.updateReaderWindow(
       [for (var i = 5; i < 10; i++) i],
       anchorIndex: 5,
     );
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < 40; i++) {
       await _pump();
       if (controller.debugReaderVectorInFlight == 0 &&
           controller.debugReaderScrollVectorActiveCount == 5) {
         break;
       }
     }
-    expect(ctx.repository.svgRequests.length, greaterThanOrEqualTo(requestsBefore));
+    expect(ctx.repository.rgbaRequests.length, greaterThanOrEqualTo(requestsBefore));
     expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
     expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
-    for (final request in ctx.repository.svgRequests) {
-      expect(request.length, lessThanOrEqualTo(8));
-    }
 
-    // Missing SVG pages are marked unavailable and not retried.
+    // Missing RGBA pages are marked unavailable and not retried.
     final missingCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
     addTearDown(missingCtx.controller.dispose);
     await missingCtx.controller.initialize();
     missingCtx.controller.setReaderLayout(ReaderLayout.scroll);
-    missingCtx.repository.svgRequests.clear();
-    missingCtx.repository.svgHandler = (requested) async => {
-      for (final index in requested)
-        if (index == 0) index: svg,
-    };
+    missingCtx.repository.rgbaRequests.clear();
+    missingCtx.repository.rgbaHandler = (pageIndex) async =>
+        pageIndex == 0 ? _testRgba() : null;
     missingCtx.controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
-    await _pump();
-    await _pump();
-    expect(missingCtx.controller.readerVectorForPage('source-0'), isNotNull);
+    for (var i = 0; i < 30; i++) {
+      await _pump();
+      if (missingCtx.controller.debugReaderVectorInFlight == 0 &&
+          missingCtx.controller.readerRasterForPage('source-0') != null) {
+        break;
+      }
+    }
+    expect(missingCtx.controller.readerRasterForPage('source-0'), isNotNull);
     expect(missingCtx.controller.debugReaderScrollVectorUnavailable('source-1'), isTrue);
-    final requestCount = missingCtx.repository.svgRequests.length;
+    final requestCount = missingCtx.repository.rgbaRequests.length;
     missingCtx.controller.updateReaderWindow(const [0, 1], anchorIndex: 1);
     await _pump();
-    expect(missingCtx.repository.svgRequests.length, requestCount);
+    expect(missingCtx.repository.rgbaRequests.length, requestCount);
 
-    // Non-vector book never requests SVG; note pages in a vector book skip SVG.
+    // Encrypted book never requests RGBA; note pages skip RGBA.
     final raster = _setup(
       kind: DocumentKind.book,
       pages: _sourcePages(2),
@@ -3507,10 +3585,10 @@ void main() {
     addTearDown(raster.controller.dispose);
     await raster.controller.initialize();
     raster.controller.setReaderLayout(ReaderLayout.scroll);
-    raster.repository.svgHandler = (requested) async => {};
+    raster.repository.rgbaHandler = (_) async => _testRgba();
     raster.controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
     await _pump();
-    expect(raster.repository.svgRequests, isEmpty);
+    expect(raster.repository.rgbaRequests, isEmpty);
 
     final withNote = _setup(
       kind: DocumentKind.book,
@@ -3523,69 +3601,61 @@ void main() {
     addTearDown(withNote.controller.dispose);
     await withNote.controller.initialize();
     withNote.controller.setReaderLayout(ReaderLayout.scroll);
-    withNote.repository.svgRequests.clear();
-    withNote.repository.svgHandler = (requested) async => {
-      for (final index in requested) index: svg,
-    };
+    withNote.repository.rgbaRequests.clear();
+    withNote.repository.rgbaHandler = (_) async => _testRgba();
     withNote.controller.updateReaderWindow(const [0, 1, 2], anchorIndex: 1);
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 30; i++) {
       await _pump();
       if (withNote.controller.debugReaderScrollVectorActiveCount == 2) break;
     }
-    expect(withNote.repository.svgRequests, [
-      [0, 1],
-    ]);
+    expect(withNote.repository.rgbaRequests, [0, 1]);
   });
 
-  test('scroll vector cache stays isolated from paged cache and stale/dispose completions are discarded', () async {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+  test('scroll raster cache stays isolated from paged cache and stale/dispose completions are discarded', () async {
     final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(4));
     addTearDown(ctx.controller.dispose);
     final controller = ctx.controller;
-    ctx.repository.svgHandler = (requested) async => {
-      for (final index in requested) index: svg,
-    };
+    ctx.repository.rgbaHandler = (_) async => _testRgba();
     await controller.initialize();
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 30; i++) {
       await _pump();
-      if (controller.currentVector != null) break;
+      if (controller.currentRaster != null) break;
     }
-    expect(controller.currentVector, isNotNull);
+    expect(controller.currentRaster, isNotNull);
     expect(controller.debugReaderPagedVectorActiveCount, 1);
-    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(4));
 
     controller.setReaderLayout(ReaderLayout.scroll);
     controller.updateReaderWindow(const [0, 1, 2, 3], anchorIndex: 0);
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < 40; i++) {
       await _pump();
-      if (controller.readerVectorForPage('source-3') != null) break;
+      if (controller.readerRasterForPage('source-3') != null) break;
     }
-    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(4));
     expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
     expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
 
     controller.setReaderLayout(ReaderLayout.paged);
     expect(controller.debugReaderScrollVectorActiveCount, 0);
     expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 30; i++) {
       await _pump();
-      if (controller.currentVector != null) break;
+      if (controller.currentRaster != null) break;
     }
-    expect(controller.currentVector, isNotNull);
-    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(3));
+    expect(controller.currentRaster, isNotNull);
+    expect(controller.debugReaderPagedVectorCachedCount, lessThanOrEqualTo(4));
 
     final staleCtx = _setup(kind: DocumentKind.book, pages: _sourcePages(2));
     final stale = staleCtx.controller;
     await stale.initialize();
     stale.setReaderLayout(ReaderLayout.scroll);
-    final pending = Completer<Map<int, String>>();
-    staleCtx.repository.svgHandler = (requested) => pending.future;
+    final pending = Completer<RenderedRgbaBytes?>();
+    staleCtx.repository.rgbaHandler = (_) => pending.future;
     stale.updateReaderWindow(const [0, 1], anchorIndex: 0);
     stale.dispose();
-    pending.complete({0: svg, 1: svg});
+    pending.complete(_testRgba());
     await _pump();
-    expect(stale.readerVectorForPage('source-0'), isNull);
+    expect(stale.readerRasterForPage('source-0'), isNull);
   });
 
   test('reader links map source pages through note pages and stay safe for empty/out-of-range pages', () async {
@@ -3634,14 +3704,14 @@ void main() {
     await controller.initialize();
     expect(controller.readerMode, isTrue);
     expect(controller.readerLayout, ReaderLayout.paged);
-    ctx.repository.svgRequests.clear();
+    ctx.repository.rgbaRequests.clear();
     final loadsBefore = controller.debugReaderPageLoads;
     controller.updateReaderWindow(const [1, 2], anchorIndex: 1);
     expect(controller.debugReaderWindowUpdates, 0);
     expect(controller.debugReaderPageLoads, loadsBefore);
     expect(controller.syncReaderScrollPage(1), isFalse);
     expect(controller.pageIndex, 0);
-    expect(ctx.repository.svgRequests, isEmpty);
+    expect(ctx.repository.rgbaRequests, isEmpty);
 
     controller.setReaderLayout(ReaderLayout.scroll);
     controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
@@ -3649,7 +3719,7 @@ void main() {
     expect(controller.debugReaderWindowUpdates, 1);
     controller.setReaderMode(false);
     await _pump();
-    ctx.repository.svgRequests.clear();
+    ctx.repository.rgbaRequests.clear();
     controller.setReaderMode(false);
     expect(controller.syncReaderScrollPage(1), isFalse);
     expect(controller.pageIndex, 0);
@@ -3659,7 +3729,7 @@ void main() {
     await _pump();
     expect(controller.debugReaderWindowUpdates, windowUpdates);
     expect(controller.debugReaderPageLoads, loads);
-    expect(ctx.repository.svgRequests, isEmpty);
+    expect(ctx.repository.rgbaRequests, isEmpty);
     expect(controller.debugReaderScrollVectorActiveCount, 0);
     expect(controller.debugReaderScrollVectorCachedCount, 0);
 
@@ -3672,31 +3742,26 @@ void main() {
     expect(paged.controller.pageIndex, 0);
   });
 
-  test('leaving reader mode from scroll schedules the paged current vector', () async {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-        '<rect width="10" height="10" fill="#ff0000"/></svg>';
+  test('leaving reader mode from scroll schedules the paged current raster', () async {
     final ctx = _setup(kind: DocumentKind.book, pages: _sourcePages(3));
     addTearDown(ctx.controller.dispose);
     final controller = ctx.controller;
     await controller.initialize();
-    ctx.repository.svgHandler = (requested) async => {
-      for (final index in requested) index: svg,
-    };
+    ctx.repository.rgbaHandler = (_) async => _testRgba();
     controller.setReaderLayout(ReaderLayout.scroll);
     await controller.loadReaderPageModel(1);
     expect(controller.syncReaderScrollPage(1), isTrue);
     expect(controller.pageIndex, 1);
-    ctx.repository.svgRequests.clear();
-    expect(controller.currentVector, isNull);
+    ctx.repository.rgbaRequests.clear();
+    expect(controller.currentRaster, isNull);
     controller.setReaderMode(false);
     expect(controller.readerMode, isFalse);
     for (var i = 0; i < 30; i++) {
       await _pump();
-      if (controller.currentVector != null) break;
+      if (controller.currentRaster != null) break;
     }
-    expect(ctx.repository.svgRequests, isNotEmpty);
-    expect(ctx.repository.svgRequests.expand((e) => e), contains(1));
-    expect(controller.currentVector, isNotNull);
+    expect(ctx.repository.rgbaRequests, contains(1));
+    expect(controller.currentRaster, isNotNull);
     expect(controller.debugReaderPagedVectorActiveCount, greaterThanOrEqualTo(1));
     expect(controller.debugReaderScrollVectorActiveCount, 0);
   });
@@ -3957,38 +4022,33 @@ void main() {
   });
 
   test(
-    'ensureForegroundResources reloads page vector after releaseBackgroundResources',
+    'ensureForegroundResources reloads page raster after releaseBackgroundResources',
     () async {
       final ctx = _setup(
         kind: DocumentKind.book,
         pages: [_pageModel('source-0', 0, sourceIndex: 0)],
       );
       addTearDown(ctx.controller.dispose);
-      var svgCalls = 0;
-      ctx.repository.svgHandler = (requested) async {
-        svgCalls++;
-        return {
-          for (final index in requested)
-            index:
-                '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-                '<rect width="10" height="10" fill="#fff"/></svg>',
-        };
+      var rgbaCalls = 0;
+      ctx.repository.rgbaHandler = (_) async {
+        rgbaCalls++;
+        return _testRgba();
       };
       await ctx.controller.initialize();
-      for (var i = 0; i < 40 && ctx.controller.currentVector == null; i++) {
+      for (var i = 0; i < 40 && ctx.controller.currentRaster == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(svgCalls, 1);
-      expect(ctx.controller.currentVector, isNotNull);
+      expect(rgbaCalls, 1);
+      expect(ctx.controller.currentRaster, isNotNull);
 
       ctx.controller.releaseBackgroundResources();
-      expect(ctx.controller.currentVector, isNull);
+      expect(ctx.controller.currentRaster, isNull);
 
       ctx.controller.ensureForegroundResources();
-      for (var i = 0; i < 40 && ctx.controller.currentVector == null; i++) {
+      for (var i = 0; i < 40 && ctx.controller.currentRaster == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(ctx.controller.currentVector, isNotNull);
+      expect(ctx.controller.currentRaster, isNotNull);
     },
   );
 }

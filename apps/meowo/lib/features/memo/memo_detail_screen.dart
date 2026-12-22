@@ -80,6 +80,22 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     _basicFocus.addListener(_onBasicFocusChanged);
     _detailFocus.addListener(_onDetailFocusChanged);
     memoController.addListener(_onControllerUpdated);
+    widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
+  }
+
+  @override
+  void didUpdateWidget(covariant MemoDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
+      widget.workspace.registerBackgroundFlushHook(_onBackgroundFlush);
+    }
+  }
+
+  void _onBackgroundFlush() {
+    if (_dirty && !_readOnly) {
+      _saveSync();
+    }
   }
 
   void _loadMemo() {
@@ -127,6 +143,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    widget.workspace.unregisterBackgroundFlushHook(_onBackgroundFlush);
     _basicFocus.removeListener(_onBasicFocusChanged);
     _detailFocus.removeListener(_onDetailFocusChanged);
     memoController.removeListener(_onControllerUpdated);
@@ -314,6 +331,26 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
         mime: 'text/markdown',
       );
       if (dest == null || !mounted) return;
+      if (dest.exists) {
+        final confirmed = await showMeowoDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(l10n.exportOverwriteTitle),
+            content: SelectableText(l10n.exportOverwriteBody(dest!.filePath)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(l10n.replace),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
       await widget.workspace.exportMarkdown(
         current.documentId,
         dest.filePath,

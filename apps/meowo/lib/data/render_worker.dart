@@ -19,7 +19,6 @@ class NativeRenderWorker {
 
   final String libraryRoot;
 
-  Isolate? _isolate;
   SendPort? _sendPort;
   ReceivePort? _receivePort;
   Future<void>? _starting;
@@ -36,13 +35,14 @@ class NativeRenderWorker {
     if (_sendPort != null) return;
     if (_starting != null) return _starting!;
     final completer = Completer<void>();
+    completer.future.ignore();
     _starting = completer.future;
     try {
       final readyPort = ReceivePort();
       final responsePort = ReceivePort();
       _receivePort = responsePort;
       responsePort.listen(_onMessage);
-      _isolate = await Isolate.spawn(
+      await Isolate.spawn(
         _workerMain,
         (
           root: libraryRoot,
@@ -54,7 +54,14 @@ class NativeRenderWorker {
       final handshake = await readyPort.first;
       readyPort.close();
       if (handshake is Map && handshake['ok'] == true && handshake['port'] is SendPort) {
-        _sendPort = handshake['port'] as SendPort;
+        final workerPort = handshake['port'] as SendPort;
+        if (_disposed) {
+          try {
+            workerPort.send(const {'cmd': 'close'});
+          } catch (_) {}
+          throw MeowoException('invalid_handle', 'Render worker has been closed.');
+        }
+        _sendPort = workerPort;
         completer.complete();
       } else {
         final code = handshake is Map ? handshake['code'] as String? : null;
@@ -177,8 +184,6 @@ class NativeRenderWorker {
   void _cleanupLocal() {
     _receivePort?.close();
     _receivePort = null;
-    _isolate?.kill(priority: Isolate.beforeNextEvent);
-    _isolate = null;
     _sendPort = null;
   }
 

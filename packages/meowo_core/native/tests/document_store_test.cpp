@@ -10,17 +10,6 @@ json create_paged(Core& core, const std::string& title = "Doc") {
   return core.call({{"op", "create_document"}, {"title", title}, {"kind", "paged"}});
 }
 
-void exec_doc_sql(const fs::path& db_path, const std::string& sql) {
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open(db_path.string().c_str(), &db), SQLITE_OK);
-  char* error = nullptr;
-  const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error);
-  const std::string message = error ? error : "";
-  sqlite3_free(error);
-  sqlite3_close(db);
-  ASSERT_EQ(rc, SQLITE_OK) << message;
-}
-
 }  // namespace
 
 TEST(DocumentStore, SavesElementBatchAndUpdatesMetadata) {
@@ -229,16 +218,53 @@ TEST(DocumentStore, BodyTextCanBeEditedOnNoteAndPagedPages) {
 TEST(DocumentStore, RejectsCorruptSchemaMetadataAndRowCounts) {
   {
     TempDir temp;
+    {
+      Core core(temp.path);
+      (void)create_paged(core);
+    }
+    exec_workspace_sql(
+        temp.path,
+        "PRAGMA foreign_keys=OFF; DROP TABLE elements;"
+        "CREATE TABLE elements(id TEXT PRIMARY KEY, layer_id TEXT NOT NULL,"
+        "element_index INTEGER NOT NULL, kind TEXT NOT NULL);");
+    EXPECT_CORE_ERROR(Core(temp.path), "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    exec_workspace_sql(temp.path, "UPDATE documents SET paper_json='{bad';");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    exec_workspace_sql(temp.path, "UPDATE documents SET brushes_json='{bad';");
+    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
     Core core(temp.path);
     const json created = create_paged(core);
     const std::string id = created["document"]["id"];
     const std::string page_id = created["pages"][0]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path,
-                 "PRAGMA foreign_keys=OFF; ALTER TABLE elements RENAME TO elements_old;"
-                 "DROP TABLE elements_old;"
-                 "CREATE TABLE elements(id TEXT PRIMARY KEY, layer_id TEXT NOT NULL,"
-                 "element_index INTEGER NOT NULL, kind TEXT NOT NULL);");
+    exec_workspace_sql(temp.path, "UPDATE pages SET body_style_json='{bad';");
+    EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
+                                 {"pageId", page_id}}),
+                      "invalid_document_format");
+  }
+  {
+    TempDir temp;
+    Core core(temp.path);
+    const json created = create_paged(core);
+    const std::string id = created["document"]["id"];
+    const std::string page_id = created["pages"][0]["id"];
+    exec_workspace_sql(temp.path, "UPDATE pages SET margin_json='{bad';");
     EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
                       "invalid_document_format");
     EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
@@ -250,42 +276,13 @@ TEST(DocumentStore, RejectsCorruptSchemaMetadataAndRowCounts) {
     Core core(temp.path);
     const json created = create_paged(core);
     const std::string id = created["document"]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path, "DELETE FROM document;");
-    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
-  }
-  {
-    TempDir temp;
-    Core core(temp.path);
-    const json created = create_paged(core);
-    const std::string id = created["document"]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path,
-                 "INSERT INTO document(id,title,kind,created_at,updated_at,paper_json,"
-                 "book_json,brushes_json) SELECT 'second',title,kind,created_at,updated_at,"
-                 "paper_json,book_json,brushes_json FROM document;");
-    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
-  }
-  {
-    TempDir temp;
-    Core core(temp.path);
-    const json created = create_paged(core);
-    const std::string id = created["document"]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path, "UPDATE document SET paper_json='{bad';");
-    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
-  }
-  {
-    TempDir temp;
-    Core core(temp.path);
-    const json created = create_paged(core);
-    const std::string id = created["document"]["id"];
     const std::string page_id = created["pages"][0]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path, "UPDATE pages SET body_json='{bad';");
+    exec_workspace_sql(
+        temp.path,
+        "INSERT INTO elements(id,layer_id,page_id,document_id,sort_key,"
+        "element_index,kind,data_json,updated_at,hlc,local_seq) "
+        "SELECT 'broken', id, page_id, document_id, 'a00000', 0, 'stroke', "
+        "'{bad', 1, '0-0-dev', 1 FROM layers LIMIT 1;");
     EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
                                  {"pageId", page_id}}),
                       "invalid_document_format");
@@ -296,23 +293,21 @@ TEST(DocumentStore, RejectsCorruptSchemaMetadataAndRowCounts) {
     const json created = create_paged(core);
     const std::string id = created["document"]["id"];
     const std::string page_id = created["pages"][0]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    exec_doc_sql(db_path,
-                 "INSERT INTO elements(id,layer_id,element_index,kind,data_json) "
-                 "SELECT 'broken', id, 0, 'stroke', '{bad' FROM layers LIMIT 1;");
+    exec_workspace_sql(
+        temp.path,
+        "INSERT INTO elements(id,layer_id,page_id,document_id,sort_key,"
+        "element_index,kind,data_json,points_blob,updated_at,hlc,local_seq) "
+        "SELECT 'bad-blob', id, page_id, document_id, 'a00000', 0, 'stroke', "
+        "'{\"id\":\"bad-blob\",\"type\":\"stroke\"}', X'deadbeef', 1, "
+        "'0-0-dev', 1 FROM layers LIMIT 1;");
     EXPECT_CORE_ERROR(core.call({{"op", "get_page"}, {"documentId", id},
                                  {"pageId", page_id}}),
                       "invalid_document_format");
   }
   {
     TempDir temp;
-    Core core(temp.path);
-    const json created = create_paged(core);
-    const std::string id = created["document"]["id"];
-    const fs::path db_path = temp.path / "documents" / (id + ".meowo");
-    write_binary_file(db_path, "not a sqlite database");
-    EXPECT_CORE_ERROR(core.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
+    write_binary_file(temp.path / "workspace.sqlite", "not a sqlite database");
+    EXPECT_THROW(Core reopened(temp.path), CoreFailure);
   }
 }
 
@@ -452,116 +447,6 @@ TEST(DocumentStore, StrokeBrushKindsAreValidatedAndRoundTrip) {
                     "bad_request");
 }
 
-TEST(DocumentStore, MigratesSchemaV2ToV3AtomicallyAndReadsV2ReadOnlyWithoutMutation) {
-  TempDir dir;
-  // Create a fresh workspace so documents/ exists, then synthesize a genuine
-  // Schema v2 .meowo database with legacy JSON points and no v3 columns.
-  const std::string doc_id = "legacy-v2-doc";
-  {
-    Core init(dir.path);
-    (void)init;
-  }
-  const fs::path v2_path = dir.path / "documents" / (doc_id + ".meowo");
-  {
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open(v2_path.string().c_str(), &db), SQLITE_OK);
-    const char* sql = R"SQL(
-      PRAGMA application_id = 1296387927;
-      PRAGMA user_version = 2;
-      CREATE TABLE document (
-        id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
-        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-        paper_json TEXT NOT NULL, book_json TEXT, brushes_json TEXT NOT NULL
-      );
-      CREATE TABLE pages (
-        id TEXT PRIMARY KEY, page_index INTEGER NOT NULL, width REAL NOT NULL,
-        height REAL NOT NULL, background TEXT NOT NULL DEFAULT 'blank',
-        is_note_page INTEGER NOT NULL DEFAULT 0, source_index INTEGER,
-        source_asset_id TEXT, body_json TEXT, text_content TEXT NOT NULL DEFAULT ''
-      );
-      CREATE TABLE layers (
-        id TEXT PRIMARY KEY, page_id TEXT NOT NULL, layer_index INTEGER NOT NULL,
-        name TEXT NOT NULL DEFAULT '', visible INTEGER NOT NULL DEFAULT 1,
-        locked INTEGER NOT NULL DEFAULT 0, opacity REAL NOT NULL DEFAULT 1.0
-      );
-      CREATE TABLE elements (
-        id TEXT PRIMARY KEY, layer_id TEXT NOT NULL, element_index INTEGER NOT NULL,
-        kind TEXT NOT NULL, data_json TEXT NOT NULL
-      );
-      CREATE TABLE assets (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL,
-        kind TEXT NOT NULL, size INTEGER NOT NULL, bytes BLOB NOT NULL
-      );
-      INSERT INTO document VALUES ('legacy-v2-doc', 'Legacy V2', 'paged', 1000, 1000,
-        '{"preset":"A4","width":595.276,"height":841.89,"landscape":false,"background":"blank"}',
-        NULL, '{"pen":{"curve":[[0,0],[1,1]]},"highlighter":{"curve":[[0,0],[1,1]]}}');
-      INSERT INTO pages VALUES ('p1', 0, 595.276, 841.89, 'blank', 0, NULL, NULL, NULL, '');
-      INSERT INTO layers VALUES ('l1', 'p1', 0, 'Layer 1', 1, 0, 1.0);
-      INSERT INTO elements VALUES ('s1', 'l1', 0, 'stroke',
-        '{"id":"s1","type":"stroke","color":"#222222","width":2.5,"highlighter":false,"opacity":1.0,"points":[[12.5,24.5,0.6],[98.0,140.0,0.9]]}');
-    )SQL";
-    char* err = nullptr;
-    ASSERT_EQ(sqlite3_exec(db, sql, nullptr, nullptr, &err), SQLITE_OK)
-        << (err ? err : "");
-    sqlite3_close(db);
-  }
-
-  // 1) Read-only instance reads the v2 document cleanly WITHOUT mutating user_version.
-  {
-    Core holder(dir.path);
-    Core ro(dir.path);
-    EXPECT_EQ(ro.call({{"op", "workspace_info"}})["readOnly"], true);
-    const json opened = ro.call({{"op", "open_document"}, {"id", doc_id}});
-    EXPECT_EQ(opened["document"]["title"], "Legacy V2");
-    ASSERT_EQ(opened["pages"].size(), 1u);
-    const json page = ro.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", "p1"}});
-    ASSERT_EQ(page["layers"][0]["elements"].size(), 1u);
-    EXPECT_EQ(page["layers"][0]["elements"][0]["points"].size(), 2u);
-    EXPECT_NEAR(page["layers"][0]["elements"][0]["points"][0][0].get<double>(), 12.5, 0.01);
-
-    sqlite3* check_db = nullptr;
-    ASSERT_EQ(sqlite3_open_v2(v2_path.string().c_str(), &check_db, SQLITE_OPEN_READONLY, nullptr),
-              SQLITE_OK);
-    sqlite3_stmt* st = nullptr;
-    ASSERT_EQ(sqlite3_prepare_v2(check_db, "PRAGMA user_version;", -1, &st, nullptr), SQLITE_OK);
-    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
-    EXPECT_EQ(sqlite3_column_int64(st, 0), 2);
-    sqlite3_finalize(st);
-    sqlite3_close(check_db);
-  }
-
-  // 2) Writable save migrates v2 -> v3 atomically, preserves existing v2 stroke,
-  //    and packs new strokes into binary points_blob.
-  {
-    Core rw(dir.path);
-    rw.call({{"op", "save_document"}, {"documentId", doc_id},
-             {"upsertElements", json::array({json{
-                  {"id", "s2"}, {"layerId", "l1"}, {"index", 1},
-                  {"data", {{"id", "s2"}, {"type", "stroke"}, {"color", "#0000FF"},
-                            {"width", 3.0}, {"highlighter", false}, {"opacity", 1.0},
-                            {"brush", "fountain"},
-                            {"points", json::array({json::array({-20.0, 10.0, 0.4}),
-                                                    json::array({50.0, 60.0, 0.8})})}}}}})}});
-    const json page = rw.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", "p1"}});
-    ASSERT_EQ(page["layers"][0]["elements"].size(), 2u);
-    EXPECT_EQ(page["layers"][0]["elements"][0]["id"], "s1");
-    EXPECT_EQ(page["layers"][0]["elements"][0]["points"].size(), 2u);
-    EXPECT_EQ(page["layers"][0]["elements"][1]["id"], "s2");
-    EXPECT_EQ(page["layers"][0]["elements"][1]["points"].size(), 2u);
-    EXPECT_NEAR(page["layers"][0]["elements"][1]["points"][0][0].get<double>(), -20.0, 0.01);
-
-    sqlite3* check_db = nullptr;
-    ASSERT_EQ(sqlite3_open_v2(v2_path.string().c_str(), &check_db, SQLITE_OPEN_READONLY, nullptr),
-              SQLITE_OK);
-    sqlite3_stmt* st = nullptr;
-    ASSERT_EQ(sqlite3_prepare_v2(check_db, "PRAGMA user_version;", -1, &st, nullptr), SQLITE_OK);
-    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
-    EXPECT_EQ(sqlite3_column_int64(st, 0), 3);
-    sqlite3_finalize(st);
-    sqlite3_close(check_db);
-  }
-}
-
 TEST(DocumentStore, PacksStrokePointsInBinaryBlobAndValidatesMargins) {
   TempDir dir;
   Core core(dir.path);
@@ -587,10 +472,10 @@ TEST(DocumentStore, PacksStrokePointsInBinaryBlobAndValidatesMargins) {
                             {"width", 2.0}, {"highlighter", false}, {"opacity", 1.0},
                             {"points", pts}}}}})}});
 
-  // Verify on-disk SQLite representation uses MPT1 binary blob and slim data_json.
-  const fs::path doc_path = dir.path / "documents" / (id + ".meowo");
+  // Verify on-disk SQLite representation in workspace.sqlite uses MPT1 binary blob and slim data_json.
+  const fs::path ws_path = dir.path / "workspace.sqlite";
   sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open_v2(doc_path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+  ASSERT_EQ(sqlite3_open_v2(ws_path.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
   sqlite3_stmt* st = nullptr;
   ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT data_json, points_blob FROM elements WHERE id='s-packed';",
                                -1, &st, nullptr), SQLITE_OK);

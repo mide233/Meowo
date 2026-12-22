@@ -65,30 +65,6 @@ bool has_temp_residue(const fs::path& dir) {
   return false;
 }
 
-void run_doc_sql(const fs::path& db_path, const std::string& sql) {
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open(db_path.string().c_str(), &db), SQLITE_OK);
-  ASSERT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
-  sqlite3_close(db);
-}
-
-void set_page_text_content(const fs::path& db_path, const std::string& page_id,
-                           const std::string& text) {
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open(db_path.string().c_str(), &db), SQLITE_OK);
-  sqlite3_stmt* stmt = nullptr;
-  ASSERT_EQ(sqlite3_prepare_v2(db, "UPDATE pages SET text_content=? WHERE id=?;",
-                               -1, &stmt, nullptr),
-            SQLITE_OK);
-  sqlite3_bind_text(stmt, 1, text.data(), static_cast<int>(text.size()),
-                    SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 2, page_id.c_str(), -1, SQLITE_TRANSIENT);
-  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
-  EXPECT_EQ(sqlite3_changes(db), 1);
-  sqlite3_finalize(stmt);
-  sqlite3_close(db);
-}
-
 void set_readonly_permissions(const fs::path& root, bool read_only) {
   std::error_code ec;
   const auto dir_perms = read_only
@@ -103,22 +79,28 @@ void set_readonly_permissions(const fs::path& root, bool read_only) {
                                     fs::perms::others_read
                               : fs::perms::owner_read | fs::perms::owner_write |
                                     fs::perms::group_read | fs::perms::others_read;
-  const fs::path docs = root / "documents";
-  if (fs::exists(docs)) {
-    for (const auto& entry : fs::directory_iterator(docs, ec)) {
-      if (fs::is_regular_file(entry.path(), ec)) {
+  if (!read_only) fs::permissions(root, dir_perms, ec);
+  const fs::path blobs = root / "blobs";
+  if (fs::exists(blobs)) {
+    if (!read_only) fs::permissions(blobs, dir_perms, ec);
+    for (const auto& entry : fs::recursive_directory_iterator(blobs, ec)) {
+      if (fs::is_directory(entry.path(), ec)) {
+        fs::permissions(entry.path(), dir_perms, ec);
+      } else if (fs::is_regular_file(entry.path(), ec)) {
         fs::permissions(entry.path(), file_perms, ec);
       }
     }
-    fs::permissions(docs, dir_perms, ec);
+    if (read_only) fs::permissions(blobs, dir_perms, ec);
   }
+  const fs::path lock = root / ".meowo.lock";
+  if (fs::exists(lock)) fs::permissions(lock, file_perms, ec);
   const fs::path ws = root / "workspace.sqlite";
   if (fs::exists(ws)) fs::permissions(ws, file_perms, ec);
   for (const char* suffix : {"-wal", "-shm"}) {
     const fs::path p = root / (std::string("workspace.sqlite") + suffix);
     if (fs::exists(p)) fs::permissions(p, file_perms, ec);
   }
-  fs::permissions(root, dir_perms, ec);
+  if (read_only) fs::permissions(root, dir_perms, ec);
 }
 
 json page_with_body(const std::string& id, int index,
@@ -258,8 +240,8 @@ TEST(MarkdownExport, ExportsPagedDocumentDeterministicMarkdown) {
                           text_data("hidden-on-two", 0.0, 0.0,
                                     "should not show"))})}});
 
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
-  const std::string doc_before = read_file_bytes(doc_file);
+  const fs::path ws_file = temp.path / "workspace.sqlite";
+  const std::string ws_before = read_file_bytes(ws_file);
   const fs::path target = temp.path / "notes.md";
   const json result = core.call(
       {{"op", "export_markdown"}, {"documentId", id},
@@ -304,7 +286,7 @@ TEST(MarkdownExport, ExportsPagedDocumentDeterministicMarkdown) {
   EXPECT_EQ(output.find("st-visible"), std::string::npos);
   EXPECT_EQ(output.find("asset-img"), std::string::npos);
   EXPECT_EQ(output.find("SECRET"), std::string::npos);
-  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
+  EXPECT_EQ(read_file_bytes(ws_file), ws_before);
   EXPECT_FALSE(has_temp_residue(temp.path));
 }
 
@@ -478,43 +460,8 @@ TEST(MarkdownExport, TargetSafetyOverwriteErrorsAndCorruptCleanup) {
   EXPECT_FALSE(fs::exists(unused));
   EXPECT_FALSE(has_temp_residue(temp.path));
 
-  // Corrupt document database.
-  const std::string bad_id =
-      core.call({{"op", "create_document"}, {"title", "Corrupt"},
-                 {"kind", "paged"}})["document"]["id"];
-  write_binary_file(temp.path / "documents" / (bad_id + ".meowo"),
-                    "not-a-sqlite-database");
-  const fs::path bad_target = temp.path / "bad.md";
-  EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
-                               {"documentId", bad_id},
-                               {"targetPath", bad_target.string()}}),
-                    "invalid_document_format");
-  EXPECT_FALSE(fs::exists(bad_target));
-  EXPECT_FALSE(has_temp_residue(temp.path));
-
-  // Corruption encountered after the temp file starts writing must clean the
-  // temp and preserve an existing target.
-  const json body_created =
-      core.call({{"op", "create_document"}, {"title", "CorruptBody"},
-                 {"kind", "paged"}});
-  const std::string body_id = body_created["document"]["id"];
-  const std::string body_page = body_created["pages"][0]["id"];
-  core.call({{"op", "save_document"}, {"documentId", body_id},
-             {"upsertPages",
-              json::array({page_with_body(body_page, 0, "Original body")})}});
-  const fs::path body_doc = temp.path / "documents" / (body_id + ".meowo");
-  run_doc_sql(body_doc, "UPDATE pages SET body_json='not-json';");
-  const fs::path old_target = temp.path / "old-target.md";
-  write_binary_file(old_target, "KEEP-ME");
-  EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
-                               {"documentId", body_id},
-                               {"targetPath", old_target.string()},
-                               {"overwrite", true}}),
-                    "invalid_document_format");
-  EXPECT_EQ(read_file_bytes(old_target), "KEEP-ME");
-  EXPECT_FALSE(has_temp_residue(temp.path));
-
-  // Malformed visible text element data is also rejected as a format error.
+  // Malformed visible text element data encountered after the temp file starts
+  // writing must clean the temp file and preserve an existing target.
   const json text_created =
       core.call({{"op", "create_document"}, {"title", "CorruptText"},
                  {"kind", "paged"}});
@@ -528,14 +475,25 @@ TEST(MarkdownExport, TargetSafetyOverwriteErrorsAndCorruptCleanup) {
               json::array({element_item("bad-text", text_layer, 0,
                                         text_data("bad-text", 10.0, 10.0,
                                                   "Text"))})}});
-  run_doc_sql(temp.path / "documents" / (text_id + ".meowo"),
-              "UPDATE elements SET data_json='not-json' WHERE id='bad-text';");
+  exec_workspace_sql(
+      temp.path,
+      "UPDATE elements SET data_json='not-json' WHERE id='bad-text';");
   const fs::path text_target = temp.path / "bad-text.md";
   EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
                                {"documentId", text_id},
                                {"targetPath", text_target.string()}}),
                     "invalid_document_format");
   EXPECT_FALSE(fs::exists(text_target));
+  EXPECT_FALSE(has_temp_residue(temp.path));
+
+  const fs::path old_target = temp.path / "old-target.md";
+  write_binary_file(old_target, "KEEP-ME");
+  EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
+                               {"documentId", text_id},
+                               {"targetPath", old_target.string()},
+                               {"overwrite", true}}),
+                    "invalid_document_format");
+  EXPECT_EQ(read_file_bytes(old_target), "KEEP-ME");
   EXPECT_FALSE(has_temp_residue(temp.path));
 }
 
@@ -559,10 +517,8 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
                                     page_id, 0, "Body from read-only")})}});
 
     const std::set<std::string> files_before = snapshot_tree(library.path);
-    const fs::path doc_file = library.path / "documents" / (id + ".meowo");
     const std::string workspace_before =
         read_file_bytes(library.path / "workspace.sqlite");
-    const std::string doc_before = read_file_bytes(doc_file);
     Core second(library.path);
     EXPECT_EQ(second.call({{"op", "workspace_info"}})["readOnly"], true);
     const fs::path target = scratch.path / "readonly.md";
@@ -581,15 +537,17 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
     EXPECT_EQ(snapshot_tree(library.path), files_before);
     EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"),
               workspace_before);
-    EXPECT_EQ(read_file_bytes(doc_file), doc_before);
   }
 
   set_readonly_permissions(library.path, true);
+  struct RestorePermissions {
+    fs::path root;
+    ~RestorePermissions() { set_readonly_permissions(root, false); }
+  } restore{library.path};
+
   const std::set<std::string> files_before = snapshot_tree(library.path);
-  const fs::path doc_file = library.path / "documents" / (id + ".meowo");
   const std::string workspace_before =
       read_file_bytes(library.path / "workspace.sqlite");
-  const std::string doc_before = read_file_bytes(doc_file);
   const fs::path worker_target = scratch.path / "worker.md";
   {
     Core worker(library.path, false);
@@ -610,8 +568,6 @@ TEST(MarkdownExport, ReadOnlyHandleAndWorkerFallbackExportWithoutWrites) {
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-wal"));
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-shm"));
   EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"), workspace_before);
-  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
-  set_readonly_permissions(library.path, false);
 }
 
 TEST(MarkdownExport, StreamsMultiPageDocumentWithAccurateSize) {
@@ -676,12 +632,13 @@ TEST(MarkdownExport, ExclusiveTempOpenNeverRemovesPreexistingPaths) {
   const std::string id =
       core.call({{"op", "create_document"}, {"title", "Collision"},
                  {"kind", "paged"}})["document"]["id"];
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
+  const fs::path ws_db_path = temp.path / "workspace.sqlite";
 
   const auto expect_storage_failure = [&](const fs::path& temp_target) {
     bool failed = false;
     try {
-      (void)meowo::write_markdown_notes_export(doc_file, temp_target);
+      meowo::Database db = meowo::Database::open_readonly(ws_db_path);
+      (void)meowo::write_markdown_notes_export(db, id, temp_target);
     } catch (const meowo::CoreError& error) {
       failed = true;
       EXPECT_EQ(error.code(), "storage_export_failed");
@@ -708,28 +665,32 @@ TEST(MarkdownExport, ExclusiveTempOpenNeverRemovesPreexistingPaths) {
   EXPECT_TRUE(fs::is_directory(dir));
 }
 
-TEST(MarkdownExport, RejectsNonStrictBodyJsonAndPreservesTarget) {
+TEST(MarkdownExport, RejectsMalformedTextElementJsonAndHandlesPlainBodyMarkdown) {
   TempDir temp;
   Core core(temp.path);
-  const std::string id =
-      core.call({{"op", "create_document"}, {"title", "BodyStrict"},
-                 {"kind", "paged"}})["document"]["id"];
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
+  const json created = core.call(
+      {{"op", "create_document"}, {"title", "BodyStrict"}, {"kind", "paged"}});
+  const std::string id = created["document"]["id"];
+  const std::string page0 = created["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page0}});
+  const std::string layer = page["layers"][0]["id"];
+  core.call({{"op", "save_document"},
+             {"documentId", id},
+             {"upsertElements",
+              json::array({element_item("strict-box", layer, 0,
+                                        text_data("strict-box", 10.0, 20.0,
+                                                  "Valid"))})}});
   const fs::path target = temp.path / "strict.md";
 
   const std::vector<std::pair<std::string, std::string>> corruptions = {
-      {"UPDATE pages SET body_json='';", "empty string"},
-      {"UPDATE pages SET body_json='[]';", "array"},
-      {"UPDATE pages SET body_json='{\"markdown\":123}';",
-       "non-string markdown"},
-      {"UPDATE pages SET body_json='{\"markdown\":null}';", "null markdown"},
-      {"UPDATE pages SET body_json='{\"type\":\"text\"}';",
-       "missing markdown"},
-      {"UPDATE pages SET body_json='not-json';", "malformed json"},
+      {"UPDATE elements SET data_json='' WHERE id='strict-box';", "empty string"},
+      {"UPDATE elements SET data_json='[]' WHERE id='strict-box';", "array"},
+      {"UPDATE elements SET data_json='not-json' WHERE id='strict-box';", "malformed json"},
   };
   for (const auto& [sql, label] : corruptions) {
     SCOPED_TRACE(label);
-    run_doc_sql(doc_file, sql);
+    exec_workspace_sql(temp.path, sql);
     EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
                                  {"documentId", id},
                                  {"targetPath", target.string()}}),
@@ -738,7 +699,6 @@ TEST(MarkdownExport, RejectsNonStrictBodyJsonAndPreservesTarget) {
     EXPECT_FALSE(has_temp_residue(temp.path));
   }
 
-  run_doc_sql(doc_file, "UPDATE pages SET body_json='{\"markdown\":123}';");
   write_binary_file(target, "KEEP-ME");
   EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"}, {"documentId", id},
                                {"targetPath", target.string()},
@@ -747,12 +707,17 @@ TEST(MarkdownExport, RejectsNonStrictBodyJsonAndPreservesTarget) {
   EXPECT_EQ(read_file_bytes(target), "KEEP-ME");
   EXPECT_FALSE(has_temp_residue(temp.path));
 
-  run_doc_sql(
-      doc_file,
-      "UPDATE pages SET body_json='{\"type\":\"text\","
-      "\"markdown\":\"Recovered body\"}';");
+  // Restore valid element and verify plain pages.body_markdown exports cleanly.
+  exec_workspace_sql(
+      temp.path,
+      "UPDATE elements SET data_json='{\"id\":\"strict-box\",\"type\":\"text\","
+      "\"x\":10.0,\"y\":20.0,\"markdown\":\"Box\"}' WHERE id='strict-box';");
+  exec_workspace_sql(
+      temp.path,
+      "UPDATE pages SET body_markdown='Recovered body' WHERE id='" + page0 + "';");
   const std::string recovered =
-      "# BodyStrict\n\n## Page 1\n\nRecovered body\n";
+      "# BodyStrict\n\n## Page 1\n\nRecovered body\n\nBox\n\n"
+      "Annotations: 0 stroke(s), 1 text box(es), 0 image(s), 0 attachment(s)\n";
   const json ok = core.call({{"op", "export_markdown"},
                              {"documentId", id},
                              {"targetPath", target.string()},
@@ -761,13 +726,17 @@ TEST(MarkdownExport, RejectsNonStrictBodyJsonAndPreservesTarget) {
   EXPECT_EQ(ok["size"].get<int64_t>(),
             static_cast<int64_t>(recovered.size()));
 
-  // Normal pages without body store SQL NULL, which remains absent/valid.
-  run_doc_sql(doc_file, "UPDATE pages SET body_json=NULL;");
-  const fs::path null_target = temp.path / "null-body.md";
+  // Empty body_markdown with no elements produces minimal title-only output.
+  core.call({{"op", "save_document"}, {"documentId", id},
+             {"deleteElements", json::array({"strict-box"})}});
+  exec_workspace_sql(
+      temp.path,
+      "UPDATE pages SET body_markdown='' WHERE id='" + page0 + "';");
+  const fs::path empty_target = temp.path / "empty-body.md";
   const json empty = core.call({{"op", "export_markdown"},
                                 {"documentId", id},
-                                {"targetPath", null_target.string()}});
-  EXPECT_EQ(read_file_bytes(null_target), "# BodyStrict\n");
+                                {"targetPath", empty_target.string()}});
+  EXPECT_EQ(read_file_bytes(empty_target), "# BodyStrict\n");
   EXPECT_EQ(empty["size"].get<int64_t>(),
             static_cast<int64_t>(std::string("# BodyStrict\n").size()));
 }
@@ -778,20 +747,21 @@ TEST(MarkdownExport, RejectsMalformedPageIndexes) {
   const std::string id =
       core.call({{"op", "create_document"}, {"title", "IndexStrict"},
                  {"kind", "paged"}})["document"]["id"];
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
   const fs::path target = temp.path / "index.md";
 
   const std::vector<std::pair<std::string, std::string>> corruptions = {
-      {"UPDATE pages SET page_index='abc';", "text"},
-      {"UPDATE pages SET page_index=0.5;", "real"},
-      {"UPDATE pages SET page_index=-1;", "negative"},
-      {"UPDATE pages SET page_index=9223372036854775807;", "int64 max"},
-      {"UPDATE pages SET page_index=5;", "gap"},
+      {"UPDATE pages SET page_index='abc' WHERE document_id='" + id + "';", "text"},
+      {"UPDATE pages SET page_index=0.5 WHERE document_id='" + id + "';", "real"},
+      {"UPDATE pages SET page_index=-1 WHERE document_id='" + id + "';", "negative"},
+      {"UPDATE pages SET page_index=9223372036854775807 WHERE document_id='" + id + "';",
+       "int64 max"},
+      {"UPDATE pages SET page_index=5 WHERE document_id='" + id + "';", "gap"},
   };
   for (const auto& [sql, label] : corruptions) {
     SCOPED_TRACE(label);
-    run_doc_sql(doc_file, "UPDATE pages SET page_index=0;");
-    run_doc_sql(doc_file, sql);
+    exec_workspace_sql(temp.path,
+                       "UPDATE pages SET page_index=0 WHERE document_id='" + id + "';");
+    exec_workspace_sql(temp.path, sql);
     EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
                                  {"documentId", id},
                                  {"targetPath", target.string()}}),
@@ -799,7 +769,8 @@ TEST(MarkdownExport, RejectsMalformedPageIndexes) {
     EXPECT_FALSE(fs::exists(target));
     EXPECT_FALSE(has_temp_residue(temp.path));
   }
-  run_doc_sql(doc_file, "UPDATE pages SET page_index=0;");
+  exec_workspace_sql(temp.path,
+                     "UPDATE pages SET page_index=0 WHERE document_id='" + id + "';");
   const fs::path ok_target = temp.path / "index-ok.md";
   core.call({{"op", "export_markdown"}, {"documentId", id},
              {"targetPath", ok_target.string()}});
@@ -810,16 +781,16 @@ TEST(MarkdownExport, RejectsMalformedPageIndexes) {
              {"upsertPages", json::array({blank_page("dup-page", 1)})},
              {"upsertLayers",
               json::array({layer_write("dup-layer", "dup-page", 0)})}});
-  run_doc_sql(doc_file,
-              "UPDATE pages SET page_index=0 WHERE id='dup-page';");
+  exec_workspace_sql(temp.path,
+                     "UPDATE pages SET page_index=0 WHERE id='dup-page';");
   EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
                                {"documentId", id},
                                {"targetPath", target.string()}}),
                     "invalid_document_format");
   EXPECT_FALSE(fs::exists(target));
   EXPECT_FALSE(has_temp_residue(temp.path));
-  run_doc_sql(doc_file,
-              "UPDATE pages SET page_index=5 WHERE id='dup-page';");
+  exec_workspace_sql(temp.path,
+                     "UPDATE pages SET page_index=5 WHERE id='dup-page';");
   EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"},
                                {"documentId", id},
                                {"targetPath", target.string()}}),
@@ -916,12 +887,12 @@ TEST(MarkdownExport, TextElementCoordinatesDefaultAndRejectInvalidTypes) {
       "Annotations: 0 stroke(s), 4 text box(es), 0 image(s), 0 attachment(s)\n";
   EXPECT_EQ(read_file_bytes(target), expected);
 
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
-  run_doc_sql(doc_file,
-              "UPDATE elements SET data_json="
-              "'{\"id\":\"coord-before\",\"type\":\"text\",\"x\":\"oops\","
-              "\"y\":39.0,\"markdown\":\"Before\"}' "
-              "WHERE id='coord-before';");
+  exec_workspace_sql(
+      temp.path,
+      "UPDATE elements SET data_json="
+      "'{\"id\":\"coord-before\",\"type\":\"text\",\"x\":\"oops\","
+      "\"y\":39.0,\"markdown\":\"Before\"}' "
+      "WHERE id='coord-before';");
   const fs::path bad_target = temp.path / "coords-bad.md";
   EXPECT_CORE_ERROR(core.call({{"op", "export_markdown"}, {"documentId", id},
                                {"targetPath", bad_target.string()}}),
@@ -966,11 +937,7 @@ TEST(MarkdownExport, BookMetadataFencedSourceFallbackAndZeroAnnotationOmission) 
                                    {"sourcePath", pdf.string()},
                                    {"title", "Book Notes"}});
   const std::string id = imported["id"];
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
-  modify_book_json(doc_file, [](json& book) {
-    book["title"] = "Original\nTitle";
-    book["author"] = " Alice\r\nBob\x01 ";
-  });
+  set_book_metadata(temp.path, id, "Original\nTitle", " Alice\r\nBob\x01 ");
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   ASSERT_EQ(opened["pages"].size(), 2u);
   const std::string p0 = opened["pages"][0]["id"];
@@ -985,7 +952,7 @@ TEST(MarkdownExport, BookMetadataFencedSourceFallbackAndZeroAnnotationOmission) 
   source_text += "```` gamma ";
   source_text.push_back(static_cast<char>(0xFF));
   source_text += "\ndelta\n";
-  set_page_text_content(doc_file, p0, source_text);
+  set_book_page_text(temp.path, id, 0, source_text);
 
   const fs::path target = temp.path / "book.md";
   const json result = core.call(
@@ -1003,7 +970,6 @@ TEST(MarkdownExport, BookMetadataFencedSourceFallbackAndZeroAnnotationOmission) 
       "Annotations: 1 stroke(s), 0 text box(es), 0 image(s), 0 attachment(s)\n"
       "\n"
       "Source text:\n"
-      "\n"
       "`````\n"
       "Alpha ``` beta\n"
       "```` gamma \xEF\xBF\xBD\n"
@@ -1063,8 +1029,7 @@ TEST(MarkdownExport, BookNotePagesAndWhitespaceSourceTextStayDeterministic) {
              {"upsertElements",
               json::array({element_item("src-ink", layer0, 0,
                                         stroke_data("src-ink"))})}});
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
-  set_page_text_content(doc_file, p0, "  \n\t ");
+  set_book_page_text(temp.path, id, 0, "  \n\t ");
   core.call({{"op", "save_document"},
              {"documentId", id},
              {"upsertLayers",
@@ -1080,7 +1045,7 @@ TEST(MarkdownExport, BookNotePagesAndWhitespaceSourceTextStayDeterministic) {
   const std::string expected =
       "# Note Book\n"
       "\n"
-      "> Source: PDF \xC2\xB7 2 pages\n"
+      "> Source: PDF \xC2\xB7 3 pages\n"
       "\n"
       "## Page 1 (Source)\n"
       "\n"
@@ -1114,7 +1079,6 @@ TEST(MarkdownExport, BookSourceTextTruncatesAtUtf8Boundary) {
                                    {"sourcePath", pdf.string()},
                                    {"title", "Cap Book"}});
   const std::string id = imported["id"];
-  const fs::path doc_file = temp.path / "documents" / (id + ".meowo");
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   const std::string p0 = opened["pages"][0]["id"];
   const json page0 = core.call(
@@ -1127,7 +1091,7 @@ TEST(MarkdownExport, BookSourceTextTruncatesAtUtf8Boundary) {
   std::string source_text(256u * 1024u - 2u, 'a');
   source_text += "\xC3\xA9";  // 2-byte UTF-8 scalar exactly at 256 KiB.
   source_text += "EXTRA-BEYOND-CAP\n";
-  set_page_text_content(doc_file, p0, source_text);
+  set_book_page_text(temp.path, id, 0, source_text);
 
   const fs::path target = temp.path / "cap.md";
   const json result = core.call({{"op", "export_markdown"},
@@ -1155,12 +1119,7 @@ TEST(MarkdownExport, BookMetadataHandlesSingularPageCountAndEpubFormat) {
                  {"sourcePath", pdf.string()},
                  {"title", "Singular Book"}});
   const std::string pdf_id = pdf_imported["id"];
-  const fs::path pdf_doc = temp.path / "documents" / (pdf_id + ".meowo");
-  modify_book_json(pdf_doc, [](json& book) {
-    book["title"] = "";
-    book["author"] = "";
-    book["pageCount"] = 1;
-  });
+  set_book_metadata(temp.path, pdf_id, "", "", 1);
   const fs::path pdf_target = temp.path / "singular.md";
   core.call({{"op", "export_markdown"},
              {"documentId", pdf_id},
@@ -1175,11 +1134,7 @@ TEST(MarkdownExport, BookMetadataHandlesSingularPageCountAndEpubFormat) {
                  {"sourcePath", epub.string()},
                  {"title", "EPUB Notes"}});
   const std::string epub_id = epub_imported["id"];
-  const fs::path epub_doc = temp.path / "documents" / (epub_id + ".meowo");
-  modify_book_json(epub_doc, [](json& book) {
-    book["title"] = "";
-    book["author"] = "";
-  });
+  set_book_metadata(temp.path, epub_id, "", "");
   const json epub_opened =
       core.call({{"op", "open_document"}, {"id", epub_id}});
   const int64_t page_count =

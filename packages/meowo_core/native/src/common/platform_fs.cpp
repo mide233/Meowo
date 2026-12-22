@@ -320,7 +320,17 @@ LockStatus AdvisoryFileLock::try_lock_exclusive(const fs::path& lock_path,
   int fd = ::open(lock_path.string().c_str(),
                   O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
   if (fd < 0 && (errno == EACCES || errno == EROFS || errno == EPERM)) {
+    const int orig_err = errno;
     fd = ::open(lock_path.string().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0 && (errno == ENOENT || errno == EACCES || errno == EROFS)) {
+      // Read-only directory where .meowo.lock doesn't exist yet (or cannot be
+      // created): classify as kReadOnlyFs rather than fatal kError.
+      return LockStatus::kReadOnlyFs;
+    }
+    if (fd < 0) {
+      error = std::strerror(orig_err);
+      return LockStatus::kError;
+    }
     opened_readonly = true;
   }
   if (fd < 0) {

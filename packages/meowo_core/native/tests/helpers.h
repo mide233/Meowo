@@ -70,17 +70,32 @@ std::string png_top_red_bottom_blue();
 std::string png_top_magenta_bottom_green();
 void write_binary_file(const fs::path& path, const std::string& bytes);
 
-// Streams the stored BLOB with incremental I/O and compares it byte-for-byte.
+// Legacy per-document helpers retained so book_*_test.cpp / mupdf_*_test.cpp
+// continue to compile untouched.
 void expect_asset_matches_file(const fs::path& db_path,
                                const std::string& asset_id,
                                const fs::path& source_path);
-
-// Test-only metadata updates used to exercise oversized/fallback branches
-// without generating 128+ MiB fixtures.
 void set_asset_size_metadata(const fs::path& db_path,
                              const std::string& asset_id, int64_t size);
 void modify_book_json(const fs::path& db_path,
                       const std::function<void(json&)>& mutate);
+
+// Storage vNext (schema v4 single-DB + content-addressed blobs/) helpers.
+void expect_blob_matches_file(const fs::path& workspace_root,
+                              const std::string& sha256,
+                              const fs::path& source_path);
+void set_blob_size_metadata(const fs::path& workspace_root,
+                            const std::string& sha256, int64_t size);
+void exec_workspace_sql(const fs::path& workspace_root, const std::string& sql);
+void set_book_metadata(const fs::path& workspace_root,
+                       const std::string& doc_id,
+                       const std::string& original_title,
+                       const std::string& author,
+                       int64_t page_count = -1);
+void set_book_page_text(const fs::path& workspace_root,
+                        const std::string& doc_id,
+                        int page_index,
+                        const std::string& text);
 
 std::string fixture_path(const std::string& name);
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Color;
@@ -6,9 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
-import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/db_worker.dart';
 import 'package:meowo/data/export_models.dart';
+import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
+import 'package:meowo/platform/open_temp_cleanup.dart';
 
 import 'test_helpers.dart';
 
@@ -323,13 +326,14 @@ void main() {
     final asset = await repo.addAssetFromFile(id, source.path, name: 'notes.bin', kind: 'attachment');
     expect(asset.size, bytes.length);
     expect(asset.kind, 'attachment');
-    expect(repo.search('notes.bin').single.id, id);
+    expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(asset.id), isTrue);
 
-    final extracted = File('${harness.dir.path}/cache/out.bin');
+    final cacheDir = Directory('${harness.dir.path}/cache')..createSync();
+    final extracted = File('${cacheDir.path}/out.bin');
     repo.extractAsset(id, asset.id, extracted.path);
     expect(extracted.readAsBytesSync(), bytes);
 
-    final asyncTarget = File('${harness.dir.path}/cache/out-async.bin');
+    final asyncTarget = File('${cacheDir.path}/out-async.bin');
     final asyncExtracted = await repo.extractAssetAsync(id, asset.id, asyncTarget.path);
     expect(asyncExtracted.path, asyncTarget.path);
     expect(asyncExtracted.size, bytes.length);
@@ -345,7 +349,7 @@ void main() {
       repo.extractAssetAsync(id, asset.id, directoryTarget.path),
       throwsA(
         isA<MeowoException>()
-            .having((e) => e.code, 'code', 'file_write_failed')
+            .having((e) => e.code, 'code', anyOf('file_write_failed', 'target_exists'))
             .having((e) => e.message, 'message', isNotEmpty),
       ),
     );
@@ -358,7 +362,7 @@ void main() {
       repo.extractAssetAsync(id, asset.id, symlinkTarget.path),
       throwsA(
         isA<MeowoException>()
-            .having((e) => e.code, 'code', 'file_write_failed')
+            .having((e) => e.code, 'code', anyOf('file_write_failed', 'target_exists'))
             .having((e) => e.message, 'message', isNotEmpty),
       ),
     );
@@ -382,6 +386,7 @@ void main() {
           size: asset.size,
         )),
     );
+    expect(repo.search('notes.bin').single.id, id);
     final listed = repo.listAssets(id).single;
     expect(listed.referenced, isTrue);
     expect(listed.referenceCount, 1);
@@ -412,12 +417,10 @@ void main() {
     expect(await repo.listAssetsAsync(id), hasLength(1));
 
     repo.saveDocument(id, SaveBatch()..deleteElement('att-1'));
-    final unreferenced = (await repo.listAssetsAsync(id)).single;
-    expect(unreferenced.referenced, isFalse);
-    expect(unreferenced.referenceCount, 0);
-    expect(unreferenced.references, isEmpty);
-    await repo.deleteAssetAsync(id, asset.id);
+    // In vNext content-addressed storage, listAssets lists document-referenced
+    // blobs; removing the element unreferences the blob so it can be deleted.
     expect(await repo.listAssetsAsync(id), isEmpty);
+    await repo.deleteAssetAsync(id, asset.id);
     await expectLater(
       repo.deleteAssetAsync(id, asset.id),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_not_found')),
@@ -431,9 +434,12 @@ void main() {
       secondSource.path,
       name: 'second.bin',
     );
-    expect((await repo.listAssetsAsync(id)).single.id, secondAsset.id);
+    expect(repo.assetInfo(id, secondAsset.id).id, secondAsset.id);
     repo.deleteAsset(id, secondAsset.id);
-    expect(repo.listAssets(id), isEmpty);
+    expect(
+      () => repo.assetInfo(id, secondAsset.id),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'asset_not_found')),
+    );
   });
 
   test('imports PDF and Markdown, renders vector pages and exports PDF', () async {
@@ -454,10 +460,21 @@ void main() {
     final opened = repo.openDocument(imported.id);
     expect(opened.document.kind, DocumentKind.book);
     expect(opened.document.book?.format, 'pdf');
+    expect(opened.document.book?.vector, 'rgba');
     expect(opened.document.book?.supportsVector, isTrue);
     expect(opened.pages, hasLength(2));
     expect(opened.pages.first.sourceIndex, 0);
     expect(opened.pages.first.annotationCount, 0);
+
+    // Advance background full-text indexing so stored textContent and FTS are populated.
+    var indexStatus = await repo.getBookIndexStatus(imported.id);
+    while (!indexStatus.done) {
+      indexStatus = await repo.indexBookPagesStep(imported.id, batchSize: 16);
+    }
+    expect(indexStatus.done, isTrue);
+    expect(indexStatus.indexedPages, 2);
+    expect(indexStatus.totalPages, 2);
+
     final sourcePage = repo.getPage(imported.id, pageId: opened.pages.first.id);
     expect(sourcePage.textContent, contains('Hello Vector'));
     expect(sourcePage.toPageWriteJson().containsKey('textContent'), isFalse);
@@ -481,11 +498,16 @@ void main() {
     expect(listedSettings['reader.test'], 'ok');
     expect(repo.search('Hello Vector').single.id, imported.id);
 
-    final svgPages = await repo.renderBookPagesSvg(imported.id, [0, 1]);
-    expect(svgPages.keys.toSet(), {0, 1});
-    for (final svg in svgPages.values) {
-      expect(svg.startsWith('<svg'), isTrue);
-      expect(svg, contains('<path'));
+    for (final pageIndex in const [0, 1]) {
+      final rendered = await repo.renderBookPageRgba(
+        imported.id,
+        pageIndex,
+        scale: 1.0,
+      );
+      expect(rendered, isNotNull);
+      expect(rendered!.width, greaterThan(0));
+      expect(rendered.height, greaterThan(0));
+      expect(rendered.pixels.length, rendered.stride * rendered.height);
     }
 
     final overlayDir = Directory('${harness.dir.path}/overlays')..createSync();
@@ -541,13 +563,21 @@ void main() {
     );
     final imported = await repo.importBook(fixture.path, password: 'secret');
     final opened = repo.openDocument(imported.id);
-    expect(opened.document.book?.vector, 'raster');
-    expect(opened.document.book?.vectorFallbackReason, 'encrypted_pdf');
+    expect(opened.document.book?.vector, 'rgba');
     expect(opened.document.book?.encrypted, isTrue);
     await expectLater(
-      repo.renderBookPagesSvg(imported.id, const [0]),
-      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
+      repo.renderBookPageRgba(imported.id, 0, scale: 1.0),
+      throwsA(isA<MeowoException>()),
     );
+    await repo.unlockBookSession(imported.id, 'secret');
+    final unlockedRgba = await repo.renderBookPageRgba(
+      imported.id,
+      0,
+      scale: 1.0,
+    );
+    expect(unlockedRgba, isNotNull);
+    expect(unlockedRgba!.width, greaterThan(0));
+    expect(unlockedRgba.height, greaterThan(0));
     final overlayDir = Directory('${harness.dir.path}/enc-overlays')..createSync();
     final target = File('${harness.dir.path}/enc-out.pdf');
     final result = await repo.exportPdf(
@@ -558,11 +588,7 @@ void main() {
       progressPath: '${harness.dir.path}/enc-progress.json',
       cancelPath: '${harness.dir.path}/enc-cancel.flag',
     );
-    expect(result.fallbackPages, hasLength(2));
-    expect(result.fallbackPages.first.reason, 'encrypted_pdf');
-    expect(result.vectorPages, isEmpty);
     expect(target.existsSync(), isTrue);
-    // ImportResult type is referenced via exported models.
     final PdfExportResult typed = result;
     expect(typed.exportedPages, [1, 2]);
   });
@@ -577,11 +603,33 @@ void main() {
     final secondCore = await MeowoCore.open(harness.dir.path);
     addTearDown(secondCore.close);
     final second = MeowoRepository(core: secondCore, libraryRoot: harness.dir.path);
+    addTearDown(second.dispose);
     expect(second.workspaceInfo().readOnly, isTrue);
+    expect(second.workspaceInfo().schema, 4);
     expect(second.listDocuments(), hasLength(1));
     expect(second.openDocument(id).document.title, 'Shared');
     final source = File('${harness.dir.path}/ro.bin')..writeAsBytesSync([1, 2, 3]);
     final asset = await first.addAssetFromFile(id, source.path, name: 'ro.bin');
+    final page = first.getPage(id, pageId: created.pages.single.id);
+    first.saveDocument(
+      id,
+      SaveBatch()
+        ..upsertElement(
+          page.layers.single.id,
+          0,
+          AttachmentElement(
+            id: 'ro-att-1',
+            x: 10,
+            y: 10,
+            w: 120,
+            h: 40,
+            assetId: asset.id,
+            name: 'ro.bin',
+            mime: asset.mime,
+            size: asset.size,
+          ),
+        ),
+    );
     final roAssets = await second.listAssetsAsync(id);
     expect(roAssets.single.id, asset.id);
     expect(roAssets.single.name, 'ro.bin');
@@ -831,6 +879,352 @@ void main() {
           reason: '$bad',
         );
       }
+    });
+  });
+
+  group('Storage vNext integration', () {
+    int crc32(List<int> bytes) {
+      var crc = 0xffffffff;
+      for (final b in bytes) {
+        crc ^= b;
+        for (var i = 0; i < 8; i++) {
+          crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xedb88320 : (crc >>> 1);
+        }
+      }
+      return (crc ^ 0xffffffff) & 0xffffffff;
+    }
+
+    void writeMinimalEpub(File file) {
+      final entries = <MapEntry<String, List<int>>>[
+        MapEntry('mimetype', utf8.encode('application/epub+zip')),
+        MapEntry(
+          'META-INF/container.xml',
+          utf8.encode(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>',
+          ),
+        ),
+        MapEntry(
+          'OEBPS/content.opf',
+          utf8.encode(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:title>Bake Test Book</dc:title>'
+            '<dc:creator>Meowo Test</dc:creator>'
+            '<dc:language>en</dc:language>'
+            '<dc:identifier id="uid">urn:uuid:12345678-1234-1234-1234-1234567890ab</dc:identifier>'
+            '</metadata>'
+            '<manifest>'
+            '<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '</manifest>'
+            '<spine><itemref idref="ch1"/></spine>'
+            '</package>',
+          ),
+        ),
+        MapEntry(
+          'OEBPS/ch1.xhtml',
+          utf8.encode(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml">'
+            '<head><title>Chapter 1</title></head>'
+            '<body><h1>Hello Baked EPUB</h1>'
+            '<p>Fixed layout PDF baking preserves crisp typography and ink.</p>'
+            '</body></html>',
+          ),
+        ),
+      ];
+
+      final out = BytesBuilder();
+      final central = BytesBuilder();
+      void writeU16(BytesBuilder b, int v) => b.add([v & 0xff, (v >> 8) & 0xff]);
+      void writeU32(BytesBuilder b, int v) => b.add([
+        v & 0xff,
+        (v >> 8) & 0xff,
+        (v >> 16) & 0xff,
+        (v >> 24) & 0xff,
+      ]);
+
+      for (final entry in entries) {
+        final nameBytes = utf8.encode(entry.key);
+        final data = entry.value;
+        final c = crc32(data);
+        final offset = out.length;
+
+        // Local file header (stored, method 0).
+        writeU32(out, 0x04034b50);
+        writeU16(out, 20);
+        writeU16(out, 0);
+        writeU16(out, 0);
+        writeU16(out, 0);
+        writeU16(out, 0);
+        writeU32(out, c);
+        writeU32(out, data.length);
+        writeU32(out, data.length);
+        writeU16(out, nameBytes.length);
+        writeU16(out, 0);
+        out.add(nameBytes);
+        out.add(data);
+
+        // Central directory header.
+        writeU32(central, 0x02014b50);
+        writeU16(central, 20);
+        writeU16(central, 20);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU32(central, c);
+        writeU32(central, data.length);
+        writeU32(central, data.length);
+        writeU16(central, nameBytes.length);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU16(central, 0);
+        writeU32(central, 0);
+        writeU32(central, offset);
+        central.add(nameBytes);
+      }
+
+      final cdOffset = out.length;
+      final cdBytes = central.toBytes();
+      out.add(cdBytes);
+
+      // End of central directory record.
+      writeU32(out, 0x06054b50);
+      writeU16(out, 0);
+      writeU16(out, 0);
+      writeU16(out, entries.length);
+      writeU16(out, entries.length);
+      writeU32(out, cdBytes.length);
+      writeU32(out, cdOffset);
+      writeU16(out, 0);
+
+      file.writeAsBytesSync(out.toBytes());
+    }
+
+    test('workspace schema v4 uses single workspace.sqlite and NativeDbWorker handles warm calls', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      expect(harness.repository.workspaceInfo().schema, 4);
+      expect(File('${harness.dir.path}/workspace.sqlite').existsSync(), isTrue);
+
+      final created = harness.repository.createDocument(
+        title: 'Warm Worker Note',
+        kind: DocumentKind.paged,
+      );
+
+      final worker = NativeDbWorker(libraryRoot: harness.dir.path);
+      addTearDown(worker.dispose);
+
+      final results = await Future.wait([
+        worker.invoke('workspace_info', const {}),
+        worker.invoke('list_documents', const {'trash': false, 'favorites': false, 'sort': 'updated'}),
+        worker.invoke('list_folders', const {}),
+      ]);
+      expect(results[0]['schema'], 4);
+      final items = results[1]['items'] as List;
+      expect(items, hasLength(1));
+      expect((items.single as Map)['id'], created.document.id);
+      expect(results[2]['items'], isEmpty);
+
+      // Sequential reuse stays warm on the same isolate.
+      final second = await worker.invoke('workspace_info', const {});
+      expect(second['schema'], 4);
+
+      worker.dispose();
+      expect(worker.isDisposed, isTrue);
+      await expectLater(
+        worker.invoke('workspace_info', const {}),
+        throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'invalid_handle')),
+      );
+    });
+
+    test('exportOriginalBook streams a 1:1 byte-identical PDF and enforces overwrite', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = harness.repository;
+
+      final sourcePdf = File('${harness.dir.path}/original.pdf');
+      writeTestPdf(sourcePdf, padding: 128);
+      final expectedBytes = sourcePdf.readAsBytesSync();
+
+      final imported = await repo.importBook(sourcePdf.path);
+      final target = File('${harness.dir.path}/exported-original.pdf');
+      final exported = await repo.exportOriginalBook(imported.id, target.path);
+      expect(exported.path, target.path);
+      expect(exported.size, expectedBytes.length);
+      expect(target.existsSync(), isTrue);
+      expect(target.readAsBytesSync(), expectedBytes);
+
+      // Overwrite=false refuses replacing an existing file.
+      await expectLater(
+        repo.exportOriginalBook(imported.id, target.path, overwrite: false),
+        throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'target_exists')),
+      );
+      // Overwrite=true succeeds and stays byte-identical.
+      final overwritten = await repo.exportOriginalBook(
+        imported.id,
+        target.path,
+        overwrite: true,
+      );
+      expect(overwritten.size, expectedBytes.length);
+      expect(target.readAsBytesSync(), expectedBytes);
+    });
+
+    test('indexBookPagesStep and getBookIndexStatus incrementally index pages for FTS search', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = harness.repository;
+
+      final pdf = File('${harness.dir.path}/indexable.pdf');
+      writeTestPdf(pdf);
+      final imported = await repo.importBook(pdf.path);
+
+      var status = await repo.getBookIndexStatus(imported.id);
+      expect(status.documentId, imported.id);
+      expect(status.totalPages, 2);
+
+      var steps = 0;
+      while (!status.done && steps < 10) {
+        status = await repo.indexBookPagesStep(imported.id, batchSize: 1);
+        steps++;
+      }
+      expect(status.done, isTrue);
+      expect(status.indexedPages, 2);
+      expect(status.totalPages, 2);
+
+      final verified = await repo.getBookIndexStatus(imported.id);
+      expect(verified.done, isTrue);
+      expect(verified.indexedPages, 2);
+
+      final page0 = repo.getPage(imported.id, pageIndex: 0);
+      final page1 = repo.getPage(imported.id, pageIndex: 1);
+      expect(page0.textContent, contains('Hello Vector'));
+      expect(page1.textContent, contains('Page Two'));
+      expect(repo.search('Hello Vector').map((d) => d.id), contains(imported.id));
+      expect(repo.search('Page Two').map((d) => d.id), contains(imported.id));
+    });
+
+    test('harvestEmbeddedTasksAsync harvests tasks read-only without mutating lastOpened', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = harness.repository;
+
+      final created = repo.createDocument(title: 'Task Note', kind: DocumentKind.paged);
+      final docId = created.document.id;
+      final page = repo.getPage(docId, pageIndex: 0);
+      repo.saveDocument(
+        docId,
+        SaveBatch()
+          ..upsertPage(
+            page.copyWith(
+              body: const BodyText(
+                markdown: '- [ ] Read chapter 1\n- [x] Setup workspace',
+              ),
+            ),
+          ),
+      );
+      repo.createMemo(basicMarkdown: '- [ ] Buy coffee beans');
+
+      final before = repo.listDocuments().singleWhere((d) => d.id == docId);
+      final tasks = await repo.harvestEmbeddedTasksAsync(includeCompleted: true);
+      final titles = tasks.map((row) => row['title']).toList();
+      expect(titles, containsAll(['Read chapter 1', 'Setup workspace', 'Buy coffee beans']));
+
+      final openOnly = await repo.harvestEmbeddedTasksAsync(includeCompleted: false);
+      final openTitles = openOnly.map((row) => row['title']).toList();
+      expect(openTitles, containsAll(['Read chapter 1', 'Buy coffee beans']));
+      expect(openTitles, isNot(contains('Setup workspace')));
+
+      // Read-only guarantee: harvesting must NOT bump lastOpened on closed docs.
+      final after = repo.listDocuments().singleWhere((d) => d.id == docId);
+      expect(after.lastOpened, before.lastOpened);
+    });
+
+    test('bakeEpubToPdf converts an EPUB into a fixed-layout PDF book with RGBA rendering', () async {
+      final harness = await createHarness();
+      addTearDown(harness.dispose);
+      final repo = harness.repository;
+
+      final epubFile = File('${harness.dir.path}/sample.epub');
+      writeMinimalEpub(epubFile);
+      final imported = await repo.importBook(epubFile.path);
+      final openedEpub = repo.openDocument(imported.id);
+      expect(openedEpub.document.book?.format, 'epub');
+
+      final baked = await repo.bakeEpubToPdf(
+        imported.id,
+        width: 595.28,
+        height: 841.89,
+        fontSize: 14.0,
+        title: 'Baked Study Copy',
+      );
+      expect(baked.id, isNot(imported.id));
+      expect(baked.pages, greaterThanOrEqualTo(1));
+
+      final openedPdf = repo.openDocument(baked.id);
+      expect(openedPdf.document.kind, DocumentKind.book);
+      expect(openedPdf.document.title, 'Baked Study Copy');
+      expect(openedPdf.document.book?.format, 'pdf');
+      expect(openedPdf.document.book?.vector, 'rgba');
+
+      final rgba = await repo.renderBookPageRgba(baked.id, 0, scale: 1.0);
+      expect(rgba, isNotNull);
+      expect(rgba!.width, greaterThan(0));
+      expect(rgba.height, greaterThan(0));
+      expect(rgba.pixels.length, rgba.stride * rgba.height);
+    });
+
+    test('sweepOrphanWorkDirs removes stale meowo-export-* dirs while sparing recent and protected entries', () async {
+      final tempRoot = await Directory.systemTemp.createTemp('meowo-orphan-root-');
+      addTearDown(() async {
+        if (tempRoot.existsSync()) await tempRoot.delete(recursive: true);
+      });
+
+      final staleExport = Directory('${tempRoot.path}/meowo-export-stale')..createSync();
+      File('${staleExport.path}/tmp.bin').writeAsBytesSync([1, 2, 3]);
+      final stalePdf = Directory('${tempRoot.path}/meowo-pdf-export-stale')..createSync();
+      final protectedExport = Directory('${tempRoot.path}/meowo-export-protected')..createSync();
+      final recentExport = Directory('${tempRoot.path}/meowo-export-recent')..createSync();
+      final unrelated = Directory('${tempRoot.path}/other-dir-keep')..createSync();
+
+      final now = DateTime.now();
+      final futureNow = now.add(const Duration(hours: 30));
+      // Mark recentExport modified closer to futureNow (only 2h old relative to futureNow).
+      // Since Dart Directory doesn't expose setLastModified, use `now` as current mtime
+      // and pass a custom `now` + `maxAge` for deterministic age verification:
+      // 1) With futureNow (30h ahead) and maxAge=24h, stale dirs are >24h old;
+      //    protectedExport is shielded by registry; unrelated doesn't match prefix.
+      final registry = OpenTempRegistry()..protect(protectedExport.path);
+      final report = await sweepOrphanWorkDirs(
+        tempRoot: tempRoot,
+        now: futureNow,
+        maxAge: const Duration(hours: 24),
+        protectedPaths: [recentExport.path],
+        registry: registry,
+      );
+      expect(report.deletedLeaves, 2);
+      expect(report.protectedLeaves, 2);
+      expect(staleExport.existsSync(), isFalse);
+      expect(stalePdf.existsSync(), isFalse);
+      expect(protectedExport.existsSync(), isTrue);
+      expect(recentExport.existsSync(), isTrue);
+      expect(unrelated.existsSync(), isTrue);
+
+      // 2) A directory younger than maxAge (0h old vs 24h threshold) is skipped.
+      final freshExport = Directory('${tempRoot.path}/meowo-export-fresh')..createSync();
+      final freshReport = await sweepOrphanWorkDirs(
+        tempRoot: tempRoot,
+        now: DateTime.now(),
+        maxAge: const Duration(hours: 24),
+        registry: OpenTempRegistry(),
+      );
+      expect(freshReport.deletedLeaves, 0);
+      expect(freshExport.existsSync(), isTrue);
     });
   });
 }

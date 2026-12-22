@@ -1,0 +1,582 @@
+#include "blob_store.h"
+#include "common/sha256.h"
+#include "common/sync_clock.h"
+#include "common/zip_stream.h"
+#include "helpers.h"
+#include "meowo_core.h"
+#include "sync_engine.h"
+#include "workspace_schema.h"
+
+#include <gtest/gtest.h>
+#include <sqlite3.h>
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+using namespace meowo_test;
+
+namespace {
+
+std::string read_all_bytes(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+TEST(StorageVNext, UnifiedSingleDbAndBlobDedupGcAndLru) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json info = core.call({{"op", "workspace_info"}});
+  EXPECT_EQ(info["schema"], 4);
+  EXPECT_FALSE(info["readOnly"].get<bool>());
+  EXPECT_TRUE(fs::exists(dir.path / "workspace.sqlite"));
+  // Zero legacy documents/ directory created.
+  EXPECT_FALSE(fs::exists(dir.path / "documents"));
+
+  // Create a paged note and attach the same binary file twice -> O(1) dedup.
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Physics Notes"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+
+  const fs::path sample = dir.path / "diagram.png";
+  write_binary_file(sample, png_top_red_bottom_blue());
+
+  const json a1 = core.call({{"op", "add_asset_file"},
+                             {"documentId", doc_id},
+                             {"sourcePath", sample.string()},
+                             {"name", "diagram.png"},
+                             {"mime", "image/png"}});
+  const json a2 = core.call({{"op", "add_asset_file"},
+                             {"documentId", doc_id},
+                             {"sourcePath", sample.string()},
+                             {"name", "diagram-copy.png"},
+                             {"mime", "image/png"}});
+  EXPECT_EQ(a1["id"], a2["id"]);
+  EXPECT_TRUE(a2["deduplicated"].get<bool>());
+  const std::string sha = a1["id"];
+  EXPECT_TRUE(meowo::Sha256::is_valid_hex(sha));
+  EXPECT_TRUE(fs::exists(dir.path / "blobs" / sha.substr(0, 2) / sha));
+
+  // Reference blob from an image element on the page.
+  core.call({{"op", "save_document"},
+             {"documentId", doc_id},
+             {"upsertElements",
+              json::array({{{"id", "img-1"},
+                            {"layerId", layer_id},
+                            {"index", 0},
+                            {"data",
+                             {{"id", "img-1"},
+                              {"type", "image"},
+                              {"x", 10.0},
+                              {"y", 20.0},
+                              {"w", 100.0},
+                              {"h", 100.0},
+                              {"assetId", sha},
+                              {"mime", "image/png"}}}}})}});
+
+  // Deleting in-use blob is rejected.
+  EXPECT_CORE_ERROR(core.call({{"op", "delete_asset"}, {"assetId", sha}}), "asset_in_use");
+
+  // GC keeps referenced blob.
+  const json gc1 = core.call({{"op", "gc_blobs"}});
+  EXPECT_EQ(gc1["removedCount"], 0);
+
+  // Extract blob and verify bit-exact match.
+  const fs::path extracted = dir.path / "extracted.png";
+  core.call({{"op", "extract_asset"},
+             {"assetId", sha},
+             {"targetPath", extracted.string()}});
+  EXPECT_EQ(read_all_bytes(extracted), png_top_red_bottom_blue());
+
+  // Purge document -> blob becomes unreferenced and is reclaimed automatically.
+  core.call({{"op", "purge_document"}, {"id", doc_id}});
+  EXPECT_FALSE(fs::exists(dir.path / "blobs" / sha.substr(0, 2) / sha));
+}
+
+TEST(StorageVNext, Fts5SearchWikilinksAndReadOnlyEmbeddedTasks) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json doc_a =
+      core.call({{"op", "create_document"}, {"title", "Quantum Mechanics"}, {"kind", "paged"}});
+  const std::string id_a = doc_a["document"]["id"];
+  const json doc_b =
+      core.call({{"op", "create_document"}, {"title", "Study Plan"}, {"kind", "paged"}});
+  const std::string id_b = doc_b["document"]["id"];
+  const std::string page_b = doc_b["pages"][0]["id"];
+
+  // Save Markdown body with [[Quantum Mechanics]] wikilink and checkboxes.
+  core.call({{"op", "save_document"},
+             {"documentId", id_b},
+             {"upsertPages",
+              json::array({{{"id", page_b},
+                            {"index", 0},
+                            {"width", 595.276},
+                            {"height", 841.89},
+                            {"background", "blank"},
+                            {"isNotePage", false},
+                            {"body",
+                             {{"markdown",
+                               "Review [[Quantum Mechanics]] chapter 3.\n"
+                               "- [ ] Derive Schrodinger equation\n"
+                               "- [x] Read Hilbert space appendix\n"
+                               "中文量子力学笔记测试"}}}}})}});
+
+  // FTS5 trigram search works for both English and CJK substrings!
+  const json sr_en = core.call(
+      {{"op", "search"}, {"query", "Schrodinger"}, {"includeSnippets", true}});
+  ASSERT_EQ(sr_en["items"].size(), 1u);
+  EXPECT_EQ(sr_en["items"][0]["id"], id_b);
+  EXPECT_FALSE(sr_en["items"][0]["snippets"].empty());
+
+  const json sr_zh = core.call({{"op", "search"}, {"query", "量子力学"}});
+  ASSERT_EQ(sr_zh["items"].size(), 1u);
+  EXPECT_EQ(sr_zh["items"][0]["id"], id_b);
+
+  // Backlinks on doc_a find doc_b in O(log N) via wikilinks table!
+  const json bl = core.call({{"op", "list_document_backlinks"}, {"documentId", id_a}});
+  ASSERT_EQ(bl["mentioningDocuments"].size(), 1u);
+  EXPECT_EQ(bl["mentioningDocuments"][0]["id"], id_b);
+
+  // Read-only embedded task harvest returns incomplete tasks WITHOUT mutating last_opened!
+  const json docs_before = core.call({{"op", "list_documents"}});
+  int64_t last_opened_before = 0;
+  for (const auto& d : docs_before["items"]) {
+    if (d["id"] == id_b) last_opened_before = d["lastOpened"].get<int64_t>();
+  }
+
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  ASSERT_EQ(tasks["items"].size(), 1u);
+  EXPECT_EQ(tasks["items"][0]["title"], "Derive Schrodinger equation");
+  EXPECT_EQ(tasks["items"][0]["documentId"], id_b);
+
+  const json docs_after = core.call({{"op", "list_documents"}});
+  for (const auto& d : docs_after["items"]) {
+    if (d["id"] == id_b) {
+      EXPECT_EQ(d["lastOpened"].get<int64_t>(), last_opened_before);
+    }
+  }
+}
+
+TEST(StorageVNext, MemoHasNoShadowDocumentAndPromotesCleanly) {
+  TempDir dir;
+  Core core(dir.path);
+
+  const json created = core.call({{"op", "create_memo"},
+                                  {"basicMarkdown", "Quick thought #physics"},
+                                  {"detailMarkdown", "- [ ] Follow up on Feynman lectures"}});
+  const std::string memo_id = created["memo"]["id"];
+
+  // Zero documents created for the memo!
+  const json docs = core.call({{"op", "list_documents"}});
+  EXPECT_TRUE(docs["items"].empty());
+
+  // Tags & embedded tasks indexed automatically.
+  const json tags = core.call({{"op", "list_memo_tags"}});
+  ASSERT_EQ(tags["tags"].size(), 1u);
+  EXPECT_EQ(tags["tags"][0]["tag"], "physics");
+
+  const json tasks = core.call({{"op", "harvest_embedded_tasks"}});
+  ASSERT_EQ(tasks["items"].size(), 1u);
+  EXPECT_EQ(tasks["items"][0]["sourceKind"], "memo");
+
+  // Promote memo -> genuine paged note with isNotePage == false (can add pages!).
+  const json promoted =
+      core.call({{"op", "promote_memo_to_note"}, {"id", memo_id}, {"deleteMemo", true}});
+  const std::string note_id = promoted["document"]["id"];
+  const json opened = core.call({{"op", "open_document"}, {"id", note_id}});
+  ASSERT_EQ(opened["pages"].size(), 1u);
+  EXPECT_FALSE(opened["pages"][0]["isNotePage"].get<bool>());
+
+  // Structural edit (add page 2) succeeds — the old isNotePage bug is dead!
+  core.call({{"op", "save_document"},
+             {"documentId", note_id},
+             {"upsertPages",
+              json::array({{{"id", "p2"},
+                            {"index", 1},
+                            {"width", 595.276},
+                            {"height", 841.89},
+                            {"background", "ruled"},
+                            {"isNotePage", false}}})},
+             {"upsertLayers",
+              json::array({{{"id", "l2"},
+                            {"pageId", "p2"},
+                            {"index", 0},
+                            {"name", "Layer 1"},
+                            {"visible", true},
+                            {"locked", false},
+                            {"opacity", 1.0}}})}});
+  const json reopened = core.call({{"op", "open_document"}, {"id", note_id}});
+  EXPECT_EQ(reopened["pages"].size(), 2u);
+}
+
+TEST(StorageVNext, UnifiedZip64PackageAndVaultBackupRestore) {
+  TempDir dir;
+  TempDir ext;
+  Core core(dir.path);
+
+  const json created =
+      core.call({{"op", "create_document"}, {"title", "Zip Test"}, {"kind", "paged"}});
+  const std::string doc_id = created["document"]["id"];
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = page["layers"][0]["id"];
+
+  core.call({{"op", "save_document"},
+             {"documentId", doc_id},
+             {"upsertElements",
+              json::array({{{"id", "st-1"},
+                            {"layerId", layer_id},
+                            {"index", 0},
+                            {"data",
+                             {{"id", "st-1"},
+                              {"type", "stroke"},
+                              {"color", "#112233"},
+                              {"width", 3.0},
+                              {"opacity", 1.0},
+                              {"highlighter", false},
+                              {"points", {{10.0, 20.0, 0.5}, {30.0, 40.0, 0.9}}}}}}})}});
+
+  // 1. Export & re-import single-doc ZIP64 `.meowo`.
+  const fs::path pkg_path = ext.path / "note.meowo";
+  const json exp = core.call({{"op", "export_document"},
+                              {"documentId", doc_id},
+                              {"targetPath", pkg_path.string()}});
+  EXPECT_GT(exp["size"].get<int64_t>(), 0);
+
+  const json imp =
+      core.call({{"op", "import_document"}, {"sourcePath", pkg_path.string()}});
+  const std::string imported_id = imp["id"];
+  EXPECT_NE(imported_id, doc_id);
+  const json imp_page =
+      core.call({{"op", "get_page"}, {"documentId", imported_id}, {"pageIndex", 0}});
+  ASSERT_EQ(imp_page["layers"][0]["elements"].size(), 1u);
+  EXPECT_EQ(imp_page["layers"][0]["elements"][0]["points"].size(), 2u);
+
+  // Tamper 1 byte of the ZIP -> import MUST reject!
+  {
+    std::string raw = read_all_bytes(pkg_path);
+    ASSERT_GT(raw.size(), 64u);
+    raw[40] ^= 0xFF;
+    const fs::path bad_pkg = ext.path / "tampered.meowo";
+    write_binary_file(bad_pkg, raw);
+    EXPECT_CORE_ERROR(
+        core.call({{"op", "import_document"}, {"sourcePath", bad_pkg.string()}}),
+        "invalid_document_format");
+  }
+
+  // 2. Full ZIP64 `.meowo-vault` backup, inspect, mutate, and restore!
+  const fs::path vault_path = ext.path / "full.meowo-vault";
+  const json bkp = core.call({{"op", "export_workspace_backup"},
+                              {"targetPath", vault_path.string()}});
+  EXPECT_EQ(bkp["documentCount"], 2);
+
+  const json insp = core.call({{"op", "inspect_workspace_backup"},
+                               {"sourcePath", vault_path.string()}});
+  EXPECT_TRUE(insp["valid"].get<bool>());
+  EXPECT_EQ(insp["schemaVersion"], 4);
+
+  // Add a 3rd doc, then restore -> back to 2 docs + pre-restore backup kept!
+  core.call({{"op", "create_document"}, {"title", "Ephemeral"}, {"kind", "paged"}});
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 3u);
+
+  for (int r = 0; r < 4; ++r) {
+    const json rst = core.call({{"op", "restore_workspace_backup"},
+                                {"sourcePath", vault_path.string()}});
+    EXPECT_TRUE(rst["restored"].get<bool>());
+  }
+  EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 2u);
+
+  // Verify pre-restore pruning kept at most 3 backups in backups/.
+  int pre_restore_cnt = 0;
+  for (const auto& e : fs::directory_iterator(dir.path / "backups")) {
+    if (e.path().filename().string().rfind("pre-restore-", 0) == 0) {
+      ++pre_restore_cnt;
+    }
+  }
+  EXPECT_LE(pre_restore_cnt, 3);
+}
+
+#ifdef MEOWO_HAS_MUPDF
+TEST(StorageVNext, InstantPdfImportIncrementalIndexEncryptedAndLosslessExport) {
+  TempDir dir;
+  TempDir ext;
+  Core core(dir.path);
+
+  // 1. Instant PDF import + incremental indexing + FTS5-prefiltered search.
+  const fs::path pdf_path = ext.path / "vector.pdf";
+  write_vector_pdf(pdf_path);
+  const json book = core.call({{"op", "import_book"},
+                               {"sourcePath", pdf_path.string()},
+                               {"title", "Vector Book"}});
+  const std::string book_id = book["id"];
+  EXPECT_EQ(book["pageCount"], 2);
+  EXPECT_FALSE(book["encrypted"].get<bool>());
+
+  // Step background incremental indexer to completion.
+  const json step =
+      core.call({{"op", "index_book_pages_step"}, {"documentId", book_id}});
+  EXPECT_TRUE(step["done"].get<bool>());
+
+  // Render RGBA tile via zero-copy BookSessionCache.
+  int32_t w = 0, h = 0, stride = 0;
+  char* rerr = nullptr;
+  uint8_t* rgba = meowo_render_book_page_rgba(
+      core.handle(), book_id.c_str(), 0, 1.5, 0, 0, 0, 0, &w, &h, &stride, &rerr);
+  ASSERT_NE(rgba, nullptr) << (rerr ? rerr : "");
+  EXPECT_GT(w, 0);
+  EXPECT_GT(h, 0);
+  EXPECT_EQ(stride, w * 4);
+  meowo_buffer_free(rgba);
+
+  // Export original book 1:1 bit-exact!
+  const fs::path orig_out = ext.path / "original.pdf";
+  core.call({{"op", "export_original_book"},
+             {"documentId", book_id},
+             {"targetPath", orig_out.string()}});
+  EXPECT_EQ(read_all_bytes(orig_out), read_all_bytes(pdf_path));
+
+  // Export annotated PDF with lossless pdf_graft_mapped_page preserving text layer!
+  const fs::path ann_out = ext.path / "annotated.pdf";
+  const json pdf_exp = core.call({{"op", "export_pdf"},
+                                  {"documentId", book_id},
+                                  {"targetPath", ann_out.string()},
+                                  {"preserveTextLayer", true}});
+  EXPECT_GT(pdf_exp["size"].get<int64_t>(), 0);
+  EXPECT_FALSE(pdf_page_text(ann_out, 0).empty());
+
+  // 2. Encrypted PDF: stored bit-exact ciphertext, skipped from FTS5, unlocked in RAM.
+  const fs::path enc_pdf = ext.path / "secret.pdf";
+  write_encrypted_pdf(pdf_path, enc_pdf, "meow123");
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "import_book"}, {"sourcePath", enc_pdf.string()}}),
+      "book_password_required");
+  const json enc_book = core.call({{"op", "import_book"},
+                                   {"sourcePath", enc_pdf.string()},
+                                   {"password", "meow123"}});
+  const std::string enc_id = enc_book["id"];
+  EXPECT_TRUE(enc_book["encrypted"].get<bool>());
+
+  // Indexer skips encrypted PDF (zero plaintext leak to FTS5!).
+  const json idx_status =
+      core.call({{"op", "get_book_index_status"}, {"documentId", enc_id}});
+  EXPECT_EQ(idx_status["status"], "skipped_encrypted");
+
+  // Evict session -> locked again -> wrong password fails -> right password unlocks!
+  core.call({{"op", "evict_book_session"}, {"documentId", enc_id}});
+  EXPECT_CORE_ERROR(
+      core.call({{"op", "unlock_book_session"},
+                 {"documentId", enc_id},
+                 {"password", "wrong"}}),
+      "book_password_invalid");
+  const json unlocked = core.call({{"op", "unlock_book_session"},
+                                   {"documentId", enc_id},
+                                   {"password", "meow123"}});
+  EXPECT_TRUE(unlocked["unlocked"].get<bool>());
+
+  // Original export of encrypted PDF matches original ciphertext bit-for-bit!
+  const fs::path enc_orig_out = ext.path / "secret-orig.pdf";
+  core.call({{"op", "export_original_book"},
+             {"documentId", enc_id},
+             {"targetPath", enc_orig_out.string()}});
+  EXPECT_EQ(read_all_bytes(enc_orig_out), read_all_bytes(enc_pdf));
+}
+
+TEST(StorageVNext, Epub3AAnnotationsReflowAndBakeToPdf) {
+  TempDir dir;
+  TempDir ext;
+  Core core(dir.path);
+
+  const fs::path epub_path(fixture_path("sample.epub"));
+  if (!fs::exists(epub_path)) GTEST_SKIP() << "sample.epub fixture absent";
+
+  const json book = core.call({{"op", "import_book"},
+                               {"sourcePath", epub_path.string()},
+                               {"title", "Sample EPUB"}});
+  const std::string book_id = book["id"];
+  EXPECT_EQ(book["bookFormat"], "epub");
+
+  // Reflow layout returns text & page count.
+  const json reflow = core.call({{"op", "get_epub_reflow_page"},
+                                 {"documentId", book_id},
+                                 {"pageIndex", 0},
+                                 {"width", 480.0},
+                                 {"height", 720.0},
+                                 {"fontSize", 16.0}});
+  EXPECT_GT(reflow["pageCount"].get<int>(), 0);
+
+  // Logical anchor annotation CRUD (0% drift across font sizes).
+  const json ann = core.call({{"op", "upsert_epub_annotation"},
+                              {"documentId", book_id},
+                              {"chapterIndex", 0},
+                              {"startOffset", 10},
+                              {"endOffset", 32},
+                              {"quoteExact", "Hello EPUB highlight"},
+                              {"noteMarkdown", "Key insight"}});
+  const std::string ann_id = ann["annotation"]["id"];
+  const json listed =
+      core.call({{"op", "list_epub_annotations"}, {"documentId", book_id}});
+  ASSERT_EQ(listed["items"].size(), 1u);
+  EXPECT_EQ(listed["items"][0]["quoteExact"], "Hello EPUB highlight");
+
+  // Markdown export includes EPUB semantic highlight!
+  const fs::path md_out = ext.path / "epub-notes.md";
+  core.call({{"op", "export_markdown"},
+             {"documentId", book_id},
+             {"targetPath", md_out.string()}});
+  EXPECT_NE(read_all_bytes(md_out).find("Hello EPUB highlight"), std::string::npos);
+
+  // 1-tap Bake EPUB -> separate fixed-layout PDF copy (original EPUB untouched!).
+  const json baked = core.call({{"op", "bake_epub_to_pdf"}, {"documentId", book_id}});
+  EXPECT_EQ(baked["bookFormat"], "pdf");
+  EXPECT_NE(baked["id"], book_id);
+  EXPECT_GT(baked["pageCount"].get<int>(), 0);
+
+  core.call({{"op", "delete_epub_annotation"}, {"id", ann_id}});
+  EXPECT_TRUE(core.call({{"op", "list_epub_annotations"}, {"documentId", book_id}})["items"].empty());
+}
+#endif
+
+TEST(StorageVNext, SyncEngineTwoDeviceOfflineConvergenceAndE2EE) {
+  // 1. E2EE EnvelopeCipher seal/open + tamper rejection + opaque HMAC blob IDs.
+  meowo::HmacStreamEnvelopeCipher cipher("super-secret-master-key");
+  const std::string sha = meowo::Sha256::hash_hex("hello world");
+  const std::string remote_id = cipher.remote_blob_id(sha);
+  EXPECT_NE(remote_id, sha);
+  EXPECT_EQ(remote_id.size(), 64u);
+
+  const std::string plain = "Sensitive user notes payload";
+  auto sealed = cipher.seal(reinterpret_cast<const uint8_t*>(plain.data()),
+                            plain.size(), "delta-1");
+  auto opened = cipher.open(sealed.data(), sealed.size(), "delta-1");
+  EXPECT_EQ(std::string(opened.begin(), opened.end()), plain);
+  sealed.back() ^= 0x01;
+  EXPECT_THROW(cipher.open(sealed.data(), sealed.size(), "delta-1"),
+               std::exception);
+
+  // 2. Two-Device Concurrent Offline Sync Simulation!
+  TempDir dir_a;
+  TempDir dir_b;
+  Core dev_a(dir_a.path);
+  Core dev_b(dir_b.path);
+
+  // Device A creates a shared document & pushes initial delta to Device B.
+  const json doc = dev_a.call(
+      {{"op", "create_document"}, {"title", "Shared Notebook"}, {"kind", "paged"}});
+  const std::string doc_id = doc["document"]["id"];
+  const std::string page_id = doc["pages"][0]["id"];
+  const json page0 =
+      dev_a.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const std::string layer_id = page0["layers"][0]["id"];
+
+  const json init_delta =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", 0}});
+  const int64_t a_synced_seq = init_delta["toSeq"].get<int64_t>();
+  dev_b.call({{"op", "sync_apply_delta"}, {"delta", init_delta}});
+  const int64_t b_synced_seq =
+      dev_b.call({{"op", "sync_status"}})["localSeq"].get<int64_t>();
+
+  // Both devices go OFFLINE and concurrently:
+  //  - Draw distinct strokes on the same page (conflict-free union!)
+  //  - Edit the same page's body_markdown with different prose (Conflict Copy!)
+  dev_a.call({{"op", "save_document"},
+              {"documentId", doc_id},
+              {"upsertPages",
+               json::array({{{"id", page_id},
+                             {"index", 0},
+                             {"width", 595.276},
+                             {"height", 841.89},
+                             {"background", "blank"},
+                             {"isNotePage", false},
+                             {"body", {{"markdown", "Device A offline draft"}}}}})},
+              {"upsertElements",
+               json::array({{{"id", "stroke-from-a"},
+                             {"layerId", layer_id},
+                             {"index", 0},
+                             {"data",
+                              {{"id", "stroke-from-a"},
+                               {"type", "stroke"},
+                               {"color", "#FF0000"},
+                               {"width", 2.0},
+                               {"opacity", 1.0},
+                               {"highlighter", false},
+                               {"points", {{1.0, 2.0, 0.5}, {3.0, 4.0, 0.5}}}}}}})}});
+
+  dev_b.call({{"op", "save_document"},
+              {"documentId", doc_id},
+              {"upsertPages",
+               json::array({{{"id", page_id},
+                             {"index", 0},
+                             {"width", 595.276},
+                             {"height", 841.89},
+                             {"background", "blank"},
+                             {"isNotePage", false},
+                             {"body", {{"markdown", "Device B offline draft"}}}}})},
+              {"upsertElements",
+               json::array({{{"id", "stroke-from-b"},
+                             {"layerId", layer_id},
+                             {"index", 0},
+                             {"data",
+                              {{"id", "stroke-from-b"},
+                               {"type", "stroke"},
+                               {"color", "#0000FF"},
+                               {"width", 2.0},
+                               {"opacity", 1.0},
+                               {"highlighter", false},
+                               {"points", {{5.0, 6.0, 0.5}, {7.0, 8.0, 0.5}}}}}}})}});
+
+  // Exchange deltas via MemorySyncTransport!
+  meowo::MemorySyncTransport transport;
+  const json delta_a =
+      dev_a.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", a_synced_seq}});
+  const json delta_b =
+      dev_b.call({{"op", "sync_pack_delta"}, {"sinceLocalSeq", b_synced_seq}});
+  const std::string da_str = delta_a.dump();
+  const std::string db_str = delta_b.dump();
+  transport.push_delta(meowo::SyncDeltaPacket{
+      delta_a["deviceId"], a_synced_seq, delta_a["toSeq"],
+      std::vector<uint8_t>(da_str.begin(), da_str.end())});
+  transport.push_delta(meowo::SyncDeltaPacket{
+      delta_b["deviceId"], b_synced_seq, delta_b["toSeq"],
+      std::vector<uint8_t>(db_str.begin(), db_str.end())});
+
+  // Device A pulls B's delta; Device B pulls A's delta.
+  const auto pulled_a = transport.pull_deltas(delta_a["deviceId"], 0);
+  ASSERT_EQ(pulled_a.size(), 1u);
+  const json apply_a = dev_a.call(
+      {{"op", "sync_apply_delta"},
+       {"delta", json::parse(pulled_a[0].payload.begin(), pulled_a[0].payload.end())},
+       {"lastSyncedLocalSeq", a_synced_seq}});
+  EXPECT_EQ(apply_a["conflictCopies"], 1);
+
+  const auto pulled_b = transport.pull_deltas(delta_b["deviceId"], 0);
+  ASSERT_EQ(pulled_b.size(), 1u);
+  const json apply_b = dev_b.call(
+      {{"op", "sync_apply_delta"},
+       {"delta", json::parse(pulled_b[0].payload.begin(), pulled_b[0].payload.end())},
+       {"lastSyncedLocalSeq", b_synced_seq}});
+  EXPECT_EQ(apply_b["conflictCopies"], 1);
+
+  // Both devices now have BOTH strokes (conflict-free union) AND preserved
+  // BOTH offline markdown edits (primary body + Conflict Copy text box)!
+  const json page_a =
+      dev_a.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+  const json page_b =
+      dev_b.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", page_id}});
+
+  EXPECT_EQ(page_a["body"]["markdown"], page_b["body"]["markdown"]);
+  // 2 strokes + 1 conflict copy text box = 3 elements on each device!
+  EXPECT_EQ(page_a["layers"][0]["elements"].size(), 3u);
+  EXPECT_EQ(page_b["layers"][0]["elements"].size(), 3u);
+}

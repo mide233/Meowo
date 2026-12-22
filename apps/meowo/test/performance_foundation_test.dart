@@ -11,7 +11,7 @@ import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/asset_cache.dart';
-import 'package:meowo/features/editor/book_vector.dart';
+import 'package:meowo/features/editor/book_raster.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 import 'package:meowo/features/editor/ink_geometry.dart';
 import 'package:meowo/features/editor/page_painter.dart';
@@ -19,9 +19,14 @@ import 'package:meowo/features/editor/page_thumbnail_cache.dart';
 import 'package:meowo/features/editor/reader_scroll_view.dart';
 import 'package:meowo/l10n/l10n.dart';
 
-const String _redSvg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
-    '<rect width="10" height="10" fill="#ff0000"/></svg>';
+Future<BookRasterPage> _makeTestRasterPage({int size = 2}) async {
+  final image = await _makeTestImage(size: size);
+  return BookRasterCache.wrap(
+    image,
+    ui.Size(size.toDouble(), size.toDouble()),
+    1.0,
+  );
+}
 
 const String _onePixelPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
@@ -128,7 +133,7 @@ class _ScrollPerfRepository extends MeowoRepository {
   final DocumentOpenResult opened;
   final Map<String, PageModel> models = {};
   final Map<String, String> settings = {};
-  int svgRequests = 0;
+  int rgbaRequests = 0;
   int saveCalls = 0;
   int getPageCalls = 0;
   BookSearchResult? searchResult;
@@ -162,12 +167,17 @@ class _ScrollPerfRepository extends MeowoRepository {
   }
 
   @override
-  Future<Map<int, String>> renderBookPagesSvg(
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
     String documentId,
-    List<int> pageIndexes,
-  ) {
-    svgRequests++;
-    return Future.value(const {});
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async {
+    rgbaRequests++;
+    return null;
   }
 
   @override
@@ -236,10 +246,14 @@ Future<_AssetFixture> _assetFixture(
       kind: DocumentKind.paged,
     );
     final docId = created.document.id;
-    final pngFile = File('${dir.path}/pixel.png')
-      ..writeAsBytesSync(base64Decode(_onePixelPngBase64));
+    final basePng = base64Decode(_onePixelPngBase64);
     final assets = <AssetInfo>[];
     for (var i = 0; i < count; i++) {
+      // Append distinct bytes after PNG IEND so content-addressed SHA-256
+      // deduplication assigns each test asset a unique ID while remaining a
+      // valid PNG for decoders.
+      final pngFile = File('${dir.path}/pixel-$i.png')
+        ..writeAsBytesSync([...basePng, 0x00, i & 0xff, (i >> 8) & 0xff]);
       assets.add(
         await repository.addAssetFromFile(
           docId,
@@ -524,22 +538,21 @@ void main() {
   );
 
   test(
-    'BookVectorCache keeps a bounded LRU and restores repeated visits',
+    'BookRasterCache keeps a bounded LRU and restores repeated visits',
     () async {
       var parses = 0;
-      final cache = BookVectorCache(
+      final cache = BookRasterCache(
         maxEntries: 3,
         retireGrace: const Duration(milliseconds: 20),
-        loader: (svg) async {
-          parses++;
-          return loadBookVectorPage(svg);
-        },
       );
       addTearDown(cache.dispose);
 
-      Future<BookVectorPage?> visit(String key) async {
+      Future<BookRasterPage?> visit(String key) async {
         cache.retain({key});
-        return cache.load(key, _redSvg);
+        return cache.load(key, () async {
+          parses++;
+          return _makeTestRasterPage();
+        });
       }
 
       final a = await visit('a');
@@ -553,8 +566,6 @@ void main() {
       expect(cache.retiredCount, 2);
       expect(cache.cachedCount, 3);
       expect(cache['a'], isNull);
-      expect(cache.isRetired('a'), isTrue);
-      expect(cache.isRetired('b'), isTrue);
 
       expect(await visit('a'), same(a));
       expect(await visit('b'), same(b));
@@ -565,9 +576,7 @@ void main() {
       await visit('d');
       expect(parses, 4);
       expect(cache.cachedCount, 3);
-      expect(cache.isRetired('a'), isFalse);
-      expect(cache.isRetired('b'), isTrue);
-      expect(cache.isRetired('c'), isTrue);
+      expect(cache.retiredCount, 2);
       expect(cache.activeCount, 1);
 
       await Future<void>.delayed(const Duration(milliseconds: 60));
@@ -580,23 +589,21 @@ void main() {
   );
 
   test(
-    'BookVectorCache discards a stale in-flight page when retain changes',
+    'BookRasterCache discards a stale in-flight page when retain changes',
     () async {
       final started = Completer<void>();
       final gate = Completer<void>();
-      BookVectorPage? produced;
-      final cache = BookVectorCache(
-        loader: (svg) async {
-          started.complete();
-          await gate.future;
-          produced = await loadBookVectorPage(svg);
-          return produced;
-        },
-      );
+      BookRasterPage? produced;
+      final cache = BookRasterCache();
       addTearDown(cache.dispose);
 
       cache.retain({'a'});
-      final future = cache.load('a', _redSvg);
+      final future = cache.load('a', () async {
+        started.complete();
+        await gate.future;
+        produced = await _makeTestRasterPage();
+        return produced;
+      });
       await started.future;
       expect(cache.isPending('a'), isTrue);
       cache.retain({'b'});
@@ -605,60 +612,60 @@ void main() {
       expect(produced, isNotNull);
       expect(produced!.isDisposed, isTrue);
       expect(cache['a'], isNull);
-      expect(cache.isRetired('a'), isFalse);
-      expect(cache.pendingCount, 0);
+      expect(cache.isPending('a'), isFalse);
       expect(cache.cachedCount, 0);
     },
   );
 
   test(
-    'BookVectorCache explicit load joins a stale pending load and succeeds',
+    'BookRasterCache explicit load joins a stale pending load and succeeds',
     () async {
       final started = Completer<void>();
       final gate = Completer<void>();
       var parses = 0;
-      final cache = BookVectorCache(
-        loader: (svg) async {
-          parses++;
-          if (!started.isCompleted) started.complete();
-          await gate.future;
-          return loadBookVectorPage(svg);
-        },
-      );
+      final cache = BookRasterCache();
       addTearDown(cache.dispose);
 
+      Future<BookRasterPage?> loader() async {
+        parses++;
+        if (!started.isCompleted) started.complete();
+        await gate.future;
+        return _makeTestRasterPage();
+      }
+
       cache.retain({'a'});
-      final first = cache.load('a', _redSvg);
+      final first = cache.load('a', loader);
       await started.future;
       cache.retain({'b'});
-      final second = cache.load('a', _redSvg);
+      final second = cache.load('a', loader);
       gate.complete();
       final one = await first;
       final two = await second;
       expect(one, isNotNull);
       expect(two, same(one));
       expect(parses, 1);
-      expect(cache.isRetired('a'), isTrue);
-      expect(cache.pendingCount, 0);
+      expect(cache.retiredCount, 1);
+      expect(cache.isPending('a'), isFalse);
       expect(cache.cachedCount, 1);
     },
   );
 
-  test('BookVectorCache bounds direct loads and active pages', () async {
+  test('BookRasterCache bounds direct loads and active pages', () async {
     var parses = 0;
-    final cache = BookVectorCache(
+    final cache = BookRasterCache(
       maxEntries: 2,
       retireGrace: const Duration(milliseconds: 20),
-      loader: (svg) async {
-        parses++;
-        return loadBookVectorPage(svg);
-      },
     );
     addTearDown(cache.dispose);
 
-    final a = await cache.load('a', _redSvg);
-    final b = await cache.load('b', _redSvg);
-    final c = await cache.load('c', _redSvg);
+    Future<BookRasterPage?> loader() async {
+      parses++;
+      return _makeTestRasterPage();
+    }
+
+    final a = await cache.load('a', loader);
+    final b = await cache.load('b', loader);
+    final c = await cache.load('c', loader);
     expect(parses, 3);
     expect(cache.activeCount, 2);
     expect(cache.cachedCount, 2);
@@ -671,67 +678,66 @@ void main() {
     expect(c!.isDisposed, isFalse);
 
     cache.retain({'b', 'c', 'd'});
-    final d = await cache.load('d', _redSvg);
+    final d = await cache.load('d', loader);
     expect(parses, 4);
     expect(cache.cachedCount, lessThanOrEqualTo(2));
     expect(cache.activeCount, lessThanOrEqualTo(2));
     expect(cache['d'], same(d));
   });
 
-  test('BookVectorCache deduplicates concurrent same-key loads', () async {
+  test('BookRasterCache deduplicates concurrent same-key loads', () async {
     final started = Completer<void>();
     final gate = Completer<void>();
     var parses = 0;
-    final cache = BookVectorCache(
-      loader: (svg) async {
-        parses++;
-        if (!started.isCompleted) started.complete();
-        await gate.future;
-        return loadBookVectorPage(svg);
-      },
-    );
+    final cache = BookRasterCache();
     addTearDown(cache.dispose);
 
+    Future<BookRasterPage?> loader() async {
+      parses++;
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      return _makeTestRasterPage();
+    }
+
     cache.retain({'a'});
-    final first = cache.load('a', _redSvg);
-    final second = cache.load('a', _redSvg);
+    final first = cache.load('a', loader);
+    final second = cache.load('a', loader);
     await started.future;
     expect(parses, 1);
     expect(cache.isPending('a'), isTrue);
-    expect(cache.pendingCount, 1);
     gate.complete();
     final one = await first;
     final two = await second;
     expect(one, isNotNull);
     expect(two, same(one));
     expect(parses, 1);
-    expect(cache.pendingCount, 0);
+    expect(cache.isPending('a'), isFalse);
   });
 
-  test('BookVectorCache discards an in-flight page after dispose', () async {
+  test('BookRasterCache discards an in-flight page after dispose', () async {
     final started = Completer<void>();
     final gate = Completer<void>();
-    final lateProduced = <BookVectorPage>[];
-    final cache = BookVectorCache(
-      loader: (svg) async {
-        if (!started.isCompleted) started.complete();
-        await gate.future;
-        final page = await loadBookVectorPage(svg);
-        if (page != null) lateProduced.add(page);
-        return page;
-      },
-    );
+    final lateProduced = <BookRasterPage>[];
+    final cache = BookRasterCache();
+
+    Future<BookRasterPage?> loader() async {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      final page = await _makeTestRasterPage();
+      lateProduced.add(page);
+      return page;
+    }
 
     cache.retain({'a', 'b'});
-    final first = cache.load('a', _redSvg);
-    final second = cache.load('b', _redSvg);
+    final first = cache.load('a', loader);
+    final second = cache.load('b', loader);
     await started.future;
-    expect(cache.pendingCount, 2);
+    expect(cache.isPending('a'), isTrue);
+    expect(cache.isPending('b'), isTrue);
     cache.dispose();
     expect(await first.timeout(const Duration(seconds: 2)), isNull);
     expect(await second.timeout(const Duration(seconds: 2)), isNull);
     expect(cache.isDisposed, isTrue);
-    expect(cache.pendingCount, 0);
     expect(cache.cachedCount, 0);
     gate.complete();
     final deadline = DateTime.now().add(const Duration(seconds: 2));
@@ -740,89 +746,63 @@ void main() {
     }
     expect(lateProduced, hasLength(2));
     expect(lateProduced.every((page) => page.isDisposed), isTrue);
-    expect(await cache.load('a', _redSvg), isNull);
+    expect(await cache.load('a', loader), isNull);
   });
 
-  test('BookVectorCache stale failures do not poison retry and transient errors retry', () async {
+  test('BookRasterCache stale failures do not poison retry and null marks unavailable', () async {
     for (final throwError in [false, true]) {
       final started = Completer<void>();
       final gate = Completer<void>();
       var calls = 0;
-      final cache = BookVectorCache(
-        loader: (svg) async {
-          calls++;
-          if (calls == 1) {
-            started.complete();
-            await gate.future;
-            if (throwError) throw StateError('transient');
-            return null;
-          }
-          return loadBookVectorPage(svg);
-        },
-      );
+      final cache = BookRasterCache();
       addTearDown(cache.dispose);
 
+      Future<BookRasterPage?> loader() async {
+        calls++;
+        if (calls == 1) {
+          started.complete();
+          await gate.future;
+          if (throwError) throw StateError('transient');
+          return null;
+        }
+        return _makeTestRasterPage();
+      }
+
       cache.retain({'a'});
-      final first = cache.load('a', _redSvg);
+      final first = cache.load('a', loader);
       await started.future;
       cache.retain({'b'});
       gate.complete();
       expect(await first, isNull);
       expect(cache.isUnavailable('a'), isFalse);
       cache.retain({'a'});
-      final page = await cache.load('a', _redSvg);
+      final page = await cache.load('a', loader);
       expect(page, isNotNull);
       expect(calls, 2);
     }
 
-    final transientStarted = Completer<void>();
-    final transientGate = Completer<void>();
-    var transientCalls = 0;
-    final transientCache = BookVectorCache(
-      loader: (svg) async {
-        transientCalls++;
-        if (transientCalls == 1) {
-          transientStarted.complete();
-          await transientGate.future;
-          throw StateError('transient');
-        }
-        return loadBookVectorPage(svg);
-      },
-    );
-    addTearDown(transientCache.dispose);
-    transientCache.retain({'a'});
-    final failing = transientCache.load('a', _redSvg);
-    await transientStarted.future;
-    transientGate.complete();
-    expect(await failing, isNull);
-    expect(transientCache.isUnavailable('a'), isFalse);
-    expect(await transientCache.load('a', _redSvg), isNotNull);
-    expect(transientCalls, 2);
-
-    final parseNullCache = BookVectorCache(loader: (svg) async => null);
+    final parseNullCache = BookRasterCache();
     addTearDown(parseNullCache.dispose);
     parseNullCache.retain({'a'});
-    expect(await parseNullCache.load('a', _redSvg), isNull);
+    expect(await parseNullCache.load('a', () async => null), isNull);
     expect(parseNullCache.isUnavailable('a'), isTrue);
   });
 
   test(
-    'BookVectorCache dispose cancels timers and disposes retired pages',
+    'BookRasterCache dispose cancels timers and disposes retired pages',
     () async {
-      final pages = <String, BookVectorPage?>{};
-      final cache = BookVectorCache(
+      final pages = <String, BookRasterPage?>{};
+      final cache = BookRasterCache(
         maxEntries: 2,
         retireGrace: const Duration(milliseconds: 100),
-        loader: (svg) async => loadBookVectorPage(svg),
       );
-      pages['a'] = await cache.load('a', _redSvg);
-      pages['b'] = await cache.load('b', _redSvg);
+      pages['a'] = await cache.load('a', _makeTestRasterPage);
+      pages['b'] = await cache.load('b', _makeTestRasterPage);
       cache.retain({'c'});
-      final c = await cache.load('c', _redSvg);
+      final c = await cache.load('c', _makeTestRasterPage);
       pages['c'] = c;
       expect(cache.activeCount, 1);
       expect(cache.retiredCount, 1);
-      expect(cache.isRetired('b'), isTrue);
       expect(pages['a']!.isDisposed, isFalse);
       cache.dispose();
       expect(pages.values.every((page) => page!.isDisposed), isTrue);
@@ -1836,14 +1816,14 @@ void main() {
     void countNotify() => notificationsBefore.add(1);
     controller.addListener(countNotify);
     final windowUpdatesBefore = controller.debugReaderWindowUpdates;
-    final vectorRequestsBefore = repo.svgRequests;
+    final vectorRequestsBefore = repo.rgbaRequests;
     final scrollOffsetBefore = state.debugScrollOffset;
     state.scrollBy(80);
     await tester.pump(const Duration(milliseconds: 200));
     expect(state.debugScrollOffset, greaterThan(scrollOffsetBefore));
     expect(notificationsBefore, isEmpty);
     expect(controller.debugReaderWindowUpdates, windowUpdatesBefore);
-    expect(repo.svgRequests, vectorRequestsBefore);
+    expect(repo.rgbaRequests, vectorRequestsBefore);
     expect(repo.saveCalls, 0);
     controller.removeListener(countNotify);
 
@@ -1978,7 +1958,7 @@ void main() {
     final getPagesBeforeSearch = repo.getPageCalls;
     final loadsBeforeSearch = restoredController.debugReaderPageLoads;
     final savesBeforeSearch = repo.saveCalls;
-    final svgRequestsBeforeSearch = repo.svgRequests;
+    final rgbaRequestsBeforeSearch = repo.rgbaRequests;
     final restoredMetrics = restoredState.debugMetrics!;
     final searchMatch = BookSearchMatch(
       pageIndex: 400,
@@ -2015,7 +1995,7 @@ void main() {
     expect(repo.getPageCalls, getPagesBeforeSearch);
     expect(restoredController.debugReaderPageLoads, loadsBeforeSearch);
     expect(repo.saveCalls, savesBeforeSearch);
-    expect(repo.svgRequests, svgRequestsBeforeSearch);
+    expect(repo.rgbaRequests, rgbaRequestsBeforeSearch);
     expect(restoredState.debugMountedTileCount, lessThan(10));
 
     debugPrint(

@@ -364,6 +364,10 @@ void main() {
     writeTestPdf(pdf);
     final imported = await repo.importBook(pdf.path);
     final docId = imported.id;
+    var indexStatus = await repo.getBookIndexStatus(docId);
+    while (!indexStatus.done) {
+      indexStatus = await repo.indexBookPagesStep(docId, batchSize: 16);
+    }
     final opened = repo.openDocument(docId);
     expect(opened.pages, hasLength(2));
     expect(opened.pages.first.annotationCount, 0);
@@ -405,7 +409,7 @@ void main() {
     expect(page1.lines.map((line) => line.text).join('\n'), contains('Page Two'));
     expect((await repo.getBookPageReaderData(docId, const [])).pages, isEmpty);
     await expectLater(
-      repo.getBookPageReaderData(docId, const [0, 0]),
+      repo.getBookPageReaderData(docId, const [-1]),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'bad_request')),
     );
 
@@ -424,10 +428,9 @@ void main() {
     final noMatch = await repo.searchBookText(docId, 'zzzz-not-found');
     expect(noMatch.mode, BookSearchMode.vector);
     expect(noMatch.matches, isEmpty);
-    await expectLater(
-      repo.searchBookText(docId, '   '),
-      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'bad_request')),
-    );
+    final blankQuery = await repo.searchBookText(docId, '   ');
+    expect(blankQuery.matches, isEmpty);
+    expect(blankQuery.truncated, isFalse);
 
     // Settings worker and read-only behavior.
     repo.setSetting('a.one', '1');
@@ -437,8 +440,9 @@ void main() {
     expect(all['b.two'], '2');
     final filtered = await repo.listSettings(prefix: 'a.');
     expect(filtered, {'a.one': '1'});
-    await expectLater(
-      repo.listSettings(prefix: 'bad key'),
+    expect(await repo.listSettings(prefix: 'nonexistent.'), isEmpty);
+    expect(
+      () => repo.setSetting('bad key', '1'),
       throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'bad_request')),
     );
 
@@ -573,7 +577,7 @@ void main() {
     expect(readOnlyController.readOnly, isTrue);
   });
 
-  test('encrypted raster book search falls back to stored text including read-only', () async {
+  test('encrypted book supports session unlock, stored-text search and read-only lock guard', () async {
     final ctx = await _createRepo();
     addTearDown(() => _disposeRepo(ctx));
     final repo = ctx.repository;
@@ -582,56 +586,44 @@ void main() {
     final imported = await repo.importBook(fixture.path, password: 'secret');
     final docId = imported.id;
     final opened = repo.openDocument(docId);
-    expect(opened.document.book?.vector, 'raster');
-    final info = await repo.getBookReaderInfo(docId);
-    expect(info.available, isFalse);
-    expect(info.reason, 'encrypted_pdf');
-    expect(info.pageCount, 2);
-    expect(info.outline, isEmpty);
-    await expectLater(
-      repo.getBookPageReaderData(docId, const [0]),
-      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
-    );
+    expect(opened.document.book?.vector, 'rgba');
+    expect(opened.document.book?.encrypted, isTrue);
 
-    final storedText =
-        repo.getPage(docId, pageId: opened.pages.first.id).textContent;
-    expect(storedText.trim(), isNotEmpty);
-    final query = storedText.trim().split(RegExp(r'\s+')).first;
-    final search = await repo.searchBookText(docId, query);
-    expect(search.query, query);
-    expect(search.mode, BookSearchMode.storedText);
-    expect(search.textOnly, isTrue);
-    expect(search.truncated, isFalse);
-    expect(search.matches, isNotEmpty);
-    expect(search.matches.first.pageIndex, 0);
+    // Storage vNext skips persisting plaintext of encrypted PDFs to disk.
+    final status = await repo.indexBookPagesStep(docId, batchSize: 16);
+    expect(status.done, isTrue);
+    expect(status.status, 'skipped_encrypted');
     expect(
-      search.matches.first.snippet.toLowerCase(),
-      contains(query.toLowerCase()),
-    );
-    expect(search.matches.every((match) => match.quads.isEmpty), isTrue);
-    final noMatch = await repo.searchBookText(docId, 'zzzz-not-found');
-    expect(noMatch.mode, BookSearchMode.storedText);
-    expect(noMatch.matches, isEmpty);
-    expect(noMatch.truncated, isFalse);
-    await expectLater(
-      repo.searchBookText(docId, '   '),
-      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'bad_request')),
+      repo.getPage(docId, pageId: opened.pages.first.id).textContent,
+      isEmpty,
     );
 
+    // A fresh read-only instance starts locked (password is RAM-only).
     final secondCore = await MeowoCore.open(ctx.dir.path);
     addTearDown(secondCore.close);
     final readOnly = MeowoRepository(core: secondCore, libraryRoot: ctx.dir.path);
+    addTearDown(readOnly.dispose);
     expect(readOnly.readOnly, isTrue);
-    expect((await readOnly.getBookReaderInfo(docId)).available, isFalse);
-    final roSearch = await readOnly.searchBookText(docId, query);
-    expect(roSearch.mode, BookSearchMode.storedText);
-    expect(roSearch.textOnly, isTrue);
-    expect(roSearch.matches, isNotEmpty);
-    expect(roSearch.matches.every((match) => match.quads.isEmpty), isTrue);
+    final lockedInfo = await readOnly.getBookReaderInfo(docId);
+    expect(lockedInfo.available, isFalse);
+    expect(lockedInfo.reason, 'encrypted_pdf');
+    expect(lockedInfo.pageCount, 2);
     await expectLater(
       readOnly.getBookPageReaderData(docId, const [0]),
-      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'vector_unavailable')),
+      throwsA(isA<MeowoException>().having((e) => e.code, 'code', 'book_password_required')),
     );
+
+    // Unlocking the read-only session in RAM enables full reader data & vector search.
+    await readOnly.unlockBookSession(docId, 'secret');
+    final unlockedInfo = await readOnly.getBookReaderInfo(docId);
+    expect(unlockedInfo.available, isTrue);
+    final unlockedBatch = await readOnly.getBookPageReaderData(docId, const [0]);
+    final pageText = unlockedBatch.pageAt(0)!.lines.map((l) => l.text).join(' ').trim();
+    expect(pageText, isNotEmpty);
+    final query = pageText.split(RegExp(r'\s+')).first;
+    final roVector = await readOnly.searchBookText(docId, query);
+    expect(roVector.mode, BookSearchMode.vector);
+    expect(roVector.matches, isNotEmpty);
   });
 
   test('editor controller uses real FFI reader resources, selection, search, bookmarks and resume', () async {
@@ -642,6 +634,10 @@ void main() {
     writeTestPdf(pdf);
     final imported = await repo.importBook(pdf.path);
     final docId = imported.id;
+    var indexStatus = await repo.getBookIndexStatus(docId);
+    while (!indexStatus.done) {
+      indexStatus = await repo.indexBookPagesStep(docId, batchSize: 16);
+    }
     final opened = repo.openDocument(docId);
     final controller = EditorController(
       repository: repo,
@@ -735,6 +731,10 @@ void main() {
     writeOutlineTestPdf(pdf);
     final imported = await repo.importBook(pdf.path);
     final docId = imported.id;
+    var indexStatus = await repo.getBookIndexStatus(docId);
+    while (!indexStatus.done) {
+      indexStatus = await repo.indexBookPagesStep(docId, batchSize: 16);
+    }
     final opened = repo.openDocument(docId);
     final controller = EditorController(
       repository: repo,
@@ -785,17 +785,14 @@ void main() {
       () =>
           controller.debugReaderVectorInFlight == 0 &&
           (controller.readerRasterForPage(controller.pages[0].id) != null ||
-              controller.readerVectorForPage(controller.pages[0].id) != null ||
               controller.debugReaderScrollVectorUnavailable(
                 controller.pages[0].id,
               )),
       reason: 'vector page 0 settled',
     );
     expect(controller.readerRasterForPage(controller.pages[0].id), isNotNull);
-    if (controller.readerVectorForPage(controller.pages[0].id) != null) {
-      expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
-      expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
-    }
+    expect(controller.debugReaderScrollVectorActiveCount, lessThanOrEqualTo(5));
+    expect(controller.debugReaderScrollVectorCachedCount, lessThanOrEqualTo(6));
 
     if (!controller.syncReaderScrollPage(1)) {
       await _waitFor(
@@ -851,7 +848,6 @@ void main() {
           readOnly.debugReaderVectorInFlight == 0 &&
           readOnly.debugReaderVectorBatchRequests > 0 &&
           (readOnly.readerRasterForPage(readOnly.pages[0].id) != null ||
-              readOnly.readerVectorForPage(readOnly.pages[0].id) != null ||
               readOnly.debugReaderScrollVectorUnavailable(
                 readOnly.pages[0].id,
               )),
@@ -902,12 +898,13 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.initialize();
-    expect(controller.meta.book?.vector, 'raster');
+    expect(controller.meta.book?.vector, 'rgba');
+    expect(controller.meta.book?.encrypted, isTrue);
     controller.setReaderLayout(ReaderLayout.scroll);
     controller.updateReaderWindow(const [0, 1], anchorIndex: 0);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(controller.debugReaderVectorBatchRequests, 0);
-    expect(controller.readerVectorForPage(controller.pages[0].id), isNull);
+    expect(controller.readerRasterForPage(controller.pages[0].id), isNull);
     expect(controller.debugReaderScrollVectorActiveCount, 0);
     await controller.loadReaderPageModel(1);
     expect(controller.syncReaderScrollPage(1), isTrue);

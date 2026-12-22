@@ -14,7 +14,6 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'canvas_ruler.dart';
 import 'editor_controller.dart';
 import 'inline_text_editor.dart';
@@ -319,15 +318,15 @@ class CanvasViewState extends State<CanvasView>
   static const Object _unsetSceneInput = Object();
 
   /// Compares a candidate scene against the currently recorded static scene
-  /// key. Any omitted argument keeps the current value; passing `vector: null`
-  /// explicitly simulates vector eviction. Exposed only for cache-key tests.
+  /// key. Any omitted argument keeps the current value; passing `raster: null`
+  /// explicitly simulates raster eviction. Exposed only for cache-key tests.
   @visibleForTesting
   bool debugStaticSceneKeyWouldMatch({
     DocumentKind? kind,
     PaperSpec? paper,
     BrushSettings? brushes,
     PageModel? page,
-    Object? vector = _unsetSceneInput,
+    Object? raster = _unsetSceneInput,
     List<String>? imageTokens,
   }) {
     final current = _staticKey;
@@ -337,11 +336,10 @@ class CanvasViewState extends State<CanvasView>
       paper: paper ?? current.paper,
       brushes: brushes ?? current.brushes,
       page: page ?? current.page,
-      raster: current.raster,
+      raster: identical(raster, _unsetSceneInput)
+          ? current.raster
+          : raster as BookRasterPage?,
       rasterTile: current.rasterTile,
-      vector: identical(vector, _unsetSceneInput)
-          ? current.vector
-          : vector as BookVectorPage?,
       imageTokens: imageTokens ?? current.imageTokens,
     );
     return candidate == current;
@@ -1077,7 +1075,6 @@ class CanvasViewState extends State<CanvasView>
         !identical(prevKey.brushes, nextKey.brushes) ||
         !identical(prevKey.raster, nextKey.raster) ||
         !identical(prevKey.rasterTile, nextKey.rasterTile) ||
-        !identical(prevKey.vector, nextKey.vector) ||
         !listEquals(prevKey.imageTokens, nextKey.imageTokens)) {
       return null;
     }
@@ -1703,7 +1700,6 @@ class CanvasViewState extends State<CanvasView>
         final images = _resolveImages(page);
         final raster = controller.currentRaster;
         final rasterTile = controller.currentZoomTile;
-        final vector = controller.currentVector;
         final picture = _pictureFor(
           document.kind,
           document.paper,
@@ -1712,14 +1708,13 @@ class CanvasViewState extends State<CanvasView>
           images,
           raster,
           rasterTile,
-          vector,
         );
         if (!_isInfinite && _zoom <= 1.35 && _staticKey != null) {
           final hasComplexStaticContent =
               page.background != PageBackground.blank ||
               (page.body?.markdown.trim().isNotEmpty ?? false) ||
               page.layers.any((l) => l.visible && l.elements.isNotEmpty) ||
-              vector != null;
+              raster != null;
           if (hasComplexStaticContent) {
             _maybeBakeStaticBacking(
               picture,
@@ -2121,7 +2116,6 @@ class CanvasViewState extends State<CanvasView>
     Map<String, ui.Image> images,
     BookRasterPage? raster,
     BookRasterTile? rasterTile,
-    BookVectorPage? vector,
   ) {
     final imageTokens = <String>[
       for (final entry in images.entries)
@@ -2185,7 +2179,6 @@ class CanvasViewState extends State<CanvasView>
       page: page,
       raster: raster,
       rasterTile: rasterTile,
-      vector: vector,
       imageTokens: imageTokens,
       readingTheme: controller.readingTheme,
       paperTone: controller.paperTone,
@@ -2241,7 +2234,6 @@ class CanvasViewState extends State<CanvasView>
         images: images,
         raster: raster,
         rasterTile: rasterTile,
-        vector: vector,
         paintBackground: true,
         paintStrokes: true,
         readingTheme: controller.readingTheme,
@@ -4720,7 +4712,6 @@ class _StaticSceneKey {
     required this.page,
     required this.raster,
     required this.rasterTile,
-    required this.vector,
     required this.imageTokens,
     this.readingTheme = ReadingTheme.paper,
     this.paperTone = PaperTone.paper,
@@ -4737,7 +4728,6 @@ class _StaticSceneKey {
   final PageModel page;
   final BookRasterPage? raster;
   final BookRasterTile? rasterTile;
-  final BookVectorPage? vector;
   final List<String> imageTokens;
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
@@ -4763,8 +4753,7 @@ class _StaticSceneKey {
         !identical(brushes, other.brushes) ||
         !identical(page, other.page) ||
         !identical(raster, other.raster) ||
-        !identical(rasterTile, other.rasterTile) ||
-        !identical(vector, other.vector)) {
+        !identical(rasterTile, other.rasterTile)) {
       return false;
     }
     if (imageTokens.length != other.imageTokens.length) return false;
@@ -4782,7 +4771,6 @@ class _StaticSceneKey {
     identityHashCode(page),
     identityHashCode(raster),
     identityHashCode(rasterTile),
-    identityHashCode(vector),
     Object.hashAll(imageTokens),
     readingTheme,
     paperTone,

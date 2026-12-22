@@ -65,6 +65,7 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   List<EmbeddedMarkdownTask> _allEmbeddedTasks = const [];
   EmbeddedTaskHarvestCache get _harvestCache =>
       widget.workspace.embeddedTaskCache;
+  int _harvestGeneration = 0;
   bool _cockpitDirty = false;
   bool _togglingEmbedded = false;
 
@@ -119,18 +120,27 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   void _refreshCockpitAndEmbedded() {
     final ws = widget.workspace;
-    final harvested = harvestWorkspaceEmbeddedTasks(
-      workspace: ws,
-      cache: _harvestCache,
-    );
-
-    if (mounted) {
+    final gen = ++_harvestGeneration;
+    unawaited(() async {
+      List<EmbeddedMarkdownTask> harvested;
+      try {
+        harvested = await harvestEmbeddedTasksNative(ws);
+      } catch (_) {
+        if (!mounted || gen != _harvestGeneration || ws != widget.workspace) {
+          return;
+        }
+        harvested = harvestWorkspaceEmbeddedTasks(
+          workspace: ws,
+          cache: _harvestCache,
+        );
+      }
+      if (!mounted || gen != _harvestGeneration || ws != widget.workspace) {
+        return;
+      }
       setState(() {
         _allEmbeddedTasks = harvested;
       });
-    } else {
-      _allEmbeddedTasks = harvested;
-    }
+    }());
   }
 
   int get _openEmbeddedCount =>
@@ -1303,26 +1313,33 @@ class _TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     if (visibleTasks.isEmpty) {
-      return Center(
-        child: Padding(
+      return LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
           padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.checklist_rtl_rounded, size: 56, color: scheme.outline),
-              const SizedBox(height: 12),
-              Text(
-                l10n.todoFromNotesEmpty,
-                style: Theme.of(context).textTheme.titleMedium,
-                textAlign: TextAlign.center,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: (constraints.maxHeight - 56).clamp(0.0, double.infinity),
+            ),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.checklist_rtl_rounded, size: 56, color: scheme.outline),
+                  const SizedBox(height: 12),
+                  Text(
+                    l10n.todoFromNotesEmpty,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    l10n.todoFromNotesEmptyBody,
+                    textAlign: TextAlign.center,
+                    style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                  ),
+                ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                l10n.todoFromNotesEmptyBody,
-                textAlign: TextAlign.center,
-                style: MeowoType.bodyStyle(scheme.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
         ),
       );

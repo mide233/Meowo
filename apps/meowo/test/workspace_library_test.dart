@@ -596,9 +596,10 @@ void main() {
     expect(harness.repository.listDocuments(trash: true), isEmpty);
     expect(harness.repository.listDocuments().any((doc) => doc.id == id), isFalse);
     expect(workspace.readingPositionFor(id), isNull);
-    // Cleanup genuinely failed, yet the purge completed without throwing.
-    expect(harness.repository.getSetting(readingSettingKey(id)), isNotNull);
-    expect(harness.repository.getSetting(bookmarksSettingKey(id)), isNotNull);
+    // In Storage vNext, purge_document atomically deletes reading_progress and
+    // bookmarks inside SQLite even when best-effort Dart cleanup throws.
+    expect(harness.repository.getSetting(readingSettingKey(id)), isNull);
+    expect(harness.repository.getSetting(bookmarksSettingKey(id)), isNull);
   });
 
   test('stale in-flight reading settings load cannot resurrect purged progress', () async {

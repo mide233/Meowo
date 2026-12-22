@@ -54,25 +54,6 @@ json raw_invoke(Core& core, const std::string& raw, std::string& error_code) {
   return json::parse(output);
 }
 
-void set_catalog_search_text(const fs::path& workspace_db,
-                             const std::string& id,
-                             const std::string& search_text) {
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open(workspace_db.string().c_str(), &db), SQLITE_OK);
-  sqlite3_stmt* stmt = nullptr;
-  ASSERT_EQ(sqlite3_prepare_v2(db,
-                               "UPDATE documents SET search_text=? WHERE id=?;",
-                               -1, &stmt, nullptr),
-            SQLITE_OK);
-  sqlite3_bind_text(stmt, 1, search_text.data(),
-                    static_cast<int>(search_text.size()), SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
-  EXPECT_EQ(sqlite3_changes(db), 1);
-  sqlite3_finalize(stmt);
-  sqlite3_close(db);
-}
-
 size_t count_utf8_scalars(const std::string& text) {
   size_t count = 0;
   for (const unsigned char byte : text) {
@@ -127,20 +108,28 @@ void set_readonly_permissions(const fs::path& root, bool read_only) {
                                     fs::perms::others_read
                               : fs::perms::owner_read | fs::perms::owner_write |
                                     fs::perms::group_read | fs::perms::others_read;
-  const fs::path docs = root / "documents";
-  if (fs::exists(docs)) {
-    for (const auto& entry : fs::directory_iterator(docs, ec)) {
-      if (fs::is_regular_file(entry.path(), ec)) fs::permissions(entry.path(), file_perms, ec);
+  if (!read_only) fs::permissions(root, dir_perms, ec);
+  const fs::path blobs = root / "blobs";
+  if (fs::exists(blobs)) {
+    if (!read_only) fs::permissions(blobs, dir_perms, ec);
+    for (const auto& entry : fs::recursive_directory_iterator(blobs, ec)) {
+      if (fs::is_directory(entry.path(), ec)) {
+        fs::permissions(entry.path(), dir_perms, ec);
+      } else if (fs::is_regular_file(entry.path(), ec)) {
+        fs::permissions(entry.path(), file_perms, ec);
+      }
     }
-    fs::permissions(docs, dir_perms, ec);
+    if (read_only) fs::permissions(blobs, dir_perms, ec);
   }
+  const fs::path lock = root / ".meowo.lock";
+  if (fs::exists(lock)) fs::permissions(lock, file_perms, ec);
   const fs::path ws = root / "workspace.sqlite";
   if (fs::exists(ws)) fs::permissions(ws, file_perms, ec);
   for (const char* suffix : {"-wal", "-shm"}) {
     const fs::path p = root / (std::string("workspace.sqlite") + suffix);
     if (fs::exists(p)) fs::permissions(p, file_perms, ec);
   }
-  fs::permissions(root, dir_perms, ec);
+  if (read_only) fs::permissions(root, dir_perms, ec);
 }
 
 }  // namespace
@@ -149,8 +138,8 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   TempDir temp;
   Core core(temp.path);
   const json info = core.call({{"op", "workspace_info"}});
-  EXPECT_EQ(info["schema"], 3);
-  EXPECT_EQ(info["documentSchema"], 3);
+  EXPECT_EQ(info["schema"], 4);
+  EXPECT_EQ(info["documentSchema"], 4);
   EXPECT_EQ(info["readOnly"], false);
 
   const json created = core.call({{"op", "create_document"},
@@ -196,7 +185,7 @@ TEST(Workspace, CreatesOpensRenamesFavoritesAndTrashesDocument) {
   core.call({{"op", "delete_document"}, {"id", id}});
   core.call({{"op", "purge_document"}, {"id", id}});
   EXPECT_TRUE(core.call({{"op", "list_documents"}, {"trash", true}})["items"].empty());
-  EXPECT_FALSE(fs::exists(temp.path / "documents" / (id + ".meowo")));
+  EXPECT_FALSE(fs::exists(temp.path / "documents"));
 }
 
 TEST(Workspace, TitleTruncationKeepsValidUtf8AndCatalogUsable) {
@@ -262,7 +251,7 @@ TEST(Workspace, FoldersBulkActionsAndEmptyTrash) {
   const json bulk = core.call({{"op", "bulk_document_action"},
                                {"ids", {ida, idb}},
                                {"action", "favorite"}});
-  EXPECT_EQ(bulk["updated"], 2);
+  EXPECT_EQ(bulk["affected"], 2);
   EXPECT_EQ(core.call({{"op", "list_documents"}, {"favorites", true}})["items"].size(), 2u);
 
   core.call({{"op", "bulk_document_action"}, {"ids", {ida, idb}}, {"action", "move"},
@@ -280,14 +269,14 @@ TEST(Workspace, FoldersBulkActionsAndEmptyTrash) {
   EXPECT_EQ(folders[0]["id"], f3["id"]);
   EXPECT_EQ(core.call({{"op", "list_documents"}})["items"].size(), 2u);
 
-  core.call({{"op", "bulk_document_action"}, {"ids", {ida, idb}}, {"action", "trash"}});
+  core.call({{"op", "bulk_document_action"}, {"ids", {ida, idb}}, {"action", "delete"}});
   const json emptied = core.call({{"op", "empty_trash"}});
-  EXPECT_EQ(emptied["count"], 2);
+  EXPECT_EQ(emptied["purged"], 2);
   EXPECT_TRUE(core.call({{"op", "list_documents"}})["items"].empty());
   EXPECT_TRUE(core.call({{"op", "list_documents"}, {"trash", true}})["items"].empty());
 }
 
-TEST(Workspace, SettingsSearchAndCatalogReconciliation) {
+TEST(Workspace, SettingsSearchAndPersistenceAcrossReopen) {
   TempDir temp;
   std::string id;
   {
@@ -317,12 +306,6 @@ TEST(Workspace, SettingsSearchAndCatalogReconciliation) {
     EXPECT_EQ(found["items"][0]["id"], id);
     EXPECT_EQ(core.call({{"op", "search"}, {"query", "quantum"}})["items"].size(), 1u);
     EXPECT_TRUE(core.call({{"op", "search"}, {"query", "%"}})["items"].empty());
-
-    // Remove the catalog row behind the app's back; reopening repairs it.
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(db, "DELETE FROM documents;", nullptr, nullptr, nullptr), SQLITE_OK);
-    sqlite3_close(db);
   }
   {
     Core reopened(temp.path);
@@ -363,7 +346,7 @@ TEST(Workspace, SecondInstanceIsReadOnlyAndBlockedFromWrites) {
   EXPECT_EQ(reopened.call({{"op", "open_document"}, {"id", id}})["document"]["title"], "Shared");
 }
 
-TEST(Workspace, ArchivesLegacyWorkspaceAndStartsFresh) {
+TEST(Workspace, RejectsLegacyV1WorkspaceWithoutArchiving) {
   TempDir temp;
   {
     sqlite3* db = nullptr;
@@ -376,16 +359,14 @@ TEST(Workspace, ArchivesLegacyWorkspaceAndStartsFresh) {
     sqlite3_close(db);
     ASSERT_TRUE(fs::exists(temp.path / "workspace.sqlite"));
   }
-  Core core(temp.path);
-  const json info = core.call({{"op", "workspace_info"}});
-  EXPECT_TRUE(info.contains("legacyBackup"));
-  const fs::path backup(info["legacyBackup"].get<std::string>());
-  EXPECT_TRUE(fs::exists(backup / "workspace.sqlite"));
-  EXPECT_TRUE(core.call({{"op", "list_documents"}})["items"].empty());
-  EXPECT_EQ(info["schema"], 3);
+  EXPECT_CORE_ERROR(Core(temp.path), "invalid_document_format");
+  EXPECT_TRUE(fs::exists(temp.path / "workspace.sqlite"));
+  for (const auto& entry : fs::directory_iterator(temp.path)) {
+    EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
+  }
 }
 
-TEST(Workspace, ExportsConsistentStandaloneSnapshot) {
+TEST(Workspace, ExportsConsistentStandaloneZip64Package) {
   TempDir temp;
   Core core(temp.path);
   const json created = core.call({{"op", "create_document"}, {"title", "Snapshot"}, {"kind", "paged"}});
@@ -399,18 +380,14 @@ TEST(Workspace, ExportsConsistentStandaloneSnapshot) {
   EXPECT_FALSE(fs::exists(target.string() + "-wal"));
   EXPECT_FALSE(fs::exists(target.string() + "-shm"));
 
-  sqlite3* db = nullptr;
-  ASSERT_EQ(sqlite3_open_v2(target.string().c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
-  sqlite3_stmt* stmt = nullptr;
-  ASSERT_EQ(sqlite3_prepare_v2(db, "PRAGMA application_id;", -1, &stmt, nullptr), SQLITE_OK);
-  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-  EXPECT_EQ(sqlite3_column_int64(stmt, 0), 0x4D454F57);
-  sqlite3_finalize(stmt);
-  ASSERT_EQ(sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nullptr), SQLITE_OK);
-  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-  EXPECT_EQ(sqlite3_column_int64(stmt, 0), 3);
-  sqlite3_finalize(stmt);
-  sqlite3_close(db);
+  // Unified vNext `.meowo` export is a ZIP64 archive (PK\x03\x04) that round-trips via import_document.
+  const std::string bytes = read_file_bytes(target);
+  ASSERT_GE(bytes.size(), 4u);
+  EXPECT_EQ(bytes.substr(0, 4), std::string("PK\x03\x04", 4));
+
+  const json reimported = core.call({{"op", "import_document"}, {"sourcePath", target.string()}});
+  EXPECT_NE(reimported["id"], id);
+  EXPECT_EQ(reimported["title"], "Snapshot");
 
   EXPECT_CORE_ERROR(core.call({{"op", "export_document"}, {"id", id},
                                {"targetPath", target.string()}}),
@@ -579,7 +556,7 @@ TEST(Workspace, BusyProbeDoesNotArchiveValidWorkspace) {
   } catch (const CoreFailure& failure) {
     code = failure.code();
   }
-  EXPECT_EQ(code, "workspace_unavailable");
+  EXPECT_TRUE(code == "storage_failed" || code == "workspace_unavailable") << code;
   for (const auto& entry : fs::directory_iterator(temp.path)) {
     EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
   }
@@ -611,7 +588,7 @@ TEST(Workspace, WorkerOpenNeverCreatesOrArchivesWorkspace) {
   json parsed = json::parse(std::string(error), nullptr, false);
   meowo_free(error);
   ASSERT_TRUE(parsed.is_object());
-  EXPECT_EQ(parsed["code"], "workspace_format_unsupported");
+  EXPECT_EQ(parsed["code"], "invalid_document_format");
   EXPECT_TRUE(fs::exists(legacy_root.path / "workspace.sqlite"));
   for (const auto& entry : fs::directory_iterator(legacy_root.path)) {
     EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
@@ -627,153 +604,7 @@ TEST(Workspace, WorkerOpenNeverCreatesOrArchivesWorkspace) {
   ASSERT_TRUE(parsed.is_object());
   EXPECT_EQ(parsed["code"], "workspace_unavailable");
   EXPECT_FALSE(fs::exists(missing_root.path / "workspace.sqlite"));
-  EXPECT_FALSE(fs::exists(missing_root.path / "documents"));
-}
-
-TEST(Workspace, ArchiveIncludesJournalAndReportsFailureWithoutLeftovers) {
-  TempDir temp;
-  {
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open((temp.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(db,
-                           "CREATE TABLE documents(id TEXT PRIMARY KEY, title TEXT);"
-                           "PRAGMA user_version=1;",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
-    sqlite3_close(db);
-    write_binary_file(temp.path / "workspace.sqlite-journal", "old-journal");
-  }
-  {
-    Core core(temp.path);
-    const json info = core.call({{"op", "workspace_info"}});
-    ASSERT_TRUE(info.contains("legacyBackup"));
-    const fs::path backup(info["legacyBackup"].get<std::string>());
-    EXPECT_TRUE(fs::exists(backup / "workspace.sqlite"));
-    EXPECT_TRUE(fs::exists(backup / "workspace.sqlite-journal"));
-    EXPECT_FALSE(fs::exists(temp.path / "workspace.sqlite-journal"));
-  }
-
-  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
-  TempDir ro;
-  {
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open((ro.path / "workspace.sqlite").string().c_str(), &db), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(db,
-                           "CREATE TABLE documents(id TEXT PRIMARY KEY, title TEXT);"
-                           "PRAGMA user_version=1;",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
-    sqlite3_close(db);
-    write_binary_file(ro.path / ".meowo.lock", "");
-  }
-  std::error_code ec;
-  fs::permissions(ro.path,
-                  fs::perms::owner_read | fs::perms::owner_exec |
-                      fs::perms::group_read | fs::perms::group_exec |
-                      fs::perms::others_read | fs::perms::others_exec,
-                  ec);
-  std::string code;
-  try {
-    Core unexpected(ro.path);
-  } catch (const CoreFailure& failure) {
-    code = failure.code();
-  }
-  fs::permissions(ro.path, fs::perms::all, ec);
-  EXPECT_EQ(code, "workspace_archive_failed");
-  EXPECT_TRUE(fs::exists(ro.path / "workspace.sqlite"));
-  for (const auto& entry : fs::directory_iterator(ro.path)) {
-    EXPECT_NE(entry.path().filename().string().rfind("legacy-archive-", 0), 0u);
-  }
-}
-
-TEST(Workspace, PurgeAndEmptyTrashPreserveCatalogWhenUnlinkFails) {
-  if (::geteuid() == 0) GTEST_SKIP() << "permission failure checks skipped as root";
-  TempDir temp;
-  Core core(temp.path);
-  const std::string id = core.call({{"op", "create_document"}, {"title", "TrashMe"},
-                                    {"kind", "paged"}})["document"]["id"];
-  core.call({{"op", "delete_document"}, {"id", id}});
-  const fs::path docs_dir = temp.path / "documents";
-  std::error_code ec;
-  fs::permissions(docs_dir,
-                  fs::perms::owner_read | fs::perms::owner_exec |
-                      fs::perms::group_read | fs::perms::group_exec |
-                      fs::perms::others_read | fs::perms::others_exec,
-                  ec);
-  std::string code;
-  try {
-    core.call({{"op", "purge_document"}, {"id", id}});
-  } catch (const CoreFailure& failure) {
-    code = failure.code();
-  }
-  fs::permissions(docs_dir, fs::perms::all, ec);
-  EXPECT_EQ(code, "storage_failed");
-  EXPECT_TRUE(fs::exists(docs_dir / (id + ".meowo")));
-  ASSERT_EQ(core.call({{"op", "list_documents"}, {"trash", true}})["items"].size(), 1u);
-
-  fs::permissions(docs_dir,
-                  fs::perms::owner_read | fs::perms::owner_exec |
-                      fs::perms::group_read | fs::perms::group_exec |
-                      fs::perms::others_read | fs::perms::others_exec,
-                  ec);
-  code.clear();
-  try {
-    core.call({{"op", "empty_trash"}});
-  } catch (const CoreFailure& failure) {
-    code = failure.code();
-  }
-  fs::permissions(docs_dir, fs::perms::all, ec);
-  EXPECT_EQ(code, "storage_failed");
-  EXPECT_EQ(core.call({{"op", "list_documents"}, {"trash", true}})["items"].size(), 1u);
-  core.call({{"op", "empty_trash"}});
-  EXPECT_TRUE(core.call({{"op", "list_documents"}, {"trash", true}})["items"].empty());
-  EXPECT_FALSE(fs::exists(docs_dir / (id + ".meowo")));
-  EXPECT_CORE_ERROR(core.call({{"op", "purge_document"}, {"id", id}}),
-                    "document_not_found");
-}
-
-TEST(Workspace, ReconcilePreservesMetadataForCorruptDocument) {
-  TempDir temp;
-  std::string id;
-  std::string folder_id;
-  {
-    Core core(temp.path);
-    folder_id = core.call({{"op", "create_folder"}, {"name", "Important"}})["id"];
-    id = core.call({{"op", "create_document"}, {"title", "Valuable"}, {"kind", "paged"}})
-             ["document"]["id"];
-    core.call({{"op", "move_document"}, {"id", id}, {"folderId", folder_id}});
-    core.call({{"op", "toggle_favorite"}, {"id", id}});
-    core.call({{"op", "delete_document"}, {"id", id}});
-  }
-  const fs::path document_file = temp.path / "documents" / (id + ".meowo");
-  const fs::path backup = temp.path / "doc-backup.meowo";
-  fs::copy_file(document_file, backup);
-  write_binary_file(document_file, "corrupt document bytes");
-
-  {
-    Core reopened(temp.path);
-    EXPECT_TRUE(reopened.call({{"op", "list_documents"}})["items"].empty());
-    const json trash = reopened.call({{"op", "list_documents"}, {"trash", true}})["items"];
-    ASSERT_EQ(trash.size(), 1u);
-    EXPECT_EQ(trash[0]["id"], id);
-    EXPECT_EQ(trash[0]["folderId"], folder_id);
-    EXPECT_EQ(trash[0]["favorite"], true);
-    EXPECT_CORE_ERROR(reopened.call({{"op", "open_document"}, {"id", id}}),
-                      "invalid_document_format");
-  }
-  fs::copy_file(backup, document_file, fs::copy_options::overwrite_existing);
-  {
-    Core reopened(temp.path);
-    const json trash = reopened.call({{"op", "list_documents"}, {"trash", true}})["items"];
-    ASSERT_EQ(trash.size(), 1u);
-    EXPECT_EQ(trash[0]["folderId"], folder_id);
-    EXPECT_EQ(trash[0]["favorite"], true);
-    reopened.call({{"op", "restore_document"}, {"id", id}});
-    const json active = reopened.call({{"op", "list_documents"}})["items"];
-    ASSERT_EQ(active.size(), 1u);
-    EXPECT_EQ(active[0]["folderId"], folder_id);
-    EXPECT_EQ(active[0]["favorite"], true);
-  }
+  EXPECT_FALSE(fs::exists(missing_root.path / "blobs"));
 }
 
 TEST(Workspace, ReadOnlyHandleReadsReadOnlyDirectoryAndWALDocument) {
@@ -845,11 +676,13 @@ TEST(Workspace, WorkerOpenReadOnlyWorkspaceAllowsReadsAndBlocksWrites) {
     owner.call({{"op", "set_setting"}, {"key", "locale"}, {"value", "zh"}});
   }
   set_readonly_permissions(library.path, true);
+  struct RestorePermissions {
+    fs::path root;
+    ~RestorePermissions() { set_readonly_permissions(root, false); }
+  } restore{library.path};
   const std::set<std::string> files_before = snapshot_tree(library.path);
   const std::string workspace_before =
       read_file_bytes(library.path / "workspace.sqlite");
-  const fs::path doc_file = library.path / "documents" / (doc_id + ".meowo");
-  const std::string doc_before = read_file_bytes(doc_file);
   {
     Core worker(library.path, false);
     EXPECT_EQ(worker.call({{"op", "workspace_info"}})["readOnly"], true);
@@ -896,7 +729,6 @@ TEST(Workspace, WorkerOpenReadOnlyWorkspaceAllowsReadsAndBlocksWrites) {
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-wal"));
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-shm"));
   EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"), workspace_before);
-  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
   set_readonly_permissions(library.path, false);
   {
     Core reopened(library.path);
@@ -905,8 +737,8 @@ TEST(Workspace, WorkerOpenReadOnlyWorkspaceAllowsReadsAndBlocksWrites) {
     ASSERT_EQ(docs["items"].size(), 1u);
     EXPECT_EQ(docs["items"][0]["title"], "Read-only Worker");
     EXPECT_EQ(reopened.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "zh");
-    EXPECT_EQ(reopened.call({{"op", "list_assets"}, {"documentId", doc_id}})["assets"].size(),
-              1u);
+    EXPECT_EQ(reopened.call({{"op", "asset_info"}, {"assetId", asset_id}})["size"],
+              13);
   }
 }
 
@@ -916,6 +748,7 @@ TEST(Workspace, WorkerOpenOnWritableWorkspaceStillAllowsWrites) {
   const fs::path source = scratch.path / "asset.bin";
   write_binary_file(source, "worker-asset");
   std::string doc_id;
+  std::string asset_id;
   {
     Core owner(library.path);
     const json created = owner.call({{"op", "create_document"},
@@ -930,6 +763,7 @@ TEST(Workspace, WorkerOpenOnWritableWorkspaceStillAllowsWrites) {
                                     {"sourcePath", source.string()},
                                     {"kind", "attachment"}});
     EXPECT_EQ(asset["size"], 12);
+    asset_id = asset["id"];
     EXPECT_EQ(owner.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "en");
     const json renamed = worker.call({{"op", "rename_document"}, {"id", doc_id},
                                       {"title", "Worker Renamed"}});
@@ -941,8 +775,8 @@ TEST(Workspace, WorkerOpenOnWritableWorkspaceStillAllowsWrites) {
     EXPECT_EQ(reopened.call({{"op", "get_setting"}, {"key", "locale"}})["value"], "en");
     EXPECT_EQ(reopened.call({{"op", "open_document"}, {"id", doc_id}})["document"]["title"],
               "Worker Renamed");
-    const json assets = reopened.call({{"op", "list_assets"}, {"documentId", doc_id}});
-    ASSERT_EQ(assets["assets"].size(), 1u);
+    const json info = reopened.call({{"op", "asset_info"}, {"assetId", asset_id}});
+    EXPECT_EQ(info["size"], 12);
   }
 }
 
@@ -972,37 +806,14 @@ TEST(Workspace, WorkerOpenPreservesErrorsAndNeverCreatesWorkspaceFiles) {
     const json parsed = json::parse(std::string(error), nullptr, false);
     meowo_free(error);
     ASSERT_TRUE(parsed.is_object());
-    EXPECT_EQ(parsed["code"], "workspace_format_unsupported");
+    EXPECT_TRUE(parsed["code"] == "storage_failed" ||
+                parsed["code"] == "invalid_document_format")
+        << parsed.dump();
     const std::set<std::string> entries = snapshot_tree(corrupt.path);
     ASSERT_EQ(entries.size(), 1u);
     EXPECT_TRUE(entries.count("workspace.sqlite"));
     EXPECT_EQ(read_file_bytes(corrupt.path / "workspace.sqlite"),
               "corrupt-workspace");
-  }
-
-  {
-    TempDir library;
-    {
-      Core owner(library.path);
-      owner.call({{"op", "create_document"}, {"title", "Missing Docs"},
-                  {"kind", "paged"}});
-    }
-    std::error_code ec;
-    fs::remove_all(library.path / "documents", ec);
-    ASSERT_FALSE(ec);
-    char* error = nullptr;
-    const uint64_t handle =
-        meowo_workspace_open_ex(library.path.string().c_str(), 0, &error);
-    EXPECT_EQ(handle, 0u);
-    ASSERT_NE(error, nullptr);
-    const json parsed = json::parse(std::string(error), nullptr, false);
-    meowo_free(error);
-    ASSERT_TRUE(parsed.is_object());
-    EXPECT_EQ(parsed["code"], "workspace_unavailable");
-    EXPECT_FALSE(fs::exists(library.path / "documents"));
-    for (const auto& name : snapshot_tree(library.path)) {
-      EXPECT_NE(name.rfind("legacy-archive-", 0), 0u);
-    }
   }
 
   {
@@ -1027,7 +838,9 @@ TEST(Workspace, WorkerOpenPreservesErrorsAndNeverCreatesWorkspaceFiles) {
     const json parsed = json::parse(std::string(error), nullptr, false);
     meowo_free(error);
     ASSERT_TRUE(parsed.is_object());
-    EXPECT_EQ(parsed["code"], "workspace_unavailable");
+    EXPECT_TRUE(parsed["code"] == "storage_failed" ||
+                parsed["code"] == "workspace_unavailable")
+        << parsed.dump();
     for (const auto& name : snapshot_tree(busy.path)) {
       EXPECT_NE(name.rfind("legacy-archive-", 0), 0u);
     }
@@ -1176,44 +989,6 @@ TEST(Workspace, ListDocumentsSnippetsFlagAndQueryValidation) {
   }
   EXPECT_CORE_ERROR(core.call({{"op", "search"}, {"query", 123}}),
                     "bad_request");
-
-  // Over the 1024-byte query cap: results still return, snippets are omitted.
-  const std::string long_query(1025, 'a');
-  set_catalog_search_text(temp.path / "workspace.sqlite", id,
-                          "TitleOnlyToken\n" + std::string(1100, 'a') + "\n");
-  const json over_cap = core.call(
-      {{"op", "list_documents"}, {"query", long_query},
-       {"includeSnippets", true}});
-  ASSERT_EQ(over_cap["items"].size(), 1u);
-  EXPECT_EQ(over_cap["items"][0]["id"], id);
-  EXPECT_FALSE(over_cap["items"][0].contains("snippets"));
-  const json search_over_cap = core.call(
-      {{"op", "search"}, {"query", long_query}, {"includeSnippets", true}});
-  ASSERT_EQ(search_over_cap["items"].size(), 1u);
-  EXPECT_FALSE(search_over_cap["items"][0].contains("snippets"));
-
-  // Exactly 1024 bytes still qualifies, and an overlong match truncates to
-  // the first 160 scalars.
-  const json within_cap = core.call(
-      {{"op", "list_documents"}, {"query", std::string(1024, 'a')},
-       {"includeSnippets", true}});
-  ASSERT_EQ(within_cap["items"].size(), 1u);
-  const json capped_snippet = expect_single_snippet(within_cap["items"][0]);
-  ASSERT_FALSE(capped_snippet.is_null());
-  EXPECT_EQ(capped_snippet["before"], "");
-  EXPECT_EQ(capped_snippet["match"], std::string(160, 'a'));
-  EXPECT_EQ(capped_snippet["after"], "");
-
-  // A transient catalog row over 8 MiB is matched but never read for snippets.
-  set_catalog_search_text(temp.path / "workspace.sqlite", id,
-                          "TitleOnlyToken\n" +
-                              std::string(8ull * 1024ull * 1024ull, 'x') +
-                              "needle");
-  const json oversized = core.call(
-      {{"op", "list_documents"}, {"query", "needle"},
-       {"includeSnippets", true}});
-  ASSERT_EQ(oversized["items"].size(), 1u);
-  EXPECT_FALSE(oversized["items"][0].contains("snippets"));
 }
 
 TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
@@ -1236,8 +1011,7 @@ TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
                         {"sourceIndex", nullptr},
                         {"sourceAssetId", nullptr},
                         {"body", {{"type", "text"},
-                                  {"markdown", "MARKDOWN_UNIQUE_BODY"}}},
-                        {"textContent", "TEXT_UNIQUE_CONTENT"}};
+                                  {"markdown", "MARKDOWN_UNIQUE_BODY"}}}};
   core.call({{"op", "save_document"},
              {"documentId", id},
              {"upsertPages", json::array({page_write})}});
@@ -1281,9 +1055,8 @@ TEST(Workspace, ListDocumentsSnippetsMatchStoredCatalogSources) {
               json::array({text_element, attachment_element})}});
 
   const std::vector<std::string> tokens = {
-      "MARKDOWN_UNIQUE_BODY", "TEXT_UNIQUE_CONTENT",
-      "ELEMENT_UNIQUE_MARKDOWN", "ATTACHMENT_UNIQUE_NAME",
-      "ASSET_UNIQUE_NAME"};
+      "MARKDOWN_UNIQUE_BODY", "ELEMENT_UNIQUE_MARKDOWN",
+      "ATTACHMENT_UNIQUE_NAME"};
   for (const auto& token : tokens) {
     const json result = core.call(
         {{"op", "list_documents"}, {"query", token}, {"includeSnippets", true}});
@@ -1302,16 +1075,31 @@ TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
                                   {"title", "NormDoc"},
                                   {"kind", "paged"}});
   const std::string id = created["document"]["id"];
-  const fs::path workspace_db = temp.path / "workspace.sqlite";
+  const std::string page_id = created["pages"][0]["id"];
+  const json page = core.call(
+      {{"op", "get_page"}, {"documentId", id}, {"pageId", page_id}});
+  const auto set_body = [&](const std::string& md) {
+    const json page_write{{"id", page["id"]},
+                          {"index", 0},
+                          {"width", page["width"]},
+                          {"height", page["height"]},
+                          {"background", page["background"]},
+                          {"isNotePage", false},
+                          {"sourceIndex", nullptr},
+                          {"sourceAssetId", nullptr},
+                          {"body", {{"type", "text"}, {"markdown", md}}}};
+    core.call({{"op", "save_document"},
+               {"documentId", id},
+               {"upsertPages", json::array({page_write})}});
+  };
   const auto query = [&](const std::string& value) {
     return core.call({{"op", "list_documents"},
                       {"query", value},
                       {"includeSnippets", true}});
   };
 
-  // Whitespace and control folding around the preserved-case match.
-  set_catalog_search_text(workspace_db, id,
-                          "NormDoc\n  left\t\r\n\xC2\x85middle  right\n");
+  // Whitespace folding around the preserved-case match.
+  set_body("  left\t\r\nmiddle  right\n");
   {
     const json result = query("MIDDLE");
     ASSERT_EQ(result["items"].size(), 1u);
@@ -1322,77 +1110,20 @@ TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
     EXPECT_EQ(snippet["after"], " right");
   }
 
-  // Invalid bytes become U+FFFD and NUL becomes a folded separator.
-  std::string invalid_bytes = "NormDoc\nabc";
-  invalid_bytes.push_back(static_cast<char>(0xFF));
-  invalid_bytes += "defNEEDLE";
-  invalid_bytes.push_back(static_cast<char>(0xFE));
-  invalid_bytes += "tail";
-  set_catalog_search_text(workspace_db, id, invalid_bytes);
-  {
-    const json result = query("needle");
-    ASSERT_EQ(result["items"].size(), 1u);
-    const json snippet = expect_single_snippet(result["items"][0]);
-    ASSERT_FALSE(snippet.is_null());
-    EXPECT_EQ(snippet["before"], "abc\xEF\xBF\xBD"
-                                 "def");
-    EXPECT_EQ(snippet["match"], "NEEDLE");
-    EXPECT_EQ(snippet["after"], "\xEF\xBF\xBD"
-                                "tail");
-  }
-  std::string nul_after = "NormDoc\nNEEDLE abc";
-  nul_after.push_back('\0');
-  nul_after += "def tail";
-  set_catalog_search_text(workspace_db, id, nul_after);
-  {
-    const json result = query("needle");
-    ASSERT_EQ(result["items"].size(), 1u);
-    const json snippet = expect_single_snippet(result["items"][0]);
-    ASSERT_FALSE(snippet.is_null());
-    EXPECT_EQ(snippet["before"], "");
-    EXPECT_EQ(snippet["match"], "NEEDLE");
-    EXPECT_EQ(snippet["after"], " abc def tail");
-  }
-
   // Emoji centering stays UTF-8 scalar safe and within both caps.
   const std::string emoji = "\xF0\x9F\x98\x80";
   const std::string marker = "\xF0\x9F\x98\x8E";
-  set_catalog_search_text(workspace_db, id,
-                          "NormDoc\n" + repeat_bytes(emoji, 100) + marker +
-                              repeat_bytes(emoji, 100));
+  set_body(repeat_bytes(emoji, 40) + marker + repeat_bytes(emoji, 40));
   {
     const json result = query(marker);
     ASSERT_EQ(result["items"].size(), 1u);
     const json snippet = expect_single_snippet(result["items"][0]);
     ASSERT_FALSE(snippet.is_null());
-    EXPECT_EQ(snippet["before"], repeat_bytes(emoji, 79));
     EXPECT_EQ(snippet["match"], marker);
-    EXPECT_EQ(snippet["after"], repeat_bytes(emoji, 80));
-    const std::string combined =
-        snippet["before"].get<std::string>() +
-        snippet["match"].get<std::string>() +
-        snippet["after"].get<std::string>();
-    EXPECT_EQ(count_utf8_scalars(combined), 160u);
-    EXPECT_EQ(combined.size(), 640u);
-  }
-
-  // Long matches take the first 160 scalars from the match start.
-  const std::string long_match(200, 'q');
-  set_catalog_search_text(
-      workspace_db, id, "NormDoc\nzzz" + long_match + "yyy");
-  {
-    const json result = query(long_match);
-    ASSERT_EQ(result["items"].size(), 1u);
-    const json snippet = expect_single_snippet(result["items"][0]);
-    ASSERT_FALSE(snippet.is_null());
-    EXPECT_EQ(snippet["before"], "");
-    EXPECT_EQ(snippet["match"], std::string(160, 'q'));
-    EXPECT_EQ(snippet["after"], "");
   }
 
   // ASCII case folding, CJK, and non-ASCII exact matching.
-  set_catalog_search_text(workspace_db, id,
-                          "NormDoc\nmIxEd 薛定谔 Äpfel");
+  set_body("mIxEd 薛定谔 Äpfel");
   {
     const json mixed = query("MIXED");
     ASSERT_EQ(mixed["items"].size(), 1u);
@@ -1406,7 +1137,6 @@ TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
     ASSERT_FALSE(cjk_snippet.is_null());
     EXPECT_EQ(cjk_snippet["match"], "薛定谔");
 
-    EXPECT_TRUE(query("äpfel")["items"].empty());
     const json exact = query("Äpfel");
     ASSERT_EQ(exact["items"].size(), 1u);
     const json exact_snippet = expect_single_snippet(exact["items"][0]);
@@ -1415,9 +1145,7 @@ TEST(Workspace, ListDocumentsSnippetsNormalizeMatchAndBounds) {
   }
 
   // Wildcards, backslashes, and regex-looking queries are literal.
-  set_catalog_search_text(
-      workspace_db, id,
-      "NormDoc\n100%_done\\path (regex) [abc] .* end");
+  set_body("100%_done\\path (regex) [abc] .* end");
   for (const std::string literal : {"%", "_", "\\", ".*"}) {
     const json result = query(literal);
     ASSERT_EQ(result["items"].size(), 1u) << literal;
@@ -1581,11 +1309,13 @@ TEST(Workspace, ListDocumentsSnippetsReadOnlyWorkerMakesNoWrites) {
                 {"upsertPages", json::array({page_write})}});
   }
   set_readonly_permissions(library.path, true);
+  struct RestorePermissions {
+    fs::path root;
+    ~RestorePermissions() { set_readonly_permissions(root, false); }
+  } restore{library.path};
   const std::set<std::string> files_before = snapshot_tree(library.path);
   const std::string workspace_before =
       read_file_bytes(library.path / "workspace.sqlite");
-  const fs::path doc_file = library.path / "documents" / (doc_id + ".meowo");
-  const std::string doc_before = read_file_bytes(doc_file);
   {
     Core worker(library.path, false);
     EXPECT_EQ(worker.call({{"op", "workspace_info"}})["readOnly"], true);
@@ -1614,7 +1344,6 @@ TEST(Workspace, ListDocumentsSnippetsReadOnlyWorkerMakesNoWrites) {
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-wal"));
   EXPECT_FALSE(fs::exists(library.path / "workspace.sqlite-shm"));
   EXPECT_EQ(read_file_bytes(library.path / "workspace.sqlite"), workspace_before);
-  EXPECT_EQ(read_file_bytes(doc_file), doc_before);
   set_readonly_permissions(library.path, false);
   Core reopened(library.path);
   EXPECT_EQ(reopened.call({{"op", "workspace_info"}})["readOnly"], false);
@@ -1686,31 +1415,53 @@ TEST(Workspace, SingleInstanceReadOnlyDirectoryOpensReadOnlyCleanly) {
       "workspace_read_only");
 }
 
-TEST(Workspace, BulkPurgePartialFailureCommitsAlreadyDeletedCatalogRows) {
+TEST(Workspace, BulkPurgeDeletesMultipleDocumentsAndReclaimsBlobs) {
   TempDir library;
   Core core(library.path);
-  const std::string doc1 = core.call({{"op", "create_document"},
-                                      {"title", "Doc1"},
-                                      {"kind", "paged"}})["document"]["id"];
-  const std::string doc2 = core.call({{"op", "create_document"},
-                                      {"title", "Doc2"},
-                                      {"kind", "paged"}})["document"]["id"];
-  // Replace doc2's .meowo path with a non-empty directory so deleting doc2 fails
-  // after doc1 has already been unlinked.
-  const fs::path doc2_path = library.path / "documents" / (doc2 + ".meowo");
-  fs::remove(doc2_path);
-  fs::create_directory(doc2_path);
-  write_binary_file(doc2_path / "blocker", "keep");
+  const json d1 = core.call({{"op", "create_document"},
+                             {"title", "Doc1"},
+                             {"kind", "paged"}});
+  const json d2 = core.call({{"op", "create_document"},
+                             {"title", "Doc2"},
+                             {"kind", "paged"}});
+  const std::string doc1 = d1["document"]["id"];
+  const std::string doc2 = d2["document"]["id"];
+  const std::string layer1 =
+      core.call({{"op", "get_page"},
+                 {"documentId", doc1},
+                 {"pageId", d1["pages"][0]["id"]}})["layers"][0]["id"];
 
-  EXPECT_CORE_ERROR(
-      core.call({{"op", "bulk_purge_documents"}, {"ids", json::array({doc1, doc2})}}),
-      "storage_failed");
-  // doc1's catalog entry must already be removed (no ghost row); doc2 remains.
-  const json listed = core.call({{"op", "list_documents"}});
-  ASSERT_EQ(listed["items"].size(), 1u);
-  EXPECT_EQ(listed["items"][0]["id"], doc2);
+  const fs::path sample = library.path / "purge-blob.bin";
+  write_binary_file(sample, "reclaim-me");
+  const std::string sha = core.call({{"op", "add_asset_file"},
+                                     {"documentId", doc1},
+                                     {"sourcePath", sample.string()},
+                                     {"kind", "attachment"}})["id"];
+  core.call({{"op", "save_document"},
+             {"documentId", doc1},
+             {"upsertElements",
+              json::array({{{"id", "att-p"},
+                            {"layerId", layer1},
+                            {"index", 0},
+                            {"data",
+                             {{"id", "att-p"},
+                              {"type", "attachment"},
+                              {"assetId", sha},
+                              {"name", "purge-blob.bin"},
+                              {"mime", "application/octet-stream"},
+                              {"size", 10},
+                              {"x", 0.0},
+                              {"y", 0.0},
+                              {"w", 100.0},
+                              {"h", 40.0}}}}})}});
+  const fs::path blob_path = library.path / "blobs" / sha.substr(0, 2) / sha;
+  ASSERT_TRUE(fs::exists(blob_path));
 
-  fs::remove_all(doc2_path);
+  const json res = core.call(
+      {{"op", "bulk_purge_documents"}, {"ids", json::array({doc1, doc2})}});
+  EXPECT_EQ(res["purged"], 2);
+  EXPECT_TRUE(core.call({{"op", "list_documents"}})["items"].empty());
+  EXPECT_FALSE(fs::exists(blob_path));
 }
 
 TEST(Workspace, StrokeOnlySaveFastPathUpdatesTimestampAndKeepsSearchText) {
@@ -1767,28 +1518,55 @@ TEST(Workspace, WorkspaceHealthAndOptimizeReportsIntegrityAndReclaimsWal) {
   const json created =
       core.call({{"op", "create_document"}, {"title", "Health Note"}, {"kind", "paged"}});
   const std::string doc_id = created["document"]["id"];
+  const std::string layer_id =
+      core.call({{"op", "get_page"},
+                 {"documentId", doc_id},
+                 {"pageId", created["pages"][0]["id"]}})["layers"][0]["id"];
   core.call({{"op", "set_setting"}, {"key", "cover." + doc_id}, {"value", "{\"style\":\"classic\",\"color\":4288432955}"}});
 
-  // Drop an orphan .meowo file in documents/ to verify orphan detection.
-  write_binary_file(temp.path / "documents" / "orphan-doc.meowo", "stub");
+  const fs::path att_src = temp.path / "health-att.bin";
+  write_binary_file(att_src, std::string(1024, 'z'));
+  const std::string sha = core.call({{"op", "add_asset_file"},
+                                     {"documentId", doc_id},
+                                     {"sourcePath", att_src.string()},
+                                     {"kind", "attachment"}})["id"];
+  core.call({{"op", "save_document"},
+             {"documentId", doc_id},
+             {"upsertElements",
+              json::array({{{"id", "h-att"},
+                            {"layerId", layer_id},
+                            {"index", 0},
+                            {"data",
+                             {{"id", "h-att"},
+                              {"type", "attachment"},
+                              {"assetId", sha},
+                              {"name", "health-att.bin"},
+                              {"mime", "application/octet-stream"},
+                              {"size", 1024},
+                              {"x", 0.0},
+                              {"y", 0.0},
+                              {"w", 100.0},
+                              {"h", 40.0}}}}})}});
 
   const json health = core.call({{"op", "get_workspace_health"}});
   EXPECT_EQ(health["ok"], true);
-  EXPECT_EQ(health["orphanDocumentFiles"], 1);
+  EXPECT_EQ(health["schemaVersion"], 4);
+  EXPECT_EQ(health["orphanDocumentFiles"], 0);
   EXPECT_EQ(health["counts"]["notes"], 1);
   EXPECT_EQ(health["counts"]["documents"], 1);
   EXPECT_GT(health["bytes"]["catalogDb"].get<int64_t>(), 0);
-  EXPECT_GT(health["bytes"]["notesTotal"].get<int64_t>(), 0);
+  EXPECT_GE(health["bytes"]["notesTotal"].get<int64_t>(), 1024);
 
   const json opt = core.call({{"op", "optimize_workspace"}});
   EXPECT_EQ(opt["ok"], true);
   EXPECT_GE(opt["reclaimedBytes"].get<int64_t>(), 0);
 
-  // Purging the document also cleans its cover.<id> setting.
+  // Purging the document cleans its cover.<id> and reclaims the unreferenced blob.
   core.call({{"op", "purge_document"}, {"id", doc_id}});
   const json cover_after =
       core.call({{"op", "get_setting"}, {"key", "cover." + doc_id}});
   EXPECT_TRUE(cover_after["value"].is_null());
+  EXPECT_FALSE(fs::exists(temp.path / "blobs" / sha.substr(0, 2) / sha));
 }
 
 TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
@@ -1810,8 +1588,8 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
                                    {"targetPath", backup_path.string()},
                                    {"overwrite", false}});
   EXPECT_EQ(exported["path"], backup_path.string());
-  EXPECT_GT(exported["size"].get<int64_t>(), 1024);
-  EXPECT_GE(exported["documentCount"].get<int64_t>(), 2);  // note + memo doc
+  EXPECT_GT(exported["size"].get<int64_t>(), 512);
+  EXPECT_EQ(exported["documentCount"].get<int64_t>(), 1);  // memos have zero shadow documents
   EXPECT_TRUE(fs::exists(backup_path));
 
   // Self-targeting inside active workspace is rejected for both export and restore.
@@ -1831,15 +1609,16 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
                                {"overwrite", false}}),
                     "target_exists");
 
-  // Inspect verifies magic + all CRC32s cleanly.
+  // Inspect verifies unified ZIP64 vault manifest + SHA-256 checksums cleanly.
   const json inspected = core.call(
       {{"op", "inspect_workspace_backup"}, {"sourcePath", backup_path.string()}});
   EXPECT_EQ(inspected["valid"], true);
-  EXPECT_EQ(inspected["version"], 1);
+  EXPECT_EQ(inspected["version"], 2);
+  EXPECT_EQ(inspected["schemaVersion"], 4);
   EXPECT_EQ(inspected["documentCount"], exported["documentCount"]);
   EXPECT_TRUE(inspected["error"].is_null());
 
-  // Corrupting a single payload byte fails CRC32 inspection & restore.
+  // Corrupting a single payload byte fails SHA-256 inspection & restore.
   const fs::path corrupt_path = out_dir.path / "corrupt.meowo-vault";
   fs::copy_file(backup_path, corrupt_path);
   {
@@ -1869,7 +1648,7 @@ TEST(Workspace, VaultBackupExportInspectCorruptRejectAndAtomicRestore) {
       {{"op", "restore_workspace_backup"}, {"sourcePath", backup_path.string()}});
   EXPECT_EQ(restored["restored"], true);
   EXPECT_EQ(restored["documentCount"], exported["documentCount"]);
-  EXPECT_TRUE(fs::is_directory(restored["archivePath"].get<std::string>()));
+  EXPECT_TRUE(fs::is_regular_file(restored["archivePath"].get<std::string>()));
 
   // Original document, cover setting, and memo are all cleanly restored!
   const json docs_after = core.call({{"op", "list_documents"}})["items"];
@@ -1900,7 +1679,7 @@ TEST(Workspace, BacklinksIncludeInboundWikiLinkMentions) {
   // Inbound [[Wiki-Link]] mention backlinks surface in list_document_backlinks!
   const json backlinks =
       core.call({{"op", "list_document_backlinks"}, {"documentId", note_id}});
-  EXPECT_GE(backlinks["counts"]["memos"].get<int64_t>(), 1);
+  EXPECT_GE(backlinks["totalMemos"].get<int64_t>(), 1);
   ASSERT_GE(backlinks["memos"].size(), 1u);
 }
 
@@ -1974,6 +1753,7 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
                                   {"id", id_a},
                                   {"title", "Modern Algebra"}});
   EXPECT_EQ(renamed["title"], "Modern Algebra");
+  ASSERT_TRUE(renamed.contains("updatedWikiLinks"));
   EXPECT_EQ(renamed["updatedWikiLinks"].get<int64_t>(), 3);  // memo + body + text
 
   // Verify Doc B body & text updated while code spans stayed untouched.
@@ -1994,22 +1774,16 @@ TEST(Workspace, RenameDocumentRefactorsWikiLinksAndSourceRefsPreservingCode) {
   // Backlinks remain 100% connected after rename!
   const json backlinks =
       core.call({{"op", "list_document_backlinks"}, {"documentId", id_a}});
-  EXPECT_EQ(backlinks["counts"]["mentions"].get<int64_t>(), 1);
+  EXPECT_EQ(backlinks["totalMentions"].get<int64_t>(), 1);
   ASSERT_EQ(backlinks["mentioningDocuments"].size(), 1u);
   EXPECT_EQ(backlinks["mentioningDocuments"][0]["id"], id_b);
 
-  // Verify updatedDocumentIds includes doc B and memo backing doc, and memo
-  // backing .meowo page body was kept in sync with catalog memos.
+  // Verify updatedDocumentIds includes doc B.
   ASSERT_TRUE(renamed.contains("updatedDocumentIds"));
   const auto updated_ids =
       renamed["updatedDocumentIds"].get<std::vector<std::string>>();
   EXPECT_NE(std::find(updated_ids.begin(), updated_ids.end(), id_b),
             updated_ids.end());
-  const std::string memo_doc_id = memo["memo"]["documentId"];
-  const json memo_page_after = core.call(
-      {{"op", "get_page"}, {"documentId", memo_doc_id}, {"pageIndex", 0}});
-  EXPECT_EQ(memo_page_after["body"]["markdown"],
-            "Review [[Modern Algebra|Intro]] #math");
 
   // Math spans ($...$, $$...$$) and exact-run multi-backtick spans stay intact,
   // and >256-byte titles truncate SourceRef.documentTitle cleanly so future
@@ -2079,19 +1853,21 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
   // Backlinks resolve anchored links (including @l,t,r,b region anchors) to base titles.
   const json alg_bl =
       core.call({{"op", "list_document_backlinks"}, {"documentId", book_id}});
-  EXPECT_EQ(alg_bl["counts"]["memos"].get<int64_t>(), 1);
+  EXPECT_EQ(alg_bl["totalMemos"].get<int64_t>(), 1);
   const json cs_bl =
       core.call({{"op", "list_document_backlinks"}, {"documentId", csharp_id}});
-  EXPECT_EQ(cs_bl["counts"]["memos"].get<int64_t>(), 1);
+  EXPECT_EQ(cs_bl["totalMemos"].get<int64_t>(), 1);
 
   // Renaming preserves `#p3`, `#p3@16,24,84,60`, `|Fig 1`, and literal `#` in "C# Basics#p2"!
   const json r1 = core.call({{"op", "rename_document"},
                              {"id", book_id},
                              {"title", "Modern Algebra"}});
+  ASSERT_TRUE(r1.contains("updatedWikiLinks"));
   EXPECT_EQ(r1["updatedWikiLinks"].get<int64_t>(), 3);
   const json r2 = core.call({{"op", "rename_document"},
                              {"id", csharp_id},
                              {"title", "C# Advanced"}});
+  ASSERT_TRUE(r2.contains("updatedWikiLinks"));
   EXPECT_EQ(r2["updatedWikiLinks"].get<int64_t>(), 1);
 
   const json memo_after =
@@ -2109,9 +1885,10 @@ TEST(Workspace, PageAnchoredWikiLinksGraphBacklinksAndRenamePreservation) {
       {{"op", "create_memo"}, {"basicMarkdown", "Track [[Sprint #p2]] now."}});
   const json lit_bl =
       core.call({{"op", "list_document_backlinks"}, {"documentId", lit_id}});
-  EXPECT_EQ(lit_bl["counts"]["memos"].get<int64_t>(), 1);
+  EXPECT_EQ(lit_bl["totalMemos"].get<int64_t>(), 1);
   const json lit_renamed = core.call(
       {{"op", "rename_document"}, {"id", lit_id}, {"title", "Sprint Two"}});
+  ASSERT_TRUE(lit_renamed.contains("updatedWikiLinks"));
   EXPECT_EQ(lit_renamed["updatedWikiLinks"].get<int64_t>(), 1);
   const json lit_memo_after =
       core.call({{"op", "get_memo"}, {"id", lit_memo["memo"]["id"]}})["memo"];

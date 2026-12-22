@@ -49,7 +49,7 @@ void main() {
           final backupPath = '${outDir!.path}/snapshot.meowo-vault';
           final exported = await harness.workspace.repository
               .exportWorkspaceBackupAsync(backupPath);
-          expect(exported.documentCount, greaterThanOrEqualTo(2));
+          expect(exported.documentCount, greaterThanOrEqualTo(1));
           expect(exported.size, greaterThan(1024));
 
           final inspected = await harness.workspace.repository

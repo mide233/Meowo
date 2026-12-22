@@ -1,9 +1,11 @@
 #pragma once
 
+#include "blob_store.h"
 #include "book_session_cache.h"
 #include "common/platform_fs.h"
 #include "common/sqlite.h"
 #include "common/util.h"
+#include "workspace_schema.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -11,13 +13,17 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace meowo {
 
-// Owns one open library. All catalog writes go through this class; document
-// contents live in documents/<id>.meowo and are accessed by document_store.
+// Owns one open Meowo library (vNext unified architecture):
+//   <root>/workspace.sqlite (+ -wal / -shm)  -- single ACID SQLite DB
+//   <root>/.meowo.lock                       -- process-level exclusive lock
+//   <root>/blobs/<sha256[0..1]>/<sha256>     -- immutable content-addressed blobs
+//   <root>/tmp/                              -- workspace scratch dir
+//   <root>/backups/                          -- rolling pre-restore backups (keep 3)
 class Workspace {
  public:
   Workspace(std::filesystem::path root, bool take_lock);
@@ -28,7 +34,9 @@ class Workspace {
   json invoke(const json& request);
   json info();
 
-  // Binary fast-path APIs (serialized under invoke_mutex_).
+  // Binary fast-path APIs.
+  // render_book_page_rgba uses BookSessionCache's own mutex and only touches
+  // catalog_mutex_ on session cache miss (never blocks stroke saves!).
   RgbaRenderResult render_book_page_rgba(const std::string& document_id,
                                          int32_t page_index,
                                          double scale,
@@ -46,56 +54,46 @@ class Workspace {
     std::string message;
   };
 
+  struct BookSourceMeta {
+    std::filesystem::path blob_path;
+    std::string sha256;
+    std::string format;
+    std::string source_name;
+    std::string title;
+    std::string author;
+    bool encrypted = false;
+    int page_count = 0;
+    std::string password;
+  };
+
   std::filesystem::path root_;
   std::filesystem::path workspace_path_;
   bool read_only_ = false;
-  bool has_todo_memo_tables_ = false;
-  bool has_todo_source_ref_column_ = false;
-  bool has_memo_source_ref_column_ = false;
-  bool has_recurrence_column_ = false;
-  bool has_memo_tags_table_ = false;
   AdvisoryFileLock lock_;
+  BlobStore blobs_;
+  SyncMetaState sync_;
   std::unique_ptr<Database> db_;
   std::unique_ptr<BookSessionCache> book_sessions_;
-  std::optional<std::string> legacy_backup_;
-  std::mutex invoke_mutex_;
+  std::mutex catalog_mutex_;
+  std::unordered_map<std::string, std::string> session_passwords_;
 
   // Lifecycle / storage helpers.
   void acquire_lock();
   ProbeResult probe_workspace_db(const std::filesystem::path& path) const;
-  void archive_legacy_workspace();
   void open_readonly_workspace_db();
   void open_or_create_workspace_db(bool fresh, bool take_lock);
-  void migrate_workspace_v2_to_v3();
-  void detect_or_upgrade_todo_memo_extensions(bool allow_write);
-  void sync_memo_tags_in_tx(const std::string& memo_id,
-                            const std::string& basic_md,
-                            const std::string& detail_md,
-                            bool force = false);
-  void reconcile_catalog();
-  void cleanup_import_artifacts();
   void require_writable() const;
-  void require_todo_memo_tables() const;
-  std::unordered_set<std::string> memo_referenced_asset_ids(
-      const std::string& document_id) const;
-  std::filesystem::path documents_dir() const { return root_ / "documents"; }
-  std::filesystem::path document_path(const std::string& id) const;
-  std::filesystem::path import_dir() const { return root_ / ".import"; }
+  std::filesystem::path backups_dir() const { return root_ / "backups"; }
 
-  // Catalog helpers.
+  // Catalog & metadata helpers.
   json summary_from_statement(Statement& stmt) const;
-  void write_catalog_from_header(const std::string& id, const json& header,
-                                 const std::string& search_text, bool allow_insert);
-  void sync_document_catalog(const std::string& id);
-  std::optional<json> load_document_for_catalog(const std::string& id,
-                                                bool read_only) const;
-  bool remove_document_files_checked(const std::string& id, std::string& message) const;
-  bool document_exists_in_catalog(const std::string& id) const;
-  std::string document_file_name(const std::string& id) const { return id + ".meowo"; }
+  bool document_exists(const std::string& id) const;
   bool find_folder(const std::string& id) const;
   int folder_depth(const std::string& id) const;
+  BookSourceMeta resolve_book_source_locked(const std::string& document_id);
 
-  // Library ops.
+  // Library ops (workspace.cpp).
+  json workspace_bootstrap(const json& request);
   json list_documents(const json& request);
   json search(const json& request);
   json create_document(const json& request);
@@ -120,7 +118,15 @@ class Workspace {
   json set_setting(const json& request);
   json statistics();
 
-  // Asset ops.
+  // First-class bookmark, reading progress & cover ops (workspace.cpp).
+  json list_bookmarks(const json& request);
+  json upsert_bookmark(const json& request);
+  json delete_bookmark(const json& request);
+  json get_reading_progress(const json& request);
+  json set_reading_progress(const json& request);
+  json set_document_cover(const json& request);
+
+  // Blob / asset & package ops (workspace.cpp).
   json add_asset_file(const json& request);
   json extract_asset(const json& request);
   json asset_info(const json& request);
@@ -129,20 +135,29 @@ class Workspace {
   json export_document(const json& request);
   json import_document(const json& request);
   json export_markdown(const json& request);
+  json gc_blobs(const json& request);
+  json evict_blobs_lru(const json& request);
 
-  // Book / PDF ops (implemented in book_ops.cpp).
+  // Book / PDF / EPUB ops (book_ops.cpp).
   json probe_book(const json& request);
   json import_book(const json& request);
   json import_markdown(const json& request);
-  json render_book_pages_svg(const json& request);
+  json export_original_book(const json& request);
   json export_pdf(const json& request);
   json get_book_reader_info(const json& request);
   json get_book_page_reader_data(const json& request);
   json search_book_text(const json& request);
   json get_epub_reflow_page(const json& request);
   json evict_book_session(const json& request);
+  json unlock_book_session(const json& request);
+  json index_book_pages_step(const json& request);
+  json get_book_index_status(const json& request);
+  json list_epub_annotations(const json& request);
+  json upsert_epub_annotation(const json& request);
+  json delete_epub_annotation(const json& request);
+  json bake_epub_to_pdf(const json& request);
 
-  // Todo & Memo ops (implemented in todo_memo_ops.cpp).
+  // Todo, Memo, Backlinks & Embedded Tasks ops (todo_memo_ops.cpp).
   json list_todo_lists();
   json create_todo_list(const json& request);
   json update_todo_list(const json& request);
@@ -160,13 +175,19 @@ class Workspace {
   json delete_memo(const json& request);
   json promote_memo_to_note(const json& request);
   json list_document_backlinks(const json& request);
+  json harvest_embedded_tasks(const json& request);
 
-  // Workspace maintenance & vault backup ops.
+  // Workspace maintenance & vault backup ops (workspace.cpp).
   json get_workspace_health();
   json optimize_workspace();
   json export_workspace_backup(const json& request);
   json inspect_workspace_backup(const json& request);
   json restore_workspace_backup(const json& request);
+
+  // Sync engine ops (sync_engine.cpp).
+  json sync_pack_delta(const json& request);
+  json sync_apply_delta(const json& request);
+  json sync_status();
 
   friend struct BookOpsAccess;
 };

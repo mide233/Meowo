@@ -102,7 +102,7 @@ typedef BookRasterLoader = Future<BookRasterPage?> Function();
 
 /// Bounded LRU cache for native MuPDF RGBA full-page rasters.
 ///
-/// Mirrors [BookVectorCache]'s active + retired + grace-period disposal design
+/// Uses an active + retired + grace-period disposal design
 /// so page transitions and continuous scroll viewports never flicker or paint
 /// disposed [ui.Image]s.
 class BookRasterCache {

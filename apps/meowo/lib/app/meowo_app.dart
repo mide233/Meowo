@@ -314,7 +314,7 @@ class _MeowoShellState extends State<MeowoShell>
         if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
           if (!_flushedForBackground) {
             _flushedForBackground = true;
-            unawaited(workspace.flushAllTabs());
+            workspace.flushAllTabsSync();
           }
         } else if (state == AppLifecycleState.resumed) {
           _flushedForBackground = false;
@@ -482,6 +482,7 @@ class _MeowoShellState extends State<MeowoShell>
 
   Future<void> _defaultOpenTempSweep() async {
     await sweepOpenTemp();
+    await sweepOrphanWorkDirs();
     await cleanupStaleAssetTempDirs(
       activeDocumentIds: {
         for (final tab in widget.workspace.tabs) tab.documentId,

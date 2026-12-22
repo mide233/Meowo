@@ -1,0 +1,111 @@
+#pragma once
+
+#include "common/sqlite.h"
+#include "common/util.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace meowo {
+
+constexpr int64_t kMaxBookBlobBytes = 2ll * 1024ll * 1024ll * 1024ll;   // 2 GiB
+constexpr int64_t kMaxAssetBlobBytes = 256ll * 1024ll * 1024ll;         // 256 MiB
+
+struct BlobRecord {
+  std::string sha256;
+  int64_t size = 0;
+  std::string mime;
+  std::string kind;         // book_pdf | book_epub | image | audio | attachment
+  std::string local_state;  // local | remote | evicted
+  bool remote_synced = false;
+  bool pinned = false;
+  int64_t last_accessed_at = 0;
+  int64_t created_at = 0;
+  bool deduplicated = false;
+};
+
+struct BlobGcStats {
+  int64_t removed_count = 0;
+  int64_t reclaimed_bytes = 0;
+};
+
+// Content-addressed immutable binary store at <root>/blobs/<sha256[0..1]>/<sha256>
+// paired with the `blobs` metadata table inside workspace.sqlite.
+class BlobStore {
+ public:
+  explicit BlobStore(std::filesystem::path root);
+
+  const std::filesystem::path& root() const { return root_; }
+  std::filesystem::path blobs_dir() const { return root_ / "blobs"; }
+  std::filesystem::path tmp_dir() const { return root_ / "tmp"; }
+
+  // Returns <root>/blobs/<sha256[0..1]>/<sha256>. Throws bad_request if invalid.
+  std::filesystem::path path_for(std::string_view sha256) const;
+
+  // Streams |source| in 1 MiB chunks to tmp/, computes SHA-256, deduplicates or
+  // atomically publishes into blobs/, and upserts the `blobs` row in |db|.
+  // Caller may wrap in an active Transaction or let this run standalone.
+  BlobRecord put_file(Database& db, const std::filesystem::path& source,
+                      const std::string& mime, const std::string& kind,
+                      bool pinned = false);
+
+  // Writes an in-memory buffer into the content-addressed blob store.
+  BlobRecord put_bytes(Database& db, const void* data, size_t size,
+                       const std::string& mime, const std::string& kind,
+                       bool pinned = false);
+
+  // Registers an existing file already verified at |sha256| (e.g. during ZIP
+  // restore/import) without re-copying when already in blobs/.
+  BlobRecord adopt_temp_file(Database& db, const std::filesystem::path& temp_file,
+                             const std::string& sha256, int64_t size,
+                             const std::string& mime, const std::string& kind,
+                             bool pinned = false);
+
+  // Registers a remote-only blob placeholder (local_state='remote') during sync.
+  void register_remote_blob(Database& db, const std::string& sha256,
+                            int64_t size, const std::string& mime,
+                            const std::string& kind);
+
+  std::optional<BlobRecord> get_record(Database& db,
+                                       std::string_view sha256) const;
+  bool has_local_file(std::string_view sha256) const;
+
+  // Streams the blob to |target| via exclusive temp file + atomic publish.
+  int64_t extract_to_file(Database& db, std::string_view sha256,
+                          const std::filesystem::path& target,
+                          bool overwrite) const;
+
+  // Reads a bounded blob into memory (e.g., small image/preview).
+  std::string read_bytes(std::string_view sha256, int64_t max_bytes) const;
+
+  // Updates last_accessed_at for LRU tracking (no-op if read_only).
+  void touch_access(Database& db, std::string_view sha256, bool read_only) const;
+
+  // Marks unreferenced blobs and removes their files & DB rows.
+  BlobGcStats gc_orphans(Database& db, int64_t grace_ms = 0) const;
+
+  // Evicts oldest unpinned synced local blobs until at least |target_free_bytes|
+  // are reclaimed. Local files are unlinked and local_state becomes 'evicted'.
+  BlobGcStats evict_lru(Database& db, int64_t target_free_bytes) const;
+
+  // Cleans orphaned temp files inside <root>/tmp/ (called on writable open).
+  void cleanup_tmp_dir() const;
+
+  static bool is_valid_kind(std::string_view kind);
+  static int64_t max_bytes_for_kind(std::string_view kind);
+  static std::string infer_kind(std::string_view mime, std::string_view name);
+
+ private:
+  std::filesystem::path root_;
+
+  BlobRecord upsert_blob_row(Database& db, const std::string& sha256,
+                             int64_t size, const std::string& mime,
+                             const std::string& kind, bool pinned,
+                             bool deduplicated);
+};
+
+}  // namespace meowo

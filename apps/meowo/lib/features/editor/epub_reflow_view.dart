@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
+import 'book_raster.dart';
 import 'editor_controller.dart';
 
 enum EpubTheme { paper, sepia, mint, dark }
@@ -37,6 +38,8 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   int _pageIndex = 0;
   int _pageCount = 1;
   EpubReflowPage? _page;
+  ui.Image? _pageImage;
+  final List<ui.Image> _pendingDisposeImages = <ui.Image>[];
   bool _loading = true;
   String? _error;
   Size _lastLayoutSize = Size.zero;
@@ -76,6 +79,25 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     _theme = _fromReadingTheme(widget.controller.readingTheme);
   }
 
+  void _retirePageImage(ui.Image? image) {
+    if (image == null) return;
+    _pendingDisposeImages.add(image);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pendingDisposeImages.remove(image)) {
+        image.dispose();
+      }
+    });
+  }
+
+  void _disposeAllPageImages() {
+    _pageImage?.dispose();
+    _pageImage = null;
+    for (final img in _pendingDisposeImages) {
+      img.dispose();
+    }
+    _pendingDisposeImages.clear();
+  }
+
   @override
   void didUpdateWidget(covariant EpubReflowView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -83,6 +105,9 @@ class _EpubReflowViewState extends State<EpubReflowView> {
       _pageIndex = widget.controller.pageIndex;
       _theme = _fromReadingTheme(widget.controller.readingTheme);
       _page = null;
+      final oldImage = _pageImage;
+      _pageImage = null;
+      _retirePageImage(oldImage);
       _lastLayoutSize = Size.zero;
     }
   }
@@ -90,6 +115,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _disposeAllPageImages();
     super.dispose();
   }
 
@@ -115,6 +141,11 @@ class _EpubReflowViewState extends State<EpubReflowView> {
 
   Future<void> _loadPage(Size layoutSize) async {
     final gen = ++_requestGeneration;
+    final dpr = mounted
+        ? (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0)
+            .clamp(1.0, 3.0)
+            .toDouble()
+        : 1.0;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -130,13 +161,37 @@ class _EpubReflowViewState extends State<EpubReflowView> {
         fontSize: _fontSize,
       );
       if (!mounted || gen != _requestGeneration) return;
+      ui.Image? decoded;
+      try {
+        final rendered = await widget.controller.repository.renderBookPageRgba(
+          widget.controller.documentId,
+          result.pageIndex,
+          scale: dpr,
+        );
+        if (rendered != null && rendered.width > 0 && rendered.height > 0) {
+          decoded = await decodeRgbaImage(
+            rendered.pixels,
+            rendered.width,
+            rendered.height,
+          );
+        }
+      } catch (_) {
+        decoded = null;
+      }
+      if (!mounted || gen != _requestGeneration) {
+        decoded?.dispose();
+        return;
+      }
+      final previous = _pageImage;
       setState(() {
         _page = result;
+        _pageImage = decoded;
         _pageIndex = result.pageIndex;
         _pageCount = math.max(1, result.pageCount);
         _loading = false;
         _error = null;
       });
+      _retirePageImage(previous);
     } catch (error) {
       if (!mounted || gen != _requestGeneration) return;
       setState(() {
@@ -167,7 +222,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
     _ => const Color(0xFF2B2A27),
   };
 
-  ColorFilter? get _svgColorFilter => switch (_theme) {
+  ColorFilter? get _pageColorFilter => switch (_theme) {
     EpubTheme.paper => null,
     EpubTheme.sepia => const ColorFilter.mode(
       Color(0xFFF6EFE0),
@@ -485,7 +540,7 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                   ),
                 ),
               ),
-              // Main reflowed SVG page
+              // Main reflowed page (native RGBA with graceful text fallback)
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -531,17 +586,35 @@ class _EpubReflowViewState extends State<EpubReflowView> {
                                       horizontal: 16,
                                       vertical: 8,
                                     ),
-                                    child: ColorFiltered(
-                                      colorFilter: _svgColorFilter ??
-                                          const ColorFilter.mode(
-                                            Colors.transparent,
-                                            BlendMode.dst,
-                                          ),
-                                      child: SvgPicture.string(
-                                        page.svg,
-                                        fit: BoxFit.contain,
-                                      ),
-                                    ),
+                                    child: _pageImage != null
+                                        ? ColorFiltered(
+                                            colorFilter: _pageColorFilter ??
+                                                const ColorFilter.mode(
+                                                  Colors.transparent,
+                                                  BlendMode.dst,
+                                                ),
+                                            child: RawImage(
+                                              image: _pageImage,
+                                              fit: BoxFit.contain,
+                                            ),
+                                          )
+                                        : page.text.isNotEmpty
+                                            ? SingleChildScrollView(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 12,
+                                                  vertical: 8,
+                                                ),
+                                                child: SelectableText(
+                                                  page.text,
+                                                  style: TextStyle(
+                                                    color: _fgColor,
+                                                    fontSize: _fontSize,
+                                                    height: 1.6,
+                                                  ),
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(),
                                   ),
                                   if (_loading)
                                     const Positioned(

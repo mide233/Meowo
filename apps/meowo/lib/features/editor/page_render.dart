@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'page_painter.dart';
 
 bool pageHasRasterContent(PageModel page) {
@@ -62,7 +61,6 @@ Future<Uint8List> renderPagedPagePng({
   required PageModel page,
   required Map<String, ui.Image> images,
   BookRasterPage? raster,
-  BookVectorPage? vector,
   required double pixelRatio,
   double maxDimension = 4096,
   double maxPixels = 12000000,
@@ -90,7 +88,6 @@ Future<Uint8List> renderPagedPagePng({
     page: page,
     images: images,
     raster: raster,
-    vector: vector,
     paintBackground: true,
     paintStrokes: true,
   );
@@ -141,7 +138,6 @@ Future<Uint8List> renderPageOverlayPng({
   required DocumentMeta document,
   required PageModel page,
   required Map<String, ui.Image> images,
-  BookVectorPage? vector,
   Rect? region,
   bool includeBackground = true,
   double dpi = 300,
@@ -182,7 +178,6 @@ Future<Uint8List> renderPageOverlayPng({
     document: document,
     page: page,
     images: images,
-    vector: vector,
     paintBackground: includeBackground,
     paintStrokes: false,
   );

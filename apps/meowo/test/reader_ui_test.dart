@@ -15,7 +15,7 @@ import 'package:meowo/core/meowo_core.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/data/repository.dart';
 import 'package:meowo/data/save_batch.dart';
-import 'package:meowo/features/editor/book_vector.dart';
+import 'package:meowo/features/editor/book_raster.dart';
 import 'package:meowo/features/editor/bookmarks_markdown.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
 import 'package:meowo/features/editor/editor_bars.dart';
@@ -142,26 +142,31 @@ class _FailSaveRepository extends MeowoRepository {
   }
 }
 
+RenderedRgbaBytes _syntheticRgba() => (
+  pixels: Uint8List.fromList(List<int>.filled(16, 220)),
+  width: 2,
+  height: 2,
+  stride: 8,
+);
+
 class _ControlledVectorRepository extends MeowoRepository {
   _ControlledVectorRepository({required super.core, required super.libraryRoot});
 
-  @override
-  bool get supportsNativeRgbaRender => false;
-
-  Completer<Map<int, String>>? vectorCompleter;
+  Completer<RenderedRgbaBytes?>? rasterCompleter;
 
   @override
-  Future<Map<int, String>> renderBookPagesSvg(
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
     String documentId,
-    List<int> pageIndexes,
-  ) {
-    final completer = vectorCompleter;
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) {
+    final completer = rasterCompleter;
     if (completer != null) return completer.future;
-    return Future.value({
-      for (final index in pageIndexes)
-        index: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
-            '<rect width="300" height="400" fill="#e5e5e5"/></svg>',
-    });
+    return Future.value(_syntheticRgba());
   }
 }
 
@@ -169,8 +174,41 @@ class _UnavailableSearchRepository extends MeowoRepository {
   _UnavailableSearchRepository({required super.core, required super.libraryRoot});
 
   @override
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) async =>
+      BookReaderInfo(
+        available: false,
+        reason: 'encrypted_pdf',
+        pageCount: 2,
+      );
+
+  @override
   Future<BookSearchResult> searchBookText(String documentId, String query) async {
     throw MeowoException('vector_unavailable', 'Book has no stored searchable text');
+  }
+}
+
+/// Simulates a locked encrypted book whose stored text was indexed at import
+/// time: `getBookReaderInfo` reports unavailable (`encrypted_pdf`) and
+/// `searchBookText` queries native `stored_text` mode (empty quads).
+class _LockedStoredTextRepository extends MeowoRepository {
+  _LockedStoredTextRepository({required super.core, required super.libraryRoot});
+
+  @override
+  Future<BookReaderInfo> getBookReaderInfo(String documentId) async =>
+      BookReaderInfo(
+        available: false,
+        reason: 'encrypted_pdf',
+        pageCount: 2,
+      );
+
+  @override
+  Future<BookSearchResult> searchBookText(String documentId, String query) async {
+    final raw = core.call('search_book_text', {
+      'documentId': documentId,
+      'query': query,
+      'mode': 'stored_text',
+    });
+    return BookSearchResult.fromJson(raw);
   }
 }
 
@@ -204,26 +242,25 @@ class _FailingVectorRepository extends MeowoRepository {
   _FailingVectorRepository({required super.core, required super.libraryRoot});
 
   @override
-  bool get supportsNativeRgbaRender => false;
-
-  @override
-  Future<Map<int, String>> renderBookPagesSvg(
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
     String documentId,
-    List<int> pageIndexes,
-  ) async {
-    throw MeowoException('storage_failed', 'vector render failed');
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async {
+    throw MeowoException('storage_failed', 'raster render failed');
   }
 }
 
 class _ScrollTestRepository extends MeowoRepository {
   _ScrollTestRepository({required super.core, required super.libraryRoot});
 
-  @override
-  bool get supportsNativeRgbaRender => false;
-
   int saveCalls = 0;
   BookSearchResult? searchResult;
-  final List<List<int>> svgRequests = [];
+  final List<int> rgbaRequests = [];
 
   @override
   int saveDocument(String documentId, SaveBatch batch) {
@@ -232,17 +269,17 @@ class _ScrollTestRepository extends MeowoRepository {
   }
 
   @override
-  Future<Map<int, String>> renderBookPagesSvg(
+  Future<RenderedRgbaBytes?> renderBookPageRgba(
     String documentId,
-    List<int> pageIndexes,
-  ) async {
-    svgRequests.add(List<int>.of(pageIndexes));
-    return {
-      for (final index in pageIndexes)
-        index:
-            '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
-            '<rect width="300" height="400" fill="#e5e5e5"/></svg>',
-    };
+    int pageIndex, {
+    required double scale,
+    int clipX = 0,
+    int clipY = 0,
+    int clipW = 0,
+    int clipH = 0,
+  }) async {
+    rgbaRequests.add(pageIndex);
+    return _syntheticRgba();
   }
 
   @override
@@ -588,35 +625,47 @@ Future<EditorController> _openTestBook(
   bool encryptedFixture = false,
   void Function(File file)? writer,
 }) async {
+  WorkspaceController activeWorkspace = harness.workspace;
   final controller = (await tester.runAsync(() async {
-    final imported = encryptedFixture
-        ? await harness.repository.importBook(
-            'test/fixtures/encrypted.pdf',
-            password: 'secret',
-          )
-        : await harness.repository.importBook(
-            () {
-              final file = File(
-                '${harness.dir.path}/book-${DateTime.now().microsecondsSinceEpoch}.pdf',
-              );
-              if (writer != null) {
-                writer(file);
-              } else if (outline) {
-                _writeOutlinePdf(file);
-              } else {
-                writeTestPdf(file);
-              }
-              return file.path;
-            }(),
-          );
-    await harness.workspace.refresh();
-    await harness.workspace.openDocument(imported.id);
-    final active = harness.workspace.activeTab!;
+    final file = File(
+      '${harness.dir.path}/book-${DateTime.now().microsecondsSinceEpoch}.pdf',
+    );
+    if (writer != null) {
+      writer(file);
+    } else if (outline) {
+      _writeOutlinePdf(file);
+    } else {
+      writeTestPdf(file);
+    }
+    final imported = await harness.repository.importBook(file.path);
+    var status = await harness.repository.getBookIndexStatus(imported.id);
+    while (!status.done) {
+      status = await harness.repository.indexBookPagesStep(
+        imported.id,
+        batchSize: 16,
+      );
+    }
+    if (encryptedFixture) {
+      final lockedRepo = _LockedStoredTextRepository(
+        core: harness.core,
+        libraryRoot: harness.dir.path,
+      );
+      activeWorkspace = WorkspaceController(repository: lockedRepo);
+      addTearDown(() {
+        activeWorkspace.dispose();
+        lockedRepo.dispose();
+      });
+      await activeWorkspace.initialize();
+    } else {
+      await activeWorkspace.refresh();
+    }
+    await activeWorkspace.openDocument(imported.id);
+    final active = activeWorkspace.activeTab!;
     await active.loadReaderInfo();
     await active.loadCurrentPageReaderData();
     return active;
   }))!;
-  await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+  await tester.pumpWidget(MeowoApp(workspace: activeWorkspace));
   await tester.pumpAndSettle();
   return controller;
 }
@@ -2555,8 +2604,8 @@ void main() {
     final repo = _ControlledVectorRepository(core: harness.core, libraryRoot: harness.dir.path);
     final workspace = WorkspaceController(repository: repo);
     addTearDown(workspace.dispose);
-    final vectorCompleter = Completer<Map<int, String>>();
-    repo.vectorCompleter = vectorCompleter;
+    final rasterCompleter = Completer<RenderedRgbaBytes?>();
+    repo.rasterCompleter = rasterCompleter;
     await tester.runAsync(() async {
       await workspace.initialize();
       final file = File('${harness.dir.path}/static-book.pdf');
@@ -2574,7 +2623,7 @@ void main() {
     await tester.pumpAndSettle();
     final controller = workspace.activeTab!;
     final state = tester.state<CanvasViewState>(find.byType(CanvasView));
-    expect(controller.currentVector, isNull);
+    expect(controller.currentRaster, isNull);
     final initialRecords = state.staticPictureRecordCount;
     expect(initialRecords, greaterThan(0));
     expect(state.debugStaticSceneKeyWouldMatch(), isTrue);
@@ -2597,28 +2646,23 @@ void main() {
       ),
       isFalse,
     );
-    expect(state.debugStaticSceneKeyWouldMatch(vector: null), isTrue);
+    expect(state.debugStaticSceneKeyWouldMatch(raster: null), isTrue);
     expect(state.debugStaticSceneKeyWouldMatch(imageTokens: const ['asset:1']), isFalse);
 
-    vectorCompleter.complete({
-      0: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
-          '<rect width="300" height="400" fill="#dddddd"/></svg>',
-    });
-    repo.vectorCompleter = null;
-    await _pumpUntil(tester, () => controller.currentVector != null);
+    rasterCompleter.complete(_syntheticRgba());
+    repo.rasterCompleter = null;
+    await _pumpUntil(tester, () => controller.currentRaster != null);
     await tester.pumpAndSettle();
     expect(state.staticPictureRecordCount, greaterThan(initialRecords));
-    expect(state.debugStaticSceneKeyWouldMatch(vector: null), isFalse);
-    expect(state.debugStaticSceneKeyWouldMatch(vector: controller.currentVector), isTrue);
-    final otherVector = await tester.runAsync(
-      () => loadBookVectorPage(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50">'
-        '<circle cx="25" cy="25" r="20" fill="#ff0000"/></svg>',
-      ),
-    );
-    expect(otherVector, isNotNull);
-    expect(state.debugStaticSceneKeyWouldMatch(vector: otherVector), isFalse);
-    otherVector!.dispose();
+    expect(state.debugStaticSceneKeyWouldMatch(raster: null), isFalse);
+    expect(state.debugStaticSceneKeyWouldMatch(raster: controller.currentRaster), isTrue);
+    final otherRaster = await tester.runAsync(() async {
+      final img = await decodeRgbaImage(Uint8List(16), 2, 2);
+      return BookRasterCache.wrap(img, const Size(50, 50), 1.0);
+    });
+    expect(otherRaster, isNotNull);
+    expect(state.debugStaticSceneKeyWouldMatch(raster: otherRaster), isFalse);
+    otherRaster!.dispose();
 
     final beforeMeta = state.staticPictureRecordCount;
     controller.applyExternalMeta(title: 'Renamed Book', updatedAt: 424242);
@@ -2645,7 +2689,7 @@ void main() {
             document: controller.meta,
             page: page,
             images: lease.images,
-            vector: controller.currentVector,
+            raster: controller.currentRaster,
             pixelRatio: 1,
           );
         } finally {
@@ -2654,6 +2698,31 @@ void main() {
       }))!;
     }
 
+    // Add a real image element to page 0 so debugImageTokens exercises image
+    // cache invalidation (vNext books render via RGBA without PNG snapshots).
+    await tester.runAsync(() async {
+      final png = File('${harness.dir.path}/scene-key-img.png')
+        ..writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+          ),
+        );
+      final imgAsset = await repo.addAssetFromFile(
+        controller.documentId,
+        png.path,
+        name: 'scene-key-img.png',
+        mime: 'image/png',
+        kind: 'image',
+      );
+      controller.addImageElement(
+        assetId: imgAsset.id,
+        aspectRatio: 1.0,
+        center: const Offset(100, 100),
+        infinite: false,
+      );
+      await controller.flush();
+    });
+    await tester.pumpAndSettle();
     final tokensBeforeImage = state.debugImageTokens;
     final recordsBeforeImage = state.staticPictureRecordCount;
     await tester.runAsync(() => controller.loadImagesForPage(controller.page!));
@@ -3052,8 +3121,8 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
-          controller.readerVectorForPage(controller.pages[1].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[1].id) != null &&
           controller.debugReaderVectorInFlight == 0 &&
           assetsIdle(),
     );
@@ -3413,6 +3482,13 @@ void main() {
       final file = File('${harness.dir.path}/readonly-scroll.pdf');
       _writeOutlinePdf(file);
       final imported = await harness.repository.importBook(file.path);
+      var status = await harness.repository.getBookIndexStatus(imported.id);
+      while (!status.done) {
+        status = await harness.repository.indexBookPagesStep(
+          imported.id,
+          batchSize: 16,
+        );
+      }
       return imported.id;
     }))!;
     final second = await _openReadOnlyCopy(tester, harness, docId);
@@ -3696,8 +3772,8 @@ void main() {
       core: harness.core,
       libraryRoot: harness.dir.path,
     );
-    final completer = Completer<Map<int, String>>();
-    repo.vectorCompleter = completer;
+    final completer = Completer<RenderedRgbaBytes?>();
+    repo.rasterCompleter = completer;
     final controller = await _openBookWithRepository(
       tester,
       harness,
@@ -3717,18 +3793,16 @@ void main() {
               .evaluate()
               .isNotEmpty,
     );
-    expect(controller.readerVectorForPage(page0Id), isNull);
+    expect(controller.readerRasterForPage(page0Id), isNull);
     expect(find.byKey(const ValueKey('meowo-canvas')), findsNothing);
     final recordsBefore = state.debugStaticPictureRecordCount;
-    completer.complete({
-      for (var i = 0; i < 3; i++)
-        i: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">'
-            '<rect width="300" height="400" fill="#dddddd"/></svg>',
-    });
-    repo.vectorCompleter = null;
+    completer.complete(_syntheticRgba());
+    repo.rasterCompleter = null;
     await _pumpUntil(
       tester,
-      () => controller.readerVectorForPage(page0Id) != null,
+      () =>
+          controller.debugReaderVectorInFlight == 0 &&
+          controller.readerRasterForPage(page0Id) != null,
     );
     await tester.pumpAndSettle();
     expect(state.debugStaticPictureRecordCount, greaterThan(recordsBefore));
@@ -3755,7 +3829,7 @@ void main() {
     await _enableScrollLayout(tester);
     await tester.pumpAndSettle();
     final failPage0 = failController.pages[0].id;
-    expect(failController.readerVectorForPage(failPage0), isNull);
+    expect(failController.readerRasterForPage(failPage0), isNull);
     expect(failController.debugReaderScrollVectorUnavailable(failPage0), isTrue);
     expect(
       find.byKey(
@@ -4177,13 +4251,13 @@ void main() {
     await controller.goToPage(1);
     await tester.pumpAndSettle();
     expect(controller.pageIndex, 1);
-    expect(controller.currentVector, isNull);
+    expect(controller.currentRaster, isNull);
     await tester.tap(find.byKey(const ValueKey('reader-annotate')));
     await tester.pumpAndSettle();
     expect(controller.readerMode, isFalse);
     expect(controller.pageIndex, 1);
     expect(find.byType(CanvasView), findsOneWidget);
-    await _pumpUntil(tester, () => controller.currentVector != null);
+    await _pumpUntil(tester, () => controller.currentRaster != null);
     expect(controller.debugReaderPagedVectorActiveCount, greaterThanOrEqualTo(1));
     expect(controller.debugReaderScrollVectorActiveCount, 0);
     expect(tester.takeException(), isNull);
@@ -4304,15 +4378,60 @@ void main() {
     _setSurface(tester, const Size(800, 900));
     final harness = (await tester.runAsync(createHarness))!;
     addTearDown(() async => harness.dispose());
-    final controller = await _openTestBook(
-      tester,
-      harness,
-      encryptedFixture: true,
+    // Import book and attach two distinct image assets onto pages 0 and 1
+    // BEFORE opening so both pages carry real ImageElements in scroll view.
+    final basePng = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
     );
-    final assetIds = [
-      for (final page in controller.pages)
-        if (page.sourceAssetId != null) page.sourceAssetId!,
-    ];
+    final setup = (await tester.runAsync(() async {
+      final pdf = File('${harness.dir.path}/scroll-union.pdf');
+      writeTestPdf(pdf);
+      final imported = await harness.repository.importBook(pdf.path);
+      final opened = harness.repository.openDocument(imported.id);
+      final ids = <String>[];
+      for (var i = 0; i < 2; i++) {
+        final png = File('${harness.dir.path}/scroll-asset-$i.png')
+          ..writeAsBytesSync([...basePng, 0x00, i]);
+        final asset = await harness.repository.addAssetFromFile(
+          imported.id,
+          png.path,
+          name: 'scroll-asset-$i.png',
+          mime: 'image/png',
+          kind: 'image',
+        );
+        ids.add(asset.id);
+        final page = harness.repository.getPage(
+          imported.id,
+          pageId: opened.pages[i].id,
+        );
+        harness.repository.saveDocument(
+          imported.id,
+          SaveBatch()
+            ..upsertElement(
+              page.layers.first.id,
+              0,
+              ImageElement(
+                id: 'img-$i',
+                x: 20,
+                y: 20,
+                w: 40,
+                h: 40,
+                assetId: asset.id,
+              ),
+            ),
+        );
+      }
+      await harness.workspace.refresh();
+      await harness.workspace.openDocument(imported.id);
+      final active = harness.workspace.activeTab!;
+      await active.loadReaderInfo();
+      await active.loadCurrentPageReaderData();
+      return (controller: active, assetIds: ids);
+    }))!;
+    await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+    await tester.pumpAndSettle();
+    final controller = setup.controller;
+    final assetIds = setup.assetIds;
     expect(controller.pages.length, 2);
     expect(assetIds.length, 2);
     await _enableScrollLayout(tester);
@@ -4372,7 +4491,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -4534,7 +4653,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -4834,7 +4953,7 @@ void main() {
             (page) =>
                 controller.peekReaderPage(controller.pages.indexOf(page)) !=
                     null &&
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5029,7 +5148,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5188,7 +5307,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -5287,7 +5406,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5378,7 +5497,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -5454,7 +5573,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -5532,7 +5651,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5762,7 +5881,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5911,7 +6030,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -5965,7 +6084,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -6024,7 +6143,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -6215,7 +6334,7 @@ void main() {
           controller.pages.every(
             (page) =>
                 controller.readerRasterForPage(page.id) != null ||
-                controller.readerVectorForPage(page.id) != null,
+                controller.readerRasterForPage(page.id) != null,
           ) &&
           controller.debugReaderVectorInFlight == 0,
     );
@@ -6248,7 +6367,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -6283,7 +6402,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
-          controller.readerVectorForPage(controller.pages[0].id) != null &&
+          controller.readerRasterForPage(controller.pages[0].id) != null &&
           controller.debugReaderVectorInFlight == 0,
     );
     await tester.pumpAndSettle();
@@ -7693,7 +7812,7 @@ void main() {
       writer: writeTestPdf,
     );
     final state = tester.state<CanvasViewState>(find.byType(CanvasView));
-    await _pumpUntil(tester, () => controller.currentVector != null);
+    await _pumpUntil(tester, () => controller.currentRaster != null);
     await tester.pumpAndSettle();
     final canvas = find.byKey(const ValueKey('meowo-canvas'));
     final canvasCenter = tester.getSize(canvas).center(Offset.zero);
@@ -7875,7 +7994,7 @@ void main() {
     final controller = second.controller;
     final repo = second.repository;
     final l10n = l10nOf(tester);
-    await _pumpUntil(tester, () => controller.currentVector != null);
+    await _pumpUntil(tester, () => controller.currentRaster != null);
     await tester.pumpAndSettle();
     expect(controller.readOnly, isTrue);
     expect(controller.readerMode, isTrue);

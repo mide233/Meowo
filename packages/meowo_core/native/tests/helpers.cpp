@@ -297,6 +297,151 @@ void modify_book_json(const fs::path& db_path,
   sqlite3_close(db);
 }
 
+void expect_blob_matches_file(const fs::path& workspace_root,
+                              const std::string& sha256,
+                              const fs::path& source_path) {
+  ASSERT_EQ(sha256.size(), 64u);
+  const fs::path blob_path = workspace_root / "blobs" / sha256.substr(0, 2) / sha256;
+  ASSERT_TRUE(fs::exists(blob_path)) << blob_path;
+
+  std::error_code ec;
+  const auto source_size = fs::file_size(source_path, ec);
+  ASSERT_FALSE(ec);
+  const auto blob_size = fs::file_size(blob_path, ec);
+  ASSERT_FALSE(ec);
+  EXPECT_EQ(source_size, blob_size);
+
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((workspace_root / "workspace.sqlite").string().c_str(),
+                            &db, SQLITE_OPEN_READONLY, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT size FROM blobs WHERE sha256=?;", -1,
+                               &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, sha256.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int64(stmt, 0), static_cast<sqlite3_int64>(source_size));
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+
+  std::ifstream left(blob_path, std::ios::binary);
+  std::ifstream right(source_path, std::ios::binary);
+  ASSERT_TRUE(left);
+  ASSERT_TRUE(right);
+  std::vector<char> lb(256 * 1024), rb(256 * 1024);
+  int64_t offset = 0;
+  while (left && right) {
+    left.read(lb.data(), static_cast<std::streamsize>(lb.size()));
+    right.read(rb.data(), static_cast<std::streamsize>(rb.size()));
+    const auto ln = left.gcount();
+    ASSERT_EQ(ln, right.gcount());
+    if (ln > 0) {
+      ASSERT_EQ(std::memcmp(lb.data(), rb.data(), static_cast<size_t>(ln)), 0)
+          << "blob bytes differ at offset " << offset;
+      offset += static_cast<int64_t>(ln);
+    }
+  }
+  EXPECT_EQ(offset, static_cast<int64_t>(source_size));
+}
+
+void set_blob_size_metadata(const fs::path& workspace_root,
+                            const std::string& sha256, int64_t size) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((workspace_root / "workspace.sqlite").string().c_str(),
+                            &db, SQLITE_OPEN_READWRITE, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db, "UPDATE blobs SET size=? WHERE sha256=?;", -1,
+                               &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_int64(stmt, 1, size);
+  sqlite3_bind_text(stmt, 2, sha256.c_str(), -1, SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  EXPECT_EQ(sqlite3_changes(db), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+}
+
+void exec_workspace_sql(const fs::path& workspace_root, const std::string& sql) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open((workspace_root / "workspace.sqlite").string().c_str(), &db),
+            SQLITE_OK);
+  char* error = nullptr;
+  const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error);
+  const std::string message = error ? error : "";
+  sqlite3_free(error);
+  sqlite3_close(db);
+  ASSERT_EQ(rc, SQLITE_OK) << message;
+}
+
+void set_book_metadata(const fs::path& workspace_root,
+                       const std::string& doc_id,
+                       const std::string& original_title,
+                       const std::string& author,
+                       int64_t page_count) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((workspace_root / "workspace.sqlite").string().c_str(),
+                            &db, SQLITE_OPEN_READWRITE, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  if (page_count >= 0) {
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db,
+                  "UPDATE documents SET original_title=?, author=?, page_count=? "
+                  "WHERE id=?;",
+                  -1, &stmt, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, original_title.data(),
+                      static_cast<int>(original_title.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, author.data(),
+                      static_cast<int>(author.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 3, page_count);
+    sqlite3_bind_text(stmt, 4, doc_id.c_str(), -1, SQLITE_TRANSIENT);
+  } else {
+    ASSERT_EQ(sqlite3_prepare_v2(
+                  db,
+                  "UPDATE documents SET original_title=?, author=? WHERE id=?;",
+                  -1, &stmt, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, original_title.data(),
+                      static_cast<int>(original_title.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, author.data(),
+                      static_cast<int>(author.size()), SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, doc_id.c_str(), -1, SQLITE_TRANSIENT);
+  }
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  EXPECT_EQ(sqlite3_changes(db), 1);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+}
+
+void set_book_page_text(const fs::path& workspace_root,
+                        const std::string& doc_id,
+                        int page_index,
+                        const std::string& text) {
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open_v2((workspace_root / "workspace.sqlite").string().c_str(),
+                            &db, SQLITE_OPEN_READWRITE, nullptr),
+            SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(
+                db,
+                "INSERT INTO book_page_texts(document_id, page_index, text_content) "
+                "VALUES(?, ?, ?) "
+                "ON CONFLICT(document_id, page_index) DO UPDATE SET "
+                "text_content=excluded.text_content;",
+                -1, &stmt, nullptr),
+            SQLITE_OK);
+  sqlite3_bind_text(stmt, 1, doc_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int(stmt, 2, page_index);
+  sqlite3_bind_text(stmt, 3, text.data(), static_cast<int>(text.size()),
+                    SQLITE_TRANSIENT);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
+}
+
 std::string fixture_path(const std::string& name) {
   return std::string(MEOWO_TEST_FIXTURES_DIR) + "/" + name;
 }

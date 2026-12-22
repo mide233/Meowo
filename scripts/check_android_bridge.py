@@ -110,7 +110,7 @@ def check_method_channel_contract() -> None:
         require(f"'{method}'" in dart, f"export_target.dart missing MethodChannel method {method}")
     require('CHANNEL_NAME = "app.meowo/files"' in kotlin, "MainActivity channel name changed")
     require("MethodChannel('app.meowo/files')" in dart, "Dart channel name changed")
-    require("Executors.newCachedThreadPool()" in kotlin, "MainActivity must copy/stream off the main thread")
+    require("Executors.newFixedThreadPool(" in kotlin, "MainActivity must copy/stream off the main thread on a bounded pool")
     require("ByteArray(1024 * 1024)" in kotlin, "stream buffer must be 1 MiB")
     require("cancelCopy" in kotlin and "deleteDocumentBlocking" in kotlin,
             "MainActivity must implement copy cancellation and SAF deletion")

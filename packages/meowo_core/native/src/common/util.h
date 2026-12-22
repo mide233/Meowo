@@ -14,11 +14,10 @@ namespace meowo {
 using json = nlohmann::json;
 
 constexpr int32_t kApplicationId = 0x4D454F57;  // "MEOW"
-constexpr const char* kCoreVersion = "1.0.0-alpha.24";
-constexpr int kDocumentSchemaVersion = 3;
-constexpr int kWorkspaceSchemaVersion = 3;
-constexpr int64_t kMaxAssetBytes = 512ll * 1024ll * 1024ll;
-constexpr int64_t kMaxVectorSourceBytes = 128ll * 1024ll * 1024ll;
+constexpr const char* kCoreVersion = "1.0.0-alpha.25";
+constexpr int kDocumentSchemaVersion = 4;
+constexpr int kWorkspaceSchemaVersion = 4;
+constexpr int64_t kMaxAssetBytes = 256ll * 1024ll * 1024ll;
 constexpr size_t kAssetCopyChunkBytes = 1024ull * 1024ull;
 
 int64_t now_ms();

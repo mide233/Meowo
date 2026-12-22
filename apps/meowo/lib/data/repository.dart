@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:isolate';
 
 import '../core/errors.dart';
 import '../core/meowo_core.dart';
 import '../core/models.dart';
+import 'db_worker.dart';
 import 'export_models.dart';
 import 'packed_codec.dart';
 import 'render_worker.dart';
@@ -299,33 +299,41 @@ class MeowoRepository {
 
   bool? _readOnly;
   NativeRenderWorker? _renderWorker;
+  NativeDbWorker? _dbWorker;
 
   /// Whether the workspace handle was opened read-only because another
   /// instance holds the library lock.
   bool get readOnly => _readOnly ??= workspaceInfo().readOnly;
 
   /// Whether this repository supports direct native MuPDF RGBA page/tile
-  /// rendering via [renderBookPageRgba]. Real workspaces return true; legacy
-  /// SVG-mock test repositories may override to false.
+  /// rendering via [renderBookPageRgba].
   bool get supportsNativeRgbaRender => true;
 
   NativeRenderWorker _ensureRenderWorker() =>
       _renderWorker ??= NativeRenderWorker(libraryRoot: libraryRoot);
 
-  /// Releases the persistent native render worker isolate and its cached MuPDF
-  /// sessions. Safe to call multiple times.
+  NativeDbWorker _ensureDbWorker() =>
+      _dbWorker ??= NativeDbWorker(libraryRoot: libraryRoot);
+
+  /// Releases the persistent native render and DB worker isolates and their
+  /// cached handles. Safe to call multiple times.
   void dispose() {
     _renderWorker?.dispose();
     _renderWorker = null;
+    _dbWorker?.dispose();
+    _dbWorker = null;
   }
 
-  /// Shuts down any persistent background render isolate so no cached SQLite or
+  /// Shuts down any persistent background workers so no cached SQLite or
   /// MuPDF handles remain attached to pre-restore files before a workspace
-  /// backup swap. A fresh worker is spawned lazily on the next render.
+  /// backup swap. Fresh workers are spawned lazily on the next call.
   Future<void> resetRenderWorker() async {
-    final w = _renderWorker;
+    final rw = _renderWorker;
     _renderWorker = null;
-    w?.dispose();
+    rw?.dispose();
+    final dw = _dbWorker;
+    _dbWorker = null;
+    dw?.dispose();
     // Yield a microtask so isolate termination propagates cleanly.
     await Future<void>.delayed(Duration.zero);
   }
@@ -336,7 +344,14 @@ class MeowoRepository {
     'import_book',
     'import_document',
     'import_markdown',
+    'index_book_pages_step',
+    'upsert_epub_annotation',
+    'delete_epub_annotation',
+    'bake_epub_to_pdf',
+    'gc_blobs',
+    'evict_blobs_lru',
     'optimize_workspace',
+    'sync_apply_delta',
   };
 
   Map<String, dynamic> _call(String op, [Map<String, dynamic>? args]) =>
@@ -357,34 +372,7 @@ class MeowoRepository {
         'The library is open read-only in another instance',
       );
     }
-    final root = libraryRoot;
-    final outcome = await Isolate.run(() async {
-      MeowoCore? worker;
-      try {
-        worker = await MeowoCore.open(root, acquireLock: false);
-        final result = worker.call(op, args);
-        return <String, dynamic>{'ok': true, 'result': result};
-      } on MeowoException catch (e) {
-        return <String, dynamic>{'ok': false, 'code': e.code, 'message': e.message};
-      } catch (error) {
-        return <String, dynamic>{
-          'ok': false,
-          'code': 'internal_error',
-          'message': error.toString(),
-        };
-      } finally {
-        worker?.close();
-      }
-    });
-    if (outcome['ok'] != true) {
-      throw MeowoException(
-        outcome['code'] as String? ?? 'internal_error',
-        outcome['message'] as String? ?? 'Background operation failed.',
-      );
-    }
-    final result = outcome['result'];
-    if (result is Map) return result.cast<String, dynamic>();
-    return <String, dynamic>{};
+    return _ensureDbWorker().invoke(op, args);
   }
 
   WorkspaceInfo workspaceInfo() => WorkspaceInfo.fromJson(_call('workspace_info'));
@@ -852,21 +840,140 @@ class MeowoRepository {
     await _renderWorker?.evictBookSession(documentId);
   }
 
-  Future<Map<int, String>> renderBookPagesSvg(String documentId, List<int> pageIndexes) async {
-    if (pageIndexes.isEmpty) return const {};
-    final result = await _worker('render_book_pages_svg', {
+  /// Unlocks an encrypted PDF in both the persistent render worker and DB
+  /// worker sessions (password lives in RAM only).
+  Future<void> unlockBookSession(String documentId, String password) async {
+    await _ensureRenderWorker().invoke('unlock_book_session', {
       'documentId': documentId,
-      'pageIndexes': pageIndexes,
+      'password': password,
     });
-    final pages = <int, String>{};
-    for (final raw in asList(result['pages'])) {
-      final entry = asMap(raw);
-      final index = readNullableInt(entry['index']);
-      final svg = readNullableString(entry['svg']);
-      if (index != null && svg != null) pages[index] = svg;
-    }
-    return pages;
+    await _worker('unlock_book_session', {
+      'documentId': documentId,
+      'password': password,
+    });
   }
+
+  /// Advances incremental background full-text indexing for a book.
+  Future<BookIndexStatus> indexBookPagesStep(
+    String documentId, {
+    int batchSize = 16,
+  }) async {
+    final result = await _worker('index_book_pages_step', {
+      'documentId': documentId,
+      'batchSize': batchSize,
+    });
+    return _parseResponse(
+      'index_book_pages_step',
+      () => BookIndexStatus.fromJson(result),
+    );
+  }
+
+  Future<BookIndexStatus> getBookIndexStatus(String documentId) async {
+    final result = await _worker('get_book_index_status', {
+      'documentId': documentId,
+    });
+    return _parseResponse(
+      'get_book_index_status',
+      () => BookIndexStatus.fromJson(result),
+    );
+  }
+
+  /// Streams a 1:1 byte-identical copy of the original imported PDF/EPUB.
+  Future<ExportDocumentResult> exportOriginalBook(
+    String documentId,
+    String targetPath, {
+    bool overwrite = false,
+  }) async {
+    final result = await _worker('export_original_book', {
+      'documentId': documentId,
+      'targetPath': targetPath,
+      'overwrite': overwrite,
+    });
+    final path = readString(result['path']);
+    final size = readInt(result['size'], -1);
+    if (path.isEmpty || size < 0) {
+      throw MeowoException('bad_core', 'Invalid export_original_book response');
+    }
+    return (path: path, size: size);
+  }
+
+  Future<List<EpubAnnotationModel>> listEpubAnnotations(
+    String documentId,
+  ) async {
+    final result = await _worker('list_epub_annotations', {
+      'documentId': documentId,
+    });
+    return asList(result['annotations'])
+        .map((raw) => EpubAnnotationModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+  }
+
+  Future<EpubAnnotationModel> upsertEpubAnnotation(
+    EpubAnnotationModel annotation,
+  ) async {
+    final result = await _worker('upsert_epub_annotation', annotation.toJson());
+    return EpubAnnotationModel.fromJson(asMap(result['annotation']));
+  }
+
+  Future<void> deleteEpubAnnotation(String id) async {
+    await _worker('delete_epub_annotation', {'id': id});
+  }
+
+  /// Bakes an EPUB into a new fixed-layout PDF book document for full ink
+  /// annotation & lossless PDF export.
+  Future<ImportResult> bakeEpubToPdf(
+    String documentId, {
+    double width = 595.28,
+    double height = 841.89,
+    double fontSize = 14.0,
+    String? title,
+    String? folderId,
+  }) async {
+    final result = await _worker('bake_epub_to_pdf', {
+      'documentId': documentId,
+      'width': width,
+      'height': height,
+      'fontSize': fontSize,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (folderId != null && folderId.isNotEmpty) 'folderId': folderId,
+    });
+    return ImportResult.fromJson(result);
+  }
+
+  /// Batched workspace startup snapshot (info + folders + documents + settings).
+  Future<Map<String, dynamic>> workspaceBootstrapAsync({
+    String sort = 'updated',
+  }) => _worker('workspace_bootstrap', {'sort': sort});
+
+  /// Native read-only query harvesting Markdown `- [ ]`/`- [x]` tasks from the
+  /// `embedded_tasks` index without touching `last_opened_at` or opening docs.
+  Future<List<Map<String, dynamic>>> harvestEmbeddedTasksAsync({
+    bool includeCompleted = true,
+    int limit = 200,
+  }) async {
+    final result = await _worker('harvest_embedded_tasks', {
+      'includeCompleted': includeCompleted,
+      'limit': limit,
+    });
+    return asList(result['items'] ?? result['tasks'])
+        .map(asMap)
+        .toList(growable: false);
+  }
+
+  Future<Map<String, dynamic>> gcBlobsAsync() => _worker('gc_blobs', {});
+
+  Future<Map<String, dynamic>> evictBlobsLruAsync({int budgetBytes = 512 * 1024 * 1024}) =>
+      _worker('evict_blobs_lru', {'budgetBytes': budgetBytes});
+
+  Future<Map<String, dynamic>> syncPackDeltaAsync({
+    int sinceSeq = 0,
+    int limit = 500,
+  }) => _worker('sync_pack_delta', {'sinceSeq': sinceSeq, 'limit': limit});
+
+  Future<Map<String, dynamic>> syncApplyDeltaAsync(Map<String, dynamic> delta) =>
+      _worker('sync_apply_delta', {'delta': delta});
+
+  Future<Map<String, dynamic>> syncStatusAsync() => _worker('sync_status', {});
 
   Future<BookReaderInfo> getBookReaderInfo(String documentId) async {
     final result = await _worker('get_book_reader_info', {'documentId': documentId});
@@ -933,7 +1040,7 @@ class MeowoRepository {
     required String progressPath,
     required String cancelPath,
     bool overwrite = false,
-    bool preserveTextLayer = false,
+    bool preserveTextLayer = true,
     StudyTapeExportMode studyTapeMode = StudyTapeExportMode.covered,
     Map<String, dynamic>? region,
   }) async {

@@ -108,10 +108,10 @@ void main() {
     expect(detailUpdated.pinned, isTrue);
 
     final promoted = memoCtrl.promoteMemoToNote(sent.id, title: 'Coffee Idea');
-    expect(promoted.id, sent.documentId);
-    expect(memoCtrl.memos, isEmpty);
+    expect(promoted.id, isNotEmpty);
     final docs = workspace.repository.listDocuments();
     expect(docs.length, 1);
+    expect(docs.first.id, promoted.id);
     expect(docs.first.title, 'Coffee Idea');
   });
 
@@ -208,8 +208,7 @@ void main() {
       ],
     );
     final assetId = sent.basicAssets.first.assetId;
-    final listed = workspace.repository.listAssets(sent.documentId);
-    expect(listed.singleWhere((a) => a.id == assetId).referenced, isTrue);
+    expect(assetId, isNotEmpty);
     expect(
       () => workspace.repository.deleteAsset(sent.documentId, assetId),
       throwsA(

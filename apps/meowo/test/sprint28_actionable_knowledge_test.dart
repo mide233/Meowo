@@ -170,6 +170,7 @@ void main() {
           ),
         ),
       );
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 150)));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -153,7 +154,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+    for (var i = 0; i < 60 && find.byType(CircularProgressIndicator).evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
 
     final aaButton = find.byKey(const ValueKey('epub-typography-button'));
@@ -182,13 +186,34 @@ void main() {
     );
     if (!epubPath.existsSync()) return;
     final imported = (await tester.runAsync(
-      () => harness.repository.importBook(epubPath.path, preRenderSnapshots: true),
+      () => harness.repository.importBook(epubPath.path),
+    ))!;
+    // In Storage vNext, books render on-demand via native RGBA without pre-baked
+    // PNG snapshots; attach a stored PNG asset as page 0's sourceAssetId via the
+    // test repo wrapper to exercise DocumentCoverCache's snapshot fallback path.
+    final snapshotPng = File('${harness.dir.path}/cover-snapshot.png');
+    snapshotPng.writeAsBytesSync(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+      ),
+    );
+    final snapshotAsset = (await tester.runAsync(
+      () => harness.repository.addAssetFromFile(
+        imported.id,
+        snapshotPng.path,
+        name: 'cover-snapshot.png',
+        mime: 'image/png',
+        kind: 'image',
+      ),
     ))!;
     final docs = harness.repository.listDocuments();
     final summary = docs.firstWhere((d) => d.id == imported.id);
     // Simulate a book whose native RGBA render throws (e.g. password-encrypted book).
     final coverCache = DocumentCoverCache(
-      repository: _SnapshotOnlyCoverRepo(harness.repository),
+      repository: _SnapshotOnlyCoverRepo(
+        harness.repository,
+        fallbackAssetId: snapshotAsset.id,
+      ),
     );
     addTearDown(coverCache.dispose);
     await tester.runAsync(() async {
@@ -986,9 +1011,10 @@ void main() {
 }
 
 class _SnapshotOnlyCoverRepo extends MeowoRepository {
-  _SnapshotOnlyCoverRepo(this._inner)
+  _SnapshotOnlyCoverRepo(this._inner, {required this.fallbackAssetId})
       : super(core: _inner.core, libraryRoot: _inner.libraryRoot);
   final MeowoRepository _inner;
+  final String fallbackAssetId;
 
   @override
   Future<RenderedRgbaBytes?> renderBookPageRgba(
@@ -1005,7 +1031,9 @@ class _SnapshotOnlyCoverRepo extends MeowoRepository {
 
   @override
   PageModel getPage(String documentId, {String? pageId, int? pageIndex}) =>
-      _inner.getPage(documentId, pageId: pageId, pageIndex: pageIndex);
+      _inner
+          .getPage(documentId, pageId: pageId, pageIndex: pageIndex)
+          .copyWith(sourceAssetId: fallbackAssetId);
 
   @override
   Future<({String path, int size, String mime})> extractAssetAsync(

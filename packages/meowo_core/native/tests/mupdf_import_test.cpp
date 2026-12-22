@@ -156,19 +156,16 @@ TEST(MupdfImport, OwnerOnlyEncryptedPdfOpensFreelyWithLazyAndVectorSupport) {
   const json opened = core.call({{"op", "open_document"}, {"id", id}});
   const json& book = opened["document"]["book"];
   EXPECT_EQ(book["encrypted"], false);
-  EXPECT_EQ(book["vector"], "svg");
-  EXPECT_EQ(book["renderMode"], "native_lazy");
+  EXPECT_EQ(book["vector"], "rgba");
 
-  const json rendered = core.call({{"op", "render_book_pages_svg"},
-                                   {"documentId", id},
-                                   {"pageIndexes", json::array({0})}});
-  ASSERT_EQ(rendered["pages"].size(), 1u);
-  EXPECT_TRUE(rendered["failures"].empty());
-
-  const auto svg_pages =
-      meowo::render_pdf_pages_svg_from_path(owner_locked.string(), {0});
-  ASSERT_EQ(svg_pages.size(), 1u);
-  EXPECT_TRUE(svg_pages[0].ok);
+  int32_t w = 0, h = 0, stride = 0;
+  char* rerr = nullptr;
+  uint8_t* rgba = meowo_render_book_page_rgba(
+      core.handle(), id.c_str(), 0, 1.5, 0, 0, 0, 0, &w, &h, &stride, &rerr);
+  ASSERT_NE(rgba, nullptr) << (rerr ? rerr : "");
+  EXPECT_GT(w, 0);
+  EXPECT_GT(h, 0);
+  meowo_buffer_free(rgba);
 
   const fs::path target = temp / "owner-only-out.pdf";
   const json exported = core.call({{"op", "export_pdf"},
@@ -180,24 +177,16 @@ TEST(MupdfImport, OwnerOnlyEncryptedPdfOpensFreelyWithLazyAndVectorSupport) {
   EXPECT_TRUE(fs::exists(target));
 }
 
-TEST(MupdfImport, RendersIntoUnicodeOutputDirectory) {
+TEST(MupdfImport, InspectsUnicodeSourcePathInstantly) {
   TempDir temp;
   const fs::path source = temp / "向量 源文件.pdf";
   write_vector_pdf(source);
-  const fs::path output_dir = temp / "输出 目录";
-  fs::create_directories(output_dir);
-  const fs::path progress = temp / "进度 进度.json";
 
-  const meowo::MuPdfResult result =
-      meowo::render_with_mupdf(source.string(), output_dir.string(), "", 0,
-                               progress.string());
+  const meowo::MuPdfInstantInspect result =
+      meowo::inspect_book_instant(source.string(), "", 0);
   ASSERT_TRUE(result.ok) << result.error;
   EXPECT_EQ(result.pageCount, 2);
   ASSERT_EQ(result.pages.size(), 2u);
-  EXPECT_TRUE(fs::exists(output_dir / "page-0001.png"));
-  EXPECT_TRUE(fs::exists(output_dir / "page-0002.png"));
-  EXPECT_TRUE(fs::exists(output_dir / "page-0001.txt"));
-  EXPECT_TRUE(fs::exists(progress));
 }
 
 #endif

@@ -188,6 +188,8 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error) {
       meowo::set_error(error, meowo::error_json("internal_error", "Unknown native error"));
       return nullptr;
     }
+    // Release request DOM before serializing response to reduce peak RSS.
+    parsed = nlohmann::json();
 
     std::string output;
     try {
@@ -202,6 +204,7 @@ char* meowo_invoke(uint64_t handle, const char* request, char** error) {
       meowo::set_error(error, meowo::error_json("internal_error", "Unable to serialize response"));
       return nullptr;
     }
+    result = nlohmann::json();
     char* text = static_cast<char*>(std::malloc(output.size() + 1));
     if (!text) {
       meowo::set_error(error, meowo::error_json("out_of_memory", "Out of memory"));

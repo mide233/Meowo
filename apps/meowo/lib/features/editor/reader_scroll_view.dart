@@ -15,7 +15,6 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'editor_bars.dart';
 import 'editor_controller.dart';
 import 'ink_gestures.dart';

@@ -5,7 +5,8 @@
 #include <string>
 #include <vector>
 
-struct sqlite3;
+struct fz_context;
+struct fz_document;
 
 namespace meowo {
 
@@ -87,42 +88,51 @@ struct MuPdfBookSearchResult {
 };
 
 // Copies a NUL-terminated string into at most |maxBytes| bytes of valid UTF-8.
-// Invalid bytes become U+FFFD, and multi-byte code points are never split or
-// read beyond maxBytes source bytes; the input is never copied in full first.
 std::string sanitize_utf8_bounded(const char* value, size_t maxBytes);
 
-// Reads the document outline of a source PDF. Never attempts a password; an
-// encrypted source returns opened=false with encrypted=true.
-MuPdfReaderInfoResult read_pdf_reader_info(const std::string& pdfPath,
-                                           int pageCount);
-MuPdfReaderInfoResult read_pdf_reader_info_from_blob(sqlite3* db, int64_t rowid,
-                                                     int64_t size,
-                                                     int pageCount);
+// Operates directly on an already-open MuPDF document (shared by
+// BookSessionCache and instant book import — zero duplicate document opens!).
+MuPdfReaderInfoResult read_book_reader_info_doc(fz_context* ctx,
+                                                fz_document* doc,
+                                                int pageCount);
 
-// Extracts structured text lines/chars and links for selected source pages.
-// Quads/rects are already in MuPDF display points (top-left origin) and must
-// not be transformed again.
-MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& pdfPath,
+MuPdfPageReaderBatch read_book_reader_pages_doc(
+    fz_context* ctx, fz_document* doc, const std::vector<int>& pageIndexes,
+    int pageCount);
+
+// When |candidatePages| is non-empty, only scans those page indexes (pre-
+// filtered via SQLite FTS5 / book_page_texts for 10-50x faster book search).
+MuPdfBookSearchResult search_book_text_doc(
+    fz_context* ctx, fz_document* doc, const std::string& query,
+    const std::vector<int>& candidatePages, int pageCount,
+    const std::string& cancelPath);
+
+// Extracts bounded UTF-8 plain text for one source page (used by the
+// background incremental 16-page FTS5 indexer).
+std::string extract_book_page_text_doc(fz_context* ctx, fz_document* doc,
+                                       int pageIndex, size_t maxBytes);
+
+// Path-based convenience wrappers (open directly via fz_open_file with bounded
+// 48 MiB fz_store and optional password).
+MuPdfReaderInfoResult read_pdf_reader_info(const std::string& filePath,
+                                           int pageCount,
+                                           const std::string& password = "",
+                                           const std::string& format = "pdf");
+
+MuPdfPageReaderBatch read_pdf_reader_pages(const std::string& filePath,
                                            const std::vector<int>& pageIndexes,
-                                           int pageCount);
-MuPdfPageReaderBatch read_pdf_reader_pages_from_blob(
-    sqlite3* db, int64_t rowid, int64_t size,
-    const std::vector<int>& pageIndexes, int pageCount);
+                                           int pageCount,
+                                           const std::string& password = "",
+                                           const std::string& format = "pdf");
 
-// Searches all source pages with MuPDF's structured text search semantics.
-// Optional cancelPath follows the cooperative cancel-file convention.
-MuPdfBookSearchResult search_pdf_book_text(const std::string& pdfPath,
+MuPdfBookSearchResult search_pdf_book_text(const std::string& filePath,
                                            const std::string& query,
                                            int pageCount,
-                                           const std::string& cancelPath);
-MuPdfBookSearchResult search_pdf_book_text_from_blob(
-    sqlite3* db, int64_t rowid, int64_t size, const std::string& query,
-    int pageCount, const std::string& cancelPath);
+                                           const std::string& cancelPath,
+                                           const std::string& password = "",
+                                           const std::string& format = "pdf");
 
-// Test-only seam for deterministic stored-text cancellation coverage. It is
-// not part of the C ABI or JSON protocol; null (the default) preserves the
-// filesystem cancelPath behavior. Defined in book_ops.cpp and consulted only
-// while scanning stored text when a non-empty cancelPath is supplied.
+// Test-only seam for deterministic stored-text cancellation coverage.
 enum class StoredSearchCancelPhase { kFold, kMatch };
 using StoredSearchCancelTestHook = bool (*)(StoredSearchCancelPhase phase,
                                             size_t progress);

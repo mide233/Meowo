@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'editor_controller.dart';
 import 'page_painter.dart';
 
@@ -338,10 +337,6 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         (controller.meta.isBook && !page.isNotePage)
         ? controller.readerRasterForPage(page.id)
         : null;
-    final BookVectorPage? vector =
-        (controller.meta.isBook && !page.isNotePage)
-        ? controller.readerVectorForPage(page.id)
-        : null;
     final revealedSnapshot = Set<String>.of(controller.revealedTapeIds);
 
     return GestureDetector(
@@ -404,7 +399,6 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
                 scale: scale,
                 images: _resolveImages(page),
                 raster: raster,
-                vector: vector,
                 readingTheme: controller.readingTheme,
                 paperTone: controller.paperTone,
                 revealedTapeIds: revealedSnapshot,
@@ -529,7 +523,6 @@ class _SpreadPagePainter extends CustomPainter {
     required this.scale,
     required this.images,
     required this.raster,
-    required this.vector,
     required this.readingTheme,
     required this.paperTone,
     required this.revealedTapeIds,
@@ -540,7 +533,6 @@ class _SpreadPagePainter extends CustomPainter {
   final double scale;
   final Map<String, ui.Image> images;
   final BookRasterPage? raster;
-  final BookVectorPage? vector;
   final ReadingTheme readingTheme;
   final PaperTone paperTone;
   final Set<String> revealedTapeIds;
@@ -555,7 +547,6 @@ class _SpreadPagePainter extends CustomPainter {
       page: page,
       images: images,
       raster: raster,
-      vector: vector,
       paintBackground: true,
       paintStrokes: true,
       readingTheme: readingTheme,
@@ -570,7 +561,6 @@ class _SpreadPagePainter extends CustomPainter {
       old.page != page ||
       old.scale != scale ||
       old.raster != raster ||
-      old.vector != vector ||
       old.readingTheme != readingTheme ||
       old.paperTone != paperTone ||
       !setEquals(old.revealedTapeIds, revealedTapeIds) ||

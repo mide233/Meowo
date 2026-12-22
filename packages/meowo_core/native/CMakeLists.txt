@@ -9,11 +9,18 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(ANDROID OR WIN32)
   add_library(meowo_sqlite3 STATIC ../../../third_party/sqlite3/sqlite3.c)
   target_include_directories(meowo_sqlite3 PUBLIC ../../../third_party/sqlite3)
-  target_compile_definitions(meowo_sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION)
+  target_compile_definitions(meowo_sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_ENABLE_FTS5
+    SQLITE_DEFAULT_MEMSTATUS=0
+    SQLITE_USE_ALLOCA
+    SQLITE_LIKE_DOESNT_MATCH_BLOBS)
   set_target_properties(meowo_sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
   set(MEOWO_SQLITE_TARGET meowo_sqlite3)
 else()
   find_package(SQLite3 REQUIRED)
+  find_package(ZLIB REQUIRED)
   set(MEOWO_SQLITE_TARGET SQLite::SQLite3)
 endif()
 
@@ -22,16 +29,22 @@ option(MEOWO_WITH_MUPDF "Render PDF/EPUB with MuPDF" ON)
 set(MEOWO_CORE_SOURCES
   src/core.cpp
   src/workspace.cpp
+  src/workspace_schema.cpp
+  src/blob_store.cpp
+  src/package_io.cpp
+  src/sync_engine.cpp
   src/todo_memo_ops.cpp
   src/book_ops.cpp
   src/book_session_cache.cpp
   src/markdown_export.cpp
   src/vault_backup.cpp
   src/document_store.cpp
-  src/asset_store.cpp
   src/common/platform_fs.cpp
+  src/common/sha256.cpp
   src/common/sqlite.cpp
+  src/common/sync_clock.cpp
   src/common/util.cpp
+  src/common/zip_stream.cpp
 )
 
 add_library(meowo_core SHARED ${MEOWO_CORE_SOURCES})
@@ -87,8 +100,7 @@ if(MEOWO_WITH_MUPDF)
     endif()
   endforeach()
 
-  target_sources(meowo_core PRIVATE src/mupdf_blob_stream.cpp
-                                      src/mupdf_import.cpp src/mupdf_export.cpp
+  target_sources(meowo_core PRIVATE src/mupdf_import.cpp src/mupdf_export.cpp
                                       src/mupdf_reader.cpp)
   target_include_directories(meowo_core PRIVATE "${MEOWO_MUPDF_ROOT}/include")
   target_compile_definitions(meowo_core PRIVATE MEOWO_HAS_MUPDF=1)
@@ -98,8 +110,10 @@ if(MEOWO_WITH_MUPDF)
   elseif(WIN32)
     target_link_libraries(meowo_core PRIVATE ${MEOWO_MUPDF_LIBS})
   else()
-    target_link_libraries(meowo_core PRIVATE ${MEOWO_MUPDF_LIBS} m pthread dl)
+    target_link_libraries(meowo_core PRIVATE ${MEOWO_MUPDF_LIBS} ZLIB::ZLIB m pthread dl)
   endif()
+elseif(NOT ANDROID AND NOT WIN32)
+  target_link_libraries(meowo_core PRIVATE ZLIB::ZLIB)
 endif()
 
 set_target_properties(meowo_core PROPERTIES
@@ -114,6 +128,7 @@ if(NOT ANDROID)
 
   add_executable(meowo_core_tests
     tests/helpers.cpp
+    tests/storage_vnext_test.cpp
     tests/workspace_test.cpp
     tests/document_store_test.cpp
     tests/asset_store_test.cpp
@@ -129,7 +144,7 @@ if(NOT ANDROID)
   target_include_directories(meowo_core_tests PRIVATE ../../../third_party src tests)
   target_compile_definitions(meowo_core_tests PRIVATE
     MEOWO_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
-  target_link_libraries(meowo_core_tests PRIVATE meowo_core GTest::gtest_main SQLite::SQLite3)
+  target_link_libraries(meowo_core_tests PRIVATE meowo_core GTest::gtest_main SQLite::SQLite3 ZLIB::ZLIB)
   target_compile_options(meowo_core_tests PRIVATE -Wall -Wextra -Wpedantic)
   if(MEOWO_WITH_MUPDF)
     target_include_directories(meowo_core_tests PRIVATE "${MEOWO_MUPDF_ROOT}/include")

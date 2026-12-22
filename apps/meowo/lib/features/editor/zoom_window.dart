@@ -100,7 +100,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     Map<String, ui.Image> images,
     dynamic raster,
     dynamic rasterTile,
-    dynamic vector,
   ) {
     final imageSig = Object.hashAll([
       for (final e in images.entries) Object.hash(e.key, identityHashCode(e.value)),
@@ -113,7 +112,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       identityHashCode(page),
       identityHashCode(raster),
       identityHashCode(rasterTile),
-      identityHashCode(vector),
       imageSig,
       controller.readingTheme,
       controller.paperTone,
@@ -130,7 +128,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
       images: images,
       raster: raster,
       rasterTile: rasterTile,
-      vector: vector,
       paintBackground: true,
       paintStrokes: true,
       readingTheme: controller.readingTheme,
@@ -785,7 +782,6 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               images,
                               controller.currentRaster,
                               controller.currentZoomTile,
-                              controller.currentVector,
                             );
                             return ClipRect(
                               child: Stack(

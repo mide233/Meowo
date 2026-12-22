@@ -65,9 +65,26 @@ Database::~Database() {
 }
 
 Database Database::open_readonly(const std::filesystem::path& path) {
+  int probe_rc = SQLITE_OK;
   try {
-    return Database(path, SQLITE_OPEN_READONLY);
+    Database db(path, SQLITE_OPEN_READONLY);
+    // Force SQLite to actually open/read the database header (and WAL/SHM if
+    // any) inside the try block so a read-only WAL directory without sidecars
+    // cleanly falls back to immutable mode instead of failing lazily later.
+    probe_rc = sqlite3_exec(db.get(), "PRAGMA schema_version;", nullptr,
+                            nullptr, nullptr);
+    if (probe_rc != SQLITE_OK) {
+      throw CoreError("storage_failed",
+                      "SQL failed: " + sqlite_message(db.get()));
+    }
+    return db;
   } catch (const CoreError& first_error) {
+    // NEVER bypass an active exclusive/busy lock with immutable=1!
+    if (probe_rc == SQLITE_BUSY || probe_rc == SQLITE_LOCKED ||
+        first_error.message().find("locked") != std::string::npos ||
+        first_error.message().find("busy") != std::string::npos) {
+      throw first_error;
+    }
     const auto sidecar_definitely_absent = [](const std::filesystem::path& p) {
       std::error_code ec;
       const auto status = std::filesystem::symlink_status(p, ec);
@@ -220,6 +237,16 @@ void Statement::bind_text(int index, const std::string& value) {
   }
 }
 
+void Statement::bind_text_static(int index, std::string_view value) {
+  static constexpr char kEmpty[] = "";
+  const char* ptr = value.empty() ? kEmpty : value.data();
+  if (sqlite3_bind_text64(stmt_, index, ptr,
+                          static_cast<sqlite3_uint64>(value.size()),
+                          SQLITE_STATIC, SQLITE_UTF8) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind static text parameter");
+  }
+}
+
 void Statement::bind_text_optional(int index,
                                    const std::optional<std::string>& value) {
   if (!value) {
@@ -245,6 +272,15 @@ void Statement::bind_blob(int index, const void* data, size_t size) {
   if (sqlite3_bind_blob64(stmt_, index, data, static_cast<sqlite3_uint64>(size),
                           SQLITE_TRANSIENT) != SQLITE_OK) {
     throw CoreError("storage_failed", "Unable to bind blob parameter");
+  }
+}
+
+void Statement::bind_blob_static(int index, const void* data, size_t size) {
+  static constexpr uint8_t kEmpty = 0;
+  const void* ptr = (size == 0 || !data) ? &kEmpty : data;
+  if (sqlite3_bind_blob64(stmt_, index, ptr, static_cast<sqlite3_uint64>(size),
+                          SQLITE_STATIC) != SQLITE_OK) {
+    throw CoreError("storage_failed", "Unable to bind static blob parameter");
   }
 }
 
@@ -278,6 +314,14 @@ std::string Statement::column_text(int column) const {
   return std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(bytes));
 }
 
+std::string_view Statement::column_text_view(int column) const {
+  const unsigned char* text = sqlite3_column_text(stmt_, column);
+  const int bytes = sqlite3_column_bytes(stmt_, column);
+  if (!text || bytes <= 0) return {};
+  return std::string_view(reinterpret_cast<const char*>(text),
+                          static_cast<size_t>(bytes));
+}
+
 std::optional<std::string> Statement::column_text_optional(int column) const {
   if (is_null(column)) return std::nullopt;
   return column_text(column);
@@ -297,6 +341,13 @@ std::vector<uint8_t> Statement::column_blob(int column) const {
   if (!ptr || bytes <= 0) return {};
   const auto* raw = static_cast<const uint8_t*>(ptr);
   return std::vector<uint8_t>(raw, raw + static_cast<size_t>(bytes));
+}
+
+std::pair<const uint8_t*, size_t> Statement::column_blob_view(int column) const {
+  const void* ptr = sqlite3_column_blob(stmt_, column);
+  const int bytes = sqlite3_column_bytes(stmt_, column);
+  if (!ptr || bytes <= 0) return {nullptr, 0};
+  return {static_cast<const uint8_t*>(ptr), static_cast<size_t>(bytes)};
 }
 
 Transaction::Transaction(Database& db) : db_(db) { db_.exec("BEGIN IMMEDIATE;"); }

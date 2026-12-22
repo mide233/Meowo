@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mupdf_reader.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -59,14 +61,18 @@ enum class StudyTapeExportMode {
 
 struct BookExportRequest {
   std::string targetPath;   // caller supplies a temporary path
-  // Original book_source extracted to a temporary file, empty when absent.
-  // A path keeps large sources out of the worker isolate heap; the caller owns
-  // the file and may remove it as soon as build_book_pdf returns.
+  // Path to immutable book blob (blobs/<sha256>), empty for non-book notes.
   std::string sourcePath;
+  std::string sourceFormat = "pdf";  // "pdf" | "epub"
+  std::string password;              // optional unlocked session password
   bool sourceEncrypted = false;
-  // When true, vector PDF source pages preserve selectable/searchable text
-  // operators instead of outlining glyphs into paths. Default false keeps
-  // legacy flattened-archive semantics unless explicitly requested.
+  // Metadata & outline preserved in output PDF.
+  std::string title;
+  std::string author;
+  std::vector<MuPdfOutlineEntry> outline;
+  // When true, PDF source pages are grafted losslessly via
+  // pdf_graft_mapped_page preserving original fonts, selectable text layer,
+  // and hyperlinks. Workspace::export_pdf defaults this to true.
   bool preserveTextLayer = false;
   StudyTapeExportMode studyTapeMode = StudyTapeExportMode::Covered;
   std::vector<BookExportPage> pages;

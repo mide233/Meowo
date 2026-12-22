@@ -4119,7 +4119,7 @@ class EditorScreenState extends State<EditorScreen>
     final page = controller.page;
     if (page == null) return;
     final meta = controller.meta;
-    final vector = controller.currentVector;
+    final raster = controller.currentRaster;
     final infinite = controller.kind == DocumentKind.infinite;
     final title = truncateUtf8(
       sanitizeFileTitle(controller.meta.title, fallback: l10n.untitled),
@@ -4152,7 +4152,7 @@ class EditorScreenState extends State<EditorScreen>
                   document: meta,
                   page: page,
                   images: lease.images,
-                  vector: vector,
+                  raster: raster,
                   pixelRatio: 2,
                 );
           await _writePngDestination(destination, bytes);

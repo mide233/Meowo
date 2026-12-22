@@ -432,6 +432,186 @@ List<EmbeddedMarkdownTask> harvestWorkspaceEmbeddedTasks({
   return query.trim().isEmpty ? out : filterEmbeddedTasks(out, query);
 }
 
+/// Harvests Markdown `- [ ]` / `- [x]` tasks using the native read-only
+/// `embedded_tasks` index (`harvest_embedded_tasks`), overlaying live dirty
+/// open tabs so unsaved edits appear immediately without opening closed docs or
+/// mutating `last_opened_at`.
+Future<List<EmbeddedMarkdownTask>> harvestEmbeddedTasksNative(
+  WorkspaceController workspace, {
+  bool includeCompleted = true,
+  int limit = 200,
+}) async {
+  final rows = await workspace.repository.harvestEmbeddedTasksAsync(
+    includeCompleted: includeCompleted,
+    limit: limit,
+  );
+
+  final openTabByDocId = <String, EditorController>{
+    for (final tab in workspace.tabs)
+      if (!tab.isDisposed) tab.documentId: tab,
+  };
+  final dirtyDocIds = <String>{
+    for (final entry in openTabByDocId.entries)
+      if (entry.value.hasUnsavedChanges) entry.key,
+  };
+  final docKindById = <String, DocumentKind>{
+    for (final doc in workspace.allActiveDocuments) doc.id: doc.kind,
+    for (final entry in openTabByDocId.entries) entry.key: entry.value.kind,
+  };
+  final memoById = <String, MemoItemModel>{
+    if (workspace.memoController.initialized)
+      for (final m in workspace.memoController.memos) m.id: m,
+  };
+
+  final out = <EmbeddedMarkdownTask>[];
+
+  // 1. Overlay live unsaved open tabs first.
+  for (final docId in dirtyDocIds) {
+    final tab = openTabByDocId[docId];
+    if (tab == null || tab.isDisposed) continue;
+    final docTitle = tab.meta.title.trim();
+    final activePage = tab.page;
+    final activeIdx = tab.pageIndex;
+    final pageLimit = math.min(tab.pages.length, 16);
+    for (var i = 0; i < pageLimit; i++) {
+      if (out.length >= limit) break;
+      final summary = tab.pages[i];
+      PageModel? model;
+      if (activePage != null && i == activeIdx && activePage.id == summary.id) {
+        model = activePage;
+      } else {
+        model = tab.peekReaderPage(i);
+        if (model == null &&
+            (summary.hasBody ||
+                summary.annotationCount > 0 ||
+                tab.kind == DocumentKind.infinite)) {
+          try {
+            model = workspace.repository.getPage(docId, pageIndex: i);
+          } catch (_) {
+            model = null;
+          }
+        }
+      }
+      if (model == null) continue;
+      _harvestPageTasks(
+        out: out,
+        page: model,
+        documentId: docId,
+        documentKind: tab.kind,
+        documentTitle: docTitle,
+        pageIndex: i,
+        updatedAt: tab.meta.updatedAt,
+        maxTasks: limit,
+      );
+    }
+  }
+
+  // 2. Map native read-only index rows (skipping dirty open tabs already overlaid).
+  for (final row in rows) {
+    if (out.length >= limit) break;
+    final rawSourceKind = readString(row['sourceKind']);
+    final sourceId = readString(row['sourceId']);
+    final title = readString(row['title']).trim();
+    if (sourceId.isEmpty || title.isEmpty) continue;
+    final completed = readBool(row['completed']);
+    if (!includeCompleted && completed) continue;
+    final taskIndex = readInt(row['taskIndex'], -1);
+    if (taskIndex < 0) continue;
+    final updatedAt = readInt(row['updatedAt']);
+
+    if (rawSourceKind == 'memo') {
+      final memo = memoById[sourceId];
+      var kind = EmbeddedTaskSourceKind.memoBasic;
+      var localTaskIndex = taskIndex;
+      var sourceTitle = '';
+      if (memo != null) {
+        sourceTitle =
+            (memo.sourceRef?.documentTitle?.trim().isNotEmpty ?? false)
+            ? memo.sourceRef!.documentTitle!.trim()
+            : '';
+        final basicCount = extractIndexedMarkdownTasks(
+          memo.basicMarkdown,
+        ).length;
+        if (taskIndex >= basicCount) {
+          kind = EmbeddedTaskSourceKind.memoDetail;
+          localTaskIndex = taskIndex - basicCount;
+        }
+      }
+      out.add(
+        EmbeddedMarkdownTask(
+          key:
+              'memo:$sourceId:${kind == EmbeddedTaskSourceKind.memoDetail ? 'detail' : 'basic'}:$localTaskIndex',
+          sourceKind: kind,
+          title: title,
+          completed: completed,
+          taskIndex: localTaskIndex,
+          sourceTitle: sourceTitle,
+          updatedAt: updatedAt,
+          memoId: sourceId,
+        ),
+      );
+      continue;
+    }
+
+    final docId = readNullableString(row['documentId']);
+    if (docId == null || docId.isEmpty || dirtyDocIds.contains(docId)) continue;
+    final pageIndex = row['pageIndex'] is num
+        ? (row['pageIndex'] as num).toInt()
+        : null;
+    final docTitle = readString(row['documentTitle']).trim();
+    final docKind = docKindById[docId] ?? DocumentKind.paged;
+
+    if (rawSourceKind == 'page_body') {
+      out.add(
+        EmbeddedMarkdownTask(
+          key: 'doc:$docId:$sourceId:body:$taskIndex',
+          sourceKind: EmbeddedTaskSourceKind.noteBody,
+          title: title,
+          completed: completed,
+          taskIndex: taskIndex,
+          sourceTitle: docTitle,
+          updatedAt: updatedAt,
+          documentId: docId,
+          documentKind: docKind,
+          pageIndex: pageIndex,
+          pageId: sourceId,
+        ),
+      );
+    } else if (rawSourceKind == 'element_text') {
+      final openTab = openTabByDocId[docId];
+      String? resolvedPageId;
+      if (openTab != null &&
+          pageIndex != null &&
+          pageIndex >= 0 &&
+          pageIndex < openTab.pages.length) {
+        resolvedPageId = openTab.pages[pageIndex].id;
+      }
+      out.add(
+        EmbeddedMarkdownTask(
+          key: 'doc:$docId:${resolvedPageId ?? pageIndex ?? 0}:$sourceId:$taskIndex',
+          sourceKind: EmbeddedTaskSourceKind.canvasCard,
+          title: title,
+          completed: completed,
+          taskIndex: taskIndex,
+          sourceTitle: docTitle,
+          updatedAt: updatedAt,
+          documentId: docId,
+          documentKind: docKind,
+          pageIndex: pageIndex,
+          pageId: resolvedPageId,
+          elementId: sourceId,
+        ),
+      );
+    }
+  }
+
+  out.sort((a, b) {
+    if (a.completed != b.completed) return a.completed ? 1 : -1;
+    return b.updatedAt.compareTo(a.updatedAt);
+  });
+  return out;
+}
+
 /// Atomically toggles a harvested [EmbeddedMarkdownTask] (`- [ ]` <-> `- [x]`)
 /// directly inside its originating Note, Infinite Study Board card, or IM Memo!
 Future<bool> toggleEmbeddedMarkdownTask({
@@ -464,8 +644,25 @@ Future<bool> toggleEmbeddedMarkdownTask({
         expectedCompleted: task.completed,
         expectedText: task.title,
       );
-      if (next == null) return false;
-      workspace.memoController.updateMemo(id: memo.id, basicMarkdown: next);
+      if (next != null) {
+        workspace.memoController.updateMemo(id: memo.id, basicMarkdown: next);
+        return true;
+      }
+      // Native index stores combined (basic + detail) task ordinals when
+      // memoController wasn't initialized yet; safely verify against detail.
+      final basicCount = extractIndexedMarkdownTasks(memo.basicMarkdown).length;
+      final detailIdx = task.taskIndex - basicCount;
+      final nextDetail = toggleVerifiedMarkdownTaskAt(
+        memo.detailMarkdown,
+        detailIdx,
+        expectedCompleted: task.completed,
+        expectedText: task.title,
+      );
+      if (nextDetail == null) return false;
+      workspace.memoController.updateMemo(
+        id: memo.id,
+        detailMarkdown: nextDetail,
+      );
       return true;
     } else {
       final next = toggleVerifiedMarkdownTaskAt(
@@ -484,7 +681,7 @@ Future<bool> toggleEmbeddedMarkdownTask({
   final docId = task.documentId;
   final pageIndex = task.pageIndex;
   final pageId = task.pageId;
-  if (docId == null || pageIndex == null || pageId == null) return false;
+  if (docId == null || pageIndex == null) return false;
 
   // If the document is already open in a live EditorController tab:
   EditorController? openTab;
@@ -495,9 +692,15 @@ Future<bool> toggleEmbeddedMarkdownTask({
     }
   }
   if (openTab != null) {
-    if (openTab.page?.id == pageId) {
+    final activePage = openTab.page;
+    final matchesActive =
+        activePage != null &&
+        (pageId != null
+            ? activePage.id == pageId
+            : openTab.pageIndex == pageIndex);
+    if (matchesActive) {
       final ok = openTab.toggleEmbeddedTaskAt(
-        pageId: pageId,
+        pageId: activePage.id,
         elementId: task.elementId,
         taskIndex: task.taskIndex,
         expectedCompleted: task.completed,
@@ -515,7 +718,7 @@ Future<bool> toggleEmbeddedMarkdownTask({
 
   // Closed document or non-active page: atomic read -> verify -> diffPage -> saveDocument!
   final before = workspace.repository.getPage(docId, pageIndex: pageIndex);
-  if (before.id != pageId) return false;
+  if (pageId != null && before.id != pageId) return false;
   PageModel? after;
   if (task.elementId == null) {
     final body = before.body;

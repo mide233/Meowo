@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -44,7 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /// - open an extracted attachment through a FileProvider content URI
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor: ExecutorService = Executors.newCachedThreadPool()
+    private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val activeCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val activeCopyFutures: MutableMap<String, Future<*>> = ConcurrentHashMap()
     private val cancelledCopyUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -475,7 +476,7 @@ class MainActivity : FlutterActivity() {
         pendingAsyncResults.add(result)
         activeCopyUris.add(uriText)
         try {
-            val future = ioExecutor.submit {
+            val task = FutureTask<Unit> {
                 var cancelled = false
                 try {
                     val source = File(path)
@@ -539,7 +540,8 @@ class MainActivity : FlutterActivity() {
                     cancelledCopyUris.remove(uriText)
                 }
             }
-            activeCopyFutures[uriText] = future
+            activeCopyFutures[uriText] = task
+            ioExecutor.execute(task)
         } catch (_: RejectedExecutionException) {
             activeCopyFutures.remove(uriText)
             activeCopyUris.remove(uriText)
@@ -762,13 +764,32 @@ class MainActivity : FlutterActivity() {
                 if (uri == null) {
                     pending.error("create_failed", "No document URI was returned.", null)
                 } else {
-                    val displayName = queryDocumentDisplayName(uri)
-                    pending.success(
-                        hashMapOf<String, Any?>(
-                            "uri" to uri.toString(),
-                            "displayName" to displayName,
-                        ),
-                    )
+                    pendingAsyncResults.add(pending)
+                    try {
+                        ioExecutor.execute {
+                            val displayName = queryDocumentDisplayName(uri)
+                            mainHandler.post {
+                                if (!pendingAsyncResults.remove(pending)) {
+                                    runBackgroundCleanup { deleteDocumentBlocking(uri) }
+                                    return@post
+                                }
+                                try {
+                                    pending.success(
+                                        hashMapOf<String, Any?>(
+                                            "uri" to uri.toString(),
+                                            "displayName" to displayName,
+                                        ),
+                                    )
+                                } catch (_: Exception) {
+                                    runBackgroundCleanup { deleteDocumentBlocking(uri) }
+                                }
+                            }
+                        }
+                    } catch (_: RejectedExecutionException) {
+                        finishAsyncResult(pending) {
+                            pending.error("activity_destroyed", "Activity is no longer available.", null)
+                        }
+                    }
                 }
             }
             REQUEST_OPEN_DOCUMENT -> {

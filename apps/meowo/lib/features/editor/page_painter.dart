@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../../core/models.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
-import 'book_vector.dart';
 import 'ink_geometry.dart';
 import 'ink_ribbon.dart';
 import 'markdown_text.dart';
@@ -908,7 +907,6 @@ void paintPagedContent(
   required Map<String, ui.Image> images,
   BookRasterPage? raster,
   BookRasterTile? rasterTile,
-  BookVectorPage? vector,
   required bool paintBackground,
   required bool paintStrokes,
   ReadingTheme readingTheme = ReadingTheme.paper,
@@ -945,14 +943,6 @@ void paintPagedContent(
           tile: rasterTile,
           colorFilter: cf,
         );
-      } else if (vector != null) {
-        if (cf != null) {
-          canvas.saveLayer(pageRect, Paint()..colorFilter = cf);
-          paintBookVector(canvas, pageRect, vector);
-          canvas.restore();
-        } else {
-          paintBookVector(canvas, pageRect, vector);
-        }
       } else if (page.sourceAssetId != null && images[page.sourceAssetId] != null) {
         final imgPaint = Paint()..filterQuality = FilterQuality.medium;
         if (cf != null) imgPaint.colorFilter = cf;

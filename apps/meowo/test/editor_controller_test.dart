@@ -1,10 +1,27 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/core/errors.dart';
 import 'package:meowo/core/models.dart';
+import 'package:meowo/data/repository.dart';
+import 'package:meowo/data/save_batch.dart';
 import 'package:meowo/features/editor/editor_controller.dart';
 
 import 'test_helpers.dart';
+
+class _FailingSaveRepository extends MeowoRepository {
+  _FailingSaveRepository({required super.core, required super.libraryRoot});
+
+  bool failSave = false;
+
+  @override
+  int saveDocument(String documentId, SaveBatch batch) {
+    if (failSave) {
+      throw MeowoException('storage_save_failed', 'Simulated save failure');
+    }
+    return super.saveDocument(documentId, batch);
+  }
+}
 
 Future<({TestHarness harness, EditorController controller, String docId, String pageId})>
 createEditor({DocumentKind kind = DocumentKind.paged}) async {
@@ -348,14 +365,25 @@ void main() {
   });
 
   test('save failure keeps pending edits and blocks navigation', () async {
-    final ctx = await createEditor();
+    final harness = await createHarness();
+    final repo = _FailingSaveRepository(
+      core: harness.core,
+      libraryRoot: harness.dir.path,
+    );
+    final created = repo.createDocument(title: 'Editor', kind: DocumentKind.paged);
+    final controller = EditorController(
+      repository: repo,
+      opened: created,
+      readOnly: false,
+    );
     addTearDown(() async {
-      ctx.controller.dispose();
-      await ctx.harness.dispose();
+      controller.dispose();
+      repo.dispose();
+      await harness.dispose();
     });
-    final controller = ctx.controller;
+    await controller.initialize();
     controller.addStroke(const [Offset(0, 0), Offset(10, 10)], const [1, 1], false);
-    File('${ctx.harness.dir.path}/documents/${ctx.docId}.meowo').deleteSync();
+    repo.failSave = true;
     expect(await controller.flush(), isFalse);
     expect(controller.saveStatus, SaveStatus.failed);
     expect(controller.hasUnsavedChanges, isTrue);
