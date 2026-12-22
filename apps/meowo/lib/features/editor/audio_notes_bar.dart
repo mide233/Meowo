@@ -154,6 +154,7 @@ class AudioNotesBar extends StatelessWidget {
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 color: scheme.onPrimaryContainer,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -290,7 +291,10 @@ class AudioNotesBar extends StatelessWidget {
       key: const ValueKey('audio-playback-time'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+      style: MeowoType.captionStyle(
+        scheme.onSurfaceVariant,
+        tabularFigures: true,
+      ),
     );
 
     if (compact) {
@@ -381,6 +385,10 @@ class AudioNotesBar extends StatelessWidget {
           ),
           FilledButton(
             key: const ValueKey('audio-delete-confirm-btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(l10n.delete),
           ),
@@ -521,6 +529,7 @@ class AudioNotesBar extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: MeowoType.captionStyle(
                                   scheme.onSurfaceVariant,
+                                  tabularFigures: true,
                                 ),
                               ),
                             ],

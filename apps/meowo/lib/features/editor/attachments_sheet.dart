@@ -176,6 +176,10 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
             child: Text(l10n.cancel),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(l10n.delete),
           ),
@@ -262,12 +266,18 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
         ),
       ),
     );
+    final String contentStateKey;
     Widget content;
     if (assets == null) {
-      content = _error != null && !_loading
-          ? errorState
-          : const Center(child: CircularProgressIndicator());
+      if (_error != null && !_loading) {
+        contentStateKey = 'error';
+        content = errorState;
+      } else {
+        contentStateKey = 'loading';
+        content = const Center(child: CircularProgressIndicator());
+      }
     } else if (assets.isEmpty) {
+      contentStateKey = 'empty';
       content = Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -288,6 +298,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
         ),
       );
     } else {
+      contentStateKey = 'list';
       content = ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: assets.length,
@@ -398,7 +409,15 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                   ],
                 ),
               ),
-            Expanded(child: content),
+            Expanded(
+              child: MeowoFadeThrough(
+                duration: MeowoMotion.enterFast,
+                child: KeyedSubtree(
+                  key: ValueKey(contentStateKey),
+                  child: content,
+                ),
+              ),
+            ),
           ],
         ),
       ),

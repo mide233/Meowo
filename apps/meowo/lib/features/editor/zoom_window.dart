@@ -463,6 +463,9 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
         key: key,
         tooltip: tooltip,
         visualDensity: VisualDensity.compact,
+        style: const ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
         onPressed: onPressed,
@@ -561,7 +564,10 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                               color: scheme.primary,
                             ),
                             const SizedBox(width: 6),
-                            Flexible(
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: wide ? 180 : 104,
+                              ),
                               child: Text(
                                 l10n.zoomWindow,
                                 maxLines: 1,
@@ -572,9 +578,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              flex: 2,
+                            const SizedBox(width: 6),
+                            Expanded(
                               child: Align(
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: MeowoHorizontalFade(
@@ -693,35 +698,33 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
                                           ),
                                         ],
                                       ),
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        key: const ValueKey(
-                                          'zoom-window-close',
-                                        ),
-                                        tooltip: l10n.close,
-                                        visualDensity: VisualDensity.compact,
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(
-                                          minWidth: 32,
-                                          minHeight: 32,
-                                        ),
-                                        onPressed: () {
-                                          unawaited(
-                                            HapticFeedback.selectionClick(),
-                                          );
-                                          controller.brushState
-                                              .setZoomWindowOpen(false);
-                                        },
-                                        icon: Icon(
-                                          Icons.close_rounded,
-                                          size: 18,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
                                     ],
                                   ),
                                 ),
                                 ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              key: const ValueKey('zoom-window-close'),
+                              tooltip: l10n.close,
+                              visualDensity: VisualDensity.compact,
+                              style: const ButtonStyle(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              onPressed: () {
+                                unawaited(HapticFeedback.selectionClick());
+                                controller.brushState.setZoomWindowOpen(false);
+                              },
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: scheme.onSurfaceVariant,
                               ),
                             ),
                           ],

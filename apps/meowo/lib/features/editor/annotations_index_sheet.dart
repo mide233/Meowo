@@ -622,7 +622,7 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                               decoration: BoxDecoration(
                                 color: isCurrent
                                     ? scheme.primaryContainer
-                                    : scheme.surfaceContainerHigh,
+                                    : MeowoSurface.floatingTileColor(scheme),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
@@ -634,6 +634,9 @@ class _AnnotationsIndexSheetState extends State<AnnotationsIndexSheet> {
                                     .labelSmall
                                     ?.copyWith(
                                       fontWeight: FontWeight.w600,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                       color: isCurrent
                                           ? scheme.onPrimaryContainer
                                           : scheme.onSurfaceVariant,
