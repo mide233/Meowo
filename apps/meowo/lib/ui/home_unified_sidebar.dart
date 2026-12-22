@@ -182,13 +182,16 @@ class _PrimarySectionSwitcher extends StatelessWidget {
     final alignmentX = -1.0 + section.index * 1.0;
     final textScaler = MediaQuery.textScalerOf(context);
     final barHeight = math.max(36.0, textScaler.scale(13.0) * 1.35 + 14.0);
+    final isLight = scheme.brightness == Brightness.light;
 
     return Container(
       key: const ValueKey('home-nav-rail'),
       height: barHeight,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        color: isLight
+            ? scheme.surfaceContainerHighest.withValues(alpha: 0.65)
+            : scheme.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Stack(
@@ -202,8 +205,16 @@ class _PrimarySectionSwitcher extends StatelessWidget {
               heightFactor: 1.0,
               child: Container(
                 decoration: BoxDecoration(
-                  color: MeowoSurface.cardColor(scheme),
+                  color: isLight
+                      ? MeowoSurface.cardColor(scheme)
+                      : MeowoSurface.floatingTileColor(scheme),
                   borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(
+                      alpha: isLight ? 0.35 : 0.45,
+                    ),
+                    width: 0.7,
+                  ),
                 ),
               ),
             ),
@@ -540,6 +551,7 @@ class _SidebarRow extends StatelessWidget {
             ? scheme.secondaryContainer.withValues(alpha: 0.72)
             : Colors.transparent,
         shape: MeowoSurface.superellipse(10),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           customBorder: MeowoSurface.superellipse(10),
           onTap: () {

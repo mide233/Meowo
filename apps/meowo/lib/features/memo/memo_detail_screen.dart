@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -925,11 +926,14 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         tooltip: _previewMode
                             ? l10n.memoEditMode
                             : l10n.memoPreviewMode,
-                        icon: Icon(
-                          _previewMode
-                              ? Icons.edit_outlined
-                              : Icons.visibility_outlined,
-                          size: MeowoIconSize.md,
+                        icon: MeowoIconSwap(
+                          child: Icon(
+                            _previewMode
+                                ? Icons.edit_outlined
+                                : Icons.visibility_outlined,
+                            key: ValueKey(_previewMode),
+                            size: MeowoIconSize.md,
+                          ),
                         ),
                         onPressed: () {
                           if (!_previewMode) _saveSync();
@@ -1064,8 +1068,14 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                 ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+                child: Builder(
+                  builder: (context) {
+                    final hPad = math.max(
+                      14.0,
+                      (MediaQuery.sizeOf(context).width - 760) * 0.5,
+                    );
+                    return ListView(
+                      padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 28),
                   children: [
                     if (memo.sourceRef != null) ...[
                       Align(
@@ -1113,55 +1123,62 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             isDetail: false,
                           ),
                           const SizedBox(height: 6),
-                          if (_previewMode || _readOnly)
-                            MeowoRichMarkdownView(
-                              data: _basic.text.trim().isEmpty
-                                  ? '—'
-                                  : _basic.text,
-                              selectable: true,
-                              styleSheet: previewSheet,
-                              onWikiLinkTap: (target) {
-                                if (!_saveSync()) return;
-                                unawaited(
-                                  openOrCreateWikiLink(
-                                    context,
-                                    widget.workspace,
-                                    target,
-                                  ),
-                                );
-                              },
-                              onMarkdownChanged: _readOnly
-                                  ? null
-                                  : (next) {
-                                      _basic.text = next;
-                                      _scheduleSave();
-                                      setState(() {});
-                                    },
-                            )
-                          else
-                            TextField(
-                              key: const ValueKey('memo-detail-basic-input'),
-                              controller: _basic,
-                              focusNode: _basicFocus,
-                              minLines: 1,
-                              maxLines: 6,
-                              onChanged: (_) => _scheduleSave(),
-                              style: MeowoType.bodyStyle(
-                                scheme.onSurface,
-                              ).copyWith(height: 1.48),
-                              decoration: InputDecoration(
-                                hintText: l10n.memoBasicHint,
-                                hintStyle: MeowoType.bodyStyle(
-                                  scheme.onSurfaceVariant,
-                                ),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
+                          MeowoFadeThrough(
+                            duration: MeowoMotion.enterFast,
+                            child: KeyedSubtree(
+                              key: ValueKey(_previewMode || _readOnly),
+                              child: (_previewMode || _readOnly)
+                                  ? MeowoRichMarkdownView(
+                                      data: _basic.text.trim().isEmpty
+                                          ? '—'
+                                          : _basic.text,
+                                      selectable: true,
+                                      styleSheet: previewSheet,
+                                      onWikiLinkTap: (target) {
+                                        if (!_saveSync()) return;
+                                        unawaited(
+                                          openOrCreateWikiLink(
+                                            context,
+                                            widget.workspace,
+                                            target,
+                                          ),
+                                        );
+                                      },
+                                      onMarkdownChanged: _readOnly
+                                          ? null
+                                          : (next) {
+                                              _basic.text = next;
+                                              _scheduleSave();
+                                              setState(() {});
+                                            },
+                                    )
+                                  : TextField(
+                                      key: const ValueKey(
+                                        'memo-detail-basic-input',
+                                      ),
+                                      controller: _basic,
+                                      focusNode: _basicFocus,
+                                      minLines: 1,
+                                      maxLines: 6,
+                                      onChanged: (_) => _scheduleSave(),
+                                      style: MeowoType.bodyStyle(
+                                        scheme.onSurface,
+                                      ).copyWith(height: 1.48),
+                                      decoration: InputDecoration(
+                                        hintText: l10n.memoBasicHint,
+                                        hintStyle: MeowoType.bodyStyle(
+                                          scheme.onSurfaceVariant,
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        filled: false,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                    ),
                             ),
+                          ),
                           _buildAssetAttachments(
                             context,
                             documentId: memo.documentId,
@@ -1191,55 +1208,62 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             isDetail: true,
                           ),
                           const SizedBox(height: 8),
-                          if (_previewMode || _readOnly)
-                            MeowoRichMarkdownView(
-                              data: _detail.text.trim().isEmpty
-                                  ? '—'
-                                  : _detail.text,
-                              selectable: true,
-                              styleSheet: previewSheet,
-                              onWikiLinkTap: (target) {
-                                if (!_saveSync()) return;
-                                unawaited(
-                                  openOrCreateWikiLink(
-                                    context,
-                                    widget.workspace,
-                                    target,
-                                  ),
-                                );
-                              },
-                              onMarkdownChanged: _readOnly
-                                  ? null
-                                  : (next) {
-                                      _detail.text = next;
-                                      _scheduleSave();
-                                      setState(() {});
-                                    },
-                            )
-                          else
-                            TextField(
-                              key: const ValueKey('memo-detail-body-input'),
-                              controller: _detail,
-                              focusNode: _detailFocus,
-                              minLines: 10,
-                              maxLines: null,
-                              onChanged: (_) => _scheduleSave(),
-                              style: MeowoType.bodyStyle(
-                                scheme.onSurface,
-                              ).copyWith(height: 1.55),
-                              decoration: InputDecoration(
-                                hintText: l10n.memoDetailHint,
-                                hintStyle: MeowoType.bodyStyle(
-                                  scheme.onSurfaceVariant,
-                                ),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
+                          MeowoFadeThrough(
+                            duration: MeowoMotion.enterFast,
+                            child: KeyedSubtree(
+                              key: ValueKey(_previewMode || _readOnly),
+                              child: (_previewMode || _readOnly)
+                                  ? MeowoRichMarkdownView(
+                                      data: _detail.text.trim().isEmpty
+                                          ? '—'
+                                          : _detail.text,
+                                      selectable: true,
+                                      styleSheet: previewSheet,
+                                      onWikiLinkTap: (target) {
+                                        if (!_saveSync()) return;
+                                        unawaited(
+                                          openOrCreateWikiLink(
+                                            context,
+                                            widget.workspace,
+                                            target,
+                                          ),
+                                        );
+                                      },
+                                      onMarkdownChanged: _readOnly
+                                          ? null
+                                          : (next) {
+                                              _detail.text = next;
+                                              _scheduleSave();
+                                              setState(() {});
+                                            },
+                                    )
+                                  : TextField(
+                                      key: const ValueKey(
+                                        'memo-detail-body-input',
+                                      ),
+                                      controller: _detail,
+                                      focusNode: _detailFocus,
+                                      minLines: 10,
+                                      maxLines: null,
+                                      onChanged: (_) => _scheduleSave(),
+                                      style: MeowoType.bodyStyle(
+                                        scheme.onSurface,
+                                      ).copyWith(height: 1.55),
+                                      decoration: InputDecoration(
+                                        hintText: l10n.memoDetailHint,
+                                        hintStyle: MeowoType.bodyStyle(
+                                          scheme.onSurfaceVariant,
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        filled: false,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                    ),
                             ),
+                          ),
                           _buildAssetAttachments(
                             context,
                             documentId: memo.documentId,
@@ -1274,7 +1298,9 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                         );
                       },
                     ),
-                  ],
+                    ],
+                  );
+                  },
                 ),
               ),
               MeowoReveal(
