@@ -104,7 +104,7 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
         decoration: ShapeDecoration(
           color: selected
               ? scheme.primaryContainer
-              : MeowoSurface.blockColor(scheme),
+              : MeowoSurface.floatingTileColor(scheme),
           shape: MeowoSurface.superellipse(
             12,
             side: BorderSide(
@@ -222,7 +222,9 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
     return Container(
       height: 132,
       decoration: ShapeDecoration(
-        color: MeowoSurface.blockColor(scheme),
+        color: scheme.brightness == Brightness.dark
+            ? scheme.surfaceContainer
+            : MeowoSurface.blockColor(scheme),
         shape: MeowoSurface.superellipse(
           16,
           side: BorderSide(
@@ -394,7 +396,9 @@ class _PageMarginsDialogState extends State<_PageMarginsDialog> {
               const SizedBox(height: 14),
               Container(
                 decoration: ShapeDecoration(
-                  color: MeowoSurface.blockColor(scheme),
+                  color: scheme.brightness == Brightness.dark
+                      ? scheme.surfaceContainer
+                      : MeowoSurface.blockColor(scheme),
                   shape: MeowoSurface.superellipse(
                     16,
                     side: BorderSide(

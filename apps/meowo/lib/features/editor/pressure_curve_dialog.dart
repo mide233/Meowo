@@ -247,7 +247,13 @@ class _CurvePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final bg = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14));
     final isDark = scheme.brightness == Brightness.dark;
-    canvas.drawRRect(bg, Paint()..color = MeowoSurface.blockColor(scheme));
+    canvas.drawRRect(
+      bg,
+      Paint()
+        ..color = isDark
+            ? scheme.surfaceContainer
+            : MeowoSurface.blockColor(scheme),
+    );
     canvas.drawRRect(
       bg,
       Paint()

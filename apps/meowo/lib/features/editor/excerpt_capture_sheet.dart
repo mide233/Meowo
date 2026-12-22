@@ -963,7 +963,7 @@ class _ExcerptCaptureDialogBodyState extends State<_ExcerptCaptureDialogBody> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: MeowoSurface.blockColor(scheme),
+              color: MeowoSurface.floatingTileColor(scheme),
               borderRadius: BorderRadius.circular(MeowoRadius.md),
             ),
             child: Text(

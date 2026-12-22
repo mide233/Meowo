@@ -578,7 +578,7 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
       return Padding(
         padding: const EdgeInsetsDirectional.only(end: 6),
         child: Material(
-          color: MeowoSurface.blockColor(scheme),
+          color: MeowoSurface.floatingTileColor(scheme),
           borderRadius: BorderRadius.circular(MeowoRadius.xs),
           child: InkWell(
             borderRadius: BorderRadius.circular(MeowoRadius.xs),

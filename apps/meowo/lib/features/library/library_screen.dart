@@ -3585,7 +3585,7 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
                     final scheme = Theme.of(context).colorScheme;
                     return DecoratedBox(
                       decoration: ShapeDecoration(
-                        color: MeowoSurface.blockColor(scheme),
+                        color: MeowoSurface.floatingTileColor(scheme),
                         shape: MeowoSurface.superellipse(
                           12,
                           side: BorderSide(

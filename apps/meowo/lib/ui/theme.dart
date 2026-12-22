@@ -362,7 +362,7 @@ abstract final class MeowoTheme {
         filled: true,
         fillColor: isLight
             ? scheme.surfaceContainerLowest
-            : scheme.surfaceContainerHigh,
+            : scheme.surfaceContainer,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: dividerColor),
@@ -379,7 +379,9 @@ abstract final class MeowoTheme {
       ),
       chipTheme: ChipThemeData(
         showCheckmark: false,
-        backgroundColor: scheme.surfaceContainerHigh,
+        backgroundColor: isLight
+            ? scheme.surfaceContainerLow
+            : scheme.surfaceContainerHighest,
         selectedColor: scheme.primaryContainer,
         checkmarkColor: scheme.onPrimaryContainer,
         shape: const RoundedRectangleBorder(
@@ -390,6 +392,11 @@ abstract final class MeowoTheme {
           fontSize: 13,
           fontWeight: FontWeight.w500,
           color: scheme.onSurface,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: scheme.onPrimaryContainer,
         ),
       ),
       snackBarTheme: SnackBarThemeData(
