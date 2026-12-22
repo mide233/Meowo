@@ -1,5 +1,23 @@
 part of 'editor_panels.dart';
 
+Future<String?> showPageRenameDialog(
+  BuildContext context, {
+  required String initialTitle,
+  required bool isInfinite,
+}) {
+  final l10n = context.l10n;
+  return showTextInputDialog(
+    context,
+    title: isInfinite ? l10n.renameSheet : l10n.renamePage,
+    hintText: l10n.sheetNameHint,
+    initialValue: initialTitle,
+    confirmLabel: l10n.save,
+    maxLength: EditorController.maxPageTitleLength,
+    maxUtf8Bytes: 200,
+    selectAllOnFocus: true,
+  );
+}
+
 class PagePickerSheet extends StatefulWidget {
   const PagePickerSheet({
     super.key,
@@ -48,6 +66,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   @override
   void initState() {
     super.initState();
+    _listView = widget.controller.meta.isInfinite;
     _scheduleReaderInfoLoad();
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCurrent());
   }
@@ -57,6 +76,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       _filter = 'all';
+      _listView = widget.controller.meta.isInfinite;
       _jumpError = null;
       _errorText = null;
       _scrolledToCurrent = false;
@@ -400,6 +420,14 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
   Future<void> _runPageAction(String action, PageSummary page, int index) async {
     setState(() => _errorText = null);
     switch (action) {
+      case 'rename':
+        final result = await showPageRenameDialog(
+          context,
+          initialTitle: page.title,
+          isInfinite: controller.meta.isInfinite,
+        );
+        if (result == null || !mounted || controller.isDisposed) return;
+        controller.renamePage(index, result);
       case 'bookmark':
         final code = controller.toggleBookmark(page.id);
         if (!mounted) return;
@@ -1002,7 +1030,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                 ),
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: l10n.addNotePage,
+                  message: controller.meta.isInfinite
+                      ? l10n.infiniteAddSheet
+                      : l10n.addNotePage,
                   child: OutlinedButton(
                     key: const ValueKey('page-picker-add-note'),
                     onPressed: controller.readOnly ? null : _insertNotePage,
@@ -1093,9 +1123,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                 ),
                 for (final item in [
                   ('all', l10n.filterAllPages),
-                  ('notes', l10n.filterNotePages),
+                  if (controller.meta.isBook) ('notes', l10n.filterNotePages),
                   ('annotated', l10n.filterAnnotated),
-                  ('bookmarked', l10n.filterBookmarked),
+                  if (controller.meta.isBook)
+                    ('bookmarked', l10n.filterBookmarked),
                 ])
                   ChoiceChip(
                     key: ValueKey('page-filter-${item.$1}'),
@@ -1159,7 +1190,9 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
             children: [
               Expanded(
                 child: Text(
-                  l10n.pagePickerTitle,
+                  controller.meta.isInfinite
+                      ? l10n.infiniteSheetsTitle
+                      : l10n.pagePickerTitle,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
@@ -1238,9 +1271,10 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
               children: [
                 for (final item in [
                   ('all', l10n.filterAllPages),
-                  ('notes', l10n.filterNotePages),
+                  if (controller.meta.isBook) ('notes', l10n.filterNotePages),
                   ('annotated', l10n.filterAnnotated),
-                  ('bookmarked', l10n.filterBookmarked),
+                  if (controller.meta.isBook)
+                    ('bookmarked', l10n.filterBookmarked),
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -1267,7 +1301,11 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                     key: const ValueKey('page-picker-add-note'),
                     onPressed: controller.readOnly ? null : _insertNotePage,
                     icon: const Icon(Icons.note_add_outlined, size: 18),
-                    label: Text(l10n.addNotePage),
+                    label: Text(
+                      controller.meta.isInfinite
+                          ? l10n.infiniteAddSheet
+                          : l10n.addNotePage,
+                    ),
                   ),
                 ),
               ),
@@ -1484,10 +1522,19 @@ class _PageTileState extends State<_PageTile> {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final summary = widget.summary;
+    final isInfinite = widget.controller.meta.isInfinite;
     final label = summary.isNotePage && widget.controller.meta.isBook
         ? l10n.notePageLabel
-        : (widget.controller.meta.isBook ? l10n.sourcePageLabel : null);
-    final pageToken = widget.controller.pageLabelOrNumber(widget.displayIndex);
+        : (widget.controller.meta.isBook
+            ? l10n.sourcePageLabel
+            : (isInfinite && summary.title.isNotEmpty
+                ? '#${widget.displayIndex + 1}'
+                : null));
+    final pageToken = summary.title.isNotEmpty
+        ? summary.title
+        : (isInfinite
+            ? l10n.infiniteSheetDefaultName(widget.displayIndex + 1)
+            : widget.controller.pageLabelOrNumber(widget.displayIndex));
     final annotations = annotationCountText(l10n, summary.annotationCount);
     final semanticLabel = [
       _pageTileSemanticLabel(
@@ -1556,7 +1603,17 @@ class _PageTileState extends State<_PageTile> {
                 ),
               const PopupMenuDivider(),
             ],
-            PopupMenuItem(value: 'insert', child: Text(l10n.addNotePage)),
+            PopupMenuItem(
+              value: 'rename',
+              enabled: !isBook || isNote,
+              child: Text(isInfinite ? l10n.renameSheet : l10n.renamePage),
+            ),
+            PopupMenuItem(
+              value: 'insert',
+              child: Text(
+                isInfinite ? l10n.infiniteAddSheet : l10n.addNotePage,
+              ),
+            ),
             PopupMenuItem(
               value: 'background',
               enabled: !isBook || isNote,
@@ -1770,6 +1827,23 @@ class _PageTileState extends State<_PageTile> {
                           color: scheme.outline,
                         ),
                       ),
+                    if (canWrite && isInfinite)
+                      IconButton(
+                        key: ValueKey('page-rename-${summary.id}'),
+                        tooltip: l10n.renameSheet,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        onPressed: () => widget.onAction('rename'),
+                        icon: Icon(
+                          Icons.drive_file_rename_outline,
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     if (canWrite) buildActionMenu(),
                   ],
                 ),
@@ -1898,6 +1972,23 @@ class _PageTileState extends State<_PageTile> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
+                        ),
+                      ),
+                    if (canWrite && isInfinite)
+                      IconButton(
+                        key: ValueKey('page-rename-${summary.id}'),
+                        tooltip: l10n.renameSheet,
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        onPressed: () => widget.onAction('rename'),
+                        icon: Icon(
+                          Icons.drive_file_rename_outline,
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
                     if (canWrite) buildActionMenu(),

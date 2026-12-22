@@ -259,16 +259,22 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
 
   json pages = json::array();
   {
+    const bool has_page_title = pages_has_title_column(db);
     Statement s(
         db,
-        "SELECT id, document_id, sort_key, page_index, width, height, "
-        "background, is_note_page, source_index, margin_json, body_markdown, "
-        "body_style_json, updated_at, hlc, local_seq, deleted_at "
-        "FROM pages WHERE local_seq > ? ORDER BY local_seq ASC;");
+        has_page_title
+            ? "SELECT id, document_id, sort_key, page_index, width, height, "
+              "background, is_note_page, source_index, margin_json, body_markdown, "
+              "body_style_json, updated_at, hlc, local_seq, deleted_at, title "
+              "FROM pages WHERE local_seq > ? ORDER BY local_seq ASC;"
+            : "SELECT id, document_id, sort_key, page_index, width, height, "
+              "background, is_note_page, source_index, margin_json, body_markdown, "
+              "body_style_json, updated_at, hlc, local_seq, deleted_at, '' "
+              "FROM pages WHERE local_seq > ? ORDER BY local_seq ASC;");
     s.bind_int64(1, since_local_seq);
     while (s.step_row()) {
       track(s.column_int64(14));
-      pages.push_back(json{
+      json page_delta{
           {"id", s.column_text(0)},
           {"documentId", s.column_text(1)},
           {"sortKey", s.column_text(2)},
@@ -284,7 +290,12 @@ json pack_sync_delta(Database& db, const SyncMetaState& sync,
           {"updatedAt", s.column_int64(12)},
           {"hlc", s.column_text(13)},
           {"deletedAt", s.is_null(15) ? json(nullptr) : json(s.column_int64(15))},
-      });
+      };
+      if (!s.is_null(16)) {
+        const std::string title = s.column_text(16);
+        if (!title.empty()) page_delta["title"] = title;
+      }
+      pages.push_back(std::move(page_delta));
     }
   }
 
@@ -577,13 +588,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         db,
         "INSERT INTO pages(id, document_id, sort_key, page_index, width, "
         "height, background, is_note_page, source_index, margin_json, "
-        "body_markdown, body_style_json, updated_at, hlc, local_seq, deleted_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+        "body_markdown, body_style_json, title, updated_at, hlc, local_seq, deleted_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
         "ON CONFLICT(id) DO UPDATE SET sort_key=excluded.sort_key, "
         "page_index=excluded.page_index, width=excluded.width, "
         "height=excluded.height, background=excluded.background, "
         "margin_json=excluded.margin_json, body_markdown=excluded.body_markdown, "
-        "body_style_json=excluded.body_style_json, "
+        "body_style_json=excluded.body_style_json, title=excluded.title, "
         "updated_at=excluded.updated_at, hlc=excluded.hlc, local_seq=0, "
         "deleted_at=excluded.deleted_at;");
     for (const auto& p : delta["pages"]) {
@@ -634,12 +645,13 @@ SyncApplyStats apply_sync_delta(Database& db, SyncMetaState& sync,
         ups.bind_text(10, p.value("marginJson", "{}"));
         ups.bind_text_static(11, rbody);
         ups.bind_text(12, p.value("bodyStyleJson", ""));
-        ups.bind_int64(13, p.value("updatedAt", int64_t{0}));
-        ups.bind_text_static(14, rhlc);
+        ups.bind_text(13, p.value("title", ""));
+        ups.bind_int64(14, p.value("updatedAt", int64_t{0}));
+        ups.bind_text_static(15, rhlc);
         if (p.contains("deletedAt") && p["deletedAt"].is_number_integer())
-          ups.bind_int64(15, p["deletedAt"].get<int64_t>());
+          ups.bind_int64(16, p["deletedAt"].get<int64_t>());
         else
-          ups.bind_null(15);
+          ups.bind_null(16);
         ups.step_done();
         docs_to_renumber_pages.insert(doc_id);
         ++stats.applied_rows;

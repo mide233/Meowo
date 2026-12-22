@@ -22,6 +22,13 @@ void create_workspace_vnext_schema(Database& db);
 // Validates that an existing workspace.sqlite matches vNext schema v4.
 bool validate_workspace_vnext_schema(Database& db);
 
+// Returns true if the `pages` table includes the additive `title` column.
+bool pages_has_title_column(Database& db);
+
+// Ensures additive vNext columns (e.g. `pages.title`) exist on a writable DB
+// without bumping kWorkspaceSchemaVNext or breaking older v4 DBs / backups.
+void ensure_workspace_vnext_additive_columns(Database& db);
+
 // Loads or initializes device_id, HlcClock, and next_local_seq from local_meta.
 struct SyncMetaState {
   std::string device_id;

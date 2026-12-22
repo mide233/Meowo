@@ -116,13 +116,20 @@ PackageExportResult export_document_package(
 
   json pages_arr = json::array();
   {
+    const bool has_page_title = pages_has_title_column(db);
     Statement p_stmt(
         db,
-        "SELECT id, sort_key, page_index, width, height, background, "
-        "is_note_page, source_index, margin_json, body_markdown, "
-        "body_style_json FROM pages "
-        "WHERE document_id = ? AND deleted_at IS NULL "
-        "ORDER BY page_index, sort_key, id;");
+        has_page_title
+            ? "SELECT id, sort_key, page_index, width, height, background, "
+              "is_note_page, source_index, margin_json, body_markdown, "
+              "body_style_json, title FROM pages "
+              "WHERE document_id = ? AND deleted_at IS NULL "
+              "ORDER BY page_index, sort_key, id;"
+            : "SELECT id, sort_key, page_index, width, height, background, "
+              "is_note_page, source_index, margin_json, body_markdown, "
+              "body_style_json, '' FROM pages "
+              "WHERE document_id = ? AND deleted_at IS NULL "
+              "ORDER BY page_index, sort_key, id;");
     p_stmt.bind_text_static(1, document_id);
 
     Statement l_stmt(
@@ -157,6 +164,10 @@ PackageExportResult export_document_package(
           {"bodyMarkdown", p_stmt.column_text(9)},
           {"bodyStyleJson", p_stmt.column_text(10)},
       };
+      if (!p_stmt.is_null(11)) {
+        const std::string title = p_stmt.column_text(11);
+        if (!title.empty()) page_obj["title"] = title;
+      }
 
       json layers_arr = json::array();
       l_stmt.reset();
@@ -676,6 +687,9 @@ json import_document_package(
         {"background", p.value("background", "blank")},
         {"isNotePage", p.value("isNotePage", false)},
     };
+    if (p.contains("title") && p["title"].is_string()) {
+      page_req["title"] = p["title"].get<std::string>();
+    }
     if (p.contains("sourceIndex") && !p["sourceIndex"].is_null()) {
       page_req["sourceIndex"] = p["sourceIndex"];
     }

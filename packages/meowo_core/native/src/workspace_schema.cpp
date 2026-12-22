@@ -90,6 +90,7 @@ CREATE TABLE pages (
   margin_json     TEXT NOT NULL DEFAULT '{}',
   body_markdown   TEXT NOT NULL DEFAULT '',
   body_style_json TEXT NOT NULL DEFAULT '{}',
+  title           TEXT NOT NULL DEFAULT '',
   updated_at      INTEGER NOT NULL,
   hlc             TEXT NOT NULL,
   local_seq       INTEGER NOT NULL DEFAULT 0,
@@ -518,6 +519,16 @@ bool validate_workspace_vnext_schema(Database& db) {
              {"source_kind", "source_id", "document_id", "page_index",
               "task_index", "title", "completed", "updated_at"},
              {"source_kind", "source_id", "task_index"});
+}
+
+bool pages_has_title_column(Database& db) {
+  return table_has_column(db, "pages", "title");
+}
+
+void ensure_workspace_vnext_additive_columns(Database& db) {
+  if (!pages_has_title_column(db)) {
+    db.exec("ALTER TABLE pages ADD COLUMN title TEXT NOT NULL DEFAULT '';");
+  }
 }
 
 SyncMetaState load_sync_meta(Database& db, bool read_only) {

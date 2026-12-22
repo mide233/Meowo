@@ -1323,6 +1323,16 @@
     }
   },
   "infiniteAddSheet": "New sheet",
+  "infiniteSheetsTitle": "Sheets",
+  "infiniteSheetDefaultName": "Sheet {index}",
+  "@infiniteSheetDefaultName": {
+    "placeholders": {
+      "index": { "type": "int" }
+    }
+  },
+  "renameSheet": "Rename sheet",
+  "renamePage": "Rename page",
+  "sheetNameHint": "Sheet name (leave empty for default)",
   "infiniteResetOrigin": "Back to top-left origin",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",

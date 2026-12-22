@@ -6050,6 +6050,36 @@ abstract class AppLocalizations {
   /// **'New sheet'**
   String get infiniteAddSheet;
 
+  /// No description provided for @infiniteSheetsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sheets'**
+  String get infiniteSheetsTitle;
+
+  /// No description provided for @infiniteSheetDefaultName.
+  ///
+  /// In en, this message translates to:
+  /// **'Sheet {index}'**
+  String infiniteSheetDefaultName(int index);
+
+  /// No description provided for @renameSheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename sheet'**
+  String get renameSheet;
+
+  /// No description provided for @renamePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename page'**
+  String get renamePage;
+
+  /// No description provided for @sheetNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Sheet name (leave empty for default)'**
+  String get sheetNameHint;
+
   /// No description provided for @infiniteResetOrigin.
   ///
   /// In en, this message translates to:

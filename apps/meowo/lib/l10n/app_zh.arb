@@ -1323,6 +1323,16 @@
     }
   },
   "infiniteAddSheet": "新建画纸",
+  "infiniteSheetsTitle": "画纸",
+  "infiniteSheetDefaultName": "画纸 {index}",
+  "@infiniteSheetDefaultName": {
+    "placeholders": {
+      "index": { "type": "int" }
+    }
+  },
+  "renameSheet": "重命名画纸",
+  "renamePage": "重命名页面",
+  "sheetNameHint": "画纸名称（留空使用默认名称）",
   "infiniteResetOrigin": "回到左上角原点",
   "@pageTileSemantic": {
     "description": "Semantics label for a page tile.",

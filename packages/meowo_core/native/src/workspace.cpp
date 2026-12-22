@@ -333,6 +333,7 @@ void Workspace::open_or_create_workspace_db(bool fresh, bool take_lock) {
     db->exec("PRAGMA temp_store = MEMORY;");
     db->exec("PRAGMA cache_size = -16000;");
     db->exec("PRAGMA mmap_size = 67108864;");
+    ensure_workspace_vnext_additive_columns(*db);
     db_ = std::move(db);
     read_only_ = false;
   } catch (const CoreError& e) {

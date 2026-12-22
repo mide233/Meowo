@@ -564,3 +564,168 @@ TEST(DocumentStore, AcceptsExtendedVectorPaperTemplatesAndRejectsUnknown) {
                                {"paper", {{"preset", "A4"}, {"background", "plaid"}}}}),
                     "bad_request");
 }
+
+TEST(DocumentStore, InfiniteSheetTitleRoundTripsAndMigratesLegacyV4) {
+  TempDir dir;
+  std::string doc_id;
+  std::string sheet1_id;
+  fs::path exported_pkg = dir.path / "sheets.meowo";
+  {
+    Core core(dir.path);
+    const json created = core.call({{"op", "create_document"},
+                                    {"title", "Notebook"},
+                                    {"kind", "infinite"}});
+    doc_id = created["document"]["id"];
+    sheet1_id = created["pages"][0]["id"];
+    const json p1 = core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", sheet1_id}});
+    EXPECT_FALSE(p1.contains("title"));
+
+    // Set title with surrounding whitespace & newline -> sanitized and searchable.
+    core.call({{"op", "save_document"},
+               {"documentId", doc_id},
+               {"upsertPages", json::array({json{
+                    {"id", sheet1_id}, {"index", 0},
+                    {"width", p1["width"]}, {"height", p1["height"]},
+                    {"background", p1["background"]}, {"isNotePage", false},
+                    {"title", "  Sprint\nPlan  "}}})}});
+    const json opened = core.call({{"op", "open_document"}, {"id", doc_id}});
+    EXPECT_EQ(opened["pages"][0]["title"], "Sprint Plan");
+    const json reloaded = core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", sheet1_id}});
+    EXPECT_EQ(reloaded["title"], "Sprint Plan");
+
+    // Verify get_page_packed emits the title as well.
+    {
+      const std::string req = json{{"documentId", doc_id}, {"pageId", sheet1_id}}.dump();
+      size_t out_size = 0;
+      char* err = nullptr;
+      uint8_t* buf = meowo_get_page_packed(core.handle(), req.c_str(), &out_size, &err);
+      ASSERT_NE(buf, nullptr) << (err ? err : "");
+      ASSERT_GT(out_size, 12u);
+      const uint32_t header_len =
+          static_cast<uint32_t>(buf[4]) | (static_cast<uint32_t>(buf[5]) << 8) |
+          (static_cast<uint32_t>(buf[6]) << 16) | (static_cast<uint32_t>(buf[7]) << 24);
+      const std::string header_json(reinterpret_cast<const char*>(buf + 8), header_len);
+      EXPECT_NE(header_json.find("\"title\":\"Sprint Plan\""), std::string::npos);
+      meowo_buffer_free(buf);
+    }
+
+    // Search finds the renamed sheet via FTS5.
+    const json search_res = core.call({{"op", "search"}, {"query", "Sprint Plan"}});
+    EXPECT_EQ(search_res["items"].size(), 1u);
+
+    // Invalid title types are rejected.
+    EXPECT_CORE_ERROR(core.call({{"op", "save_document"},
+                                 {"documentId", doc_id},
+                                 {"upsertPages", json::array({json{
+                                      {"id", sheet1_id}, {"index", 0},
+                                      {"width", p1["width"]}, {"height", p1["height"]},
+                                      {"background", p1["background"]}, {"isNotePage", false},
+                                      {"title", 123}}})}}),
+                      "bad_request");
+
+    // Export and re-import .meowo package preserves sheet title.
+    core.call({{"op", "export_document"},
+               {"documentId", doc_id},
+               {"targetPath", exported_pkg.string()},
+               {"overwrite", true}});
+    const json imported = core.call({{"op", "import_document"},
+                                     {"sourcePath", exported_pkg.string()}});
+    const std::string imp_id = imported["id"];
+    const json imp_open = core.call({{"op", "open_document"}, {"id", imp_id}});
+    EXPECT_EQ(imp_open["pages"][0]["title"], "Sprint Plan");
+
+    // Clear title back to empty omits title key on reload.
+    core.call({{"op", "save_document"},
+               {"documentId", doc_id},
+               {"upsertPages", json::array({json{
+                    {"id", sheet1_id}, {"index", 0},
+                    {"width", p1["width"]}, {"height", p1["height"]},
+                    {"background", p1["background"]}, {"isNotePage", false},
+                    {"title", ""}}})}});
+    const json cleared = core.call({{"op", "get_page"}, {"documentId", doc_id}, {"pageId", sheet1_id}});
+    EXPECT_FALSE(cleared.contains("title"));
+  }
+
+  // Legacy v4 workspace lacking `pages.title`:
+  // 1) Rebuild `pages` table without `title`.
+  TempDir legacy;
+  std::string leg_doc_id;
+  std::string leg_page_id;
+  {
+    Core core(legacy.path);
+    const json created = core.call({{"op", "create_document"},
+                                    {"title", "Legacy"},
+                                    {"kind", "infinite"}});
+    leg_doc_id = created["document"]["id"];
+    leg_page_id = created["pages"][0]["id"];
+  }
+  exec_workspace_sql(
+      legacy.path,
+      "PRAGMA foreign_keys=OFF;"
+      "CREATE TABLE pages_old AS SELECT id, document_id, sort_key, page_index, "
+      "width, height, background, is_note_page, source_index, margin_json, "
+      "body_markdown, body_style_json, updated_at, hlc, local_seq, deleted_at "
+      "FROM pages;"
+      "DROP TABLE pages;"
+      "CREATE TABLE pages ("
+      "id TEXT PRIMARY KEY, document_id TEXT NOT NULL, sort_key TEXT NOT NULL, "
+      "page_index INTEGER NOT NULL, width REAL NOT NULL, height REAL NOT NULL, "
+      "background TEXT NOT NULL DEFAULT 'blank', is_note_page INTEGER NOT NULL DEFAULT 0, "
+      "source_index INTEGER, margin_json TEXT NOT NULL DEFAULT '{}', "
+      "body_markdown TEXT NOT NULL DEFAULT '', body_style_json TEXT NOT NULL DEFAULT '{}', "
+      "updated_at INTEGER NOT NULL, hlc TEXT NOT NULL, local_seq INTEGER NOT NULL DEFAULT 0, "
+      "deleted_at INTEGER);"
+      "INSERT INTO pages SELECT * FROM pages_old;"
+      "DROP TABLE pages_old;");
+
+  // 2) Strictly read-only handle reads cleanly without mutating the DB or dir.
+  if (::geteuid() != 0) {
+    const fs::path db_file = legacy.path / "workspace.sqlite";
+    const auto orig_dir_perms = fs::status(legacy.path).permissions();
+    const auto orig_db_perms = fs::status(db_file).permissions();
+    struct RestorePerms {
+      fs::path dir;
+      fs::path file;
+      fs::perms dir_p;
+      fs::perms file_p;
+      ~RestorePerms() {
+        std::error_code ec;
+        fs::permissions(dir, dir_p, fs::perm_options::replace, ec);
+        fs::permissions(file, file_p, fs::perm_options::replace, ec);
+      }
+    } restore{legacy.path, db_file, orig_dir_perms, orig_db_perms};
+    fs::permissions(db_file, fs::perms::owner_read, fs::perm_options::replace);
+    fs::permissions(legacy.path, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    {
+      Core ro(legacy.path, false);
+      EXPECT_EQ(ro.call({{"op", "workspace_info"}})["readOnly"], true);
+      const json opened = ro.call({{"op", "open_document"}, {"id", leg_doc_id}});
+      EXPECT_EQ(opened["pages"].size(), 1u);
+      EXPECT_FALSE(opened["pages"][0].contains("title"));
+      const json pg = ro.call({{"op", "get_page"}, {"documentId", leg_doc_id}, {"pageId", leg_page_id}});
+      EXPECT_FALSE(pg.contains("title"));
+      const std::string req = json{{"documentId", leg_doc_id}, {"pageId", leg_page_id}}.dump();
+      size_t out_size = 0;
+      char* err = nullptr;
+      uint8_t* buf = meowo_get_page_packed(ro.handle(), req.c_str(), &out_size, &err);
+      ASSERT_NE(buf, nullptr) << (err ? err : "");
+      meowo_buffer_free(buf);
+    }
+  }
+
+  // 3) Writable handle auto-adds `pages.title` and saves renamed sheet.
+  {
+    Core rw(legacy.path);
+    const json pg = rw.call({{"op", "get_page"}, {"documentId", leg_doc_id}, {"pageId", leg_page_id}});
+    rw.call({{"op", "save_document"},
+             {"documentId", leg_doc_id},
+             {"upsertPages", json::array({json{
+                  {"id", leg_page_id}, {"index", 0},
+                  {"width", pg["width"]}, {"height", pg["height"]},
+                  {"background", pg["background"]}, {"isNotePage", false},
+                  {"title", "Migrated Sheet"}}})}});
+    const json reopened = rw.call({{"op", "open_document"}, {"id", leg_doc_id}});
+    EXPECT_EQ(reopened["pages"][0]["title"], "Migrated Sheet");
+  }
+}

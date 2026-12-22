@@ -20,6 +20,7 @@ constexpr int kMaxPagedPages = 500;
 constexpr int kMaxLayersPerPage = 5;
 constexpr double kMaxPageDimensionPt = 20000.0;
 constexpr double kMaxPageMarginPt = 1200.0;
+constexpr size_t kMaxPageTitleBytes = 200;
 constexpr size_t kMaxPageTextContentBytes = 256ull * 1024ull;
 constexpr uint32_t kStrokePointsBlobMagic = 0x3154504Du;  // "MPT1" LE
 constexpr uint32_t kPackedWireMagic = 0x314B504Du;        // "MPK1" LE
@@ -152,6 +153,41 @@ json assemble_page_body(std::string_view body_markdown,
   return body;
 }
 
+std::string sanitize_page_title(const std::string& raw) {
+  std::string collapsed;
+  collapsed.reserve(raw.size());
+  bool pending_space = false;
+  for (size_t i = 0; i < raw.size();) {
+    const unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c == '\r' || c == '\n') {
+      pending_space = !collapsed.empty();
+      ++i;
+      continue;
+    }
+    // Collapse U+2028 (E2 80 A8) and U+2029 (E2 80 A9) to spaces.
+    if (c == 0xE2 && i + 2 < raw.size() &&
+        static_cast<unsigned char>(raw[i + 1]) == 0x80 &&
+        (static_cast<unsigned char>(raw[i + 2]) == 0xA8 ||
+         static_cast<unsigned char>(raw[i + 2]) == 0xA9)) {
+      pending_space = !collapsed.empty();
+      i += 3;
+      continue;
+    }
+    if (c == ' ' || c == '\t') {
+      if (!collapsed.empty()) pending_space = true;
+      ++i;
+      continue;
+    }
+    if (pending_space) {
+      collapsed.push_back(' ');
+      pending_space = false;
+    }
+    collapsed.push_back(raw[i]);
+    ++i;
+  }
+  return truncate_utf8(collapsed, kMaxPageTitleBytes);
+}
+
 void validate_page_payload(const json& page) {
   if (!page.is_object()) throw CoreError("bad_request", "Page must be an object");
   const std::string id = require_string_field(page, "id");
@@ -207,6 +243,15 @@ void validate_page_payload(const json& page) {
   }
   if (page.contains("margins") && !page["margins"].is_null()) {
     parse_and_validate_margins(page["margins"], "bad_request");
+  }
+  if (page.contains("title") && !page["title"].is_null()) {
+    if (!page["title"].is_string()) {
+      throw CoreError("bad_request", "page title must be a string");
+    }
+    const std::string& title = page["title"].get_ref<const std::string&>();
+    if (!is_valid_utf8(title)) {
+      throw CoreError("bad_request", "page title must be valid UTF-8");
+    }
   }
   int64_field(page, "index", 0, 0, std::numeric_limits<int>::max());
 }
@@ -815,13 +860,17 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
   std::string body_md;
   std::string body_style_json;
   split_page_body(page, body_md, body_style_json);
+  const std::string page_title =
+      (page.contains("title") && page["title"].is_string())
+          ? sanitize_page_title(page["title"].get<std::string>())
+          : std::string();
 
   Statement stmt(
       db,
       "INSERT INTO pages(id, document_id, sort_key, page_index, width, height, "
       "background, is_note_page, source_index, margin_json, body_markdown, "
-      "body_style_json, updated_at, hlc, local_seq, deleted_at) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
+      "body_style_json, title, updated_at, hlc, local_seq, deleted_at) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
       "ON CONFLICT(id) DO UPDATE SET "
       "sort_key=excluded.sort_key, page_index=excluded.page_index, "
       "width=excluded.width, height=excluded.height, "
@@ -829,6 +878,7 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
       "source_index=excluded.source_index, margin_json=excluded.margin_json, "
       "body_markdown=excluded.body_markdown, "
       "body_style_json=excluded.body_style_json, "
+      "title=excluded.title, "
       "updated_at=excluded.updated_at, hlc=excluded.hlc, "
       "local_seq=excluded.local_seq, deleted_at=NULL;");
   stmt.bind_text_static(1, id);
@@ -844,13 +894,25 @@ void insert_page_in_tx(Database& db, const std::string& document_id,
   stmt.bind_text_static(10, margin_json);
   stmt.bind_text_static(11, body_md);
   stmt.bind_text_static(12, body_style_json);
-  stmt.bind_int64(13, now_ts);
-  stmt.bind_text_static(14, stamp.hlc);
-  stmt.bind_int64(15, stamp.local_seq);
+  stmt.bind_text_static(13, page_title);
+  stmt.bind_int64(14, now_ts);
+  stmt.bind_text_static(15, stamp.hlc);
+  stmt.bind_int64(16, stamp.local_seq);
   stmt.step_done();
 
-  // Maintain derived local indexes for page body.
-  upsert_fts_row(db, "page_body", id, document_id, index, body_md);
+  // Maintain derived local indexes for page body (and optional sheet title).
+  std::string fts_text;
+  if (!page_title.empty() && !body_md.empty()) {
+    fts_text.reserve(page_title.size() + 1 + body_md.size());
+    fts_text.append(page_title);
+    fts_text.push_back('\n');
+    fts_text.append(body_md);
+  } else if (!page_title.empty()) {
+    fts_text = page_title;
+  } else {
+    fts_text = body_md;
+  }
+  upsert_fts_row(db, "page_body", id, document_id, index, fts_text);
   sync_wikilinks_for_source(db, "page_body", id, document_id, body_md);
   sync_embedded_tasks_for_source(db, "page_body", id, document_id, index,
                                  body_md, now_ts);
@@ -1158,18 +1220,30 @@ json load_document_meta_in_db(Database& db, const std::string& document_id) {
 }
 
 json load_document_pages_in_db(Database& db, const std::string& document_id) {
+  const bool has_title = pages_has_title_column(db);
   Statement stmt(
       db,
-      "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-      "p.is_note_page, p.source_index, "
-      "(p.body_markdown != '' OR p.body_style_json != ''), "
-      "COALESCE(c.cnt, 0), p.margin_json, p.sort_key "
-      "FROM pages p "
-      "LEFT JOIN (SELECT page_id, COUNT(*) AS cnt FROM elements "
-      "           WHERE document_id = ? AND deleted_at IS NULL "
-      "           GROUP BY page_id) c ON c.page_id = p.id "
-      "WHERE p.document_id = ? AND p.deleted_at IS NULL "
-      "ORDER BY p.page_index, p.sort_key, p.id;");
+      has_title
+          ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, "
+            "(p.body_markdown != '' OR p.body_style_json != ''), "
+            "COALESCE(c.cnt, 0), p.margin_json, p.sort_key, p.title "
+            "FROM pages p "
+            "LEFT JOIN (SELECT page_id, COUNT(*) AS cnt FROM elements "
+            "           WHERE document_id = ? AND deleted_at IS NULL "
+            "           GROUP BY page_id) c ON c.page_id = p.id "
+            "WHERE p.document_id = ? AND p.deleted_at IS NULL "
+            "ORDER BY p.page_index, p.sort_key, p.id;"
+          : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, "
+            "(p.body_markdown != '' OR p.body_style_json != ''), "
+            "COALESCE(c.cnt, 0), p.margin_json, p.sort_key, '' "
+            "FROM pages p "
+            "LEFT JOIN (SELECT page_id, COUNT(*) AS cnt FROM elements "
+            "           WHERE document_id = ? AND deleted_at IS NULL "
+            "           GROUP BY page_id) c ON c.page_id = p.id "
+            "WHERE p.document_id = ? AND p.deleted_at IS NULL "
+            "ORDER BY p.page_index, p.sort_key, p.id;");
   stmt.bind_text_static(1, document_id);
   stmt.bind_text_static(2, document_id);
 
@@ -1197,6 +1271,10 @@ json load_document_pages_in_db(Database& db, const std::string& document_id) {
             parse_and_validate_margins(parsed_json, "invalid_document_format");
         if (!parsed.is_zero()) page["margins"] = parsed.to_json();
       }
+    }
+    if (!stmt.is_null(11)) {
+      const std::string_view title = stmt.column_text_view(11);
+      if (!title.empty()) page["title"] = std::string(title);
     }
     pages.push_back(std::move(page));
   }
@@ -1233,15 +1311,24 @@ json load_page_in_db(Database& db, const std::string& document_id,
     resolved_id = stmt.column_text(0);
   }
 
+  const bool has_title = pages_has_title_column(db);
   Statement page_stmt(
       db,
-      "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-      "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
-      "p.margin_json, COALESCE(b.text_content, '') "
-      "FROM pages p "
-      "LEFT JOIN book_page_texts b "
-      "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
-      "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;");
+      has_title
+          ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.margin_json, COALESCE(b.text_content, ''), p.title "
+            "FROM pages p "
+            "LEFT JOIN book_page_texts b "
+            "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
+            "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;"
+          : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.margin_json, COALESCE(b.text_content, ''), '' "
+            "FROM pages p "
+            "LEFT JOIN book_page_texts b "
+            "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
+            "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;");
   page_stmt.bind_text_static(1, resolved_id);
   page_stmt.bind_text_static(2, document_id);
   if (!page_stmt.step_row()) {
@@ -1265,6 +1352,10 @@ json load_page_in_db(Database& db, const std::string& document_id,
       {"body", std::move(body)},
       {"textContent", text_content},
   };
+  if (!page_stmt.is_null(11)) {
+    const std::string_view title = page_stmt.column_text_view(11);
+    if (!title.empty()) page["title"] = std::string(title);
+  }
   if (!page_stmt.is_null(9)) {
     const std::string_view raw_margin = page_stmt.column_text_view(9);
     if (!raw_margin.empty() && raw_margin != "{}") {
@@ -1358,15 +1449,24 @@ std::vector<uint8_t> load_page_packed_in_db(Database& db,
     resolved_id = stmt.column_text(0);
   }
 
+  const bool has_title = pages_has_title_column(db);
   Statement page_stmt(
       db,
-      "SELECT p.id, p.page_index, p.width, p.height, p.background, "
-      "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
-      "p.margin_json, COALESCE(b.text_content, '') "
-      "FROM pages p "
-      "LEFT JOIN book_page_texts b "
-      "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
-      "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;");
+      has_title
+          ? "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.margin_json, COALESCE(b.text_content, ''), p.title "
+            "FROM pages p "
+            "LEFT JOIN book_page_texts b "
+            "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
+            "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;"
+          : "SELECT p.id, p.page_index, p.width, p.height, p.background, "
+            "p.is_note_page, p.source_index, p.body_markdown, p.body_style_json, "
+            "p.margin_json, COALESCE(b.text_content, ''), '' "
+            "FROM pages p "
+            "LEFT JOIN book_page_texts b "
+            "  ON b.document_id = p.document_id AND b.page_index = p.source_index "
+            "WHERE p.id = ? AND p.document_id = ? AND p.deleted_at IS NULL LIMIT 1;");
   page_stmt.bind_text_static(1, resolved_id);
   page_stmt.bind_text_static(2, document_id);
   if (!page_stmt.step_row()) {
@@ -1389,6 +1489,10 @@ std::vector<uint8_t> load_page_packed_in_db(Database& db,
        truncate_utf8(sanitize_utf8(page_stmt.column_text(10)),
                      kMaxPageTextContentBytes)},
   };
+  if (!page_stmt.is_null(11)) {
+    const std::string_view title = page_stmt.column_text_view(11);
+    if (!title.empty()) page_meta["title"] = std::string(title);
+  }
   if (!page_stmt.is_null(9)) {
     const std::string_view raw_margin = page_stmt.column_text_view(9);
     if (!raw_margin.empty() && raw_margin != "{}") {
@@ -1758,7 +1862,7 @@ SaveDocumentResult save_document_in_db(
     Statement check_page(
         db,
         "SELECT is_note_page, width, height, background, source_index, "
-        "body_markdown, body_style_json FROM pages "
+        "body_markdown, body_style_json, title FROM pages "
         "WHERE id = ? AND document_id = ? AND deleted_at IS NULL LIMIT 1;");
     for (const auto& page : request["upsertPages"]) {
       validate_page_payload(page);
@@ -1795,8 +1899,15 @@ SaveDocumentResult save_document_in_db(
                 (page.contains("body") && !page["body"].is_null())
                     ? page["body"]
                     : json(nullptr);
+            const std::string orig_title =
+                check_page.is_null(7) ? std::string() : check_page.column_text(7);
+            const std::string new_title =
+                (page.contains("title") && page["title"].is_string())
+                    ? sanitize_page_title(page["title"].get<std::string>())
+                    : std::string();
+            const bool same_title = (orig_title == new_title);
             if (new_note || !same_size || !same_bg || !same_src ||
-                orig_body != new_body ||
+                !same_title || orig_body != new_body ||
                 (page.contains("textContent") && !page["textContent"].is_null())) {
               throw CoreError("book_source_immutable",
                               "Book source pages cannot be modified or reordered");

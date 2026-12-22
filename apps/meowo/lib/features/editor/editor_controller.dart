@@ -3057,10 +3057,7 @@ class EditorController extends ChangeNotifier {
     _jumpBackStack.removeWhere((i) => i < 0 || i >= _pages.length);
   }
 
-  Future<bool> turnPage(int delta) async {
-    if (_meta.isInfinite) return false;
-    return goToPage(_pageIndex + delta);
-  }
+  Future<bool> turnPage(int delta) async => goToPage(_pageIndex + delta);
 
   // ---------------------------------------------------------------------------
   // Book reader resources, search, text selection and bookmarks
@@ -4344,6 +4341,7 @@ class EditorController extends ChangeNotifier {
       hasBody: page.body != null,
       annotationCount: annotationCount ?? page.annotationCount,
       margins: page.margins,
+      title: page.title,
     );
   }
 
@@ -7682,6 +7680,76 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
+  static const int maxPageTitleLength = 120;
+
+  static String cleanPageTitle(String raw) {
+    final collapsed = raw
+        .replaceAll(RegExp(r'[\r\n\u2028\u2029]+'), ' ')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .trim();
+    if (collapsed.length <= maxPageTitleLength) return collapsed;
+    return collapsed.substring(0, maxPageTitleLength).trimRight();
+  }
+
+  bool renameCurrentPage(String rawTitle) => renamePage(_pageIndex, rawTitle);
+
+  bool renamePage(int index, String rawTitle) {
+    if (_disposed || !_requireWritable()) return false;
+    if (index < 0 || index >= _pages.length) return false;
+    final summary = _pages[index];
+    if (_meta.isBook && !summary.isNotePage) {
+      _notice('book_source_immutable');
+      return false;
+    }
+    final cleaned = cleanPageTitle(rawTitle);
+    if (summary.title == cleaned) return false;
+    if (index == _pageIndex && _page != null) {
+      final current = _page!;
+      if (current.title == cleaned) return false;
+      _applyPageChange(current.copyWith(title: cleaned), label: 'page_rename');
+      return true;
+    }
+    _commitLiveGestures();
+    final PageModel before;
+    try {
+      before = _normalizedIndex(_pageModelFor(summary), index);
+    } catch (_) {
+      _notice('page_load_failed');
+      return false;
+    }
+    final after = before.copyWith(title: cleaned);
+    final batch = diffPage(before, after);
+    if (batch.isEmpty) return false;
+    final weight = estimateDiffWeight(before, after);
+    void applyTitleSnapshot(PageModel target, PageModel other) {
+      if (_disposed) return;
+      final idx = _pages.indexWhere((s) => s.id == target.id);
+      final normalizedTarget = idx >= 0 ? _normalizedIndex(target, idx) : target;
+      final normalizedOther = idx >= 0 ? _normalizedIndex(other, idx) : other;
+      _cachePage(normalizedTarget);
+      if (_page?.id == normalizedTarget.id) _page = normalizedTarget;
+      _updateSummaryForPage(normalizedTarget);
+      _pending.absorb(diffPage(normalizedOther, normalizedTarget));
+      _scheduleSave();
+      _notify();
+    }
+    _pushHistory(
+      _HistoryEntry(
+        label: 'page_rename',
+        weight: weight,
+        undo: () => applyTitleSnapshot(before, after),
+        redo: () => applyTitleSnapshot(after, before),
+      ),
+    );
+    _cachePage(after);
+    if (_page?.id == after.id) _page = after;
+    _updateSummaryForPage(after);
+    _pending.absorb(batch);
+    _scheduleSave();
+    _notify();
+    return true;
+  }
+
   bool addPageAfterCurrent({PageBackground? background}) {
     if (!_requireWritable()) return false;
     if (_page == null) return false;
@@ -7780,6 +7848,8 @@ class EditorController extends ChangeNotifier {
       sourceAssetId: null,
       body: page.body,
       textContent: page.textContent,
+      margins: page.margins,
+      title: page.title,
       layers: [
         for (final layer in page.layers)
           PageLayer(

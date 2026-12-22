@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meowo/app/meowo_app.dart';
 import 'package:meowo/app/workspace_controller.dart';
 import 'package:meowo/core/models.dart';
 import 'package:meowo/features/editor/canvas_view.dart';
@@ -334,5 +335,86 @@ void main() {
       expect(tab.pages.length, 2);
       await tab.flush();
     });
+
+    testWidgets(
+      'infinite canvas switches sheets via arrows and sheet list, and renames from both',
+      (tester) async {
+        setTestSurface(tester, const Size(1280, 900));
+        final harness = await tester.runAsync(createHarness);
+        addTearDown(() async => harness!.dispose());
+        await tester.runAsync(
+          () => harness!.workspace.createDocument(
+            title: 'Multi-Sheet Board',
+            kind: DocumentKind.infinite,
+          ),
+        );
+        await tester.pumpWidget(MeowoApp(workspace: harness!.workspace));
+        await tester.pumpAndSettle();
+
+        final l10n = l10nOf(tester);
+        final tab = harness.workspace.activeTab!;
+        final sheet1Id = tab.pages[0].id;
+
+        // Add a second sheet using the bottom bar button.
+        await tester.tap(find.byKey(const ValueKey('infinite-add-sheet-button')));
+        await tester.pumpAndSettle();
+        expect(tab.pages.length, 2);
+        expect(tab.pageIndex, 1);
+        final sheet2Id = tab.pages[1].id;
+
+        // Switch back to Sheet 1 using the previous chevron button.
+        await tester.tap(find.byTooltip(l10n.previousPage));
+        await tester.pumpAndSettle();
+        expect(tab.pageIndex, 0);
+
+        // Switch forward to Sheet 2 using the next chevron button.
+        await tester.tap(find.byTooltip(l10n.nextPage));
+        await tester.pumpAndSettle();
+        expect(tab.pageIndex, 1);
+
+        // Rename current sheet (Sheet 2) from the bottom bar rename button.
+        await tester.tap(
+          find.byKey(const ValueKey('infinite-rename-sheet-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'Brainstorm',
+        );
+        await tester.tap(find.widgetWithText(FilledButton, l10n.save));
+        await tester.pumpAndSettle();
+        expect(tab.page!.title, 'Brainstorm');
+        expect(find.textContaining('Brainstorm'), findsWidgets);
+
+        // Sheet list panel is docked & visible on wide tablet; rename Sheet 1 from list.
+        expect(find.byKey(const ValueKey('page-picker-list')), findsOneWidget);
+        await tester.tap(find.byKey(ValueKey('page-rename-$sheet1Id')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'Index Sheet',
+        );
+        await tester.tap(find.widgetWithText(FilledButton, l10n.save));
+        await tester.pumpAndSettle();
+        expect(tab.pages[0].title, 'Index Sheet');
+
+        // Tap Sheet 1 inside the list to switch to it.
+        await tester.tap(find.text('Index Sheet').first);
+        await tester.pumpAndSettle();
+        expect(tab.pageIndex, 0);
+        expect(tab.page!.id, sheet1Id);
+
+        // Flush pending edits cleanly before teardown.
+        await tester.runAsync(tab.flush);
+        expect(tab.pages[1].id, sheet2Id);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

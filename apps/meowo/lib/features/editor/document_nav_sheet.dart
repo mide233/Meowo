@@ -49,6 +49,9 @@ class DocumentNavPanel extends StatelessWidget {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final isBook = controller.meta.isBook;
+    final pagesLabel = controller.meta.isInfinite
+        ? l10n.infiniteSheetsTitle
+        : l10n.pagePickerTitle;
     final effectiveTab = isBook
         ? tab
         : (tab == DocumentNavTab.annotations || tab == DocumentNavTab.links
@@ -71,7 +74,7 @@ class DocumentNavPanel extends StatelessWidget {
     };
 
     final (activeTitle, activeIcon) = switch (effectiveTab) {
-      DocumentNavTab.pages => (l10n.pagePickerTitle, Icons.grid_view_outlined),
+      DocumentNavTab.pages => (pagesLabel, Icons.grid_view_outlined),
       DocumentNavTab.outline => (l10n.readerOutline, Icons.toc),
       DocumentNavTab.bookmarks => (
         l10n.readerBookmarks,
@@ -182,7 +185,7 @@ class DocumentNavPanel extends StatelessWidget {
                         key: const ValueKey('nav-tab-pages'),
                         value: DocumentNavTab.pages,
                         icon: Icons.grid_view_outlined,
-                        label: l10n.pagePickerTitle,
+                        label: pagesLabel,
                         iconOnly: true,
                       ),
                       MeowoSegment(

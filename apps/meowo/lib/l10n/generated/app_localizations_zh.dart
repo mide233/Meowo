@@ -3213,5 +3213,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get infiniteAddSheet => '新建画纸';
 
   @override
+  String get infiniteSheetsTitle => '画纸';
+
+  @override
+  String infiniteSheetDefaultName(int index) {
+    return '画纸 $index';
+  }
+
+  @override
+  String get renameSheet => '重命名画纸';
+
+  @override
+  String get renamePage => '重命名页面';
+
+  @override
+  String get sheetNameHint => '画纸名称（留空使用默认名称）';
+
+  @override
   String get infiniteResetOrigin => '回到左上角原点';
 }

@@ -387,7 +387,8 @@ SaveBatch diffPage(PageModel before, PageModel after) {
       before.isNotePage == after.isNotePage &&
       before.sourceIndex == after.sourceIndex &&
       before.sourceAssetId == after.sourceAssetId &&
-      before.margins == after.margins;
+      before.margins == after.margins &&
+      before.title == after.title;
   final bodySame = _sameBody(before.body, after.body);
   if (!pageHeaderSame || !bodySame) batch.upsertPage(after);
 
@@ -541,6 +542,9 @@ int estimateDiffWeight(PageModel before, PageModel after) {
     final beforeText = before.body?.markdown.length ?? 0;
     final afterText = after.body?.markdown.length ?? 0;
     total += 512 + (beforeText + afterText) * 2;
+  }
+  if (before.title != after.title) {
+    total += 128 + (before.title.length + after.title.length) * 2;
   }
   final beforeLayers = {for (final layer in before.layers) layer.id: layer};
   final afterLayers = {for (final layer in after.layers) layer.id: layer};

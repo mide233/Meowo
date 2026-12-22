@@ -245,6 +245,7 @@ PageModel decodePageMpk1(Uint8List bytes) {
     margins: map['margins'] is Map
         ? PageMargins.fromJson(asMap(map['margins']))
         : PageMargins.zero,
+    title: readString(map['title']),
     layers: List.unmodifiable(layers),
   );
 }

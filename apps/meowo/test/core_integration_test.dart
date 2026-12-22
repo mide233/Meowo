@@ -1265,9 +1265,28 @@ void main() {
     expect(await controller.flush(), isTrue);
     expect(controller.saveStatus, SaveStatus.saved);
 
-    // Duplicate Sheet 2 -> 3 sheets, reorder, then delete Sheet 2 -> 2 sheets.
+    // Turn pages directly with turnPage() (previously blocked on infinite).
+    expect(await controller.turnPage(-1), isTrue);
+    expect(controller.pageIndex, 0);
+    expect(await controller.turnPage(1), isTrue);
+    expect(controller.pageIndex, 1);
+
+    // Rename current sheet and non-current sheet, verify undo/redo & reopen.
+    expect(controller.renameCurrentPage('Architecture  \n  Sketch'), isTrue);
+    expect(controller.page!.title, 'Architecture Sketch');
+    expect(controller.pages[1].title, 'Architecture Sketch');
+    expect(controller.renamePage(0, 'Overview'), isTrue);
+    expect(controller.pages[0].title, 'Overview');
+    expect(controller.canUndo, isTrue);
+    controller.undo();
+    expect(controller.pages[0].title, '');
+    controller.redo();
+    expect(controller.pages[0].title, 'Overview');
+
+    // Duplicate Sheet 2 -> 3 sheets (preserving title), reorder, delete Sheet 2 -> 2 sheets.
     expect(controller.duplicateCurrentPage(), isTrue);
     expect(controller.pages.length, 3);
+    expect(controller.page!.title, 'Architecture Sketch');
     expect(controller.reorderPage(2, 0), isTrue);
     expect(await controller.flush(), isTrue);
     expect(controller.saveStatus, SaveStatus.saved);
@@ -1279,12 +1298,16 @@ void main() {
     expect(controller.saveStatus, SaveStatus.saved);
     controller.dispose();
 
-    // Reopen from SQLite and confirm both sheets & strokes survived round-trip.
+    // Reopen from SQLite and confirm both sheets, titles & strokes survived.
     final reopened = repo.openDocument(docId);
     expect(reopened.document.kind, DocumentKind.infinite);
     expect(reopened.pages.length, 2);
+    expect(reopened.pages[0].title, 'Overview');
+    expect(reopened.pages[1].title, 'Architecture Sketch');
     final sheet1 = repo.getPage(docId, pageId: reopened.pages[0].id);
     final sheet2 = repo.getPage(docId, pageId: reopened.pages[1].id);
+    expect(sheet1.title, 'Overview');
+    expect(sheet2.title, 'Architecture Sketch');
     expect(sheet1.layers.first.elements, hasLength(1));
     expect(sheet2.layers.first.elements, hasLength(1));
   });

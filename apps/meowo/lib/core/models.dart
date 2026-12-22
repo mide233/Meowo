@@ -661,6 +661,7 @@ class PageSummary {
     required this.hasBody,
     this.annotationCount = 0,
     this.margins = PageMargins.zero,
+    this.title = '',
   });
 
   final String id;
@@ -674,6 +675,7 @@ class PageSummary {
   final bool hasBody;
   final int annotationCount;
   final PageMargins margins;
+  final String title;
 
   Size get size => Size(width, height);
   double get expandedWidth => margins.expandedWidth(width);
@@ -692,6 +694,7 @@ class PageSummary {
     hasBody: readBool(json['hasBody']),
     annotationCount: _readAnnotationCount(json['annotationCount']),
     margins: PageMargins.fromJson(json['margins']),
+    title: readString(json['title']),
   );
 
   PageSummary copyWith({
@@ -700,6 +703,7 @@ class PageSummary {
     bool? hasBody,
     int? annotationCount,
     PageMargins? margins,
+    String? title,
   }) => PageSummary(
     id: id,
     index: index ?? this.index,
@@ -712,6 +716,7 @@ class PageSummary {
     hasBody: hasBody ?? this.hasBody,
     annotationCount: annotationCount ?? this.annotationCount,
     margins: margins ?? this.margins,
+    title: title ?? this.title,
   );
 }
 
@@ -1622,6 +1627,7 @@ class PageModel {
     required this.body,
     this.textContent = '',
     this.margins = PageMargins.zero,
+    this.title = '',
     required List<PageLayer> layers,
   }) : layers = List.unmodifiable(layers);
 
@@ -1639,6 +1645,7 @@ class PageModel {
   /// is never written back by [toPageWriteJson].
   final String textContent;
   final PageMargins margins;
+  final String title;
   final List<PageLayer> layers;
 
   Size get size => Size(width, height);
@@ -1671,6 +1678,7 @@ class PageModel {
     hasBody: body != null,
     annotationCount: annotationCount,
     margins: margins,
+    title: title,
   );
 
   factory PageModel.fromJson(Map<String, dynamic> json) => PageModel(
@@ -1685,6 +1693,7 @@ class PageModel {
     body: json['body'] is Map ? BodyText.fromJson(asMap(json['body'])) : null,
     textContent: readString(json['textContent']),
     margins: PageMargins.fromJson(json['margins']),
+    title: readString(json['title']),
     layers: [
       for (final raw in asList(json['layers']))
         if (raw is Map) PageLayer.fromJson(asMap(raw)),
@@ -1701,6 +1710,7 @@ class PageModel {
     'sourceIndex': sourceIndex,
     'sourceAssetId': sourceAssetId,
     'body': body?.toJson(),
+    'title': title,
     if (!margins.isZero) 'margins': margins.toJson(),
   };
 
@@ -1715,6 +1725,7 @@ class PageModel {
     Object? body = _unset,
     String? textContent,
     PageMargins? margins,
+    String? title,
     List<PageLayer>? layers,
   }) => PageModel(
     id: id,
@@ -1730,6 +1741,7 @@ class PageModel {
     body: identical(body, _unset) ? this.body : body as BodyText?,
     textContent: textContent ?? this.textContent,
     margins: margins ?? this.margins,
+    title: title ?? this.title,
     layers: layers ?? this.layers,
   );
 

@@ -51,6 +51,7 @@ class EditorScreenActions {
     required this.onAddPage,
     required this.onDuplicatePage,
     required this.onDeletePage,
+    this.onRenameCurrentSheet,
     required this.onResetInfiniteOrigin,
     required this.onFitInfiniteContent,
     this.onRelayoutMindmap,
@@ -97,6 +98,7 @@ class EditorScreenActions {
   final VoidCallback onAddPage;
   final VoidCallback onDuplicatePage;
   final VoidCallback onDeletePage;
+  final VoidCallback? onRenameCurrentSheet;
   final VoidCallback onResetInfiniteOrigin;
   final VoidCallback onFitInfiniteContent;
   final VoidCallback? onRelayoutMindmap;
@@ -2682,19 +2684,27 @@ class EditorBottomBar extends StatelessWidget {
                                       tapTargetSize:
                                           MaterialTapTargetSize.shrinkWrap,
                                     ),
-                                    child: Text(
-                                      l10n.infiniteSheetLabel(
-                                        controller.pageIndex + 1,
-                                        controller.pages.length,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 168,
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
+                                      child: Text(
+                                        (controller.page?.title.isNotEmpty ??
+                                                false)
+                                            ? '${controller.page!.title} · ${controller.pageIndex + 1}/${controller.pages.length}'
+                                            : l10n.infiniteSheetLabel(
+                                                controller.pageIndex + 1,
+                                                controller.pages.length,
+                                              ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -2706,6 +2716,16 @@ class EditorBottomBar extends StatelessWidget {
                                       ? () => controller.turnPage(1)
                                       : null,
                                 ),
+                                if (!controller.readOnly &&
+                                    actions.onRenameCurrentSheet != null)
+                                  compactIcon(
+                                    key: const ValueKey(
+                                      'infinite-rename-sheet-button',
+                                    ),
+                                    tooltip: l10n.renameSheet,
+                                    icon: Icons.drive_file_rename_outline,
+                                    onPressed: actions.onRenameCurrentSheet,
+                                  ),
                                 if (!controller.readOnly)
                                   compactIcon(
                                     key: const ValueKey(
@@ -3595,17 +3615,24 @@ class EditorFloatingCornerPills extends StatelessWidget {
                     ),
                     child: MeowoDirectionalTicker(
                       valueKey:
-                          '${controller.pageIndex}-${controller.pages.length}',
+                          '${controller.pageIndex}-${controller.pages.length}-${controller.page?.title ?? ''}',
                       numericOrder: controller.pageIndex,
-                      child: Text(
-                        l10n.infiniteSheetLabel(
-                          controller.pageIndex + 1,
-                          controller.pages.length,
-                        ),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 168),
+                        child: Text(
+                          (controller.page?.title.isNotEmpty ?? false)
+                              ? '${controller.page!.title} · ${controller.pageIndex + 1}/${controller.pages.length}'
+                              : l10n.infiniteSheetLabel(
+                                  controller.pageIndex + 1,
+                                  controller.pages.length,
+                                ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
@@ -3618,6 +3645,14 @@ class EditorFloatingCornerPills extends StatelessWidget {
                       ? () => controller.turnPage(1)
                       : null,
                 ),
+                if (!controller.readOnly &&
+                    actions.onRenameCurrentSheet != null)
+                  compactIcon(
+                    key: const ValueKey('infinite-rename-sheet-button'),
+                    tooltip: l10n.renameSheet,
+                    icon: Icons.drive_file_rename_outline,
+                    onPressed: actions.onRenameCurrentSheet,
+                  ),
                 if (!controller.readOnly)
                   compactIcon(
                     key: const ValueKey('infinite-add-sheet-button'),

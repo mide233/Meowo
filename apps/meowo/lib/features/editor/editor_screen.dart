@@ -637,6 +637,7 @@ class EditorScreenState extends State<EditorScreen>
       onAddPage: _addPage,
       onDuplicatePage: _duplicatePage,
       onDeletePage: _deletePage,
+      onRenameCurrentSheet: _renameCurrentSheet,
       onResetInfiniteOrigin: _resetInfiniteOrigin,
       onFitInfiniteContent: _fitInfiniteContent,
       onRelayoutMindmap: _relayoutMindmapTree,
@@ -1047,7 +1048,7 @@ class EditorScreenState extends State<EditorScreen>
         (_lastLayoutWidth > 0
             ? _lastLayoutWidth
             : MediaQuery.sizeOf(context).width);
-    return width >= 760 && controller.kind != DocumentKind.infinite;
+    return width >= 760;
   }
 
   Future<void> _openBacklinkDocument(
@@ -2634,7 +2635,7 @@ class EditorScreenState extends State<EditorScreen>
     setState(() {
       _hasToggledReaderMode = true;
       _readerChromeVisible = true;
-      if (_lastLayoutWidth >= 1040 && !controller.meta.isInfinite) {
+      if (_lastLayoutWidth >= 1040) {
         _navPanelUserToggled = true;
         _navPanelOpen = true;
       }
@@ -2749,7 +2750,6 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   Future<void> _toggleNavPanel() async {
-    if (controller.kind == DocumentKind.infinite) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
     if (_canDockNavPanel(context)) {
@@ -3025,22 +3025,16 @@ class EditorScreenState extends State<EditorScreen>
           spreadView.stepNext();
           return KeyEventResult.handled;
         }
-        if (controller.kind != DocumentKind.infinite) {
-          unawaited(_turnPageWithFeedback(1));
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+        unawaited(_turnPageWithFeedback(1));
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.pageUp:
         if (event is! KeyDownEvent) return KeyEventResult.handled;
         if (spreadView != null) {
           spreadView.stepPrev();
           return KeyEventResult.handled;
         }
-        if (controller.kind != DocumentKind.infinite) {
-          unawaited(_turnPageWithFeedback(-1));
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+        unawaited(_turnPageWithFeedback(-1));
+        return KeyEventResult.handled;
       case LogicalKeyboardKey.tab:
         if (event is KeyDownEvent &&
             node.hasPrimaryFocus &&
@@ -3678,8 +3672,20 @@ class EditorScreenState extends State<EditorScreen>
   // Pages and layers
   // ---------------------------------------------------------------------------
 
+  Future<void> _renameCurrentSheet() async {
+    if (controller.readOnly || controller.isDisposed) return;
+    final page = controller.page;
+    if (page == null) return;
+    final result = await showPageRenameDialog(
+      context,
+      initialTitle: page.title,
+      isInfinite: controller.meta.isInfinite,
+    );
+    if (result == null || !mounted || controller.isDisposed) return;
+    controller.renameCurrentPage(result);
+  }
+
   Future<void> _openPagePicker() async {
-    if (controller.kind == DocumentKind.infinite) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
     if (_canDockNavPanel(context)) {
@@ -4208,8 +4214,7 @@ class EditorScreenState extends State<EditorScreen>
     final isPdfBook =
         controller.meta.isBook && (controller.meta.book?.isPdf ?? false);
     final hasStudyTape = controller.documentMayHaveStudyTape;
-    final showScopeSelector =
-        controller.kind != DocumentKind.infinite && pages.length > 1;
+    final showScopeSelector = pages.length > 1;
     var preserveTextLayer = isPdfBook;
     var studyTapeMode = StudyTapeExportMode.covered;
     List<int>? indexes;

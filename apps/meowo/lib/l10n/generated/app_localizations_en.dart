@@ -3300,5 +3300,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get infiniteAddSheet => 'New sheet';
 
   @override
+  String get infiniteSheetsTitle => 'Sheets';
+
+  @override
+  String infiniteSheetDefaultName(int index) {
+    return 'Sheet $index';
+  }
+
+  @override
+  String get renameSheet => 'Rename sheet';
+
+  @override
+  String get renamePage => 'Rename page';
+
+  @override
+  String get sheetNameHint => 'Sheet name (leave empty for default)';
+
+  @override
   String get infiniteResetOrigin => 'Back to top-left origin';
 }
