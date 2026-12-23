@@ -1234,6 +1234,30 @@ class MeowoRepository {
     });
   }
 
+  Map<String, Object?> _todoListArgs({
+    required TodoSmartFilter filter,
+    String? listId,
+    String? today,
+    String? query,
+    required bool includeCompleted,
+  }) {
+    return {
+      'filter': filter.wire,
+      if (listId != null && listId.isNotEmpty) 'listId': listId,
+      if (today != null && today.isNotEmpty) 'today': today,
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'includeCompleted': includeCompleted,
+    };
+  }
+
+  TodoListResult _parseTodoListResult(Map<String, dynamic> result) {
+    final items = asList(result['items'])
+        .map((raw) => TodoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    final counts = TodoCounts.fromJson(asMap(result['counts']));
+    return TodoListResult(items: items, counts: counts);
+  }
+
   TodoListResult listTodoItems({
     TodoSmartFilter filter = TodoSmartFilter.all,
     String? listId,
@@ -1241,18 +1265,17 @@ class MeowoRepository {
     String? query,
     bool includeCompleted = true,
   }) {
-    final result = core.call('list_todo_items', {
-      'filter': filter.wire,
-      if (listId != null && listId.isNotEmpty) 'listId': listId,
-      if (today != null && today.isNotEmpty) 'today': today,
-      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-      'includeCompleted': includeCompleted,
-    });
-    final items = asList(result['items'])
-        .map((raw) => TodoItemModel.fromJson(asMap(raw)))
-        .toList(growable: false);
-    final counts = TodoCounts.fromJson(asMap(result['counts']));
-    return TodoListResult(items: items, counts: counts);
+    final result = core.call(
+      'list_todo_items',
+      _todoListArgs(
+        filter: filter,
+        listId: listId,
+        today: today,
+        query: query,
+        includeCompleted: includeCompleted,
+      ),
+    );
+    return _parseTodoListResult(result);
   }
 
   Future<TodoListResult> listTodoItemsAsync({
@@ -1262,18 +1285,17 @@ class MeowoRepository {
     String? query,
     bool includeCompleted = true,
   }) async {
-    final result = await _worker('list_todo_items', {
-      'filter': filter.wire,
-      if (listId != null && listId.isNotEmpty) 'listId': listId,
-      if (today != null && today.isNotEmpty) 'today': today,
-      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-      'includeCompleted': includeCompleted,
-    });
-    final items = asList(result['items'])
-        .map((raw) => TodoItemModel.fromJson(asMap(raw)))
-        .toList(growable: false);
-    final counts = TodoCounts.fromJson(asMap(result['counts']));
-    return TodoListResult(items: items, counts: counts);
+    final result = await _worker(
+      'list_todo_items',
+      _todoListArgs(
+        filter: filter,
+        listId: listId,
+        today: today,
+        query: query,
+        includeCompleted: includeCompleted,
+      ),
+    );
+    return _parseTodoListResult(result);
   }
 
   TodoItemModel createTodoItem({
@@ -1357,6 +1379,34 @@ class MeowoRepository {
   // Memos (IM-style single-page notes)
   // ---------------------------------------------------------------------------
 
+  Map<String, Object?> _memoListArgs({
+    String? query,
+    String? tag,
+    required bool pinnedOnly,
+    required int limit,
+    required int offset,
+  }) {
+    return {
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      if (tag != null && tag.trim().isNotEmpty) 'tag': tag.trim(),
+      'pinnedOnly': pinnedOnly,
+      'limit': limit,
+      'offset': offset,
+    };
+  }
+
+  ({List<MemoItemModel> memos, int total, bool hasMore}) _parseMemoListResult(
+    Map<String, dynamic> result,
+    int offset,
+  ) {
+    final memos = asList(result['memos'])
+        .map((raw) => MemoItemModel.fromJson(asMap(raw)))
+        .toList(growable: false);
+    final total = readInt(result['total'], memos.length);
+    final hasMore = readBool(result['hasMore'], offset + memos.length < total);
+    return (memos: memos, total: total, hasMore: hasMore);
+  }
+
   ({List<MemoItemModel> memos, int total, bool hasMore}) listMemos({
     String? query,
     String? tag,
@@ -1364,19 +1414,17 @@ class MeowoRepository {
     int limit = 200,
     int offset = 0,
   }) {
-    final result = core.call('list_memos', {
-      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-      if (tag != null && tag.trim().isNotEmpty) 'tag': tag.trim(),
-      'pinnedOnly': pinnedOnly,
-      'limit': limit,
-      'offset': offset,
-    });
-    final memos = asList(result['memos'])
-        .map((raw) => MemoItemModel.fromJson(asMap(raw)))
-        .toList(growable: false);
-    final total = readInt(result['total'], memos.length);
-    final hasMore = readBool(result['hasMore'], offset + memos.length < total);
-    return (memos: memos, total: total, hasMore: hasMore);
+    final result = core.call(
+      'list_memos',
+      _memoListArgs(
+        query: query,
+        tag: tag,
+        pinnedOnly: pinnedOnly,
+        limit: limit,
+        offset: offset,
+      ),
+    );
+    return _parseMemoListResult(result, offset);
   }
 
   Future<({List<MemoItemModel> memos, int total, bool hasMore})>
@@ -1387,19 +1435,17 @@ class MeowoRepository {
     int limit = 200,
     int offset = 0,
   }) async {
-    final result = await _worker('list_memos', {
-      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
-      if (tag != null && tag.trim().isNotEmpty) 'tag': tag.trim(),
-      'pinnedOnly': pinnedOnly,
-      'limit': limit,
-      'offset': offset,
-    });
-    final memos = asList(result['memos'])
-        .map((raw) => MemoItemModel.fromJson(asMap(raw)))
-        .toList(growable: false);
-    final total = readInt(result['total'], memos.length);
-    final hasMore = readBool(result['hasMore'], offset + memos.length < total);
-    return (memos: memos, total: total, hasMore: hasMore);
+    final result = await _worker(
+      'list_memos',
+      _memoListArgs(
+        query: query,
+        tag: tag,
+        pinnedOnly: pinnedOnly,
+        limit: limit,
+        offset: offset,
+      ),
+    );
+    return _parseMemoListResult(result, offset);
   }
 
   List<MemoTagCount> listMemoTags() {
