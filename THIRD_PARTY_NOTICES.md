@@ -6,14 +6,13 @@ public release.
 
 | Component | Version | License | Use |
 |---|---|---|---|
-| MuPDF | 1.26.3 | AGPL-3.0 (or commercial) | PDF/EPUB import, page SVG/PNG rendering, vector PDF writing |
-| SQLite | system (Linux) / amalgamation in `third_party/sqlite3` (Android) | Public Domain | Workspace/document storage, BLOB I/O |
+| MuPDF | 1.26.3 | AGPL-3.0 (or commercial) | PDF/EPUB import, native RGBA page rendering, vector PDF writing |
+| SQLite | system (Linux) / amalgamation in `third_party/sqlite3` (Android) | Public Domain | Workspace storage (schema v4), FTS5 search, blob metadata |
 | nlohmann/json | header in `third_party/nlohmann` | MIT | Core control JSON |
 | Flutter / Dart SDK | 3.47.7 / 3.13.5 | BSD-3-Clause | UI runtime |
 | flutter_localizations / intl | SDK / 0.20.3 | BSD-3-Clause | Localization (zh/en) |
 | ffi | 2.2.0 | BSD-3-Clause | Dart FFI |
 | file_selector | 1.1.0 (+ platform packages) | BSD-3-Clause | File pickers |
-| flutter_svg | 2.3.0 (+ vector_graphics) | MIT | Vector PDF page background |
 | flutter_markdown | 0.7.7+1 (discontinued upstream) | BSD-3-Clause | Markdown preview in text dialog |
 | markdown | 7.3.1 | BSD-3-Clause | Markdown parser (direct dependency; rich canvas/PNG/PDF text layout and preview) |
 | path_provider | 2.1.6 | BSD-3-Clause | Library directory |
