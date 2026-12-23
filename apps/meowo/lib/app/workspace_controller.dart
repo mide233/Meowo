@@ -358,6 +358,23 @@ class WorkspaceController extends ChangeNotifier {
 
   /// Opens (or focuses an already-open tab for) [documentId] directly into the
   /// secondary (right) split pane without disrupting the primary (left) pane.
+  Future<bool> _initializeSecondaryController(
+    EditorController controller,
+  ) async {
+    await controller.initialize();
+    if (_disposed) {
+      controller.dispose();
+      return false;
+    }
+    _tabs.add(controller);
+    splitScreenOpen = true;
+    secondaryTab = controller;
+    controller.ensureForegroundResources();
+    splitFocusSecondary = true;
+    _notifyShell();
+    return true;
+  }
+
   Future<void> openDocumentInSecondaryPane(String documentId) async {
     if (_disposed || activeTab == null) return;
     if (activeTab!.documentId == documentId) return;
@@ -394,17 +411,7 @@ class WorkspaceController extends ChangeNotifier {
       final opened = repository.openDocument(documentId);
       if (_disposed) return;
       final controller = _makeController(opened);
-      await controller.initialize();
-      if (_disposed) {
-        controller.dispose();
-        return;
-      }
-      _tabs.add(controller);
-      splitScreenOpen = true;
-      secondaryTab = controller;
-      controller.ensureForegroundResources();
-      splitFocusSecondary = true;
-      _notifyShell();
+      if (!await _initializeSecondaryController(controller)) return;
     } finally {
       _openingDocumentIds.remove(documentId);
     }
@@ -432,17 +439,7 @@ class WorkspaceController extends ChangeNotifier {
     );
     if (_disposed) return;
     final controller = _makeController(opened);
-    await controller.initialize();
-    if (_disposed) {
-      controller.dispose();
-      return;
-    }
-    _tabs.add(controller);
-    splitScreenOpen = true;
-    secondaryTab = controller;
-    controller.ensureForegroundResources();
-    splitFocusSecondary = true;
-    _notifyShell();
+    if (!await _initializeSecondaryController(controller)) return;
     unawaited(refresh(reloadReadingProgress: false));
   }
 
