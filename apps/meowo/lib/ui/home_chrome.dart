@@ -694,20 +694,259 @@ class _FloatingNavItem extends StatelessWidget {
   }
 }
 
+Widget _buildSettingsBody(
+  BuildContext dialogContext,
+  WorkspaceController workspace,
+) {
+  final l10n = dialogContext.l10n;
+  final scheme = Theme.of(dialogContext).colorScheme;
+  final localeCode = workspace.locale?.languageCode ?? 'system';
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        l10n.settingsLanguage,
+        style: Theme.of(dialogContext).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            label: Text(l10n.languageSystem),
+            selected: localeCode == 'system',
+            onSelected: (_) => workspace.setLocale(null),
+          ),
+          ChoiceChip(
+            label: Text(l10n.languageChinese),
+            selected: localeCode == 'zh',
+            onSelected: (_) => workspace.setLocale('zh'),
+          ),
+          ChoiceChip(
+            label: Text(l10n.languageEnglish),
+            selected: localeCode == 'en',
+            onSelected: (_) => workspace.setLocale('en'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Text(
+        l10n.settingsTheme,
+        style: Theme.of(dialogContext).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          ChoiceChip(
+            label: Text(l10n.themeSystem),
+            selected: workspace.themeMode == ThemeMode.system,
+            onSelected: (_) => workspace.setThemeMode(ThemeMode.system),
+          ),
+          ChoiceChip(
+            label: Text(l10n.themeLight),
+            selected: workspace.themeMode == ThemeMode.light,
+            onSelected: (_) => workspace.setThemeMode(ThemeMode.light),
+          ),
+          ChoiceChip(
+            label: Text(l10n.themeDark),
+            selected: workspace.themeMode == ThemeMode.dark,
+            onSelected: (_) => workspace.setThemeMode(ThemeMode.dark),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Text(
+        l10n.settingsGestures,
+        style: Theme.of(dialogContext).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 8),
+      Material(
+        color: scheme.brightness == Brightness.dark
+            ? scheme.surfaceContainer
+            : MeowoSurface.blockColor(scheme),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(MeowoRadius.md),
+          side: BorderSide(
+            color: scheme.brightness == Brightness.light
+                ? Colors.black.withValues(alpha: 0.06)
+                : Colors.white.withValues(alpha: 0.09),
+            width: 0.85,
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile.adaptive(
+                key: const ValueKey('settings-gesture-multifinger'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.multiFingerGestures),
+                subtitle: Text(
+                  l10n.multiFingerGesturesSubtitle,
+                  style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                ),
+                value: workspace.multiFingerGestures,
+                onChanged: workspace.setMultiFingerGestures,
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                key: const ValueKey('settings-gesture-quickshape'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.quickShapeGesture),
+                subtitle: Text(
+                  l10n.quickShapeGestureSubtitle,
+                  style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                ),
+                value: workspace.quickShapeGesture,
+                onChanged: workspace.setQuickShapeGesture,
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                key: const ValueKey('settings-gesture-scribble'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.scribbleToErase),
+                subtitle: Text(
+                  l10n.scribbleToEraseSubtitle,
+                  style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                ),
+                value: workspace.scribbleToErase,
+                onChanged: workspace.setScribbleToErase,
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                key: const ValueKey('settings-gesture-highlighter'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.smartStraightHighlighter),
+                subtitle: Text(
+                  l10n.smartStraightHighlighterSubtitle,
+                  style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+                ),
+                value: workspace.smartStraightHighlighter,
+                onChanged: workspace.setSmartStraightHighlighter,
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Text(
+        l10n.settingsStorage,
+        style: Theme.of(dialogContext).textTheme.titleSmall,
+      ),
+      const SizedBox(height: 6),
+      Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: scheme.brightness == Brightness.dark
+              ? scheme.surfaceContainer
+              : MeowoSurface.blockColor(scheme),
+          borderRadius: BorderRadius.circular(MeowoRadius.sm),
+          border: MeowoSurface.hairlineBorder(dialogContext),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Text(
+          workspace.libraryRoot,
+          style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+        ),
+      ),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        key: const ValueKey('settings-workspace-health-btn'),
+        onPressed: () => unawaited(
+          showWorkspaceHealthDialog(dialogContext, workspace),
+        ),
+        icon: const Icon(Icons.health_and_safety_outlined, size: 18),
+        label: Text(l10n.workspaceHealthTitle),
+      ),
+      const SizedBox(height: 12),
+      Text(
+        '${l10n.settingsVersion} · ${workspace.info.version}',
+        style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+      ),
+      if (workspace.readOnly) ...[
+        const SizedBox(height: 14),
+        Text(
+          l10n.readOnlySessionBody,
+          style: MeowoType.captionStyle(scheme.onSurfaceVariant),
+        ),
+      ],
+    ],
+  );
+}
+
 /// Shared Settings dialog accessible identically from Library, To Do, and Memos.
+/// Opens as a smooth bottom sheet on phones and a centered dialog on tablets.
 Future<void> showMeowoSettingsDialog(
   BuildContext context,
   WorkspaceController workspace,
 ) async {
   workspace.syncGesturePrefsFromStorage(notify: false);
+  final isPhone = MediaQuery.sizeOf(context).width < 680;
+  if (isPhone) {
+    await showMeowoAdaptiveSheet<void>(
+      context: context,
+      initialChildSize: 0.86,
+      minChildSize: 0.5,
+      maxChildSize: 0.94,
+      builder: (sheetContext, scrollController) => ListenableBuilder(
+        listenable: workspace,
+        builder: (sheetContext, _) {
+          final l10n = sheetContext.l10n;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 12, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: MeowoDialogHeader(
+                        icon: Icons.settings_outlined,
+                        title: l10n.settings,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: l10n.close,
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: scrollController,
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    0,
+                    20,
+                    20 + MediaQuery.paddingOf(sheetContext).bottom,
+                  ),
+                  child: _buildSettingsBody(sheetContext, workspace),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return;
+  }
   await showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => ListenableBuilder(
       listenable: workspace,
       builder: (dialogContext, _) {
         final l10n = dialogContext.l10n;
-        final scheme = Theme.of(dialogContext).colorScheme;
-        final localeCode = workspace.locale?.languageCode ?? 'system';
         return AlertDialog(
           insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
           titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
@@ -720,203 +959,7 @@ Future<void> showMeowoSettingsDialog(
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    l10n.settingsLanguage,
-                    style: Theme.of(dialogContext).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: Text(l10n.languageSystem),
-                        selected: localeCode == 'system',
-                        onSelected: (_) => workspace.setLocale(null),
-                      ),
-                      ChoiceChip(
-                        label: Text(l10n.languageChinese),
-                        selected: localeCode == 'zh',
-                        onSelected: (_) => workspace.setLocale('zh'),
-                      ),
-                      ChoiceChip(
-                        label: Text(l10n.languageEnglish),
-                        selected: localeCode == 'en',
-                        onSelected: (_) => workspace.setLocale('en'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    l10n.settingsTheme,
-                    style: Theme.of(dialogContext).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: Text(l10n.themeSystem),
-                        selected: workspace.themeMode == ThemeMode.system,
-                        onSelected: (_) =>
-                            workspace.setThemeMode(ThemeMode.system),
-                      ),
-                      ChoiceChip(
-                        label: Text(l10n.themeLight),
-                        selected: workspace.themeMode == ThemeMode.light,
-                        onSelected: (_) =>
-                            workspace.setThemeMode(ThemeMode.light),
-                      ),
-                      ChoiceChip(
-                        label: Text(l10n.themeDark),
-                        selected: workspace.themeMode == ThemeMode.dark,
-                        onSelected: (_) =>
-                            workspace.setThemeMode(ThemeMode.dark),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    l10n.settingsGestures,
-                    style: Theme.of(dialogContext).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Material(
-                    color: scheme.brightness == Brightness.dark
-                        ? scheme.surfaceContainer
-                        : MeowoSurface.blockColor(scheme),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(MeowoRadius.md),
-                      side: BorderSide(
-                        color: scheme.brightness == Brightness.light
-                            ? Colors.black.withValues(alpha: 0.06)
-                            : Colors.white.withValues(alpha: 0.09),
-                        width: 0.85,
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 2,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SwitchListTile.adaptive(
-                            key: const ValueKey('settings-gesture-multifinger'),
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            title: Text(l10n.multiFingerGestures),
-                            subtitle: Text(
-                              l10n.multiFingerGesturesSubtitle,
-                              style: MeowoType.captionStyle(
-                                scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            value: workspace.multiFingerGestures,
-                            onChanged: workspace.setMultiFingerGestures,
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile.adaptive(
-                            key: const ValueKey('settings-gesture-quickshape'),
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            title: Text(l10n.quickShapeGesture),
-                            subtitle: Text(
-                              l10n.quickShapeGestureSubtitle,
-                              style: MeowoType.captionStyle(
-                                scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            value: workspace.quickShapeGesture,
-                            onChanged: workspace.setQuickShapeGesture,
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile.adaptive(
-                            key: const ValueKey('settings-gesture-scribble'),
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            title: Text(l10n.scribbleToErase),
-                            subtitle: Text(
-                              l10n.scribbleToEraseSubtitle,
-                              style: MeowoType.captionStyle(
-                                scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            value: workspace.scribbleToErase,
-                            onChanged: workspace.setScribbleToErase,
-                          ),
-                          const Divider(height: 1),
-                          SwitchListTile.adaptive(
-                            key: const ValueKey('settings-gesture-highlighter'),
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            title: Text(l10n.smartStraightHighlighter),
-                            subtitle: Text(
-                              l10n.smartStraightHighlighterSubtitle,
-                              style: MeowoType.captionStyle(
-                                scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            value: workspace.smartStraightHighlighter,
-                            onChanged: workspace.setSmartStraightHighlighter,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    l10n.settingsStorage,
-                    style: Theme.of(dialogContext).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: scheme.brightness == Brightness.dark
-                          ? scheme.surfaceContainer
-                          : MeowoSurface.blockColor(scheme),
-                      borderRadius: BorderRadius.circular(MeowoRadius.sm),
-                      border: MeowoSurface.hairlineBorder(dialogContext),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      workspace.libraryRoot,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    key: const ValueKey('settings-workspace-health-btn'),
-                    onPressed: () => unawaited(
-                      showWorkspaceHealthDialog(dialogContext, workspace),
-                    ),
-                    icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-                    label: Text(l10n.workspaceHealthTitle),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    '${l10n.settingsVersion} · ${workspace.info.version}',
-                    style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-                  ),
-                  if (workspace.readOnly) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      l10n.readOnlySessionBody,
-                      style: MeowoType.captionStyle(scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ],
-              ),
+              child: _buildSettingsBody(dialogContext, workspace),
             ),
           ),
           actions: [

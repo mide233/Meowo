@@ -165,7 +165,7 @@ void main() {
     expect(dialogFinder, findsOneWidget);
     expect(
       find.ancestor(of: dialogFinder, matching: find.byType(FadeTransition)),
-      findsNothing,
+      findsOneWidget,
     );
     expect(
       find.ancestor(of: dialogFinder, matching: find.byType(ScaleTransition)),

@@ -40,8 +40,21 @@ void paintPaperBackground(
   if (background == PageBackground.ruled) {
     const spacing = 28.0;
     final first = spacing - _positiveModulo(worldOffset.dy, spacing);
+    final coords = <double>[];
     for (double y = first; y < rect.height; y += spacing) {
-      canvas.drawLine(Offset(rect.left, rect.top + y), Offset(rect.right, rect.top + y), linePaint);
+      final py = rect.top + y;
+      coords
+        ..add(rect.left)
+        ..add(py)
+        ..add(rect.right)
+        ..add(py);
+    }
+    if (coords.isNotEmpty) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        linePaint,
+      );
     }
     return;
   }
@@ -49,11 +62,29 @@ void paintPaperBackground(
     const spacing = 24.0;
     final firstY = spacing - _positiveModulo(worldOffset.dy, spacing);
     final firstX = spacing - _positiveModulo(worldOffset.dx, spacing);
+    final coords = <double>[];
     for (double y = firstY; y < rect.height; y += spacing) {
-      canvas.drawLine(Offset(rect.left, rect.top + y), Offset(rect.right, rect.top + y), linePaint);
+      final py = rect.top + y;
+      coords
+        ..add(rect.left)
+        ..add(py)
+        ..add(rect.right)
+        ..add(py);
     }
     for (double x = firstX; x < rect.width; x += spacing) {
-      canvas.drawLine(Offset(rect.left + x, rect.top), Offset(rect.left + x, rect.bottom), linePaint);
+      final px = rect.left + x;
+      coords
+        ..add(px)
+        ..add(rect.top)
+        ..add(px)
+        ..add(rect.bottom);
+    }
+    if (coords.isNotEmpty) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        linePaint,
+      );
     }
     return;
   }
@@ -68,15 +99,37 @@ void paintPaperBackground(
       Rect.fromLTRB(rect.left, rect.top, rect.right, headerBottom),
       Paint()..color = AppColors.ruledLine.withValues(alpha: 0.10),
     );
-    canvas.drawLine(Offset(rect.left, headerBottom), Offset(rect.right, headerBottom), dividerPaint);
-    canvas.drawLine(Offset(rect.left, summaryTop), Offset(rect.right, summaryTop), dividerPaint);
-    canvas.drawLine(Offset(cueX, headerBottom), Offset(cueX, summaryTop), dividerPaint);
+    canvas.drawRawPoints(
+      ui.PointMode.lines,
+      Float32List.fromList([
+        rect.left, headerBottom, rect.right, headerBottom,
+        rect.left, summaryTop, rect.right, summaryTop,
+        cueX, headerBottom, cueX, summaryTop,
+      ]),
+      dividerPaint,
+    );
     const spacing = 26.0;
+    final coords = <double>[];
     for (double y = headerBottom + spacing; y < summaryTop - 4; y += spacing) {
-      canvas.drawLine(Offset(cueX + 10, y), Offset(rect.right - 16, y), linePaint);
+      coords
+        ..add(cueX + 10)
+        ..add(y)
+        ..add(rect.right - 16)
+        ..add(y);
     }
     for (double y = summaryTop + spacing; y < rect.bottom - 10; y += spacing) {
-      canvas.drawLine(Offset(rect.left + 16, y), Offset(rect.right - 16, y), linePaint);
+      coords
+        ..add(rect.left + 16)
+        ..add(y)
+        ..add(rect.right - 16)
+        ..add(y);
+    }
+    if (coords.isNotEmpty) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        linePaint,
+      );
     }
     return;
   }
@@ -87,16 +140,29 @@ void paintPaperBackground(
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
     final first = spacing - _positiveModulo(worldOffset.dy, spacing);
+    final coords = <double>[];
+    final boxes = Path();
     for (double y = first; y < rect.height - 12; y += spacing) {
       final lineY = rect.top + y;
-      canvas.drawLine(Offset(rect.left + 48, lineY), Offset(rect.right - 20, lineY), linePaint);
-      canvas.drawRRect(
+      coords
+        ..add(rect.left + 48)
+        ..add(lineY)
+        ..add(rect.right - 20)
+        ..add(lineY);
+      boxes.addRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(rect.left + 22, lineY - 14, 13, 13),
           const Radius.circular(2.5),
         ),
-        boxPaint,
       );
+    }
+    if (coords.isNotEmpty) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        linePaint,
+      );
+      canvas.drawPath(boxes, boxPaint);
     }
     return;
   }
@@ -111,13 +177,34 @@ void paintPaperBackground(
     final right = rect.right - marginX;
     if (right <= left) return;
     final first = 48.0 - _positiveModulo(worldOffset.dy, staffBlock);
+    final coords = <double>[];
     for (double top = first; top + lineGap * 4 < rect.height - 20; top += staffBlock) {
+      final y0 = rect.top + top;
+      final y4 = y0 + lineGap * 4;
       for (var s = 0; s < 5; s++) {
-        final y = rect.top + top + s * lineGap;
-        canvas.drawLine(Offset(left, y), Offset(right, y), staffPaint);
+        final y = y0 + s * lineGap;
+        coords
+          ..add(left)
+          ..add(y)
+          ..add(right)
+          ..add(y);
       }
-      canvas.drawLine(Offset(left, rect.top + top), Offset(left, rect.top + top + lineGap * 4), staffPaint);
-      canvas.drawLine(Offset(right, rect.top + top), Offset(right, rect.top + top + lineGap * 4), staffPaint);
+      coords
+        ..add(left)
+        ..add(y0)
+        ..add(left)
+        ..add(y4)
+        ..add(right)
+        ..add(y0)
+        ..add(right)
+        ..add(y4);
+    }
+    if (coords.isNotEmpty) {
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        staffPaint,
+      );
     }
     return;
   }
@@ -129,38 +216,65 @@ void paintPaperBackground(
     final isoPaint = Paint()
       ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.30 : 0.36)
       ..strokeWidth = 0.65;
-    canvas.save();
-    canvas.clipRect(rect);
+    final coords = <double>[];
     final firstX = dx - _positiveModulo(worldOffset.dx, dx);
     for (double x = firstX; x < rect.width; x += dx) {
-      canvas.drawLine(Offset(rect.left + x, rect.top), Offset(rect.left + x, rect.bottom), isoPaint);
+      final px = rect.left + x;
+      coords
+        ..add(px)
+        ..add(rect.top)
+        ..add(px)
+        ..add(rect.bottom);
     }
     final span = rect.height + rect.width * tan30;
     final rowStep = dy * 2;
-    for (double y = -rect.width * tan30; y <= span; y += rowStep) {
-      canvas.drawLine(
-        Offset(rect.left, rect.top + y),
-        Offset(rect.right, rect.top + y + rect.width * tan30),
-        isoPaint,
-      );
-      canvas.drawLine(
-        Offset(rect.left, rect.top + y),
-        Offset(rect.right, rect.top + y - rect.width * tan30),
-        isoPaint,
-      );
+    final diagDy = rect.width * tan30;
+    for (double y = -diagDy; y <= span; y += rowStep) {
+      final py = rect.top + y;
+      coords
+        ..add(rect.left)
+        ..add(py)
+        ..add(rect.right)
+        ..add(py + diagDy)
+        ..add(rect.left)
+        ..add(py)
+        ..add(rect.right)
+        ..add(py - diagDy);
     }
-    canvas.restore();
+    if (coords.isNotEmpty) {
+      canvas.save();
+      canvas.clipRect(rect);
+      canvas.drawRawPoints(
+        ui.PointMode.lines,
+        Float32List.fromList(coords),
+        isoPaint,
+      );
+      canvas.restore();
+    }
     return;
   }
   const spacing = 24.0;
   final firstY = spacing - _positiveModulo(worldOffset.dy, spacing);
   final firstX = spacing - _positiveModulo(worldOffset.dx, spacing);
-  final dot = Paint()
-    ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.45 : 0.55);
+  final dotPaint = Paint()
+    ..color = paperTone.lineColor.withValues(alpha: paperTone.isDark ? 0.45 : 0.55)
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 1.8;
+  final coords = <double>[];
   for (double y = firstY; y < rect.height; y += spacing) {
+    final py = rect.top + y;
     for (double x = firstX; x < rect.width; x += spacing) {
-      canvas.drawCircle(Offset(rect.left + x, rect.top + y), 0.9, dot);
+      coords
+        ..add(rect.left + x)
+        ..add(py);
     }
+  }
+  if (coords.isNotEmpty) {
+    canvas.drawRawPoints(
+      ui.PointMode.points,
+      Float32List.fromList(coords),
+      dotPaint,
+    );
   }
 }
 

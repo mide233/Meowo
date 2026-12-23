@@ -465,4 +465,34 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Portrait Settings opens as adaptive bottom sheet and closes cleanly',
+    (tester) async {
+      setPortraitPhone(tester);
+      final harness = (await tester.runAsync(createHarness))!;
+      addTearDown(() => tester.runAsync(harness.dispose));
+
+      await tester.pumpWidget(MeowoApp(workspace: harness.workspace));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Language'), findsOneWidget);
+      expect(find.text('Theme'), findsOneWidget);
+      expect(find.text('Gestures'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(DraggableScrollableSheet),
+          matching: find.byTooltip('Close'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(DraggableScrollableSheet), findsNothing);
+    },
+  );
 }

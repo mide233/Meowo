@@ -2061,10 +2061,22 @@ class LibraryScreenState extends State<LibraryScreen> {
   Future<void> _createDialog(DocumentKind kind) async {
     if (workspace.readOnly) return;
     final l10n = context.l10n;
-    final spec = await showMeowoDialog<_NewDocumentSpec>(
-      context: context,
-      builder: (context) => _CreateDocumentDialog(kind: kind),
-    );
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
+    final spec = isPhone
+        ? await showMeowoAdaptiveSheet<_NewDocumentSpec>(
+            context: context,
+            initialChildSize: kind == DocumentKind.paged ? 0.84 : 0.44,
+            minChildSize: 0.36,
+            maxChildSize: 0.94,
+            builder: (sheetContext, scrollController) => _CreateDocumentDialog(
+              kind: kind,
+              scrollController: scrollController,
+            ),
+          )
+        : await showMeowoDialog<_NewDocumentSpec>(
+            context: context,
+            builder: (context) => _CreateDocumentDialog(kind: kind),
+          );
     if (spec == null || !mounted) return;
     await _guard(() async {
       await workspace.createDocument(
@@ -3706,8 +3718,9 @@ class _NewDocumentSpec {
 }
 
 class _CreateDocumentDialog extends StatefulWidget {
-  const _CreateDocumentDialog({required this.kind});
+  const _CreateDocumentDialog({required this.kind, this.scrollController});
   final DocumentKind kind;
+  final ScrollController? scrollController;
 
   @override
   State<_CreateDocumentDialog> createState() => _CreateDocumentDialogState();
@@ -3736,137 +3749,203 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
     super.dispose();
   }
 
+  Widget _buildFormContent(BuildContext context) {
+    final l10n = context.l10n;
+    final paged = widget.kind == DocumentKind.paged;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _title,
+          autofocus: false,
+          maxLength: 200,
+          inputFormatters: const [Utf8ByteLimitTextInputFormatter(500)],
+          decoration: InputDecoration(labelText: l10n.titleLabel),
+        ),
+        if (paged) ...[
+          const SizedBox(height: 10),
+          Text(
+            l10n.paperPreset,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 6),
+          MeowoAnchoredMenuButton<String>(
+            key: const ValueKey('new-doc-paper-preset'),
+            tooltip: l10n.paperPreset,
+            placement: MeowoMenuPlacement.belowStart,
+            constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
+            onSelected: (value) {
+              if (value != _preset) setState(() => _preset = value);
+            },
+            itemBuilder: (context) => [
+              for (final name in PaperSpec.presetNames)
+                CheckedPopupMenuItem<String>(
+                  value: name,
+                  checked: name == _preset,
+                  child: Text(name),
+                ),
+            ],
+            child: Builder(
+              builder: (context) {
+                final scheme = Theme.of(context).colorScheme;
+                return DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: MeowoSurface.floatingTileColor(scheme),
+                    shape: MeowoSurface.superellipse(
+                      12,
+                      side: BorderSide(
+                        color: MeowoSurface.dividerColor(scheme),
+                        width: 0.9,
+                      ),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.description_outlined,
+                          size: MeowoIconSize.sm,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _preset,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        Icon(
+                          Icons.unfold_more,
+                          size: MeowoIconSize.sm,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.paperLandscape),
+            value: _landscape,
+            onChanged: (value) => setState(() => _landscape = value),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            l10n.paperBackground,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final option in PageBackground.values)
+                _PaperTemplateCard(
+                  background: option,
+                  label: pageBackgroundLabel(l10n, option),
+                  selected: _background == option,
+                  onTap: () => setState(() => _background = option),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _submit(BuildContext context) {
+    Navigator.pop(
+      context,
+      _NewDocumentSpec(
+        title: _title.text.trim(),
+        preset: _preset,
+        landscape: _landscape,
+        background: _background,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final paged = widget.kind == DocumentKind.paged;
+    final title = paged ? l10n.newPagedTitle : l10n.newInfiniteTitle;
+    final sc = widget.scrollController;
+    if (sc != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 12, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.close,
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              controller: sc,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: _buildFormContent(context),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              8,
+              20,
+              14 + MediaQuery.paddingOf(context).bottom,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l10n.cancel),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => _submit(context),
+                  child: Text(l10n.create),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
     return AlertDialog(
       scrollable: true,
-      title: Text(paged ? l10n.newPagedTitle : l10n.newInfiniteTitle),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _title,
-              autofocus: false,
-              maxLength: 200,
-              inputFormatters: const [Utf8ByteLimitTextInputFormatter(500)],
-              decoration: InputDecoration(labelText: l10n.titleLabel),
-            ),
-            if (paged) ...[
-              const SizedBox(height: 10),
-              Text(
-                l10n.paperPreset,
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 6),
-              MeowoAnchoredMenuButton<String>(
-                key: const ValueKey('new-doc-paper-preset'),
-                tooltip: l10n.paperPreset,
-                placement: MeowoMenuPlacement.belowStart,
-                constraints: const BoxConstraints(minWidth: 220, maxWidth: 320),
-                onSelected: (value) {
-                  if (value != _preset) setState(() => _preset = value);
-                },
-                itemBuilder: (context) => [
-                  for (final name in PaperSpec.presetNames)
-                    CheckedPopupMenuItem<String>(
-                      value: name,
-                      checked: name == _preset,
-                      child: Text(name),
-                    ),
-                ],
-                child: Builder(
-                  builder: (context) {
-                    final scheme = Theme.of(context).colorScheme;
-                    return DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: MeowoSurface.floatingTileColor(scheme),
-                        shape: MeowoSurface.superellipse(
-                          12,
-                          side: BorderSide(
-                            color: MeowoSurface.dividerColor(scheme),
-                            width: 0.9,
-                          ),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.description_outlined,
-                              size: MeowoIconSize.sm,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _preset,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(fontWeight: FontWeight.w500),
-                              ),
-                            ),
-                            Icon(
-                              Icons.unfold_more,
-                              size: MeowoIconSize.sm,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.paperLandscape),
-                value: _landscape,
-                onChanged: (value) => setState(() => _landscape = value),
-              ),
-              const SizedBox(height: 4),
-              Text(l10n.paperBackground, style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final option in PageBackground.values)
-                    _PaperTemplateCard(
-                      background: option,
-                      label: pageBackgroundLabel(l10n, option),
-                      selected: _background == option,
-                      onTap: () => setState(() => _background = option),
-                    ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
+      title: Text(title),
+      content: SizedBox(width: 400, child: _buildFormContent(context)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.cancel),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            _NewDocumentSpec(
-              title: _title.text.trim(),
-              preset: _preset,
-              landscape: _landscape,
-              background: _background,
-            ),
-          ),
+          onPressed: () => _submit(context),
           child: Text(l10n.create),
         ),
       ],
@@ -4213,8 +4292,7 @@ class _PaperTemplateCard extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: [
                   ExcludeSemantics(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
+                    child: RepaintBoundary(
                       child: SizedBox(
                         width: 54,
                         height: 66,

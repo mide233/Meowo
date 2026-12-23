@@ -509,12 +509,11 @@ class _MeowoEntranceFadeSlideState extends State<MeowoEntranceFadeSlide>
   }
 }
 
-/// Unified zero-FBO, unit-scale MD3 dialog route (180ms subtle slide) designed
-/// for steady 60+ fps under Impeller by avoiding both per-frame offscreen
-/// `FadeTransition` SaveLayers and fractional `ScaleTransition` CJK glyph-atlas
-/// thrashing. Includes automatic `IgnorePointer` during reverse dismissal so
-/// double-tapping a dialog action button can never accidentally pop the root
-/// route.
+/// Unified MD3 dialog route with smooth fade + subtle vertical slide (180ms
+/// enter / 120ms exit) and strictly unit scale (`1.0`) so Impeller's CJK
+/// glyph atlas stays 100% cache-hit across every animation frame. Includes
+/// automatic `IgnorePointer` during reverse dismissal so double-tapping a
+/// dialog action button can never accidentally pop the root route.
 Future<T?> showMeowoDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -523,37 +522,83 @@ Future<T?> showMeowoDialog<T>({
   Color? barrierColor,
 }) {
   final reduced = MeowoMotion.reduce(context);
-  return showGeneralDialog<T>(
-    context: context,
-    useRootNavigator: useRootNavigator,
-    barrierDismissible: barrierDismissible,
-    barrierLabel: barrierDismissible
-        ? MaterialLocalizations.of(context).modalBarrierDismissLabel
-        : null,
-    barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.36),
-    transitionDuration: reduced
-        ? Duration.zero
-        : const Duration(milliseconds: 180),
-    pageBuilder: (dialogContext, _, _) =>
-        RepaintBoundary(child: builder(dialogContext)),
-    transitionBuilder: (dialogContext, animation, _, child) {
-      final isReversing = animation.status == AnimationStatus.reverse;
-      final guarded = IgnorePointer(ignoring: isReversing, child: child);
-      if (reduced) {
-        return guarded;
-      }
-      final curved = animation.drive(
-        CurveTween(
-          curve: isReversing ? Curves.easeInCubic : Curves.easeOutCubic,
-        ),
-      );
-      return SlideTransition(
+  return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
+    _MeowoDialogRoute<T>(
+      builder: builder,
+      barrierDismissible: barrierDismissible,
+      barrierLabel: barrierDismissible
+          ? MaterialLocalizations.of(context).modalBarrierDismissLabel
+          : null,
+      barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.36),
+      reduced: reduced,
+    ),
+  );
+}
+
+class _MeowoDialogRoute<T> extends PopupRoute<T> {
+  _MeowoDialogRoute({
+    required this.builder,
+    required this.barrierDismissible,
+    required this.barrierLabel,
+    required this.barrierColor,
+    required this.reduced,
+  });
+
+  final WidgetBuilder builder;
+  final bool reduced;
+
+  @override
+  final bool barrierDismissible;
+
+  @override
+  final String? barrierLabel;
+
+  @override
+  final Color? barrierColor;
+
+  @override
+  Duration get transitionDuration =>
+      reduced ? Duration.zero : const Duration(milliseconds: 180);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reduced ? Duration.zero : const Duration(milliseconds: 120);
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return RepaintBoundary(child: builder(context));
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final isReversing = animation.status == AnimationStatus.reverse;
+    final guarded = IgnorePointer(ignoring: isReversing, child: child);
+    if (reduced) {
+      return guarded;
+    }
+    final curved = animation.drive(
+      CurveTween(
+        curve: isReversing ? Curves.easeInCubic : Curves.easeOutCubic,
+      ),
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(0, 0.05),
+          begin: Offset(0, isReversing ? 0.02 : 0.03),
           end: Offset.zero,
         ).animate(curved),
         child: guarded,
-      );
-    },
-  );
+      ),
+    );
+  }
 }

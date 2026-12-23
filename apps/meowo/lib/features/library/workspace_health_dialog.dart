@@ -8,6 +8,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/controls.dart';
+import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
@@ -22,10 +23,25 @@ String _formatBytes(int bytes) {
 }
 
 /// Opens the local-first Workspace Storage & SQLite Health Diagnostics dialog.
+/// Opens as a smooth bottom sheet on narrow phones and a centered dialog on
+/// wider screens.
 Future<void> showWorkspaceHealthDialog(
   BuildContext context,
   WorkspaceController workspace,
 ) {
+  final isPhone = MediaQuery.sizeOf(context).width < 600;
+  if (isPhone) {
+    return showMeowoAdaptiveSheet<void>(
+      context: context,
+      initialChildSize: 0.82,
+      minChildSize: 0.5,
+      maxChildSize: 0.94,
+      builder: (sheetContext, scrollController) => _WorkspaceHealthDialog(
+        workspace: workspace,
+        scrollController: scrollController,
+      ),
+    );
+  }
   return showMeowoDialog<void>(
     context: context,
     builder: (_) => _WorkspaceHealthDialog(workspace: workspace),
@@ -33,8 +49,12 @@ Future<void> showWorkspaceHealthDialog(
 }
 
 class _WorkspaceHealthDialog extends StatefulWidget {
-  const _WorkspaceHealthDialog({required this.workspace});
+  const _WorkspaceHealthDialog({
+    required this.workspace,
+    this.scrollController,
+  });
   final WorkspaceController workspace;
+  final ScrollController? scrollController;
 
   @override
   State<_WorkspaceHealthDialog> createState() => _WorkspaceHealthDialogState();
@@ -265,30 +285,15 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
     final scheme = Theme.of(context).colorScheme;
     final h = _health;
 
-    return PopScope(
-      canPop: !_busy,
-      child: AlertDialog(
-        key: const ValueKey('workspace-health-dialog'),
-        scrollable: true,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
-        contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
-        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
-        title: MeowoDialogHeader(
-          icon: Icons.health_and_safety_outlined,
-          title: l10n.workspaceHealthTitle,
+    final bodyContent = MeowoFadeThrough(
+      duration: MeowoMotion.enterFast,
+      child: KeyedSubtree(
+        key: ValueKey(
+          _loading && h == null
+              ? 'loading'
+              : (_error != null && h == null ? 'error' : 'ready'),
         ),
-      content: SizedBox(
-        width: 420,
-        child: MeowoFadeThrough(
-          duration: MeowoMotion.enterFast,
-          child: KeyedSubtree(
-            key: ValueKey(
-              _loading && h == null
-                  ? 'loading'
-                  : (_error != null && h == null ? 'error' : 'ready'),
-            ),
-            child: _loading && h == null
+        child: _loading && h == null
                 ? const Padding(
                     padding: EdgeInsets.symmetric(vertical: 28),
                     child: Center(
@@ -453,29 +458,122 @@ class _WorkspaceHealthDialogState extends State<_WorkspaceHealthDialog> {
                       ),
                     ],
                   ),
-          ),
-        ),
       ),
-      actions: [
-        if (!widget.workspace.readOnly)
-          OutlinedButton.icon(
-            key: const ValueKey('workspace-health-optimize-btn'),
-            onPressed: _busy ? null : () => unawaited(_optimize()),
-            icon: _optimizing
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.cleaning_services_outlined, size: 17),
-            label: Text(l10n.workspaceHealthOptimize),
+    );
+    final sc = widget.scrollController;
+    if (sc != null) {
+      return PopScope(
+        canPop: !_busy,
+        child: KeyedSubtree(
+          key: const ValueKey('workspace-health-dialog'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 12, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: MeowoDialogHeader(
+                        icon: Icons.health_and_safety_outlined,
+                        title: l10n.workspaceHealthTitle,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: l10n.close,
+                      onPressed: _busy
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: sc,
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: bodyContent,
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  8,
+                  20,
+                  14 + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (!widget.workspace.readOnly) ...[
+                      OutlinedButton.icon(
+                        key: const ValueKey('workspace-health-optimize-btn'),
+                        onPressed: _busy ? null : () => unawaited(_optimize()),
+                        icon: _optimizing
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.cleaning_services_outlined,
+                                size: 17,
+                              ),
+                        label: Text(l10n.workspaceHealthOptimize),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                      child: Text(l10n.close),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        FilledButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.close),
         ),
-      ],
-    ),
+      );
+    }
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        key: const ValueKey('workspace-health-dialog'),
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 12),
+        contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+        title: MeowoDialogHeader(
+          icon: Icons.health_and_safety_outlined,
+          title: l10n.workspaceHealthTitle,
+        ),
+        content: SizedBox(width: 420, child: bodyContent),
+        actions: [
+          if (!widget.workspace.readOnly)
+            OutlinedButton.icon(
+              key: const ValueKey('workspace-health-optimize-btn'),
+              onPressed: _busy ? null : () => unawaited(_optimize()),
+              icon: _optimizing
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cleaning_services_outlined, size: 17),
+              label: Text(l10n.workspaceHealthOptimize),
+            ),
+          FilledButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: Text(l10n.close),
+          ),
+        ],
+      ),
     );
   }
 }
