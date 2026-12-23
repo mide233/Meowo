@@ -30,21 +30,8 @@ Future<Map<String, String>> collectListSettingsPages(
   var offset = 0;
   for (var page = 0; page < maxPages; page++) {
     final result = await fetchPage(offset);
-    final ({List<MapEntry<String, String>> items, bool truncated}) parsed;
-    try {
-      parsed = _parseListSettingsPage(result);
-    } on FormatException catch (error) {
-      throw MeowoException('bad_core', 'Invalid list_settings response: ${error.message}');
-    }
-    for (final entry in parsed.items) {
-      if (items.containsKey(entry.key)) {
-        throw MeowoException(
-          'bad_core',
-          'Invalid list_settings response: duplicate key',
-        );
-      }
-      items[entry.key] = entry.value;
-    }
+    final parsed = _parseListSettingsPageChecked(result);
+    _mergeListSettingsPage(items, parsed.items);
     if (!parsed.truncated) return items;
     if (parsed.items.isEmpty) {
       throw MeowoException(
@@ -104,6 +91,33 @@ Future<Map<String, String>> collectListSettingsPages(
     items.add(MapEntry<String, String>(key, value));
   }
   return (items: items, truncated: rawTruncated);
+}
+
+({List<MapEntry<String, String>> items, bool truncated})
+_parseListSettingsPageChecked(Map<String, dynamic> result) {
+  try {
+    return _parseListSettingsPage(result);
+  } on FormatException catch (error) {
+    throw MeowoException(
+      'bad_core',
+      'Invalid list_settings response: ${error.message}',
+    );
+  }
+}
+
+void _mergeListSettingsPage(
+  Map<String, String> items,
+  List<MapEntry<String, String>> pageItems,
+) {
+  for (final entry in pageItems) {
+    if (items.containsKey(entry.key)) {
+      throw MeowoException(
+        'bad_core',
+        'Invalid list_settings response: duplicate key',
+      );
+    }
+    items[entry.key] = entry.value;
+  }
 }
 
 /// Strictly parses a `list_assets` response.
@@ -663,24 +677,8 @@ class MeowoRepository {
         'prefix': prefix,
         'offset': offset,
       });
-      final ({List<MapEntry<String, String>> items, bool truncated}) parsed;
-      try {
-        parsed = _parseListSettingsPage(result);
-      } on FormatException catch (error) {
-        throw MeowoException(
-          'bad_core',
-          'Invalid list_settings response: ${error.message}',
-        );
-      }
-      for (final entry in parsed.items) {
-        if (items.containsKey(entry.key)) {
-          throw MeowoException(
-            'bad_core',
-            'Invalid list_settings response: duplicate key',
-          );
-        }
-        items[entry.key] = entry.value;
-      }
+      final parsed = _parseListSettingsPageChecked(result);
+      _mergeListSettingsPage(items, parsed.items);
       if (!parsed.truncated) return items;
       if (parsed.items.isEmpty) {
         throw MeowoException(
