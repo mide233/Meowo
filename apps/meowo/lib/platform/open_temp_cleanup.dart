@@ -156,11 +156,10 @@ Future<OpenTempCleanupReport> sweepOpenTemp({
   return runner.run();
 }
 
-class _OpenTempCleanup {
-  _OpenTempCleanup({
+abstract class _BoundedCleanupRunner {
+  _BoundedCleanupRunner({
     required this.tempRoot,
     required this.now,
-    required this.minAge,
     required this.maxEntries,
     required this.maxDeletions,
     required this.activeRegistry,
@@ -169,7 +168,6 @@ class _OpenTempCleanup {
 
   final Directory tempRoot;
   final DateTime now;
-  final Duration minAge;
   final int maxEntries;
   final int maxDeletions;
   final OpenTempRegistry activeRegistry;
@@ -190,7 +188,8 @@ class _OpenTempCleanup {
 
   bool get _budgetExhausted => _remainingEntries <= 0;
 
-  bool get _shouldStop => _budgetExhausted || _deletedLeaves >= maxDeletions;
+  bool get _shouldStop =>
+      _budgetExhausted || _deletedLeaves >= maxDeletions;
 
   bool _consumeEntry() {
     if (_remainingEntries <= 0) return false;
@@ -199,12 +198,26 @@ class _OpenTempCleanup {
     return true;
   }
 
-  bool _isProtectedNow(String leafPath) {
-    final normalized = normalizeOpenTempPath(leafPath);
+  bool _isProtectedNow(String dirPath) {
+    final normalized = normalizeOpenTempPath(dirPath);
     if (normalized.isEmpty) return false;
     if (activeRegistry.isProtected(normalized)) return true;
     return _overlapsAny(normalized, protectedPaths);
   }
+}
+
+class _OpenTempCleanup extends _BoundedCleanupRunner {
+  _OpenTempCleanup({
+    required super.tempRoot,
+    required super.now,
+    required this.minAge,
+    required super.maxEntries,
+    required super.maxDeletions,
+    required super.activeRegistry,
+    required super.protectedPaths,
+  });
+
+  final Duration minAge;
 
   String get _rootPath => _joinPath(tempRoot.path, openTempDirectoryName);
 
@@ -453,53 +466,18 @@ Future<OpenTempCleanupReport> sweepOrphanWorkDirs({
   return runner.run();
 }
 
-class _OrphanWorkDirCleanup {
+class _OrphanWorkDirCleanup extends _BoundedCleanupRunner {
   _OrphanWorkDirCleanup({
-    required this.tempRoot,
-    required this.now,
+    required super.tempRoot,
+    required super.now,
     required this.maxAge,
-    required this.maxEntries,
-    required this.maxDeletions,
-    required this.activeRegistry,
-    required this.protectedPaths,
-  }) : _remainingEntries = maxEntries < 0 ? 0 : maxEntries;
+    required super.maxEntries,
+    required super.maxDeletions,
+    required super.activeRegistry,
+    required super.protectedPaths,
+  });
 
-  final Directory tempRoot;
-  final DateTime now;
   final Duration maxAge;
-  final int maxEntries;
-  final int maxDeletions;
-  final OpenTempRegistry activeRegistry;
-  final List<String> protectedPaths;
-
-  int _remainingEntries;
-  int _scannedEntries = 0;
-  int _deletedLeaves = 0;
-  int _protectedLeaves = 0;
-  int _skippedLeaves = 0;
-
-  OpenTempCleanupReport get _report => OpenTempCleanupReport(
-    scannedEntries: _scannedEntries,
-    deletedLeaves: _deletedLeaves,
-    protectedLeaves: _protectedLeaves,
-    skippedLeaves: _skippedLeaves,
-  );
-
-  bool get _shouldStop => _remainingEntries <= 0 || _deletedLeaves >= maxDeletions;
-
-  bool _consumeEntry() {
-    if (_remainingEntries <= 0) return false;
-    _remainingEntries--;
-    _scannedEntries++;
-    return true;
-  }
-
-  bool _isProtectedNow(String dirPath) {
-    final normalized = normalizeOpenTempPath(dirPath);
-    if (normalized.isEmpty) return false;
-    if (activeRegistry.isProtected(normalized)) return true;
-    return _overlapsAny(normalized, protectedPaths);
-  }
 
   static bool _matchesOrphanPrefix(String name) {
     for (final prefix in orphanWorkDirPrefixes) {
