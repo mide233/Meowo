@@ -21,8 +21,6 @@ String readString(dynamic value, [String fallback = '']) =>
 bool readBool(dynamic value, [bool fallback = false]) =>
     value is bool ? value : fallback;
 
-double? readNullableDouble(dynamic value) => value is num ? value.toDouble() : null;
-
 int? readNullableInt(dynamic value) => value is num ? value.toInt() : null;
 
 String? readNullableString(dynamic value) => value is String ? value : null;

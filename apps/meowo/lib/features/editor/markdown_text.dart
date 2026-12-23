@@ -2353,15 +2353,6 @@ class _MarkdownPictureCacheKey {
 final LinkedHashMap<_MarkdownPictureCacheKey, ui.Picture> _markdownPictureCache =
     LinkedHashMap<_MarkdownPictureCacheKey, ui.Picture>();
 
-/// Disposes and clears all cached Markdown card [ui.Picture]s.
-@visibleForTesting
-void clearMarkdownPictureCache() {
-  for (final pic in _markdownPictureCache.values) {
-    pic.dispose();
-  }
-  _markdownPictureCache.clear();
-}
-
 void _paintMarkdownDirect(
   Canvas canvas, {
   required Rect rect,

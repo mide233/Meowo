@@ -278,10 +278,6 @@ class _RulerStaticPictureCache {
 
 final _RulerStaticPictureCache _rulerStaticCache = _RulerStaticPictureCache();
 
-/// Releases the cached static ruler [ui.Picture].
-@visibleForTesting
-void clearCanvasRulerPictureCache() => _rulerStaticCache.clear();
-
 /// Paints the tactile translucent brushed-glass straightedge with metric ticks,
 /// center angle pill, end-cap rotation affordances, and live edge-lock glow.
 void paintCanvasRuler(

@@ -8,10 +8,6 @@ import '../../ui/motion.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/tokens.dart';
 
-const String coverSettingKeyPrefix = 'cover.';
-
-String coverSettingKey(String documentId) => '$coverSettingKeyPrefix$documentId';
-
 enum DocumentCoverStyle {
   pagePreview,
   classic,
