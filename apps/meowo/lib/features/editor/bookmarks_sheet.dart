@@ -366,43 +366,13 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
               builder: (context, _) {
                 final markdown = _markdownFor(l10n);
                 if (markdown.isEmpty) return const SizedBox.shrink();
-                return SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_copyFailed)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Text(
-                              l10n.copyFailed,
-                              key: const ValueKey('bookmarks-copy-error'),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: scheme.error, fontSize: 12),
-                            ),
-                          ),
-                        FilledButton.icon(
-                          key: const ValueKey('bookmarks-copy-markdown'),
-                          onPressed: _copying ? null : _copyMarkdown,
-                          icon: MeowoIconSwap(
-                            child: Icon(
-                              _copied ? Icons.check : Icons.copy_all_outlined,
-                              key: ValueKey(_copied),
-                              size: 18,
-                            ),
-                          ),
-                          label: Text(
-                            _copied
-                                ? l10n.copied
-                                : l10n.copyBookmarksMarkdown,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                return _SheetCopyFooter(
+                  buttonKey: const ValueKey('bookmarks-copy-markdown'),
+                  errorKey: const ValueKey('bookmarks-copy-error'),
+                  copied: _copied,
+                  copyFailed: _copyFailed,
+                  onPressed: _copying ? null : _copyMarkdown,
+                  label: _copied ? l10n.copied : l10n.copyBookmarksMarkdown,
                 );
               },
             ),
