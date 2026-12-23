@@ -2798,6 +2798,7 @@ class EditorController extends ChangeNotifier {
         }
         if (loaded != null) {
           changed = true;
+          _notify();
         }
       }
     } catch (_) {
@@ -2809,8 +2810,8 @@ class EditorController extends ChangeNotifier {
       if (!_disposed &&
           generation == _scrollVectorGeneration &&
           _isScrollReaderActive) {
-        if (changed) _notify();
-        _scheduleScrollVectors();
+        if (!changed) _scheduleScrollVectors();
+        if (changed) _scheduleScrollVectors();
       }
     }
   }
@@ -3528,12 +3529,14 @@ class EditorController extends ChangeNotifier {
   bool extendTextSelection(ui.Offset pagePoint) {
     if (_disposed) return false;
     if (!_hasTextSelectionState()) return beginTextSelection(pagePoint);
-    final index = _hitTestTextIndex(pagePoint);
+    final flat = _flatCharsForCurrentLines();
+    final exactIndex = hitTestReaderTextGlyphs(flat, pagePoint);
+    final index = exactIndex ?? nearestReaderTextGlyph(flat, pagePoint);
     if (index == null) return false;
-    final changed =
-        index != _textFocusIndex || pagePoint != _textFocusPoint;
+    final nextPoint = exactIndex != null ? pagePoint : flat[index].char.quad.lr;
+    final changed = index != _textFocusIndex || nextPoint != _textFocusPoint;
     _textFocusIndex = index;
-    _textFocusPoint = pagePoint;
+    _textFocusPoint = nextPoint;
     if (changed) _notifyCanvasOnly();
     return true;
   }
@@ -3577,11 +3580,13 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Moves the logical start or end handle to [pagePoint] while preserving
-  /// the opposite normalized endpoint. Returns false when [pagePoint] does
-  /// not hit a character on the current page.
+  /// the opposite normalized endpoint. Falls back to the nearest glyph within
+  /// a generous radius so dragging across line gaps stays fluid.
   bool setSelectionHandle({required bool start, required ui.Offset pagePoint}) {
     if (_disposed || !_hasTextSelectionState()) return false;
-    final index = _hitTestTextIndex(pagePoint);
+    final flat = _flatCharsForCurrentLines();
+    final exactIndex = hitTestReaderTextGlyphs(flat, pagePoint);
+    final index = exactIndex ?? nearestReaderTextGlyph(flat, pagePoint);
     if (index == null) return false;
     final oldStartIndex = math.min(_textAnchorIndex!, _textFocusIndex!);
     final oldEndIndex = math.max(_textAnchorIndex!, _textFocusIndex!);
@@ -3590,13 +3595,15 @@ class EditorController extends ChangeNotifier {
     if (start) {
       _textAnchorIndex = index;
       _textFocusIndex = oldEndIndex;
-      _textAnchorPoint = pagePoint;
+      _textAnchorPoint =
+          exactIndex != null ? pagePoint : flat[index].char.quad.ll;
       _textFocusPoint = oldEndPoint;
     } else {
       _textAnchorIndex = oldStartIndex;
       _textFocusIndex = index;
       _textAnchorPoint = oldStartPoint;
-      _textFocusPoint = pagePoint;
+      _textFocusPoint =
+          exactIndex != null ? pagePoint : flat[index].char.quad.lr;
     }
     _notify();
     return true;

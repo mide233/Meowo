@@ -291,6 +291,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importContinue => '继续导入';
 
   @override
+  String importBatchSuccess(int count) {
+    return '已导入 $count 个文档';
+  }
+
+  @override
+  String importBatchPartial(int succeeded, int total, int failed) {
+    return '已导入 $succeeded/$total 个文档（$failed 个失败）';
+  }
+
+  @override
   String get passwordTitle => '需要密码';
 
   @override

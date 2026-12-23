@@ -2551,7 +2551,7 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   Future<void> _toggleBookmark() async {
-    if (!controller.meta.isBook || controller.page == null) return;
+    if (controller.page == null) return;
     if (_readerScrollActive) {
       final committed = await _commitReaderScrollAnchor();
       if (!mounted || controller.isDisposed) return;
@@ -2872,7 +2872,6 @@ class EditorScreenState extends State<EditorScreen>
   }
 
   Future<void> _openBookmarks() async {
-    if (!controller.meta.isBook) return;
     await _commitReaderScrollAnchor();
     if (!mounted || controller.isDisposed) return;
     final index = await showModalBottomSheet<int>(

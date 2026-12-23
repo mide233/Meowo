@@ -55,11 +55,7 @@ class DocumentNavPanel extends StatelessWidget {
         : l10n.pagePickerTitle;
     final effectiveTab = isBook
         ? tab
-        : isInfinite
-        ? (tab == DocumentNavTab.links
-            ? DocumentNavTab.links
-            : DocumentNavTab.pages)
-        : (tab == DocumentNavTab.annotations || tab == DocumentNavTab.links
+        : (tab == DocumentNavTab.bookmarks || tab == DocumentNavTab.links
             ? tab
             : DocumentNavTab.pages);
 
@@ -71,11 +67,9 @@ class DocumentNavPanel extends StatelessWidget {
       DocumentNavTab.links => 4,
     };
 
-    final infiniteTabIndex = effectiveTab == DocumentNavTab.links ? 1 : 0;
-
     final noteTabIndex = switch (effectiveTab) {
       DocumentNavTab.pages => 0,
-      DocumentNavTab.annotations => 1,
+      DocumentNavTab.bookmarks => 1,
       DocumentNavTab.links => 2,
       _ => 0,
     };
@@ -198,28 +192,6 @@ class DocumentNavPanel extends StatelessWidget {
                       ),
                     ],
                   )
-                : isInfinite
-                ? MeowoSegmentedControl<DocumentNavTab>(
-                    value: effectiveTab,
-                    onChanged: onTabChanged,
-                    height: segmentHeight,
-                    segments: [
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-pages'),
-                        value: DocumentNavTab.pages,
-                        icon: Icons.grid_view_outlined,
-                        label: pagesLabel,
-                        iconOnly: true,
-                      ),
-                      MeowoSegment(
-                        key: const ValueKey('nav-tab-links'),
-                        value: DocumentNavTab.links,
-                        icon: Icons.hub_outlined,
-                        label: l10n.navTabLinks,
-                        iconOnly: true,
-                      ),
-                    ],
-                  )
                 : MeowoSegmentedControl<DocumentNavTab>(
                     value: effectiveTab,
                     onChanged: onTabChanged,
@@ -233,10 +205,10 @@ class DocumentNavPanel extends StatelessWidget {
                         iconOnly: true,
                       ),
                       MeowoSegment(
-                        key: const ValueKey('nav-tab-annotations'),
-                        value: DocumentNavTab.annotations,
-                        icon: Icons.draw_outlined,
-                        label: l10n.navTabAnnotations,
+                        key: const ValueKey('nav-tab-bookmarks'),
+                        value: DocumentNavTab.bookmarks,
+                        icon: Icons.bookmarks_outlined,
+                        label: l10n.readerBookmarks,
                         iconOnly: true,
                       ),
                       MeowoSegment(
@@ -313,34 +285,6 @@ class DocumentNavPanel extends StatelessWidget {
                       ),
                     ],
                   )
-                : isInfinite
-                ? _AnimatedNavTabBody(
-                    index: infiniteTabIndex,
-                    children: [
-                      KeyedSubtree(
-                        key: const ValueKey('page-picker-sheet'),
-                        child: PagePickerSheet(
-                          key: const ValueKey('nav-body-pages'),
-                          controller: controller,
-                          embedded: true,
-                          active: active && effectiveTab == DocumentNavTab.pages,
-                          onSelectPage: docked ? onSelectPage : null,
-                          keepOpenOnInsert: docked,
-                        ),
-                      ),
-                      KeyedSubtree(
-                        key: const ValueKey('links-nav-tab'),
-                        child: BacklinksInspectorTab(
-                          key: const ValueKey('nav-body-links'),
-                          controller: controller,
-                          onSelectPage: docked ? onSelectPage : null,
-                          onOpenMemo: onOpenMemo,
-                          onOpenDocument: onOpenDocument,
-                          keepOpenOnNavigate: docked,
-                        ),
-                      ),
-                    ],
-                  )
                 : _AnimatedNavTabBody(
                     index: noteTabIndex,
                     children: [
@@ -356,9 +300,9 @@ class DocumentNavPanel extends StatelessWidget {
                         ),
                       ),
                       KeyedSubtree(
-                        key: const ValueKey('annotations-nav-tab'),
-                        child: AnnotationsIndexSheet(
-                          key: const ValueKey('nav-body-annotations'),
+                        key: const ValueKey('bookmarks-nav-tab'),
+                        child: BookmarksSheet(
+                          key: const ValueKey('nav-body-bookmarks'),
                           controller: controller,
                           embedded: true,
                           onSelectPage: docked ? onSelectPage : null,
@@ -413,11 +357,7 @@ Future<int?> showDocumentNavigationSideSheet(
   final reduced = MeowoMotion.reduce(context);
   final effectiveTab = controller.meta.isBook
       ? initialTab
-      : controller.meta.isInfinite
-      ? (initialTab == DocumentNavTab.links
-            ? DocumentNavTab.links
-            : DocumentNavTab.pages)
-      : (initialTab == DocumentNavTab.annotations ||
+      : (initialTab == DocumentNavTab.bookmarks ||
             initialTab == DocumentNavTab.links
             ? initialTab
             : DocumentNavTab.pages);

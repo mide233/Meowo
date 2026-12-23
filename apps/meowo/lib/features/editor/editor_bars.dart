@@ -395,22 +395,22 @@ class EditorTopBar extends StatelessWidget {
                   ];
 
                   final extraItems = <PopupMenuEntry<String>>[
-                    if (controller.meta.isBook) ...[
-                      PopupMenuItem(
-                        height: 40,
-                        value: 'bookmark',
+                    PopupMenuItem(
+                      height: 40,
+                      value: 'bookmark',
+                      enabled: !controller.readOnly,
+                      child: _EditorMenuRow(
+                        icon: controller.isCurrentPageBookmarked
+                            ? Icons.bookmark
+                            : Icons.bookmark_border,
+                        label: controller.isCurrentPageBookmarked
+                            ? l10n.readerBookmarkRemove
+                            : l10n.readerBookmarkAdd,
+                        selected: controller.isCurrentPageBookmarked,
                         enabled: !controller.readOnly,
-                        child: _EditorMenuRow(
-                          icon: controller.isCurrentPageBookmarked
-                              ? Icons.bookmark
-                              : Icons.bookmark_border,
-                          label: controller.isCurrentPageBookmarked
-                              ? l10n.readerBookmarkRemove
-                              : l10n.readerBookmarkAdd,
-                          selected: controller.isCurrentPageBookmarked,
-                          enabled: !controller.readOnly,
-                        ),
                       ),
+                    ),
+                    if (controller.meta.isBook) ...[
                       PopupMenuItem(
                         height: 40,
                         value: 'pageText',

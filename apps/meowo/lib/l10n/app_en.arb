@@ -87,6 +87,28 @@
   "importManyPagesTitle": "Large book",
   "importManyPagesBody": "This book has {pageCount} pages. Importing may take a while and use disk space.",
   "importContinue": "Continue",
+  "importBatchSuccess": "Imported {count} documents",
+  "@importBatchSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importBatchPartial": "Imported {succeeded} of {total} documents ({failed} failed)",
+  "@importBatchPartial": {
+    "placeholders": {
+      "succeeded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
   "passwordTitle": "Password required",
   "passwordHint": "Enter the PDF password",
   "passwordInvalid": "Incorrect password. Try again.",

@@ -1304,10 +1304,29 @@ class CanvasViewState extends State<CanvasView>
     if (controller.currentTextLines.isNotEmpty) {
       if (controller.selectWordAt(pagePoint)) {
         unawaited(HapticFeedback.selectionClick());
+        _promoteHandPointerToSelectionDrag(pagePoint);
       }
       return;
     }
     unawaited(_loadAndSelectWordAt(pagePoint));
+  }
+
+  void _promoteHandPointerToSelectionDrag(Offset pagePoint) {
+    final pointer = _handPointer;
+    if (pointer == -1) return;
+    _swipePending = false;
+    _swiping = false;
+    _handLongPressTriggered = false;
+    _handPointer = -1;
+    if (_panning) setState(() => _panning = false);
+    _toolPointer = pointer;
+    _toolKind = PointerDeviceKind.touch;
+    _activePointerTool = EditorTool.textSelect;
+    _textSelecting = true;
+    _textHandleIndex = 1;
+    _textSelectCreatedSelection = false;
+    _textSelectStart = pagePoint;
+    _textSelectMoved = true;
   }
 
   Future<void> _loadAndSelectWordAt(Offset pagePoint) async {
@@ -1316,6 +1335,7 @@ class CanvasViewState extends State<CanvasView>
     if (controller.tool != EditorTool.hand || !controller.readerMode) return;
     if (controller.selectWordAt(pagePoint)) {
       unawaited(HapticFeedback.selectionClick());
+      _promoteHandPointerToSelectionDrag(pagePoint);
     }
   }
 
@@ -3656,6 +3676,24 @@ class CanvasViewState extends State<CanvasView>
     _activePointerTool = effectiveTool;
     if (effectiveTool == EditorTool.hand) {
       final handPagePt = _toPage(event.localPosition);
+      if (controller.readerMode &&
+          controller.meta.isBook &&
+          controller.hasTextSelection) {
+        final handle = _hitTextHandle(handPagePt);
+        if (handle >= 0) {
+          _cancelHandLongPress();
+          _handLongPressTriggered = false;
+          _toolPointer = event.pointer;
+          _toolKind = event.kind;
+          _activePointerTool = EditorTool.textSelect;
+          _textSelecting = true;
+          _textHandleIndex = handle;
+          _textSelectCreatedSelection = false;
+          _textSelectStart = handPagePt;
+          _textSelectMoved = false;
+          return;
+        }
+      }
       if (_tryStartRulerPointer(event, handPagePt)) {
         return;
       }
@@ -4573,7 +4611,7 @@ class CanvasViewState extends State<CanvasView>
     final start = controller.selectionStart;
     final end = controller.selectionEnd;
     if (start == null || end == null) return -1;
-    final threshold = 16 / math.max(_lastScale, 0.01);
+    final threshold = 28 / math.max(_lastScale, 0.01);
     if ((pagePoint - end).distance <= threshold) return 1;
     if ((pagePoint - start).distance <= threshold) return 0;
     return -1;

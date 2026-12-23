@@ -122,6 +122,89 @@ Future<PickedFile?> pickFileForImport({
   return PickedFile(path: file.path, name: name, mime: mime, size: size);
 }
 
+/// Picks one or more documents for batch import.
+///
+/// On Android this launches `ACTION_OPEN_DOCUMENT` with `EXTRA_ALLOW_MULTIPLE`
+/// and streams every selected document to app cache on a background thread.
+/// On desktop it delegates to `file_selector.openFiles`. Returns an empty list
+/// when the user cancels.
+Future<List<PickedFile>> pickFilesForImport({
+  List<String>? mimeTypes,
+  List<String>? extensions,
+}) async {
+  if (Platform.isAndroid) {
+    try {
+      final rawList = await _filesChannel.invokeListMethod<dynamic>(
+        'openDocuments',
+        {
+          if (mimeTypes != null && mimeTypes.isNotEmpty) 'mimeTypes': mimeTypes,
+          if (extensions != null && extensions.isNotEmpty)
+            'extensions': extensions,
+        },
+      );
+      if (rawList == null || rawList.isEmpty) return const [];
+      final picked = <PickedFile>[];
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final path = item['path'];
+        if (path is! String || path.isEmpty) continue;
+        final rawName = item['name'];
+        final name = rawName is String && rawName.isNotEmpty
+            ? rawName
+            : path.split(Platform.pathSeparator).last;
+        final rawMime = item['mime'];
+        final mime = rawMime is String && rawMime.isNotEmpty
+            ? rawMime
+            : _mimeTypeFromName(name);
+        final rawSize = item['size'];
+        final size = rawSize is num ? rawSize.toInt() : null;
+        picked.add(PickedFile(path: path, name: name, mime: mime, size: size));
+      }
+      return picked;
+    } on PlatformException catch (error) {
+      throw MeowoException(
+        error.code == 'busy' ? 'saf_busy' : 'file_pick_failed',
+        error.message ?? error.code,
+      );
+    } on MissingPluginException catch (error) {
+      throw MeowoException('file_pick_failed', error.toString());
+    }
+  }
+
+  final ext = extensions?.where((value) => value.trim().isNotEmpty).toList() ??
+      const <String>[];
+  final mts = mimeTypes?.where((value) => value.trim().isNotEmpty).toList() ??
+      const <String>[];
+  final groups = <XTypeGroup>[
+    if (ext.isNotEmpty || mts.isNotEmpty)
+      XTypeGroup(
+        label: 'Files',
+        extensions: ext.isEmpty ? null : ext,
+        mimeTypes: mts.isEmpty ? null : mts,
+      ),
+  ];
+  final files = await openFiles(acceptedTypeGroups: groups);
+  if (files.isEmpty) return const [];
+  final picked = <PickedFile>[];
+  for (final file in files) {
+    final name = file.name.isNotEmpty
+        ? file.name
+        : file.path.split(Platform.pathSeparator).last;
+    final rawMime = file.mimeType;
+    final mime = (rawMime != null && rawMime.isNotEmpty)
+        ? rawMime
+        : _mimeTypeFromName(name);
+    int? size;
+    try {
+      size = await file.length();
+    } catch (_) {
+      size = null;
+    }
+    picked.add(PickedFile(path: file.path, name: name, mime: mime, size: size));
+  }
+  return picked;
+}
+
 /// Best-effort removal of the Android cache copy returned by [pickFileForImport].
 ///
 /// Does nothing on desktop platforms where [PickedFile.path] is the original

@@ -620,6 +620,18 @@ abstract class AppLocalizations {
   /// **'Continue'**
   String get importContinue;
 
+  /// No description provided for @importBatchSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count} documents'**
+  String importBatchSuccess(int count);
+
+  /// No description provided for @importBatchPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {succeeded} of {total} documents ({failed} failed)'**
+  String importBatchPartial(int succeeded, int total, int failed);
+
   /// No description provided for @passwordTitle.
   ///
   /// In en, this message translates to:

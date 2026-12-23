@@ -56,6 +56,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingCreateResult: MethodChannel.Result? = null
     private var pendingOpenResult: MethodChannel.Result? = null
+    private var pendingOpenMultipleResult: MethodChannel.Result? = null
     private val pendingAsyncResults: MutableSet<MethodChannel.Result> = mutableSetOf()
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
@@ -84,6 +85,11 @@ class MainActivity : FlutterActivity() {
                         result,
                     )
                     "openDocument" -> openDocument(
+                        call.argument<List<*>>("mimeTypes")?.mapNotNull { it as? String },
+                        call.argument<List<*>>("extensions")?.mapNotNull { it as? String },
+                        result,
+                    )
+                    "openDocuments" -> openDocuments(
                         call.argument<List<*>>("mimeTypes")?.mapNotNull { it as? String },
                         call.argument<List<*>>("extensions")?.mapNotNull { it as? String },
                         result,
@@ -159,6 +165,14 @@ class MainActivity : FlutterActivity() {
         if (open != null) {
             try {
                 open.error("activity_destroyed", "Activity was destroyed before the document was ready.", null)
+            } catch (_: Exception) {
+            }
+        }
+        val openMultiple = pendingOpenMultipleResult
+        pendingOpenMultipleResult = null
+        if (openMultiple != null) {
+            try {
+                openMultiple.error("activity_destroyed", "Activity was destroyed before the documents were ready.", null)
             } catch (_: Exception) {
             }
         }
@@ -426,7 +440,7 @@ class MainActivity : FlutterActivity() {
         extensions: List<String>?,
         result: MethodChannel.Result,
     ) {
-        if (pendingCreateResult != null || pendingOpenResult != null) {
+        if (pendingCreateResult != null || pendingOpenResult != null || pendingOpenMultipleResult != null) {
             result.error("busy", "Another file picker is already open.", null)
             return
         }
@@ -440,6 +454,31 @@ class MainActivity : FlutterActivity() {
             startActivityForResult(intent, REQUEST_OPEN_DOCUMENT)
         } catch (error: Exception) {
             pendingOpenResult = null
+            result.error("open_failed", error.message, null)
+        }
+    }
+
+    private fun openDocuments(
+        mimeTypes: List<String>?,
+        extensions: List<String>?,
+        result: MethodChannel.Result,
+    ) {
+        if (pendingCreateResult != null || pendingOpenResult != null || pendingOpenMultipleResult != null) {
+            result.error("busy", "Another file picker is already open.", null)
+            return
+        }
+        if (isDestroyed || isFinishing) {
+            result.error("activity_destroyed", "Activity is no longer available.", null)
+            return
+        }
+        val intent = buildOpenDocumentIntent(mimeTypes, extensions).apply {
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        pendingOpenMultipleResult = result
+        try {
+            startActivityForResult(intent, REQUEST_OPEN_DOCUMENTS)
+        } catch (error: Exception) {
+            pendingOpenMultipleResult = null
             result.error("open_failed", error.message, null)
         }
     }
@@ -890,6 +929,132 @@ class MainActivity : FlutterActivity() {
                 }
                 copySelectedDocumentToCache(uri, pending)
             }
+            REQUEST_OPEN_DOCUMENTS -> {
+                val pending = pendingOpenMultipleResult ?: return
+                if (resultCode != Activity.RESULT_OK) {
+                    pendingOpenMultipleResult = null
+                    pending.success(emptyList<Map<String, Any?>>())
+                    return
+                }
+                val uris = mutableListOf<Uri>()
+                val clip = data?.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                } else {
+                    data?.data?.let { uris.add(it) }
+                }
+                if (uris.isEmpty()) {
+                    pendingOpenMultipleResult = null
+                    pending.error("open_failed", "No document URI was returned.", null)
+                    return
+                }
+                copySelectedDocumentsToCache(uris, pending)
+            }
+        }
+    }
+
+    private fun copySelectedDocumentsToCache(uris: List<Uri>, pending: MethodChannel.Result) {
+        try {
+            ioExecutor.execute {
+                val stagedDirs = mutableListOf<File>()
+                val responses = mutableListOf<HashMap<String, Any?>>()
+                try {
+                    val pickedRoot = File(cacheDir, PICKED_ROOT_NAME)
+                    if (!pickedRoot.exists() && !pickedRoot.mkdirs() && !pickedRoot.isDirectory) {
+                        throw IOException("Unable to create import cache directory.")
+                    }
+                    val buffer = ByteArray(1024 * 1024)
+                    for (uri in uris) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw IOException("Cancelled.")
+                        }
+                        val metadata = resolvePickedDocumentMetadata(uri)
+                        val dir = File(pickedRoot, "meowo-picked-${UUID.randomUUID()}")
+                        if (!dir.mkdirs()) throw IOException("Unable to create import cache directory.")
+                        stagedDirs.add(dir)
+                        val outputFile = File(dir, metadata.name)
+                        if (!outputFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+                            throw IOException("Invalid picked file name.")
+                        }
+                        var copied = 0L
+                        val input = contentResolver.openInputStream(uri)
+                            ?: throw IOException("The selected provider returned no stream.")
+                        input.use { stream ->
+                            FileOutputStream(outputFile).use { out ->
+                                while (true) {
+                                    if (Thread.currentThread().isInterrupted) {
+                                        throw IOException("Cancelled.")
+                                    }
+                                    val read = stream.read(buffer)
+                                    if (read < 0) break
+                                    if (read == 0) continue
+                                    out.write(buffer, 0, read)
+                                    copied += read
+                                }
+                                out.flush()
+                            }
+                        }
+                        responses.add(
+                            hashMapOf<String, Any?>(
+                                "path" to outputFile.absolutePath,
+                                "name" to metadata.name,
+                                "mime" to metadata.mime,
+                                "size" to copied,
+                            )
+                        )
+                    }
+                    mainHandler.post {
+                        if (pendingOpenMultipleResult !== pending) {
+                            runBackgroundCleanup { stagedDirs.forEach { it.deleteRecursively() } }
+                            return@post
+                        }
+                        pendingOpenMultipleResult = null
+                        if (isDestroyed || isFinishing) {
+                            runBackgroundCleanup { stagedDirs.forEach { it.deleteRecursively() } }
+                            try {
+                                pending.error("activity_destroyed", "Activity is no longer available.", null)
+                            } catch (_: Exception) {
+                            }
+                            return@post
+                        }
+                        try {
+                            pending.success(responses)
+                        } catch (_: Exception) {
+                            runBackgroundCleanup { stagedDirs.forEach { it.deleteRecursively() } }
+                        }
+                    }
+                } catch (error: Exception) {
+                    stagedDirs.forEach { it.deleteRecursively() }
+                    val message = error.message ?: "Unable to copy the selected documents."
+                    mainHandler.post {
+                        if (pendingOpenMultipleResult !== pending) return@post
+                        pendingOpenMultipleResult = null
+                        if (isDestroyed || isFinishing) {
+                            try {
+                                pending.error(
+                                    "activity_destroyed",
+                                    "Activity is no longer available.",
+                                    null,
+                                )
+                            } catch (_: Exception) {
+                            }
+                            return@post
+                        }
+                        try {
+                            pending.error("read_failed", message, null)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            pendingOpenMultipleResult = null
+            try {
+                pending.error("activity_destroyed", "Activity is no longer available.", null)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1173,6 +1338,7 @@ class MainActivity : FlutterActivity() {
         private const val PICKED_ROOT_NAME = "meowo-picked"
         private const val REQUEST_CREATE_DOCUMENT = 4201
         private const val REQUEST_OPEN_DOCUMENT = 4202
+        private const val REQUEST_OPEN_DOCUMENTS = 4203
         private const val STAGED_DIR_PREFIX = "staged-"
         private const val STAGED_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
         private const val MAX_CLEANUP_ENTRIES = 512

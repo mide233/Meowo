@@ -294,6 +294,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importContinue => 'Continue';
 
   @override
+  String importBatchSuccess(int count) {
+    return 'Imported $count documents';
+  }
+
+  @override
+  String importBatchPartial(int succeeded, int total, int failed) {
+    return 'Imported $succeeded of $total documents ($failed failed)';
+  }
+
+  @override
   String get passwordTitle => 'Password required';
 
   @override

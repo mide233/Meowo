@@ -28,6 +28,10 @@ class ReaderPageTile extends StatefulWidget {
     this.onEraseScrollEnd,
     this.onDoubleTapZoom,
     this.onLongPressSelectText,
+    this.onLongPressMoveText,
+    this.onTextHandleDragStart,
+    this.onTextHandleDragUpdate,
+    this.onTextHandleDragEnd,
     this.pinchActive = false,
   });
 
@@ -75,6 +79,19 @@ class ReaderPageTile extends StatefulWidget {
     String pageId,
     Offset pagePoint,
   )? onLongPressSelectText;
+  final void Function(
+    int pageIndex,
+    String pageId,
+    Offset pagePoint,
+  )? onLongPressMoveText;
+  final void Function(
+    int pageIndex,
+    String pageId,
+    bool isStart,
+    Offset pagePoint,
+  )? onTextHandleDragStart;
+  final void Function(bool isStart, Offset pagePoint)? onTextHandleDragUpdate;
+  final VoidCallback? onTextHandleDragEnd;
   final bool pinchActive;
 
   @override
@@ -95,6 +112,7 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   final _TileLiveInk _liveInk = _TileLiveInk();
   final InkSmoother _smoother = InkSmoother();
   int? _inkPointer;
+  int? _activeHandlePointer;
   bool _inkDrawing = false;
   bool _inkErasing = false;
   bool _inkHighlighter = false;
@@ -699,6 +717,73 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     }());
   }
 
+  Widget _buildHandleHitTarget({
+    required Key key,
+    required bool isStart,
+    required Offset handlePagePoint,
+    required PageModel model,
+    required double scale,
+  }) {
+    const size = 44.0;
+    final left = (handlePagePoint.dx + model.margins.left) * scale - size / 2;
+    final top = (handlePagePoint.dy + model.margins.top) * scale - size / 2;
+    Offset toPage(Offset localInHandle) => Offset(
+      (left + localInHandle.dx) / scale - model.margins.left,
+      (top + localInHandle.dy) / scale - model.margins.top,
+    );
+    return Positioned(
+      left: left,
+      top: top,
+      width: size,
+      height: size,
+      child: RawGestureDetector(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          EagerGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                () => EagerGestureRecognizer(),
+                (_) {},
+              ),
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            if (!scale.isFinite || scale <= 0) return;
+            _activeHandlePointer = e.pointer;
+            widget.onTextHandleDragStart?.call(
+              widget.index,
+              model.id,
+              isStart,
+              toPage(e.localPosition),
+            );
+          },
+          onPointerMove: (e) {
+            if (_activeHandlePointer != e.pointer ||
+                !scale.isFinite ||
+                scale <= 0) {
+              return;
+            }
+            widget.onTextHandleDragUpdate?.call(
+              isStart,
+              toPage(e.localPosition),
+            );
+          },
+          onPointerUp: (e) {
+            if (_activeHandlePointer != e.pointer) return;
+            _activeHandlePointer = null;
+            widget.onTextHandleDragEnd?.call();
+          },
+          onPointerCancel: (e) {
+            if (_activeHandlePointer != e.pointer) return;
+            _activeHandlePointer = null;
+            widget.onTextHandleDragEnd?.call();
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _placeholder(BuildContext context, {required bool error}) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
@@ -851,6 +936,27 @@ class ReaderPageTileState extends State<ReaderPageTile> {
               ),
             ),
           ),
+          if (hasSelection &&
+              controller.meta.isBook &&
+              controller.readerMode &&
+              controller.tool == EditorTool.hand &&
+              selectionStart != null &&
+              selectionEnd != null) ...[
+            _buildHandleHitTarget(
+              key: const ValueKey('reader-selection-handle-start'),
+              isStart: true,
+              handlePagePoint: selectionStart,
+              model: model,
+              scale: scale,
+            ),
+            _buildHandleHitTarget(
+              key: const ValueKey('reader-selection-handle-end'),
+              isStart: false,
+              handlePagePoint: selectionEnd,
+              model: model,
+              scale: scale,
+            ),
+          ],
         ],
       );
       if (controller.tool == EditorTool.textSelect) {
@@ -884,6 +990,27 @@ class ReaderPageTileState extends State<ReaderPageTile> {
                 !controller.readerMode
             ? null
             : (details) => _handleLongPress(details.localPosition, model),
+        onLongPressMoveUpdate: model == null ||
+                controller.tool != EditorTool.hand ||
+                !controller.meta.isBook ||
+                !controller.readerMode
+            ? null
+            : (details) {
+                final scale = widget.pageWidth <= 0
+                    ? 1.0
+                    : widget.pageWidth / model.expandedWidth;
+                if (!scale.isFinite || scale <= 0) return;
+                final pagePoint = Offset(
+                  (details.localPosition.dx - widget.pageLeft) / scale -
+                      model.margins.left,
+                  details.localPosition.dy / scale - model.margins.top,
+                );
+                widget.onLongPressMoveText?.call(
+                  widget.index,
+                  model.id,
+                  pagePoint,
+                );
+              },
         child: SizedBox(
           height: widget.itemHeight,
           width: double.infinity,

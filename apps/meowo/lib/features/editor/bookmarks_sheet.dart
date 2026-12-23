@@ -276,17 +276,36 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                             final pageToken = controller.pageLabelOrNumber(
                               pageIndex,
                             );
-                            final pageLabel = l10n.readingProgressFormat(
-                              pageToken,
-                              controller.pages.length,
-                            );
-                            final kindLabel = page.isNotePage
-                                ? l10n.notePageLabel
-                                : l10n.sourcePageLabel;
-                            final title = entry.label.isEmpty ? pageLabel : entry.label;
+                            final isBook = controller.meta.isBook;
+                            final isInfinite = controller.meta.isInfinite;
+                            final pageLabel = isInfinite
+                                ? (page.title.trim().isNotEmpty
+                                      ? page.title.trim()
+                                      : l10n.infiniteSheetDefaultName(
+                                          pageIndex + 1,
+                                        ))
+                                : l10n.readingProgressFormat(
+                                    pageToken,
+                                    controller.pages.length,
+                                  );
+                            final String? kindLabel = isBook
+                                ? (page.isNotePage
+                                      ? l10n.notePageLabel
+                                      : l10n.sourcePageLabel)
+                                : (isInfinite
+                                      ? l10n.infiniteSheetLabel(
+                                          pageIndex + 1,
+                                          controller.pages.length,
+                                        )
+                                      : null);
+                            final title = entry.label.isEmpty
+                                ? pageLabel
+                                : entry.label;
                             final subtitle = entry.label.isEmpty
-                                ? kindLabel
-                                : '$pageLabel · $kindLabel';
+                                ? (kindLabel ?? '')
+                                : (kindLabel == null
+                                      ? pageLabel
+                                      : '$pageLabel · $kindLabel');
                             return ListTile(
                               key: ValueKey('bookmark-item-${entry.pageId}'),
                               leading: const Icon(Icons.bookmark),
@@ -295,11 +314,13 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              subtitle: Text(
-                                subtitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              subtitle: subtitle.isEmpty
+                                  ? null
+                                  : Text(
+                                      subtitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                               onTap: () {
                                 if (widget.onSelectPage != null) {
                                   widget.onSelectPage!(pageIndex);

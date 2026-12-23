@@ -87,6 +87,28 @@
   "importManyPagesTitle": "书籍页数较多",
   "importManyPagesBody": "这本书有 {pageCount} 页，导入可能需要一些时间并占用较多存储空间。",
   "importContinue": "继续导入",
+  "importBatchSuccess": "已导入 {count} 个文档",
+  "@importBatchSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importBatchPartial": "已导入 {succeeded}/{total} 个文档（{failed} 个失败）",
+  "@importBatchPartial": {
+    "placeholders": {
+      "succeeded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
   "passwordTitle": "需要密码",
   "passwordHint": "输入 PDF 密码",
   "passwordInvalid": "密码不正确，请重试。",

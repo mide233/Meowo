@@ -68,6 +68,10 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
   final ValueNotifier<double> _pinchZoomNotifier = ValueNotifier<double>(1.0);
   Timer? _anchorTimer;
   Timer? _windowTimer;
+  DateTime? _lastWindowReportAt;
+  int _scrollDirection = 1;
+  double _lastScrollOffset = 0.0;
+  bool _textHandleDragging = false;
   List<String> _pagesSignature = const [];
   int _observedControllerPageIndex = 0;
   String? _lastAnchorPageId;
@@ -367,6 +371,58 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     if (activeController.selectWordAt(pagePoint)) {
       unawaited(HapticFeedback.mediumImpact());
     }
+  }
+
+  void _onLongPressMoveText(int index, String pageId, Offset pagePoint) {
+    final activeController = controller;
+    if (_disposed ||
+        !mounted ||
+        activeController.isDisposed ||
+        !activeController.meta.isBook ||
+        !activeController.readerMode ||
+        activeController.tool != EditorTool.hand ||
+        !activeController.hasTextSelection ||
+        activeController.pageIndex != index ||
+        activeController.page?.id != pageId) {
+      return;
+    }
+    activeController.setSelectionHandle(start: false, pagePoint: pagePoint);
+  }
+
+  void _onTextHandleDragStart(
+    int index,
+    String pageId,
+    bool isStart,
+    Offset pagePoint,
+  ) {
+    final activeController = controller;
+    if (_disposed ||
+        !mounted ||
+        activeController.isDisposed ||
+        !activeController.meta.isBook ||
+        !activeController.readerMode ||
+        !activeController.hasTextSelection) {
+      return;
+    }
+    _anchorTimer?.cancel();
+    _anchorTimer = null;
+    _pinCurrentPageForTextSelection(index, pageId);
+    if (!_textHandleDragging) {
+      setState(() => _textHandleDragging = true);
+    }
+    activeController.setSelectionHandle(start: isStart, pagePoint: pagePoint);
+  }
+
+  void _onTextHandleDragUpdate(bool isStart, Offset pagePoint) {
+    if (_disposed || controller.isDisposed || !controller.hasTextSelection) {
+      return;
+    }
+    controller.setSelectionHandle(start: isStart, pagePoint: pagePoint);
+  }
+
+  void _onTextHandleDragEnd() {
+    if (!mounted || _disposed || !_textHandleDragging) return;
+    setState(() => _textHandleDragging = false);
   }
 
   void _scheduleZoomOffsetSync() {
@@ -1212,7 +1268,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     final start = activeController.selectionStart;
     final end = activeController.selectionEnd;
     if (start == null || end == null) return -1;
-    final threshold = 16 / math.max(scale, 0.01);
+    final threshold = 28 / math.max(scale, 0.01);
     if ((pagePoint - end).distance <= threshold) return 1;
     if ((pagePoint - start).distance <= threshold) return 0;
     return -1;
@@ -1784,6 +1840,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     if (_programmaticScroll ||
         _scrollPinching ||
         _pinchLockActive ||
+        _textHandleDragging ||
         _zoomSyncScheduled) {
       return;
     }
@@ -1793,6 +1850,12 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
     if (!controller.isDisposed) controller.clearTextSelection();
     _pinnedAnchorIndex = null;
     final offset = scrollController.position.pixels;
+    if (offset > _lastScrollOffset + 0.5) {
+      _scrollDirection = 1;
+    } else if (offset < _lastScrollOffset - 0.5) {
+      _scrollDirection = -1;
+    }
+    _lastScrollOffset = offset;
     final anchor = _clampedIndex(
       metrics.anchorPageForScrollOffset(offset),
     );
@@ -1913,8 +1976,13 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
       first = range.first;
       last = range.last;
     }
-    first = math.max(0, first - 1);
-    last = math.min(count - 1, last + 1);
+    if (_scrollDirection >= 0) {
+      first = math.max(0, first - 1);
+      last = math.min(count - 1, last + 2);
+    } else {
+      first = math.max(0, first - 2);
+      last = math.min(count - 1, last + 1);
+    }
     return [for (var i = first; i <= last; i++) i];
   }
 
@@ -1924,16 +1992,24 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         controller.readerLayout != ReaderLayout.scroll) {
       return;
     }
-    if (force) {
+    final now = DateTime.now();
+    final last = _lastWindowReportAt;
+    if (force ||
+        last == null ||
+        now.difference(last) >= const Duration(milliseconds: 40)) {
       _windowTimer?.cancel();
       _windowTimer = null;
+      _lastWindowReportAt = now;
       _reportWindow();
       return;
     }
-    _windowTimer?.cancel();
-    _windowTimer = Timer(const Duration(milliseconds: 60), () {
+    if (_windowTimer != null) return;
+    _windowTimer = Timer(const Duration(milliseconds: 40), () {
       _windowTimer = null;
-      if (mounted && !_disposed) _reportWindow();
+      if (mounted && !_disposed) {
+        _lastWindowReportAt = DateTime.now();
+        _reportWindow();
+      }
     });
   }
 
@@ -2229,12 +2305,17 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               onDoubleTapZoom: toggleDoubleTapZoom,
               onLongPressSelectText: (pageIndex, pageId, pagePoint) =>
                   unawaited(_onLongPressSelectText(pageIndex, pageId, pagePoint)),
+              onLongPressMoveText: _onLongPressMoveText,
+              onTextHandleDragStart: _onTextHandleDragStart,
+              onTextHandleDragUpdate: _onTextHandleDragUpdate,
+              onTextHandleDragEnd: _onTextHandleDragEnd,
               pinchActive: _scrollPinching,
             );
           },
           childCount: pages.length,
         );
-        final verticalPhysics = (_scrollPinching || _pinchLockActive)
+        final verticalPhysics =
+            (_scrollPinching || _pinchLockActive || _textHandleDragging)
             ? const NeverScrollableScrollPhysics()
             : const ClampingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
@@ -2242,6 +2323,7 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
         final canHorizontalScroll =
             !_scrollPinching &&
             !_pinchLockActive &&
+            !_textHandleDragging &&
             _scrollZoom > 1.01 &&
             metrics.contentWidth > viewport.width + 0.5;
         final horizontalPhysics = canHorizontalScroll
@@ -2259,6 +2341,9 @@ class ReaderScrollViewState extends State<ReaderScrollView> {
               key: const ValueKey('reader-scroll-list'),
               controller: _scrollController,
               physics: verticalPhysics,
+              scrollCacheExtent: ScrollCacheExtent.pixels(
+                math.max(viewport.height * 0.9, 640.0),
+              ),
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.only(

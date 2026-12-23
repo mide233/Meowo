@@ -2065,7 +2065,7 @@ class LibraryScreenState extends State<LibraryScreen> {
     final spec = isPhone
         ? await showMeowoAdaptiveSheet<_NewDocumentSpec>(
             context: context,
-            initialChildSize: kind == DocumentKind.paged ? 0.84 : 0.44,
+            initialChildSize: kind == DocumentKind.paged ? 0.84 : 0.72,
             minChildSize: 0.36,
             maxChildSize: 0.94,
             builder: (sheetContext, scrollController) => _CreateDocumentDialog(
@@ -2097,72 +2097,140 @@ class LibraryScreenState extends State<LibraryScreen> {
   Future<void> _pickAndImport(ImportKind kind) async {
     if (workspace.readOnly || workspace.importing) return;
     final l10n = context.l10n;
-    PickedFile? picked;
+    final mimeTypes = switch (kind) {
+      ImportKind.pdf => const ['application/pdf'],
+      ImportKind.epub => const ['application/epub+zip'],
+      ImportKind.markdown => const ['text/markdown', 'text/plain'],
+      ImportKind.meowo => const ['application/octet-stream'],
+    };
+    final extensions = switch (kind) {
+      ImportKind.pdf => const ['pdf'],
+      ImportKind.epub => const ['epub'],
+      ImportKind.markdown => const ['md', 'markdown'],
+      ImportKind.meowo => const ['meowo'],
+    };
+    final supportsBatch = kind == ImportKind.pdf || kind == ImportKind.epub;
+    var pickedFiles = <PickedFile>[];
     try {
-      picked = await pickFileForImport(
-        mimeTypes: switch (kind) {
-          ImportKind.pdf => const ['application/pdf'],
-          ImportKind.epub => const ['application/epub+zip'],
-          ImportKind.markdown => const ['text/markdown', 'text/plain'],
-          ImportKind.meowo => const ['application/octet-stream'],
-        },
-        extensions: switch (kind) {
-          ImportKind.pdf => const ['pdf'],
-          ImportKind.epub => const ['epub'],
-          ImportKind.markdown => const ['md', 'markdown'],
-          ImportKind.meowo => const ['meowo'],
-        },
-      );
-      if (picked == null || !mounted) return;
-      final inputPath = picked.path;
-      var password = '';
-      if (kind == ImportKind.pdf || kind == ImportKind.epub) {
-        ProbeInfo? probe;
-        while (mounted) {
+      if (supportsBatch) {
+        pickedFiles = await pickFilesForImport(
+          mimeTypes: mimeTypes,
+          extensions: extensions,
+        );
+      } else {
+        final single = await pickFileForImport(
+          mimeTypes: mimeTypes,
+          extensions: extensions,
+        );
+        if (single != null) pickedFiles = [single];
+      }
+      if (pickedFiles.isEmpty || !mounted) return;
+      final isBatch = pickedFiles.length > 1;
+      var succeeded = 0;
+      var failed = 0;
+      for (final picked in pickedFiles) {
+        if (!mounted) break;
+        final inputPath = picked.path;
+        var password = '';
+        var skip = false;
+        if (supportsBatch) {
+          ProbeInfo? probe;
           try {
-            probe = await workspace.probeBook(inputPath, password: password);
-            break;
-          } on MeowoException catch (error) {
-            if (error.code == 'book_password_required' || error.code == 'book_password_invalid') {
-              final input = await _passwordDialog(
-                error: error.code == 'book_password_invalid' ? l10n.passwordInvalid : null,
-              );
-              if (input == null) return;
-              password = input;
+            while (mounted) {
+              try {
+                probe = await workspace.probeBook(inputPath, password: password);
+                break;
+              } on MeowoException catch (error) {
+                if (error.code == 'book_password_required' ||
+                    error.code == 'book_password_invalid') {
+                  final input = await _passwordDialog(
+                    error: error.code == 'book_password_invalid'
+                        ? l10n.passwordInvalid
+                        : null,
+                  );
+                  if (input == null) {
+                    skip = true;
+                    break;
+                  }
+                  password = input;
+                  continue;
+                }
+                rethrow;
+              }
+            }
+          } catch (error) {
+            if (!isBatch) rethrow;
+            failed++;
+            continue;
+          }
+          if (skip || probe == null || !mounted) {
+            if (!isBatch) return;
+            continue;
+          }
+          final pageCount = probe.pageCount;
+          if (pageCount > 500) {
+            final proceed = await showMeowoDialog<bool>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: Text(l10n.importManyPagesTitle),
+                content: Text(l10n.importManyPagesBody(pageCount)),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: Text(l10n.cancel),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: Text(l10n.importContinue),
+                  ),
+                ],
+              ),
+            );
+            if (proceed != true || !mounted) {
+              if (!isBatch) return;
               continue;
             }
-            rethrow;
           }
         }
-        if (probe == null || !mounted) return;
-        final pageCount = probe.pageCount;
-        if (pageCount > 500) {
-          final proceed = await showMeowoDialog<bool>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: Text(l10n.importManyPagesTitle),
-              content: Text(l10n.importManyPagesBody(pageCount)),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: Text(l10n.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                  child: Text(l10n.importContinue),
-                ),
-              ],
-            ),
-          );
-          if (proceed != true || !mounted) return;
+        if (isBatch) {
+          try {
+            await workspace.importFile(
+              kind: kind,
+              path: inputPath,
+              password: password,
+              openAfterImport: false,
+            );
+            succeeded++;
+          } catch (_) {
+            failed++;
+          }
+        } else {
+          await _guard(() async {
+            await workspace.importFile(
+              kind: kind,
+              path: inputPath,
+              password: password,
+              openAfterImport: true,
+            );
+          });
         }
       }
-      await _guard(() async {
-        await workspace.importFile(kind: kind, path: inputPath, password: password);
-      });
+      if (isBatch && mounted) {
+        final message = failed == 0
+            ? l10n.importBatchSuccess(succeeded)
+            : l10n.importBatchPartial(
+                succeeded,
+                succeeded + failed,
+                failed,
+              );
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
     } finally {
-      final file = picked;
-      if (file != null) await discardPickedFile(file);
+      for (final file in pickedFiles) {
+        await discardPickedFile(file);
+      }
     }
   }
 
@@ -3839,26 +3907,27 @@ class _CreateDocumentDialogState extends State<_CreateDocumentDialog> {
             value: _landscape,
             onChanged: (value) => setState(() => _landscape = value),
           ),
-          const SizedBox(height: 4),
-          Text(
-            l10n.paperBackground,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final option in PageBackground.values)
-                _PaperTemplateCard(
-                  background: option,
-                  label: pageBackgroundLabel(l10n, option),
-                  selected: _background == option,
-                  onTap: () => setState(() => _background = option),
-                ),
-            ],
-          ),
         ],
+        const SizedBox(height: 10),
+        Text(
+          l10n.paperBackground,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final option
+                in paged ? PageBackground.values : kInfinitePageBackgrounds)
+              _PaperTemplateCard(
+                background: option,
+                label: pageBackgroundLabel(l10n, option),
+                selected: _background == option,
+                onTap: () => setState(() => _background = option),
+              ),
+          ],
+        ),
       ],
     );
   }

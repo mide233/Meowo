@@ -2816,6 +2816,7 @@ class WorkspaceController extends ChangeNotifier {
     required ImportKind kind,
     required String path,
     String password = '',
+    bool openAfterImport = true,
   }) async {
     if (readOnly) {
       throw MeowoException('workspace_read_only', 'The library is open read-only.');
@@ -2887,7 +2888,9 @@ class WorkspaceController extends ChangeNotifier {
       if (_disposed) return result;
       await refresh(reloadReadingProgress: false);
       if (_disposed) return result;
-      await openDocument(result.id);
+      if (openAfterImport) {
+        await openDocument(result.id);
+      }
       return result;
     } finally {
       _importGeneration++;
