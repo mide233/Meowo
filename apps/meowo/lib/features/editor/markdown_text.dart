@@ -2190,20 +2190,23 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     );
   }
 
-  if (block is MarkdownHeadingBlock) {
+  _PlacedMarkdownBlock? layoutInlineBlock({
+    required List<MarkdownInline> inlines,
+    required double fontSize,
+    bool forceBold = false,
+  }) {
     final contentLeft = quoteIndent + listIndentFor(block.indentLevel);
     final contentWidth = maxWidth - contentLeft;
     if (contentWidth <= 0) return null;
-    if (block.inlines.isEmpty) return null;
-    final sized = baseFontSize * block.scale;
+    if (inlines.isEmpty) return null;
     final painter = _layoutInlinePainter(
-      inlines: block.inlines,
+      inlines: inlines,
       maxWidth: contentWidth,
-      fontSize: sized,
+      fontSize: fontSize,
       lineHeight: lineHeight,
       color: effectiveColor,
       align: align,
-      forceBold: true,
+      forceBold: forceBold,
     );
     final height = painter.height;
     return _PlacedMarkdownBlock(
@@ -2218,29 +2221,18 @@ _PlacedMarkdownBlock? _layoutRichBlock({
     );
   }
 
-  if (block is MarkdownParagraphBlock) {
-    final contentLeft = quoteIndent + listIndentFor(block.indentLevel);
-    final contentWidth = maxWidth - contentLeft;
-    if (contentWidth <= 0) return null;
-    if (block.inlines.isEmpty) return null;
-    final painter = _layoutInlinePainter(
+  if (block is MarkdownHeadingBlock) {
+    return layoutInlineBlock(
       inlines: block.inlines,
-      maxWidth: contentWidth,
-      fontSize: baseFontSize,
-      lineHeight: lineHeight,
-      color: effectiveColor,
-      align: align,
+      fontSize: baseFontSize * block.scale,
+      forceBold: true,
     );
-    final height = painter.height;
-    return _PlacedMarkdownBlock(
-      top: top,
-      height: height,
-      wikiLinks: painter.shiftedWikiLinks(contentLeft, 0),
-      paint: (canvas) {
-        paintQuoteBars(canvas, height);
-        painter.paint(canvas, Offset(contentLeft, 0));
-      },
-      dispose: painter.dispose,
+  }
+
+  if (block is MarkdownParagraphBlock) {
+    return layoutInlineBlock(
+      inlines: block.inlines,
+      fontSize: baseFontSize,
     );
   }
 
