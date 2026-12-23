@@ -16,6 +16,7 @@ import '../../l10n/l10n.dart';
 import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/batch_action_bar.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
@@ -486,51 +487,17 @@ class MemoScreenState extends State<MemoScreen> {
     bool floating = false,
   }) {
     final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
     final hPad = paneHorizontalPadding(context, wide: wide);
     final hasSelection = selectedMemos.isNotEmpty;
     final shouldPin = selectedMemos.any((m) => !m.pinned);
 
-    Widget actionBtn({
-      required Key key,
-      required IconData icon,
-      required String label,
-      required VoidCallback? onPressed,
-      bool destructive = false,
-    }) {
-      final fg = destructive ? scheme.error : scheme.onSurface;
-      return TextButton.icon(
-        key: key,
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: fg,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
-        icon: Icon(icon, size: MeowoIconSize.sm),
-        label: Text(label),
-      );
-    }
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
-      child: Container(
-        key: const ValueKey('memo-batch-bar'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: MeowoSurface.actionBarDecoration(
-          context,
-          scheme,
-          floating: floating,
-          radius: 20,
-        ),
-        child: MeowoHorizontalFade(
-          fadeColor: MeowoSurface.cardColor(scheme),
-          leadingWidth: 14,
-          trailingWidth: 20,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-            children: [
-              actionBtn(
+    return MeowoBatchActionBar(
+      barKey: const ValueKey('memo-batch-bar'),
+      hPad: hPad,
+      floating: floating,
+      children: [
+              MeowoBatchActionButton(
+              horizontalPadding: 12,
                 key: const ValueKey('memo-batch-pin'),
                 icon: shouldPin ? Icons.push_pin : Icons.push_pin_outlined,
                 label: shouldPin ? l10n.memoPin : l10n.memoUnpin,
@@ -544,7 +511,8 @@ class MemoScreenState extends State<MemoScreen> {
                         _exitSelectionMode();
                       }),
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 12,
                 key: const ValueKey('memo-batch-copy'),
                 icon: Icons.copy_outlined,
                 label: l10n.memoCopyMarkdown,
@@ -571,7 +539,8 @@ class MemoScreenState extends State<MemoScreen> {
                         _exitSelectionMode();
                       },
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 12,
                 key: const ValueKey('memo-batch-delete'),
                 icon: Icons.delete_outline,
                 label: l10n.delete,
@@ -580,11 +549,7 @@ class MemoScreenState extends State<MemoScreen> {
                     ? null
                     : () => unawaited(_confirmBatchDeleteMemos(selectedMemos)),
               ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      ],
     );
   }
 

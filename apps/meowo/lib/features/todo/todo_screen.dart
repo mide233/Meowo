@@ -11,6 +11,7 @@ import '../../l10n/error_text.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
+import '../../ui/batch_action_bar.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
@@ -1770,53 +1771,19 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     bool floating = false,
   }) {
     final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
     final hPad = paneHorizontalPadding(context, wide: wide);
     final hasSelection = selectedItems.isNotEmpty;
     final shouldComplete = selectedItems.any((i) => !i.completed);
     final shouldImportant = selectedItems.any((i) => !i.important);
     final shouldAddMyDay = selectedItems.any((i) => !i.isInMyDay(today));
 
-    Widget actionBtn({
-      required Key key,
-      required IconData icon,
-      required String label,
-      required VoidCallback? onPressed,
-      bool destructive = false,
-    }) {
-      final fg = destructive ? scheme.error : scheme.onSurface;
-      return TextButton.icon(
-        key: key,
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: fg,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        ),
-        icon: Icon(icon, size: MeowoIconSize.sm),
-        label: Text(label),
-      );
-    }
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
-      child: Container(
-        key: const ValueKey('todo-batch-bar'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: MeowoSurface.actionBarDecoration(
-          context,
-          scheme,
-          floating: floating,
-          radius: 20,
-        ),
-        child: MeowoHorizontalFade(
-          fadeColor: MeowoSurface.cardColor(scheme),
-          leadingWidth: 14,
-          trailingWidth: 20,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-            children: [
-              actionBtn(
+    return MeowoBatchActionBar(
+      barKey: const ValueKey('todo-batch-bar'),
+      hPad: hPad,
+      floating: floating,
+      children: [
+              MeowoBatchActionButton(
+              horizontalPadding: 10,
                 key: const ValueKey('todo-batch-complete'),
                 icon: shouldComplete
                     ? Icons.check_circle_outline_rounded
@@ -1834,7 +1801,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         _exitSelectionMode();
                       }),
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 10,
                 key: const ValueKey('todo-batch-important'),
                 icon: shouldImportant ? Icons.star_rounded : Icons.star_outline,
                 label: l10n.todoImportant,
@@ -1848,7 +1816,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         _exitSelectionMode();
                       }),
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 10,
                 key: const ValueKey('todo-batch-myday'),
                 icon: Icons.wb_sunny_outlined,
                 label: shouldAddMyDay
@@ -1864,7 +1833,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         _exitSelectionMode();
                       }),
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 10,
                 key: const ValueKey('todo-batch-move'),
                 icon: Icons.drive_file_move_outlined,
                 label: l10n.todoMoveToList,
@@ -1872,7 +1842,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ? null
                     : () => unawaited(_showBatchMoveListSheet(selectedItems)),
               ),
-              actionBtn(
+              MeowoBatchActionButton(
+              horizontalPadding: 10,
                 key: const ValueKey('todo-batch-delete'),
                 icon: Icons.delete_outline,
                 label: l10n.delete,
@@ -1881,11 +1852,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                     ? null
                     : () => unawaited(_confirmBatchDeleteTasks(selectedItems)),
               ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      ],
     );
   }
 
