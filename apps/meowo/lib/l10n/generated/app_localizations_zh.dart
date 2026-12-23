@@ -13,9 +13,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appTitle => '喵记';
 
   @override
-  String get appTagline => '本地优先的手写与阅读笔记';
-
-  @override
   String get library => '资料库';
 
   @override
@@ -80,9 +77,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get trash => '回收站';
-
-  @override
-  String get allFolders => '全部文件夹';
 
   @override
   String get folders => '文件夹';
@@ -193,9 +187,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get unclassified => '未分类';
-
-  @override
-  String get moveHere => '移动到这里';
 
   @override
   String get moveToTrash => '移到回收站';
@@ -492,9 +483,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get insertBody => '页面正文';
 
   @override
-  String get bodyOnlyPaged => '页面正文仅适用于书页文档。';
-
-  @override
   String get selectRect => '矩形选择';
 
   @override
@@ -565,12 +553,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get layerOpacity => '不透明度';
 
   @override
-  String get layerLocked => '已锁定';
-
-  @override
-  String get layerHidden => '已隐藏';
-
-  @override
   String get layerLimit => '每页最多 5 个图层。';
 
   @override
@@ -625,12 +607,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bookSourceHint => '源页正文与结构只读；可直接在源页批注（手写、高亮、元素），插入笔记页可编辑正文。';
-
-  @override
-  String get infiniteCanvasLabel => '无极画布';
-
-  @override
-  String get resetOrigin => '回到原点';
 
   @override
   String get fitContent => '适应内容';
@@ -700,9 +676,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get imageUnavailable => '图片不可用';
-
-  @override
-  String get imageLoadFailed => '无法加载图片';
 
   @override
   String get pressureCurveTitlePen => '笔压感曲线';
@@ -903,23 +876,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String exportFailed(Object error) {
-    return '导出失败：$error';
-  }
-
-  @override
-  String exportPngFailed(Object error) {
-    return 'PNG 导出失败：$error';
-  }
-
-  @override
   String exportPdfFailed(Object error) {
     return 'PDF 导出失败：$error';
-  }
-
-  @override
-  String saveFailedMessage(Object error) {
-    return '保存失败：$error';
   }
 
   @override
@@ -928,23 +886,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String importFailed(Object error) {
-    return '导入失败：$error';
-  }
-
-  @override
   String operationFailed(Object error) {
     return '操作失败：$error';
   }
-
-  @override
-  String get copyDetails => '复制详情';
-
-  @override
-  String get startupErrorTitle => 'Meowo 无法启动';
-
-  @override
-  String get startupErrorBody => '资料库无法打开。请检查以下详情，然后重新启动应用。';
 
   @override
   String get errorWorkspaceReadOnly => '资料库已在另一个窗口中只读打开。';
@@ -1002,12 +946,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get addNotePage => '插入笔记页';
-
-  @override
-  String get addNotePageSubtitle => '在当前页后插入可编辑页面。';
-
-  @override
-  String get readOnlySessionTitle => '只读模式';
 
   @override
   String get readOnlySessionBody => '另一个 Meowo 窗口正在使用此资料库。你可以浏览和导出，但无法编辑。';
@@ -1541,13 +1479,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerHighlightSelection => '高亮';
 
   @override
-  String get readerQuoteSelection => '摘录';
-
-  @override
   String get readerHighlightedNotice => '已高亮所选文本';
-
-  @override
-  String get readerQuotedNotice => '已摘录到当前页';
 
   @override
   String readerJumpBack(String page) {
@@ -1633,9 +1565,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get strokeStyle => '笔迹样式';
 
   @override
-  String get rotateSelection => '旋转选区';
-
-  @override
   String get pageMargins => '页面留白';
 
   @override
@@ -1712,11 +1641,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get splitScreenSwap => '交换左右屏';
-
-  @override
-  String splitScreenQuotedNotice(String title) {
-    return '已摘录至《$title》';
-  }
 
   @override
   String get splitNotesSuffix => '笔记';
@@ -1843,12 +1767,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get todoClearDate => '清除截止日期';
 
   @override
-  String get todoOverdue => '已逾期';
-
-  @override
-  String get todoSteps => '步骤';
-
-  @override
   String get todoAddStepHint => '添加步骤';
 
   @override
@@ -1881,9 +1799,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoComposerHint => '记录想法（支持 Markdown）…';
 
   @override
-  String get memoSend => '发送';
-
-  @override
   String get memoAddImage => '添加图片';
 
   @override
@@ -1901,9 +1816,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoHasDetail => '含详情';
-
-  @override
-  String get memoTapToEditDetail => '点击编辑详情';
 
   @override
   String get memoDetailTitle => '便签详情';
@@ -1969,16 +1881,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get memoSaved => '已保存';
-
-  @override
   String get memoSaving => '正在保存…';
-
-  @override
-  String get saveToMemo => '存为便签';
-
-  @override
-  String get addToTodo => '加入待办';
 
   @override
   String get savedToMemoNotice => '已存至便签';
@@ -2086,9 +1989,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get memoSketchClear => '清空';
 
   @override
-  String get pastedFromClipboard => '已从剪贴板粘贴文本';
-
-  @override
   String get readerSmartCrop => '智能切边适配';
 
   @override
@@ -2107,12 +2007,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolLaser => '激光笔';
 
   @override
-  String get memoRediscoverTitle => '每日回顾';
-
-  @override
-  String get memoRediscoverShuffle => '换一条';
-
-  @override
   String get exportPdfTapeMode => '记忆遮挡胶带';
 
   @override
@@ -2123,12 +2017,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get exportPdfTapeHidden => '隐藏胶带';
-
-  @override
-  String get readerLayoutSpread => '双页对开';
-
-  @override
-  String get readerSpreadCoverSolo => '封面单页显示';
 
   @override
   String readerEtaMinutes(int minutes) {
@@ -2377,12 +2265,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get pinToStudyBoard => '固定到学习白板';
-
-  @override
-  String get pinnedToStudyBoard => '已固定到学习白板';
-
-  @override
   String get studyBoardSuffix => '学习白板';
 
   @override
@@ -2398,9 +2280,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get selectionOutlineCopied => '已复制整合大纲';
-
-  @override
-  String get clipRegionToStudyBoard => '框选截图到学习白板';
 
   @override
   String get regionSnapshotTitle => '框选内容';
@@ -2669,9 +2548,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get openExternalLinkFailed => '无法在浏览器中打开此链接。';
-
-  @override
-  String get captureSendToNote => '发送到笔记 / 画板';
 
   @override
   String get captureTabMemo => '便签';

@@ -13,9 +13,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'Meowo';
 
   @override
-  String get appTagline => 'Local-first handwriting & reading';
-
-  @override
   String get library => 'Library';
 
   @override
@@ -80,9 +77,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trash => 'Trash';
-
-  @override
-  String get allFolders => 'All folders';
 
   @override
   String get folders => 'Folders';
@@ -195,9 +189,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unclassified => 'Unclassified';
-
-  @override
-  String get moveHere => 'Move here';
 
   @override
   String get moveToTrash => 'Move to trash';
@@ -496,9 +487,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get insertBody => 'Page text';
 
   @override
-  String get bodyOnlyPaged => 'Page text is available on paged notes.';
-
-  @override
   String get selectRect => 'Rectangle select';
 
   @override
@@ -572,12 +560,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layerOpacity => 'Opacity';
 
   @override
-  String get layerLocked => 'Locked';
-
-  @override
-  String get layerHidden => 'Hidden';
-
-  @override
   String get layerLimit => 'A page can have at most 5 layers.';
 
   @override
@@ -634,12 +616,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get bookSourceHint =>
       'Source page content and structure are read-only. You can annotate directly on source pages (ink, highlights, elements); insert note pages to edit page text.';
-
-  @override
-  String get infiniteCanvasLabel => 'Infinite canvas';
-
-  @override
-  String get resetOrigin => 'Reset to origin';
 
   @override
   String get fitContent => 'Fit content';
@@ -709,9 +685,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get imageUnavailable => 'Image unavailable';
-
-  @override
-  String get imageLoadFailed => 'Unable to load image';
 
   @override
   String get pressureCurveTitlePen => 'Pen pressure curve';
@@ -917,23 +890,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String exportFailed(Object error) {
-    return 'Export failed: $error';
-  }
-
-  @override
-  String exportPngFailed(Object error) {
-    return 'PNG export failed: $error';
-  }
-
-  @override
   String exportPdfFailed(Object error) {
     return 'PDF export failed: $error';
-  }
-
-  @override
-  String saveFailedMessage(Object error) {
-    return 'Save failed: $error';
   }
 
   @override
@@ -942,24 +900,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String importFailed(Object error) {
-    return 'Import failed: $error';
-  }
-
-  @override
   String operationFailed(Object error) {
     return 'Something went wrong: $error';
   }
-
-  @override
-  String get copyDetails => 'Copy details';
-
-  @override
-  String get startupErrorTitle => 'Meowo could not start';
-
-  @override
-  String get startupErrorBody =>
-      'The library could not be opened. Check the details below, then restart the app.';
 
   @override
   String get errorWorkspaceReadOnly =>
@@ -1021,13 +964,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addNotePage => 'Insert note page';
-
-  @override
-  String get addNotePageSubtitle =>
-      'Adds an editable page after the current page.';
-
-  @override
-  String get readOnlySessionTitle => 'Read-only mode';
 
   @override
   String get readOnlySessionBody =>
@@ -1577,13 +1513,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerHighlightSelection => 'Highlight';
 
   @override
-  String get readerQuoteSelection => 'Quote';
-
-  @override
   String get readerHighlightedNotice => 'Highlighted selection';
-
-  @override
-  String get readerQuotedNotice => 'Added quote to page';
 
   @override
   String readerJumpBack(String page) {
@@ -1670,9 +1600,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get strokeStyle => 'Stroke style';
 
   @override
-  String get rotateSelection => 'Rotate selection';
-
-  @override
   String get pageMargins => 'Page margins';
 
   @override
@@ -1750,11 +1677,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get splitScreenSwap => 'Swap panes';
-
-  @override
-  String splitScreenQuotedNotice(String title) {
-    return 'Quoted to $title';
-  }
 
   @override
   String get splitNotesSuffix => 'Notes';
@@ -1882,12 +1804,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get todoClearDate => 'Remove due date';
 
   @override
-  String get todoOverdue => 'Overdue';
-
-  @override
-  String get todoSteps => 'Steps';
-
-  @override
   String get todoAddStepHint => 'Add step';
 
   @override
@@ -1920,9 +1836,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoComposerHint => 'Jot a memo (Markdown supported)…';
 
   @override
-  String get memoSend => 'Send';
-
-  @override
   String get memoAddImage => 'Add image';
 
   @override
@@ -1940,9 +1853,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoHasDetail => 'Details';
-
-  @override
-  String get memoTapToEditDetail => 'Tap to edit details';
 
   @override
   String get memoDetailTitle => 'Memo details';
@@ -2009,16 +1919,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get memoSaved => 'Saved';
-
-  @override
   String get memoSaving => 'Saving…';
-
-  @override
-  String get saveToMemo => 'Save to Memo';
-
-  @override
-  String get addToTodo => 'Add to To Do';
 
   @override
   String get savedToMemoNotice => 'Saved to Memos';
@@ -2126,9 +2027,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoSketchClear => 'Clear';
 
   @override
-  String get pastedFromClipboard => 'Pasted text from clipboard';
-
-  @override
   String get readerSmartCrop => 'Fit text width';
 
   @override
@@ -2148,12 +2046,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolLaser => 'Laser pointer';
 
   @override
-  String get memoRediscoverTitle => 'Rediscover';
-
-  @override
-  String get memoRediscoverShuffle => 'Another memo';
-
-  @override
   String get exportPdfTapeMode => 'Study tape';
 
   @override
@@ -2164,12 +2056,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exportPdfTapeHidden => 'Clean print';
-
-  @override
-  String get readerLayoutSpread => '2-page spread';
-
-  @override
-  String get readerSpreadCoverSolo => 'Single cover page';
 
   @override
   String readerEtaMinutes(int minutes) {
@@ -2420,12 +2306,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get pinToStudyBoard => 'Pin to Study Board';
-
-  @override
-  String get pinnedToStudyBoard => 'Pinned to Study Board';
-
-  @override
   String get studyBoardSuffix => 'Study Board';
 
   @override
@@ -2441,9 +2321,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get selectionOutlineCopied => 'Synthesis outline copied';
-
-  @override
-  String get clipRegionToStudyBoard => 'Clip region to Study Board';
 
   @override
   String get regionSnapshotTitle => 'Clip region';
@@ -2736,9 +2613,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openExternalLinkFailed => 'Could not open link in browser.';
-
-  @override
-  String get captureSendToNote => 'Send to note / board';
 
   @override
   String get captureTabMemo => 'Memo';
