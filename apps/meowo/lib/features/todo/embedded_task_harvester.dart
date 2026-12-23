@@ -111,22 +111,9 @@ extractIndexedMarkdownTasks(String markdown) {
   final lines = markdown.split('\n');
   final result = <({int taskIndex, String text, bool completed})>[];
   var seen = 0;
-  String? activeFence;
+  final fence = MarkdownFenceTracker();
   for (final line in lines) {
-    final trimmed = line.trimLeft();
-    if (activeFence == null) {
-      if (trimmed.startsWith('```')) {
-        activeFence = '```';
-        continue;
-      }
-      if (trimmed.startsWith('~~~')) {
-        activeFence = '~~~';
-        continue;
-      }
-    } else {
-      if (trimmed.startsWith(activeFence)) activeFence = null;
-      continue;
-    }
+    if (fence.shouldSkip(line.trimLeft())) continue;
     final match = _kTaskLineRegex.firstMatch(line);
     if (match == null) continue;
     final completed = match.group(2)!.toLowerCase() == 'x';

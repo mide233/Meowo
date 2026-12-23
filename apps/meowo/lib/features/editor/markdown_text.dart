@@ -2565,6 +2565,29 @@ int? hitTestMarkdownTaskCheckbox({
   }
 }
 
+/// Tracks fenced code blocks line-by-line for raw Markdown scanners.
+class MarkdownFenceTracker {
+  String? _activeFence;
+
+  /// Returns `true` when [trimmed] is a fence line or lies inside a fence.
+  bool shouldSkip(String trimmed) {
+    final fence = _activeFence;
+    if (fence == null) {
+      if (trimmed.startsWith('```')) {
+        _activeFence = '```';
+        return true;
+      }
+      if (trimmed.startsWith('~~~')) {
+        _activeFence = '~~~';
+        return true;
+      }
+      return false;
+    }
+    if (trimmed.startsWith(fence)) _activeFence = null;
+    return true;
+  }
+}
+
 /// Deterministically flips the [taskIndex]-th GFM task list checkbox (`[ ]` <-> `[x]`)
 /// in [markdown] while preserving all other bytes, indentation, and formatting.
 String toggleMarkdownTaskAt(String markdown, int taskIndex) {
@@ -2574,22 +2597,9 @@ String toggleMarkdownTaskAt(String markdown, int taskIndex) {
     r'^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?=[ \t]))',
   );
   var seen = 0;
-  String? activeFence;
+  final fence = MarkdownFenceTracker();
   for (var i = 0; i < lines.length; i++) {
-    final trimmed = lines[i].trimLeft();
-    if (activeFence == null) {
-      if (trimmed.startsWith('```')) {
-        activeFence = '```';
-        continue;
-      }
-      if (trimmed.startsWith('~~~')) {
-        activeFence = '~~~';
-        continue;
-      }
-    } else {
-      if (trimmed.startsWith(activeFence)) activeFence = null;
-      continue;
-    }
+    if (fence.shouldSkip(lines[i].trimLeft())) continue;
     final match = regex.firstMatch(lines[i]);
     if (match == null) continue;
     if (seen == taskIndex) {
