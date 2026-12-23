@@ -286,6 +286,25 @@ class MeowoMenuRow extends StatelessWidget {
 ///   24dp top corners and [MeowoSheetHandle].
 /// - On tablets/desktop (`width >= 680`): presents a centered elevated
 ///   FormSheet dialog card (`maxWidth: 520`, 24dp radius).
+/// Adaptive sheet preset used by list/location/documentation pickers.
+Future<T?> showMeowoListSheet<T>({
+  required BuildContext context,
+  required Widget Function(
+    BuildContext sheetContext,
+    ScrollController? scrollController,
+  )
+  builder,
+}) {
+  return showMeowoAdaptiveSheet<T>(
+    context: context,
+    initialChildSize: 0.62,
+    minChildSize: 0.38,
+    maxChildSize: 0.88,
+    maxDialogHeight: 540,
+    builder: builder,
+  );
+}
+
 Future<T?> showMeowoAdaptiveSheet<T>({
   required BuildContext context,
   required Widget Function(

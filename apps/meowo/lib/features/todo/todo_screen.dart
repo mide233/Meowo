@@ -423,12 +423,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   /// users can jump to any smart view or manage custom lists in one tap.
   Future<void> _openListsSheet() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    await showMeowoAdaptiveSheet<void>(
+    await showMeowoListSheet<void>(
       context: context,
-      initialChildSize: 0.62,
-      minChildSize: 0.38,
-      maxChildSize: 0.88,
-      maxDialogHeight: 540,
       builder: (sheetContext, scrollController) => ListenableBuilder(
         listenable: todo,
         builder: (context, _) {
@@ -469,12 +465,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
 
   Future<void> _openMyDaySuggestions() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    await showMeowoAdaptiveSheet<void>(
+    await showMeowoListSheet<void>(
       context: context,
-      initialChildSize: 0.62,
-      minChildSize: 0.38,
-      maxChildSize: 0.88,
-      maxDialogHeight: 540,
       builder: (sheetContext, scrollController) => ListenableBuilder(
         listenable: todo,
         builder: (context, _) {
