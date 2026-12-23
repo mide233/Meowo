@@ -1917,24 +1917,17 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
-  /// Renders a high-DPI clipped region from a PDF/EPUB page via native MuPDF
-  /// and encodes it as PNG bytes (for clipboard copy or visual cards).
-  Future<Uint8List?> renderBookRegionPng({
+  /// Normalizes [normalizedCrop], renders the clipped PDF/EPUB region via
+  /// native MuPDF and encodes it as PNG bytes. Throws when rendering or
+  /// encoding fails.
+  Future<({Uint8List pngBytes, int width, int height, Rect region})>
+  _renderBookRegionPng({
     required String sourceDocId,
     required int bookSourceIndex,
     required Rect normalizedCrop,
     required double pageWidth,
     required double pageHeight,
   }) async {
-    if (_disposed ||
-        !pageWidth.isFinite ||
-        !pageHeight.isFinite ||
-        pageWidth <= 0 ||
-        pageHeight <= 0 ||
-        bookSourceIndex < 0 ||
-        !normalizedCrop.isFinite) {
-      return null;
-    }
     final l = normalizedCrop.left.clamp(0.0, 0.96);
     final t = normalizedCrop.top.clamp(0.0, 0.96);
     final r = normalizedCrop.right.clamp(l + 0.04, 1.0);
@@ -1986,7 +1979,40 @@ class WorkspaceController extends ChangeNotifier {
         'Unable to encode the cropped region as PNG.',
       );
     }
-    return pngBytes;
+    return (
+      pngBytes: pngBytes,
+      width: rendered.width,
+      height: rendered.height,
+      region: Rect.fromLTRB(l, t, r, b),
+    );
+  }
+
+  /// Renders a high-DPI clipped region from a PDF/EPUB page via native MuPDF
+  /// and encodes it as PNG bytes (for clipboard copy or visual cards).
+  Future<Uint8List?> renderBookRegionPng({
+    required String sourceDocId,
+    required int bookSourceIndex,
+    required Rect normalizedCrop,
+    required double pageWidth,
+    required double pageHeight,
+  }) async {
+    if (_disposed ||
+        !pageWidth.isFinite ||
+        !pageHeight.isFinite ||
+        pageWidth <= 0 ||
+        pageHeight <= 0 ||
+        bookSourceIndex < 0 ||
+        !normalizedCrop.isFinite) {
+      return null;
+    }
+    final rendered = await _renderBookRegionPng(
+      sourceDocId: sourceDocId,
+      bookSourceIndex: bookSourceIndex,
+      normalizedCrop: normalizedCrop,
+      pageWidth: pageWidth,
+      pageHeight: pageHeight,
+    );
+    return rendered.pngBytes;
   }
 
   /// Renders a high-DPI clipped region from a PDF/EPUB page via native MuPDF,
@@ -2013,62 +2039,19 @@ class WorkspaceController extends ChangeNotifier {
         !normalizedCrop.isFinite) {
       return null;
     }
-    final l = normalizedCrop.left.clamp(0.0, 0.96);
-    final t = normalizedCrop.top.clamp(0.0, 0.96);
-    final r = normalizedCrop.right.clamp(l + 0.04, 1.0);
-    final b = normalizedCrop.bottom.clamp(t + 0.04, 1.0);
-
     _pinningExcerpt = true;
     File? tempFile;
     try {
       // Bound BOTH pixel area (<= 2200*2200) AND single-axis dimension (<= 3800
       // safely below native kMaxTileDimension = 4096) for A0/poster PDFs.
-      final cropPtsW = math.max(8.0, (r - l) * pageWidth);
-      final cropPtsH = math.max(8.0, (b - t) * pageHeight);
-      const maxPixels = 2200.0 * 2200.0;
-      const desiredScale = 2.5;
-      final areaScale = math.sqrt(maxPixels / (cropPtsW * cropPtsH));
-      final axisScale = 3800.0 / math.max(cropPtsW, cropPtsH);
-      final scale = math
-          .min(desiredScale, math.min(areaScale, axisScale))
-          .clamp(0.1, 3.0)
-          .toDouble();
-
-      final maxW = math.max(16, (pageWidth * scale).round());
-      final maxH = math.max(16, (pageHeight * scale).round());
-      final clipX = (l * pageWidth * scale).floor().clamp(0, maxW - 1).toInt();
-      final clipY = (t * pageHeight * scale).floor().clamp(0, maxH - 1).toInt();
-      final clipW =
-          (cropPtsW * scale).ceil().clamp(16, math.max(16, maxW - clipX)).toInt();
-      final clipH =
-          (cropPtsH * scale).ceil().clamp(16, math.max(16, maxH - clipY)).toInt();
-
-      final rendered = await repository.renderBookPageRgba(
-        sourceDocId,
-        bookSourceIndex,
-        scale: scale,
-        clipX: clipX,
-        clipY: clipY,
-        clipW: clipW,
-        clipH: clipH,
+      final rendered = await _renderBookRegionPng(
+        sourceDocId: sourceDocId,
+        bookSourceIndex: bookSourceIndex,
+        normalizedCrop: normalizedCrop,
+        pageWidth: pageWidth,
+        pageHeight: pageHeight,
       );
-      if (rendered == null || rendered.width <= 0 || rendered.height <= 0) {
-        throw MeowoException(
-          'render_failed',
-          'Unable to render the selected book region.',
-        );
-      }
-      final pngBytes = await rgbaPixelsToPngBytes(
-        rendered.pixels,
-        rendered.width,
-        rendered.height,
-      );
-      if (pngBytes == null || pngBytes.isEmpty) {
-        throw MeowoException(
-          'render_failed',
-          'Unable to encode the cropped region as PNG.',
-        );
-      }
+      final pngBytes = rendered.pngBytes;
 
       final resolved = await _resolveOrCreateStudyBoard(
         sourceDocId: sourceDocId,
@@ -2110,7 +2093,7 @@ class WorkspaceController extends ChangeNotifier {
         aspectRatio: rendered.width / rendered.height,
         sourceTitle: resolved.baseTitle,
         sourcePageIndex: sourceDocumentPageIndex,
-        normalizedRegion: Rect.fromLTRB(l, t, r, b),
+        normalizedRegion: rendered.region,
       );
       if (added == null) {
         try {
