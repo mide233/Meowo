@@ -27,6 +27,8 @@ enum LibrarySort { updated, opened, created, title }
 
 enum ImportKind { pdf, epub, markdown, meowo }
 
+const Object _keepFolderId = Object();
+
 class _SignalNotifier extends ChangeNotifier {
   void emit() => notifyListeners();
 }
@@ -2492,19 +2494,10 @@ class WorkspaceController extends ChangeNotifier {
     tab?.applyExternalMeta(title: result.title, updatedAt: result.updatedAt);
     final cached = _knownActiveDocs[id];
     if (cached != null) {
-      _knownActiveDocs[id] = DocumentSummary(
-        id: cached.id,
+      _knownActiveDocs[id] = _copyKnownDoc(
+        cached,
         title: result.title,
-        kind: cached.kind,
-        folderId: cached.folderId,
-        favorite: cached.favorite,
-        pageCount: cached.pageCount,
-        author: cached.author,
-        bookFormat: cached.bookFormat,
-        createdAt: cached.createdAt,
         updatedAt: result.updatedAt,
-        lastOpened: cached.lastOpened,
-        deletedAt: cached.deletedAt,
       );
     }
     final modifiedDocIds = result.updatedDocumentIds.toSet();
@@ -2520,24 +2513,39 @@ class WorkspaceController extends ChangeNotifier {
     await refresh(reloadReadingProgress: false);
   }
 
+  DocumentSummary _copyKnownDoc(
+    DocumentSummary doc, {
+    String? title,
+    int? updatedAt,
+    bool? favorite,
+    Object? folderId = _keepFolderId,
+  }) {
+    return DocumentSummary(
+      id: doc.id,
+      title: title ?? doc.title,
+      kind: doc.kind,
+      folderId: identical(folderId, _keepFolderId)
+          ? doc.folderId
+          : folderId as String?,
+      favorite: favorite ?? doc.favorite,
+      createdAt: doc.createdAt,
+      updatedAt: updatedAt ?? doc.updatedAt,
+      lastOpened: doc.lastOpened,
+      deletedAt: doc.deletedAt,
+      pageCount: doc.pageCount,
+      bookFormat: doc.bookFormat,
+      author: doc.author,
+      snippets: doc.snippets,
+    );
+  }
+
   Future<void> toggleFavorite(String id) async {
     repository.toggleFavorite(id);
     final cached = _knownActiveDocs[id];
     if (cached != null) {
-      _knownActiveDocs[id] = DocumentSummary(
-        id: cached.id,
-        title: cached.title,
-        kind: cached.kind,
-        folderId: cached.folderId,
+      _knownActiveDocs[id] = _copyKnownDoc(
+        cached,
         favorite: !cached.favorite,
-        createdAt: cached.createdAt,
-        updatedAt: cached.updatedAt,
-        lastOpened: cached.lastOpened,
-        deletedAt: cached.deletedAt,
-        pageCount: cached.pageCount,
-        bookFormat: cached.bookFormat,
-        author: cached.author,
-        snippets: cached.snippets,
       );
       _recomputeActiveCountsFromCache();
     }
@@ -2619,21 +2627,7 @@ class WorkspaceController extends ChangeNotifier {
     for (final entry in _knownActiveDocs.entries.toList()) {
       final doc = entry.value;
       if (doc.folderId == id) {
-        _knownActiveDocs[entry.key] = DocumentSummary(
-          id: doc.id,
-          title: doc.title,
-          kind: doc.kind,
-          folderId: null,
-          favorite: doc.favorite,
-          createdAt: doc.createdAt,
-          updatedAt: doc.updatedAt,
-          lastOpened: doc.lastOpened,
-          deletedAt: doc.deletedAt,
-          pageCount: doc.pageCount,
-          bookFormat: doc.bookFormat,
-          author: doc.author,
-          snippets: doc.snippets,
-        );
+        _knownActiveDocs[entry.key] = _copyKnownDoc(doc, folderId: null);
         updatedKnown = true;
       }
     }
@@ -2645,21 +2639,7 @@ class WorkspaceController extends ChangeNotifier {
     repository.moveDocument(id, folderId);
     final cached = _knownActiveDocs[id];
     if (cached != null) {
-      _knownActiveDocs[id] = DocumentSummary(
-        id: cached.id,
-        title: cached.title,
-        kind: cached.kind,
-        folderId: folderId,
-        favorite: cached.favorite,
-        createdAt: cached.createdAt,
-        updatedAt: cached.updatedAt,
-        lastOpened: cached.lastOpened,
-        deletedAt: cached.deletedAt,
-        pageCount: cached.pageCount,
-        bookFormat: cached.bookFormat,
-        author: cached.author,
-        snippets: cached.snippets,
-      );
+      _knownActiveDocs[id] = _copyKnownDoc(cached, folderId: folderId);
       _recomputeActiveCountsFromCache();
     }
     await refresh(reloadReadingProgress: false);
@@ -2672,21 +2652,7 @@ class WorkspaceController extends ChangeNotifier {
     for (final id in list) {
       final cached = _knownActiveDocs[id];
       if (cached != null && cached.favorite != favorite) {
-        _knownActiveDocs[id] = DocumentSummary(
-          id: cached.id,
-          title: cached.title,
-          kind: cached.kind,
-          folderId: cached.folderId,
-          favorite: favorite,
-          createdAt: cached.createdAt,
-          updatedAt: cached.updatedAt,
-          lastOpened: cached.lastOpened,
-          deletedAt: cached.deletedAt,
-          pageCount: cached.pageCount,
-          bookFormat: cached.bookFormat,
-          author: cached.author,
-          snippets: cached.snippets,
-        );
+        _knownActiveDocs[id] = _copyKnownDoc(cached, favorite: favorite);
         updated = true;
       }
     }
@@ -2726,20 +2692,9 @@ class WorkspaceController extends ChangeNotifier {
     for (final id in list) {
       final cached = _knownActiveDocs[id];
       if (cached != null && cached.folderId != normalizedFolder) {
-        _knownActiveDocs[id] = DocumentSummary(
-          id: cached.id,
-          title: cached.title,
-          kind: cached.kind,
+        _knownActiveDocs[id] = _copyKnownDoc(
+          cached,
           folderId: normalizedFolder,
-          favorite: cached.favorite,
-          createdAt: cached.createdAt,
-          updatedAt: cached.updatedAt,
-          lastOpened: cached.lastOpened,
-          deletedAt: cached.deletedAt,
-          pageCount: cached.pageCount,
-          bookFormat: cached.bookFormat,
-          author: cached.author,
-          snippets: cached.snippets,
         );
         updated = true;
       }
