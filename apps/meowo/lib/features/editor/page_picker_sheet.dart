@@ -1608,6 +1608,25 @@ class _PageTileState extends State<_PageTile> {
       );
     }
 
+    Widget buildRenameButton() {
+      return IconButton(
+        key: ValueKey('page-rename-${summary.id}'),
+        tooltip: l10n.renameSheet,
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(
+          minWidth: 32,
+          minHeight: 32,
+        ),
+        onPressed: () => widget.onAction('rename'),
+        icon: Icon(
+          Icons.drive_file_rename_outline,
+          size: 17,
+          color: scheme.onSurfaceVariant,
+        ),
+      );
+    }
+
     Widget buildActionMenu() {
       return MeowoAnchoredMenuButton<String>(
         key: ValueKey('page-actions-${summary.id}'),
@@ -1882,23 +1901,7 @@ class _PageTileState extends State<_PageTile> {
                           color: scheme.outline,
                         ),
                       ),
-                    if (canWrite && isInfinite)
-                      IconButton(
-                        key: ValueKey('page-rename-${summary.id}'),
-                        tooltip: l10n.renameSheet,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        onPressed: () => widget.onAction('rename'),
-                        icon: Icon(
-                          Icons.drive_file_rename_outline,
-                          size: 17,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
+                    if (canWrite && isInfinite) buildRenameButton(),
                     if (canWrite) buildActionMenu(),
                   ],
                 ),
@@ -2041,23 +2044,7 @@ class _PageTileState extends State<_PageTile> {
                           ),
                         ),
                       ),
-                    if (canWrite && isInfinite)
-                      IconButton(
-                        key: ValueKey('page-rename-${summary.id}'),
-                        tooltip: l10n.renameSheet,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
-                        ),
-                        onPressed: () => widget.onAction('rename'),
-                        icon: Icon(
-                          Icons.drive_file_rename_outline,
-                          size: 17,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
+                    if (canWrite && isInfinite) buildRenameButton(),
                     if (canWrite) buildActionMenu(),
                   ],
                 ),
