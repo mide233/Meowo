@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/surfaces.dart';
 
 /// A single in-document search hit inside a paged Note or Infinite Study Board.
 class DocumentTextHit {
@@ -175,7 +176,7 @@ class _NoteSearchBarState extends State<NoteSearchBar> {
 
     return Material(
       key: const ValueKey('note-search-bar'),
-      color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+      color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
       elevation: 6,
       shadowColor: scheme.shadow.withValues(alpha: 0.22),
       shape: RoundedRectangleBorder(
@@ -232,6 +233,7 @@ class _NoteSearchBarState extends State<NoteSearchBar> {
                             ? scheme.error
                             : scheme.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),

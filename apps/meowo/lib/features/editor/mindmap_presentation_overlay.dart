@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
 import '../../l10n/l10n.dart';
+import '../../ui/surfaces.dart';
 import 'mindmap_presentation.dart';
 import 'study_board_logic.dart';
 
@@ -256,7 +257,9 @@ class MindmapPresentationHud extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: 560),
                 child: Material(
                   key: const ValueKey('mindmap-presentation-top'),
-                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+                  color: MeowoSurface.floatingColor(scheme).withValues(
+                    alpha: 0.96,
+                  ),
                   elevation: 4,
                   shape: StadiumBorder(
                     side: BorderSide(
@@ -316,7 +319,9 @@ class MindmapPresentationHud extends StatelessWidget {
               alignment: Alignment.bottomCenter,
               child: Material(
                 key: const ValueKey('mindmap-presentation-hud'),
-                color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+                color: MeowoSurface.floatingColor(scheme).withValues(
+                  alpha: 0.97,
+                ),
                 elevation: 6,
                 shadowColor: scheme.shadow.withValues(alpha: 0.25),
                 shape: StadiumBorder(

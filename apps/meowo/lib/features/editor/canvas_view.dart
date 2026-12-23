@@ -2605,8 +2605,8 @@ class CanvasViewState extends State<CanvasView>
                       decoration: BoxDecoration(
                         color: isFolded
                             ? scheme.primaryContainer
-                            : scheme.surfaceContainerHigh.withValues(
-                                alpha: 0.90,
+                            : MeowoSurface.floatingColor(scheme).withValues(
+                                alpha: 0.92,
                               ),
                         borderRadius: BorderRadius.circular(9),
                         border: Border.all(
@@ -2936,9 +2936,10 @@ class CanvasViewState extends State<CanvasView>
           constraints: BoxConstraints(maxWidth: maxPillWidth),
           child: Material(
             key: const ValueKey('selection-card-tint-bar'),
-            color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+            color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
             elevation: 6,
             shadowColor: scheme.shadow.withValues(alpha: 0.22),
+            clipBehavior: Clip.antiAlias,
             shape: StadiumBorder(
               side: BorderSide(
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
@@ -3016,9 +3017,10 @@ class CanvasViewState extends State<CanvasView>
           constraints: BoxConstraints(maxWidth: maxPillWidth),
           child: Material(
             key: const ValueKey('selection-stroke-style-bar'),
-            color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+            color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
             elevation: 6,
             shadowColor: scheme.shadow.withValues(alpha: 0.22),
+            clipBehavior: Clip.antiAlias,
             shape: StadiumBorder(
               side: BorderSide(
                 color: scheme.outlineVariant.withValues(alpha: 0.6),

@@ -3301,6 +3301,9 @@ Future<void> _showQuickBrushSheet(
                             return ChoiceChip(
                               key: ValueKey('quick-brush-${kind.name}'),
                               showCheckmark: false,
+                              backgroundColor: MeowoSurface.floatingTileColor(
+                                scheme,
+                              ),
                               avatar: Icon(
                                 _brushKindIcon(kind),
                                 size: 17,
@@ -3358,31 +3361,44 @@ Future<void> _showQuickBrushSheet(
                   runSpacing: 10,
                   children: [
                     for (final color in palette)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(20),
-                        onTap: () => controller.setActiveColor(color),
-                        child: AnimatedContainer(
-                          duration: MeowoMotion.reduce(context)
-                              ? Duration.zero
-                              : MeowoMotion.exitFast,
-                          curve: MeowoMotion.standard,
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: color.toARGB32() ==
-                                      controller.activeColor.toARGB32()
-                                  ? scheme.primary
-                                  : scheme.outline,
-                              width: color.toARGB32() ==
-                                      controller.activeColor.toARGB32()
-                                  ? 2.6
-                                  : 1.2,
+                      Builder(
+                        builder: (context) {
+                          final colorLabel = localizedColorName(l10n, color);
+                          final isSelected =
+                              color.toARGB32() ==
+                              controller.activeColor.toARGB32();
+                          return Semantics(
+                            button: true,
+                            selected: isSelected,
+                            label: colorLabel,
+                            child: Tooltip(
+                              message: colorLabel,
+                              excludeFromSemantics: true,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () => controller.setActiveColor(color),
+                                child: AnimatedContainer(
+                                  duration: MeowoMotion.reduce(context)
+                                      ? Duration.zero
+                                      : MeowoMotion.exitFast,
+                                  curve: MeowoMotion.standard,
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? scheme.primary
+                                          : scheme.outline,
+                                      width: isSelected ? 2.6 : 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
                   ],
                 ),
@@ -3873,26 +3889,14 @@ Future<void> showDocumentDetailsDialog(
   return showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: Row(
-        children: [
-          Icon(
-            isBook
-                ? Icons.menu_book_outlined
-                : (meta.isInfinite
-                      ? Icons.open_with
-                      : Icons.description_outlined),
-            size: MeowoIconSize.md,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              l10n.documentDetails,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      title: MeowoDialogHeader(
+        icon: isBook
+            ? Icons.menu_book_outlined
+            : (meta.isInfinite
+                  ? Icons.open_with
+                  : Icons.description_outlined),
+        title: l10n.documentDetails,
       ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
@@ -3901,41 +3905,57 @@ Future<void> showDocumentDetailsDialog(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              detailRow(l10n.titleLabel, meta.title),
-              detailRow(l10n.documentType, kindLabel),
-              if (author.isNotEmpty) detailRow(l10n.documentAuthor, author),
-              detailRow(
-                l10n.pageOverview,
-                l10n.pageIndicator(
-                  controller.pageLabelOrNumber(controller.pageIndex),
-                  totalPages,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
                 ),
-                tabular: true,
-              ),
-              detailRow(
-                l10n.documentAnnotations,
-                '$totalAnnotations',
-                tabular: true,
-              ),
-              if (!isBook && !meta.isInfinite)
-                detailRow(
-                  l10n.paperPreset,
-                  meta.paper.preset.toUpperCase(),
+                decoration: BoxDecoration(
+                  color: MeowoSurface.floatingTileColor(scheme),
+                  borderRadius: BorderRadius.circular(14),
+                  border: MeowoSurface.hairlineBorder(dialogContext),
                 ),
-              detailRow(
-                l10n.sortCreated,
-                formatTimestamp(meta.createdAt),
-                tabular: true,
-              ),
-              detailRow(
-                l10n.sortUpdated,
-                formatTimestamp(meta.updatedAt),
-                tabular: true,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    detailRow(l10n.titleLabel, meta.title),
+                    detailRow(l10n.documentType, kindLabel),
+                    if (author.isNotEmpty)
+                      detailRow(l10n.documentAuthor, author),
+                    detailRow(
+                      l10n.pageOverview,
+                      l10n.pageIndicator(
+                        controller.pageLabelOrNumber(controller.pageIndex),
+                        totalPages,
+                      ),
+                      tabular: true,
+                    ),
+                    detailRow(
+                      l10n.documentAnnotations,
+                      '$totalAnnotations',
+                      tabular: true,
+                    ),
+                    if (!isBook && !meta.isInfinite)
+                      detailRow(
+                        l10n.paperPreset,
+                        meta.paper.preset.toUpperCase(),
+                      ),
+                    detailRow(
+                      l10n.sortCreated,
+                      formatTimestamp(meta.createdAt),
+                      tabular: true,
+                    ),
+                    detailRow(
+                      l10n.sortUpdated,
+                      formatTimestamp(meta.updatedAt),
+                      tabular: true,
+                    ),
+                  ],
+                ),
               ),
               if (isBook) ...[
-                const SizedBox(height: 10),
-                Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Text(
                   l10n.bookSourceHint,
                   style: MeowoType.captionStyle(
@@ -4134,118 +4154,125 @@ class _VectorStampTraySheetState extends State<_VectorStampTraySheet> {
                   ),
                   const SizedBox(height: 12),
                   Flexible(
-                    child: stamps.isEmpty
-                        ? SingleChildScrollView(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 24,
-                              horizontal: 12,
-                            ),
-                            child: Text(
-                              l10n.stampsEmptyCustom,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: scheme.onSurfaceVariant),
-                            ),
-                          )
-                        : GridView.builder(
-                            shrinkWrap: true,
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 112,
-                                  mainAxisSpacing: 10,
-                                  crossAxisSpacing: 10,
-                                  childAspectRatio: 0.90,
+                    child: MeowoFadeThrough(
+                      child: KeyedSubtree(
+                        key: ValueKey(_tab),
+                        child: stamps.isEmpty
+                            ? SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 24,
+                                  horizontal: 12,
                                 ),
-                            itemCount: stamps.length,
-                            itemBuilder: (context, index) {
-                              final stamp = stamps[index];
-                              final label = stamp.builtIn
-                                  ? _localizedBuiltInStampName(l10n, stamp.name)
-                                  : stamp.name;
-                              return InkWell(
-                                key: ValueKey('stamp-tile-${stamp.id}'),
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: canWrite
-                                    ? () {
-                                        unawaited(
-                                          HapticFeedback.selectionClick(),
-                                        );
-                                        controller.insertStamp(
-                                          stamp,
-                                          center: widget.insertCenter,
-                                        );
-                                        Navigator.of(context).pop();
-                                      }
-                                    : null,
-                                onLongPress: !stamp.builtIn && canWrite
-                                    ? () => unawaited(_confirmDeleteStamp(stamp))
-                                    : null,
-                                child: Stack(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerHigh,
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: MeowoSurface.dividerColor(
-                                            scheme,
-                                          ),
-                                          width: 0.8,
-                                        ),
-                                      ),
-                                      child: Column(
-                                        children: [
-                                          Expanded(
-                                            child: CustomPaint(
-                                              painter: StampPreviewPainter(
-                                                stamp: stamp,
-                                                color: controller.penColor,
-                                                darkSurface: isDark,
-                                              ),
-                                              child: const SizedBox.expand(),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall,
-                                          ),
-                                        ],
+                                child: Text(
+                                  l10n.stampsEmptyCustom,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: scheme.onSurfaceVariant),
+                                ),
+                              )
+                            : GridView.builder(
+                                shrinkWrap: true,
+                                gridDelegate:
+                                    const SliverGridDelegateWithMaxCrossAxisExtent(
+                                      maxCrossAxisExtent: 112,
+                                      mainAxisSpacing: 10,
+                                      crossAxisSpacing: 10,
+                                      childAspectRatio: 0.90,
+                                    ),
+                                itemCount: stamps.length,
+                                itemBuilder: (context, index) {
+                                  final stamp = stamps[index];
+                                  final label = stamp.builtIn
+                                      ? _localizedBuiltInStampName(l10n, stamp.name)
+                                      : stamp.name;
+                                  return Material(
+                                    color: MeowoSurface.floatingTileColor(scheme),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                      side: BorderSide(
+                                        color: MeowoSurface.dividerColor(scheme),
+                                        width: 0.8,
                                       ),
                                     ),
-                                    if (!stamp.builtIn && canWrite)
-                                      Positioned(
-                                        top: 0,
-                                        right: 0,
-                                        child: IconButton(
-                                          key: ValueKey(
-                                            'stamp-delete-${stamp.id}',
-                                          ),
-                                          tooltip: l10n.stampDelete,
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                            minWidth: 32,
-                                            minHeight: 32,
-                                          ),
-                                          iconSize: 16,
-                                          icon: Icon(
-                                            Icons.close_rounded,
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                          onPressed: () => unawaited(
-                                            _confirmDeleteStamp(stamp),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Stack(
+                                      children: [
+                                        InkWell(
+                                          key: ValueKey('stamp-tile-${stamp.id}'),
+                                          onTap: canWrite
+                                              ? () {
+                                                  unawaited(
+                                                    HapticFeedback.selectionClick(),
+                                                  );
+                                                  controller.insertStamp(
+                                                    stamp,
+                                                    center: widget.insertCenter,
+                                                  );
+                                                  Navigator.of(context).pop();
+                                                }
+                                              : null,
+                                          onLongPress: !stamp.builtIn && canWrite
+                                              ? () => unawaited(
+                                                  _confirmDeleteStamp(stamp),
+                                                )
+                                              : null,
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(8),
+                                            child: Column(
+                                              children: [
+                                                Expanded(
+                                                  child: CustomPaint(
+                                                    painter: StampPreviewPainter(
+                                                      stamp: stamp,
+                                                      color: controller.penColor,
+                                                      darkSurface: isDark,
+                                                    ),
+                                                    child: const SizedBox.expand(),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  label,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall,
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+                                        if (!stamp.builtIn && canWrite)
+                                          Positioned(
+                                            top: 0,
+                                            right: 0,
+                                            child: IconButton(
+                                              key: ValueKey(
+                                                'stamp-delete-${stamp.id}',
+                                              ),
+                                              tooltip: l10n.stampDelete,
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(
+                                                minWidth: 32,
+                                                minHeight: 32,
+                                              ),
+                                              iconSize: 16,
+                                              icon: Icon(
+                                                Icons.close_rounded,
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                              onPressed: () => unawaited(
+                                                _confirmDeleteStamp(stamp),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ),
                   ),
                 ],
               ),

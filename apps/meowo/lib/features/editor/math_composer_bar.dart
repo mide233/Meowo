@@ -46,7 +46,7 @@ class _MathComposerBarState extends State<MathComposerBar> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final barBg = scheme.surfaceContainerHigh;
+    final barBg = MeowoSurface.floatingColor(scheme);
     final visible = mathQuickSnippets
         .where((s) => s.category == _category)
         .toList(growable: false);
@@ -78,7 +78,7 @@ class _MathComposerBarState extends State<MathComposerBar> {
                         key: ValueKey('math-cat-${cat.name}'),
                         showCheckmark: false,
                         side: BorderSide.none,
-                        backgroundColor: MeowoSurface.cardColor(scheme),
+                        backgroundColor: MeowoSurface.floatingTileColor(scheme),
                         selectedColor: scheme.primaryContainer,
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -117,7 +117,7 @@ class _MathComposerBarState extends State<MathComposerBar> {
                         key: ValueKey('math-snippet-${snippet.id}'),
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        backgroundColor: MeowoSurface.cardColor(scheme),
+                        backgroundColor: MeowoSurface.floatingTileColor(scheme),
                         label: Text(
                           snippet.label,
                           style: TextStyle(

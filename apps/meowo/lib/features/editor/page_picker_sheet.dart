@@ -168,7 +168,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
           ? 3
           : 4;
       final spacing = shortViewport ? 8.0 : 12.0;
-      final aspectRatio = shortViewport ? 0.78 : 0.68;
+      final aspectRatio = shortViewport ? 0.98 : 0.68;
       final cellWidth =
           (width - padding * 2 - spacing * (columns - 1)) / columns;
       final cellHeight = cellWidth / aspectRatio;
@@ -864,7 +864,7 @@ class _PagePickerSheetState extends State<PagePickerSheet> {
                                         crossAxisCount: columns,
                                         mainAxisSpacing: shortViewport ? 8 : 12,
                                         crossAxisSpacing: shortViewport ? 8 : 12,
-                                        childAspectRatio: shortViewport ? 0.78 : 0.68,
+                                        childAspectRatio: shortViewport ? 0.98 : 0.68,
                                       ),
                                   itemCount: itemCount,
                                   itemBuilder: (context, gridIndex) {
