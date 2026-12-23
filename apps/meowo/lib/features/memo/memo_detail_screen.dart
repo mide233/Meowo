@@ -704,6 +704,68 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
     );
   }
 
+  Widget _buildSectionEditor(
+    BuildContext context, {
+    required AppLocalizations l10n,
+    required ColorScheme scheme,
+    required MarkdownStyleSheet previewSheet,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String inputKey,
+    required String hintText,
+    required int minLines,
+    required int? maxLines,
+    required double lineHeight,
+  }) {
+    final preview = _previewMode || _readOnly;
+    return MeowoFadeThrough(
+      duration: MeowoMotion.enterFast,
+      child: KeyedSubtree(
+        key: ValueKey(preview),
+        child: preview
+            ? MeowoRichMarkdownView(
+                data: controller.text.trim().isEmpty ? '—' : controller.text,
+                selectable: true,
+                styleSheet: previewSheet,
+                onWikiLinkTap: (target) {
+                  if (!_saveSync()) return;
+                  unawaited(
+                    openOrCreateWikiLink(context, widget.workspace, target),
+                  );
+                },
+                onMarkdownChanged: _readOnly
+                    ? null
+                    : (next) {
+                        controller.text = next;
+                        _scheduleSave();
+                        setState(() {});
+                      },
+              )
+            : TextField(
+                key: ValueKey(inputKey),
+                controller: controller,
+                focusNode: focusNode,
+                minLines: minLines,
+                maxLines: maxLines,
+                onChanged: (_) => _scheduleSave(),
+                style: MeowoType.bodyStyle(
+                  scheme.onSurface,
+                ).copyWith(height: lineHeight),
+                decoration: InputDecoration(
+                  hintText: hintText,
+                  hintStyle: MeowoType.bodyStyle(scheme.onSurfaceVariant),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+      ),
+    );
+  }
+
   Widget _buildSectionHeader(
     BuildContext context, {
     required IconData icon,
@@ -1036,61 +1098,18 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             isDetail: false,
                           ),
                           const SizedBox(height: 6),
-                          MeowoFadeThrough(
-                            duration: MeowoMotion.enterFast,
-                            child: KeyedSubtree(
-                              key: ValueKey(_previewMode || _readOnly),
-                              child: (_previewMode || _readOnly)
-                                  ? MeowoRichMarkdownView(
-                                      data: _basic.text.trim().isEmpty
-                                          ? '—'
-                                          : _basic.text,
-                                      selectable: true,
-                                      styleSheet: previewSheet,
-                                      onWikiLinkTap: (target) {
-                                        if (!_saveSync()) return;
-                                        unawaited(
-                                          openOrCreateWikiLink(
-                                            context,
-                                            widget.workspace,
-                                            target,
-                                          ),
-                                        );
-                                      },
-                                      onMarkdownChanged: _readOnly
-                                          ? null
-                                          : (next) {
-                                              _basic.text = next;
-                                              _scheduleSave();
-                                              setState(() {});
-                                            },
-                                    )
-                                  : TextField(
-                                      key: const ValueKey(
-                                        'memo-detail-basic-input',
-                                      ),
-                                      controller: _basic,
-                                      focusNode: _basicFocus,
-                                      minLines: 1,
-                                      maxLines: 6,
-                                      onChanged: (_) => _scheduleSave(),
-                                      style: MeowoType.bodyStyle(
-                                        scheme.onSurface,
-                                      ).copyWith(height: 1.48),
-                                      decoration: InputDecoration(
-                                        hintText: l10n.memoBasicHint,
-                                        hintStyle: MeowoType.bodyStyle(
-                                          scheme.onSurfaceVariant,
-                                        ),
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        filled: false,
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.zero,
-                                      ),
-                                    ),
-                            ),
+                          _buildSectionEditor(
+                            context,
+                            l10n: l10n,
+                            scheme: scheme,
+                            previewSheet: previewSheet,
+                            controller: _basic,
+                            focusNode: _basicFocus,
+                            inputKey: 'memo-detail-basic-input',
+                            hintText: l10n.memoBasicHint,
+                            minLines: 1,
+                            maxLines: 6,
+                            lineHeight: 1.48,
                           ),
                           _buildAssetAttachments(
                             context,
@@ -1121,61 +1140,18 @@ class _MemoDetailScreenState extends State<MemoDetailScreen> {
                             isDetail: true,
                           ),
                           const SizedBox(height: 8),
-                          MeowoFadeThrough(
-                            duration: MeowoMotion.enterFast,
-                            child: KeyedSubtree(
-                              key: ValueKey(_previewMode || _readOnly),
-                              child: (_previewMode || _readOnly)
-                                  ? MeowoRichMarkdownView(
-                                      data: _detail.text.trim().isEmpty
-                                          ? '—'
-                                          : _detail.text,
-                                      selectable: true,
-                                      styleSheet: previewSheet,
-                                      onWikiLinkTap: (target) {
-                                        if (!_saveSync()) return;
-                                        unawaited(
-                                          openOrCreateWikiLink(
-                                            context,
-                                            widget.workspace,
-                                            target,
-                                          ),
-                                        );
-                                      },
-                                      onMarkdownChanged: _readOnly
-                                          ? null
-                                          : (next) {
-                                              _detail.text = next;
-                                              _scheduleSave();
-                                              setState(() {});
-                                            },
-                                    )
-                                  : TextField(
-                                      key: const ValueKey(
-                                        'memo-detail-body-input',
-                                      ),
-                                      controller: _detail,
-                                      focusNode: _detailFocus,
-                                      minLines: 10,
-                                      maxLines: null,
-                                      onChanged: (_) => _scheduleSave(),
-                                      style: MeowoType.bodyStyle(
-                                        scheme.onSurface,
-                                      ).copyWith(height: 1.55),
-                                      decoration: InputDecoration(
-                                        hintText: l10n.memoDetailHint,
-                                        hintStyle: MeowoType.bodyStyle(
-                                          scheme.onSurfaceVariant,
-                                        ),
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        filled: false,
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.zero,
-                                      ),
-                                    ),
-                            ),
+                          _buildSectionEditor(
+                            context,
+                            l10n: l10n,
+                            scheme: scheme,
+                            previewSheet: previewSheet,
+                            controller: _detail,
+                            focusNode: _detailFocus,
+                            inputKey: 'memo-detail-body-input',
+                            hintText: l10n.memoDetailHint,
+                            minLines: 10,
+                            maxLines: null,
+                            lineHeight: 1.55,
                           ),
                           _buildAssetAttachments(
                             context,
