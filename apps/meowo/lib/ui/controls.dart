@@ -806,6 +806,7 @@ class MeowoPillSearchField extends StatelessWidget {
   const MeowoPillSearchField({
     super.key,
     this.fieldKey,
+    this.focusNode,
     required this.controller,
     required this.hintText,
     required this.clearTooltip,
@@ -818,6 +819,7 @@ class MeowoPillSearchField extends StatelessWidget {
   });
 
   final Key? fieldKey;
+  final FocusNode? focusNode;
   final TextEditingController controller;
   final String hintText;
   final String clearTooltip;
@@ -840,6 +842,7 @@ class MeowoPillSearchField extends StatelessWidget {
 
     return TextField(
       key: fieldKey,
+      focusNode: focusNode,
       controller: controller,
       textInputAction: TextInputAction.search,
       textAlignVertical: TextAlignVertical.center,

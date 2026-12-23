@@ -22,12 +22,14 @@ class WorkspaceGlobalSearchView extends StatefulWidget {
     required this.query,
     required this.onDismissSearch,
     this.onDismissPreservingQuery,
+    this.bottomContentInset = 0.0,
   });
 
   final WorkspaceController workspace;
   final String query;
   final VoidCallback onDismissSearch;
   final ValueChanged<String>? onDismissPreservingQuery;
+  final double bottomContentInset;
 
   @override
   State<WorkspaceGlobalSearchView> createState() =>
@@ -172,7 +174,12 @@ class _WorkspaceGlobalSearchViewState extends State<WorkspaceGlobalSearchView> {
       stateKey = 'results';
       body = ListView(
         key: const ValueKey('global-search-results'),
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
+        padding: EdgeInsets.fromLTRB(
+          14,
+          6,
+          14,
+          28.0 + widget.bottomContentInset,
+        ),
         children: [
           if (_loading)
             const Padding(

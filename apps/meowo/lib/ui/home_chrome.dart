@@ -317,6 +317,21 @@ class MeowoFloatingNavBar extends StatefulWidget {
     required this.onSelected,
   });
 
+  static const double _barHeight = 56.0;
+  static const double _verticalPadding = 14.0; // top: 4 + bottom: 10
+
+  static double barHeightFor(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    return math
+        .max(_barHeight, textScaler.scale(MeowoType.label) * 1.45 + 26.0)
+        .clamp(_barHeight, 76.0);
+  }
+
+  static double totalHeightFor(BuildContext context) =>
+      MediaQuery.paddingOf(context).bottom +
+      barHeightFor(context) +
+      _verticalPadding;
+
   final List<MeowoNavItem> items;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
@@ -327,7 +342,6 @@ class MeowoFloatingNavBar extends StatefulWidget {
 
 class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
     with SingleTickerProviderStateMixin {
-  static const double _barHeight = 56.0;
   static const double _inset = 4.0;
   static const double _slideK = 320.0;
   static const double _slideC = 30.0;
@@ -444,7 +458,7 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
     _repaint.notify();
   }
 
-  double _effectiveBarHeight = _barHeight;
+  double _effectiveBarHeight = MeowoFloatingNavBar._barHeight;
 
   Rect get _thumbRect {
     final stretch = _stretch.clamp(0.90, 1.16);
@@ -506,21 +520,23 @@ class _MeowoFloatingNavBarState extends State<MeowoFloatingNavBar>
     final count = widget.items.length;
     if (count == 0) return const SizedBox.shrink();
 
-    final pillBg = MeowoSurface.floatingColor(scheme);
+    final pillBg = MeowoSurface.floatingColor(
+      scheme,
+    ).withValues(alpha: isLight ? 0.94 : 0.92);
     final thumbBg = isLight
         ? scheme.primaryContainer
         : scheme.primaryContainer.withValues(alpha: 0.72);
 
-    final textScaler = MediaQuery.textScalerOf(context);
-    _effectiveBarHeight = math
-        .max(_barHeight, textScaler.scale(MeowoType.label) * 1.45 + 26.0)
-        .clamp(_barHeight, 76.0);
+    _effectiveBarHeight = MeowoFloatingNavBar.barHeightFor(context);
 
-    return ColoredBox(
-      color: MeowoSurface.pageColor(scheme),
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
         child: Center(
+          heightFactor: 1.0,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: SizedBox(

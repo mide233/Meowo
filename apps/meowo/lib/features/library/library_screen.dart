@@ -34,6 +34,7 @@ class LibraryScreen extends StatefulWidget {
     this.showPortraitChrome = true,
     this.showWideSidebar = true,
     this.openLocationsSignal,
+    this.bottomContentInset = 0.0,
   });
 
   final WorkspaceController workspace;
@@ -41,6 +42,7 @@ class LibraryScreen extends StatefulWidget {
   final bool showPortraitChrome;
   final bool showWideSidebar;
   final Listenable? openLocationsSignal;
+  final double bottomContentInset;
 
   @override
   State<LibraryScreen> createState() => LibraryScreenState();
@@ -956,9 +958,12 @@ class LibraryScreenState extends State<LibraryScreen> {
         key: const ValueKey('narrow-loading'),
         slivers: [
           ...destinationSlivers,
-          const SliverFillRemaining(
+          SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(child: CircularProgressIndicator()),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: widget.bottomContentInset),
+              child: const Center(child: CircularProgressIndicator()),
+            ),
           ),
         ],
       );
@@ -969,7 +974,12 @@ class LibraryScreenState extends State<LibraryScreen> {
           ...destinationSlivers,
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: EdgeInsets.fromLTRB(
+                24,
+                24,
+                24,
+                24 + widget.bottomContentInset,
+              ),
               child: _buildEmptyStateContent(context),
             ),
           ),
@@ -986,7 +996,12 @@ class LibraryScreenState extends State<LibraryScreen> {
               ...destinationSlivers,
               if (_listView)
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    4,
+                    14,
+                    28 + widget.bottomContentInset,
+                  ),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) => Padding(
@@ -1006,7 +1021,12 @@ class LibraryScreenState extends State<LibraryScreen> {
                 )
               else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    4,
+                    14,
+                    28 + widget.bottomContentInset,
+                  ),
                   sliver: SliverGrid(
                     gridDelegate: delegate,
                     delegate: SliverChildBuilderDelegate(
@@ -1239,7 +1259,12 @@ class LibraryScreenState extends State<LibraryScreen> {
       content = Center(
         key: ValueKey('lib-empty-$destKey'),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.fromLTRB(
+            24,
+            24,
+            24,
+            24 + widget.bottomContentInset,
+          ),
           child: _buildEmptyStateContent(context),
         ),
       );
@@ -1247,7 +1272,12 @@ class LibraryScreenState extends State<LibraryScreen> {
       final hPad = _paneHPad(context, wide: wide);
       content = ListView.separated(
         key: viewKey,
-        padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 28),
+        padding: EdgeInsets.fromLTRB(
+          hPad,
+          4,
+          hPad,
+          28 + widget.bottomContentInset,
+        ),
         itemCount: workspace.documents.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (context, index) => _wrapCardEntrance(
@@ -1269,7 +1299,12 @@ class LibraryScreenState extends State<LibraryScreen> {
             availableWidth: constraints.maxWidth - (hPad * 2),
           );
           return GridView.builder(
-            padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 28),
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              6,
+              hPad,
+              28 + widget.bottomContentInset,
+            ),
             gridDelegate: delegate,
             itemCount: workspace.documents.length,
             itemBuilder: (context, index) => _wrapCardEntrance(

@@ -2468,7 +2468,7 @@ class _HomeWorkspaceHost extends StatefulWidget {
 }
 
 class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final GlobalKey<LibraryScreenState> _libraryKey =
       GlobalKey<LibraryScreenState>();
   final GlobalKey<TodoScreenState> _todoKey = GlobalKey<TodoScreenState>();
@@ -2512,6 +2512,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   late HomeSection _lastSection;
   int _switchDir = 1;
   final TextEditingController _sharedSearch = TextEditingController();
+  final FocusNode _sharedSearchFocus = FocusNode();
   Timer? _searchDebounce;
   final ValueNotifier<int> _libraryLocationsSignal = ValueNotifier<int>(0);
   final ValueNotifier<int> _todoListsSignal = ValueNotifier<int>(0);
@@ -2524,7 +2525,119 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     parent: _switchCtrl,
     curve: MeowoMotion.standard,
   );
+  late final AnimationController _searchCollapseCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 210),
+    reverseDuration: const Duration(milliseconds: 185),
+    value: 1.0,
+  );
+  late final CurvedAnimation _searchCollapseCurve = CurvedAnimation(
+    parent: _searchCollapseCtrl,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInOutCubic,
+  );
+  bool _searchCollapsed = false;
+  ScrollDirection _activeUserScrollDir = ScrollDirection.idle;
+  double _scrollAccumDelta = 0.0;
+  bool _ignoreActiveScroll = false;
   bool _hasSearchText = false;
+
+  bool get _keepSearchExpanded =>
+      _hasSearchText || _globalSearchScope || _sharedSearchFocus.hasFocus;
+
+  void _onSharedSearchFocusChanged() {
+    if (_sharedSearchFocus.hasFocus && _searchCollapsed) {
+      _setSearchCollapsed(false);
+    }
+  }
+
+  void _setSearchCollapsed(bool collapsed) {
+    if (collapsed && _keepSearchExpanded) return;
+    if (_searchCollapsed == collapsed) return;
+    setState(() => _searchCollapsed = collapsed);
+    if (MeowoMotion.reduce(context)) {
+      _searchCollapseCtrl.value = collapsed ? 0.0 : 1.0;
+    } else if (collapsed) {
+      _searchCollapseCtrl.reverse();
+    } else {
+      _searchCollapseCtrl.forward();
+    }
+  }
+
+  bool _isFromEditableText(BuildContext? ctx) =>
+      ctx != null && ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+
+  bool _handlePortraitScrollNotification(Notification notification) {
+    if (notification is ScrollMetricsNotification) {
+      if (notification.metrics.axis != Axis.vertical ||
+          _isFromEditableText(notification.context)) {
+        return false;
+      }
+      if (_searchCollapsed &&
+          (notification.metrics.maxScrollExtent < 24.0 ||
+              notification.metrics.pixels <= 0.5)) {
+        _setSearchCollapsed(false);
+      }
+    } else if (notification is ScrollStartNotification) {
+      if (notification.metrics.axis != Axis.vertical) return false;
+      _ignoreActiveScroll = _isFromEditableText(notification.context);
+      _scrollAccumDelta = 0.0;
+    } else if (notification is UserScrollNotification) {
+      if (notification.metrics.axis != Axis.vertical ||
+          _isFromEditableText(notification.context)) {
+        return false;
+      }
+      if (notification.direction != _activeUserScrollDir) {
+        _activeUserScrollDir = notification.direction;
+        _scrollAccumDelta = 0.0;
+      }
+    } else if (notification is ScrollUpdateNotification) {
+      if (notification.metrics.axis != Axis.vertical || _ignoreActiveScroll) {
+        return false;
+      }
+      if (_activeUserScrollDir == ScrollDirection.idle ||
+          notification.metrics.outOfRange) {
+        return false;
+      }
+      final delta = notification.scrollDelta ?? 0.0;
+      if (delta == 0.0) return false;
+      if (delta > 0 && _activeUserScrollDir == ScrollDirection.reverse) {
+        _scrollAccumDelta = _scrollAccumDelta < 0
+            ? delta
+            : _scrollAccumDelta + delta;
+        if (!_searchCollapsed &&
+            !_keepSearchExpanded &&
+            _scrollAccumDelta >= 28.0 &&
+            notification.metrics.pixels > 16.0 &&
+            notification.metrics.maxScrollExtent >= 120.0) {
+          _scrollAccumDelta = 0.0;
+          _setSearchCollapsed(true);
+        }
+      } else if (delta < 0 &&
+          _activeUserScrollDir == ScrollDirection.forward) {
+        _scrollAccumDelta = _scrollAccumDelta > 0
+            ? delta
+            : _scrollAccumDelta + delta;
+        if (_searchCollapsed &&
+            (_scrollAccumDelta <= -18.0 || notification.metrics.pixels <= 8.0)) {
+          _scrollAccumDelta = 0.0;
+          _setSearchCollapsed(false);
+        }
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (notification.metrics.axis != Axis.vertical) return false;
+      if (_ignoreActiveScroll) {
+        _ignoreActiveScroll = false;
+        return false;
+      }
+      _scrollAccumDelta = 0.0;
+      _activeUserScrollDir = ScrollDirection.idle;
+      if (_searchCollapsed && notification.metrics.pixels <= 4.0) {
+        _setSearchCollapsed(false);
+      }
+    }
+    return false;
+  }
 
   void _onSharedSearchControllerChanged() {
     final hasText = _sharedSearch.text.trim().isNotEmpty;
@@ -2537,6 +2650,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
   void initState() {
     super.initState();
     _sharedSearch.addListener(_onSharedSearchControllerChanged);
+    _sharedSearchFocus.addListener(_onSharedSearchFocusChanged);
     _lastSection = widget.workspace.homeSection;
     if (_lastSection == HomeSection.todo) _visitedTodo = true;
     if (_lastSection == HomeSection.memo) _visitedMemo = true;
@@ -2550,15 +2664,26 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       _searchDebounce?.cancel();
       _syncSharedSearchFromSection(widget.workspace.homeSection);
     }
+    if (widget.wide && !oldWidget.wide) {
+      _searchCollapsed = false;
+      _searchCollapseCtrl.value = 1.0;
+      _activeUserScrollDir = ScrollDirection.idle;
+      _scrollAccumDelta = 0.0;
+      _ignoreActiveScroll = false;
+    }
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
     _sharedSearch.removeListener(_onSharedSearchControllerChanged);
+    _sharedSearchFocus.removeListener(_onSharedSearchFocusChanged);
     _sharedSearch.dispose();
+    _sharedSearchFocus.dispose();
     _libraryLocationsSignal.dispose();
     _todoListsSignal.dispose();
+    _searchCollapseCurve.dispose();
+    _searchCollapseCtrl.dispose();
     _switchCtrl.dispose();
     super.dispose();
   }
@@ -2591,6 +2716,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       });
     } else if (hasText != _hasSearchText) {
       setState(() => _hasSearchText = hasText);
+    }
+    if (hasText && _searchCollapsed) {
+      _setSearchCollapsed(false);
     }
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
@@ -2625,6 +2753,9 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     } else {
       setState(() {});
     }
+    if (_searchCollapsed) {
+      _setSearchCollapsed(false);
+    }
     switch (section) {
       case HomeSection.library:
         unawaited(widget.workspace.setQuery(''));
@@ -2648,6 +2779,17 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       _lastSection = section;
       _searchDebounce?.cancel();
       _syncSharedSearchFromSection(section);
+      _activeUserScrollDir = ScrollDirection.idle;
+      _scrollAccumDelta = 0.0;
+      _ignoreActiveScroll = false;
+      if (_searchCollapsed) {
+        _searchCollapsed = false;
+        if (reduced) {
+          _searchCollapseCtrl.value = 1.0;
+        } else {
+          _searchCollapseCtrl.forward();
+        }
+      }
       if (reduced) {
         _switchCtrl.value = 1.0;
       } else {
@@ -2656,6 +2798,11 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
     }
 
     final sharedPortraitChrome = !widget.wide;
+    final bottomSafeInset = MediaQuery.paddingOf(context).bottom;
+    final navTotalHeight = MeowoFloatingNavBar.totalHeightFor(context);
+    final portraitBottomClearance = sharedPortraitChrome
+        ? (widget.keyboardOpen ? bottomSafeInset : navTotalHeight)
+        : 0.0;
     final stacked = IndexedStack(
       index: section.index,
       children: [
@@ -2667,17 +2814,21 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
             showPortraitChrome: !sharedPortraitChrome,
             showWideSidebar: !widget.wide,
             openLocationsSignal: _libraryLocationsSignal,
+            bottomContentInset: portraitBottomClearance,
           ),
         ),
         if (_visitedTodo)
           TickerMode(
             enabled: section == HomeSection.todo,
-            child: TodoScreen(
-              key: _todoKey,
-              workspace: widget.workspace,
-              showPortraitChrome: !sharedPortraitChrome,
-              showWideSidebar: !widget.wide,
-              openListsSignal: _todoListsSignal,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: portraitBottomClearance),
+              child: TodoScreen(
+                key: _todoKey,
+                workspace: widget.workspace,
+                showPortraitChrome: !sharedPortraitChrome,
+                showWideSidebar: !widget.wide,
+                openListsSignal: _todoListsSignal,
+              ),
             ),
           )
         else
@@ -2685,11 +2836,14 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
         if (_visitedMemo)
           TickerMode(
             enabled: section == HomeSection.memo,
-            child: MemoScreen(
-              key: _memoKey,
-              workspace: widget.workspace,
-              showPortraitChrome: !sharedPortraitChrome,
-              showWideSidebar: !widget.wide,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: portraitBottomClearance),
+              child: MemoScreen(
+                key: _memoKey,
+                workspace: widget.workspace,
+                showPortraitChrome: !sharedPortraitChrome,
+                showWideSidebar: !widget.wide,
+              ),
             ),
           )
         else
@@ -2784,6 +2938,7 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
       child: ColoredBox(
       color: MeowoSurface.pageColor(scheme),
       child: SafeArea(
+        bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2810,7 +2965,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                     visualDensity: VisualDensity.compact,
                     constraints: MeowoControl.toolbarIconConstraints,
                     padding: EdgeInsets.zero,
-                    onPressed: () => _libraryLocationsSignal.value++,
+                    onPressed: () {
+                      _setSearchCollapsed(false);
+                      _libraryLocationsSignal.value++;
+                    },
                     icon: const Icon(
                       Icons.folder_outlined,
                       size: MeowoIconSize.md,
@@ -2822,7 +2980,10 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                     visualDensity: VisualDensity.compact,
                     constraints: MeowoControl.toolbarIconConstraints,
                     padding: EdgeInsets.zero,
-                    onPressed: () => _todoListsSignal.value++,
+                    onPressed: () {
+                      _setSearchCollapsed(false);
+                      _todoListsSignal.value++;
+                    },
                     icon: const Icon(
                       Icons.format_list_bulleted_rounded,
                       size: MeowoIconSize.md,
@@ -2837,17 +2998,44 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
               ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-            child: MeowoPillSearchField(
-              key: const ValueKey('home-shared-search-bar'),
-              controller: _sharedSearch,
-              hintText: searchHint,
-              clearTooltip: l10n.clearSelection,
-              clearButtonKey: const ValueKey('search-clear-btn'),
-              onChanged: (value) => _onSharedSearchChanged(section, value),
-              onClear: () => _onSharedSearchClear(section),
+          AnimatedBuilder(
+            animation: _searchCollapseCurve,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: MeowoPillSearchField(
+                key: const ValueKey('home-shared-search-bar'),
+                focusNode: _sharedSearchFocus,
+                controller: _sharedSearch,
+                hintText: searchHint,
+                clearTooltip: l10n.clearSelection,
+                clearButtonKey: const ValueKey('search-clear-btn'),
+                onChanged: (value) => _onSharedSearchChanged(section, value),
+                onClear: () => _onSharedSearchClear(section),
+              ),
             ),
+            builder: (context, child) {
+              final factor = _searchCollapseCurve.value.clamp(0.0, 1.0);
+              final isHidden = factor <= 0.001;
+              return ExcludeFocus(
+                excluding: isHidden || _searchCollapsed,
+                child: ExcludeSemantics(
+                  excluding: isHidden || _searchCollapsed,
+                  child: IgnorePointer(
+                    ignoring: isHidden || _searchCollapsed,
+                    child: ClipRect(
+                      clipBehavior: factor >= 0.999
+                          ? Clip.none
+                          : Clip.hardEdge,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        heightFactor: factor,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
           MeowoReveal(
             visible: _hasSearchText,
@@ -2900,44 +3088,83 @@ class _HomeWorkspaceHostState extends State<_HomeWorkspaceHost>
                 : const SizedBox.shrink(),
           ),
           Expanded(
-            child: _globalSearchScope && _hasSearchText
-                ? WorkspaceGlobalSearchView(
-                    workspace: widget.workspace,
-                    query: _globalQuery.isNotEmpty
-                        ? _globalQuery
-                        : _sharedSearch.text.trim(),
-                    onDismissSearch: () => _onSharedSearchClear(section),
-                    onDismissPreservingQuery:
-                        _dismissGlobalSearchPreservingQuery,
-                  )
-                : body,
-          ),
-          if (!widget.keyboardOpen)
-            MeowoFloatingNavBar(
-              key: const ValueKey('home-nav-bar'),
-              selectedIndex: section.index,
-              onSelected: (idx) {
-                FocusManager.instance.primaryFocus?.unfocus();
-                widget.workspace.setHomeSection(HomeSection.values[idx]);
-              },
-              items: [
-                MeowoNavItem(
-                  icon: Icons.auto_stories_outlined,
-                  selectedIcon: Icons.auto_stories,
-                  label: l10n.navLibrary,
-                ),
-                MeowoNavItem(
-                  icon: Icons.check_circle_outline,
-                  selectedIcon: Icons.check_circle,
-                  label: l10n.navTodo,
-                ),
-                MeowoNavItem(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  selectedIcon: Icons.chat_bubble_rounded,
-                  label: l10n.navMemo,
-                ),
-              ],
+            child: NotificationListener<Notification>(
+              onNotification: _handlePortraitScrollNotification,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _globalSearchScope && _hasSearchText
+                      ? WorkspaceGlobalSearchView(
+                          workspace: widget.workspace,
+                          query: _globalQuery.isNotEmpty
+                              ? _globalQuery
+                              : _sharedSearch.text.trim(),
+                          bottomContentInset: portraitBottomClearance,
+                          onDismissSearch: () => _onSharedSearchClear(section),
+                          onDismissPreservingQuery:
+                              _dismissGlobalSearchPreservingQuery,
+                        )
+                      : body,
+                  if (!widget.keyboardOpen)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: bottomSafeInset + 36.0,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                pageColor.withValues(alpha: 0.0),
+                                pageColor.withValues(alpha: 0.62),
+                                pageColor.withValues(alpha: 0.90),
+                              ],
+                              stops: const [0.0, 0.55, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (!widget.keyboardOpen)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: MeowoFloatingNavBar(
+                        key: const ValueKey('home-nav-bar'),
+                        selectedIndex: section.index,
+                        onSelected: (idx) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          widget.workspace.setHomeSection(
+                            HomeSection.values[idx],
+                          );
+                        },
+                        items: [
+                          MeowoNavItem(
+                            icon: Icons.auto_stories_outlined,
+                            selectedIcon: Icons.auto_stories,
+                            label: l10n.navLibrary,
+                          ),
+                          MeowoNavItem(
+                            icon: Icons.check_circle_outline,
+                            selectedIcon: Icons.check_circle,
+                            label: l10n.navTodo,
+                          ),
+                          MeowoNavItem(
+                            icon: Icons.chat_bubble_outline_rounded,
+                            selectedIcon: Icons.chat_bubble_rounded,
+                            label: l10n.navMemo,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ),
+          ),
         ],
         ),
       ),
