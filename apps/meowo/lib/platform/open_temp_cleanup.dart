@@ -136,14 +136,8 @@ Future<OpenTempCleanupReport> sweepOpenTemp({
   Iterable<String>? protectedPaths,
   OpenTempRegistry? registry,
 }) async {
-  final protections = <String>[];
+  final protections = _normalizeProtectedPaths(protectedPaths);
   final activeRegistry = registry ?? OpenTempRegistry.instance;
-  if (protectedPaths != null) {
-    for (final path in protectedPaths) {
-      final normalized = normalizeOpenTempPath(path);
-      if (normalized.isNotEmpty) protections.add(normalized);
-    }
-  }
   final runner = _OpenTempCleanup(
     tempRoot: tempRoot ?? Directory.systemTemp,
     now: now ?? DateTime.now(),
@@ -154,6 +148,17 @@ Future<OpenTempCleanupReport> sweepOpenTemp({
     protectedPaths: protections,
   );
   return runner.run();
+}
+
+List<String> _normalizeProtectedPaths(Iterable<String>? protectedPaths) {
+  final protections = <String>[];
+  if (protectedPaths != null) {
+    for (final path in protectedPaths) {
+      final normalized = normalizeOpenTempPath(path);
+      if (normalized.isNotEmpty) protections.add(normalized);
+    }
+  }
+  return protections;
 }
 
 abstract class _BoundedCleanupRunner {
@@ -446,14 +451,8 @@ Future<OpenTempCleanupReport> sweepOrphanWorkDirs({
   Iterable<String>? protectedPaths,
   OpenTempRegistry? registry,
 }) async {
-  final protections = <String>[];
+  final protections = _normalizeProtectedPaths(protectedPaths);
   final activeRegistry = registry ?? OpenTempRegistry.instance;
-  if (protectedPaths != null) {
-    for (final path in protectedPaths) {
-      final normalized = normalizeOpenTempPath(path);
-      if (normalized.isNotEmpty) protections.add(normalized);
-    }
-  }
   final runner = _OrphanWorkDirCleanup(
     tempRoot: tempRoot ?? Directory.systemTemp,
     now: now ?? DateTime.now(),
