@@ -1924,16 +1924,12 @@ class EditorBottomBar extends StatelessWidget {
                               controller.tool == EditorTool.highlighter) &&
                           !controller.readOnly) ...[
                         const SizedBox(height: 22, child: VerticalDivider(width: 12)),
-                        for (final quickColor in _quickBrushColors(controller))
-                          _QuickColorDot(
-                            color: quickColor,
-                            selected:
-                                quickColor.toARGB32() ==
-                                controller.activeColor.toARGB32(),
-                            enabled: !controller.readOnly,
-                            label: localizedColorName(l10n, quickColor),
-                            onTap: () => controller.setActiveColor(quickColor),
-                          ),
+                        ..._buildQuickColorDots(
+                          controller,
+                          l10n,
+                          enabled: !controller.readOnly,
+                          onTap: controller.setActiveColor,
+                        ),
                         Semantics(
                           button: true,
                           enabled: !controller.readOnly,
@@ -2242,16 +2238,12 @@ class EditorBottomBar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      for (final quickColor in _quickBrushColors(controller))
-                        _QuickColorDot(
-                          color: quickColor,
-                          selected:
-                              quickColor.toARGB32() ==
-                              controller.activeColor.toARGB32(),
-                          enabled: !controller.readOnly,
-                          label: localizedColorName(l10n, quickColor),
-                          onTap: () => controller.setActiveColor(quickColor),
-                        ),
+                      ..._buildQuickColorDots(
+                        controller,
+                        l10n,
+                        enabled: !controller.readOnly,
+                        onTap: controller.setActiveColor,
+                      ),
                       Semantics(
                         button: true,
                         enabled: !controller.readOnly,
@@ -2378,16 +2370,12 @@ class EditorBottomBar extends StatelessWidget {
                         ),
                       ),
                       if (controller.readOnly) ...[
-                        for (final quickColor in _quickBrushColors(controller))
-                          _QuickColorDot(
-                            color: quickColor,
-                            selected:
-                                quickColor.toARGB32() ==
-                                controller.activeColor.toARGB32(),
-                            enabled: false,
-                            label: localizedColorName(l10n, quickColor),
-                            onTap: () {},
-                          ),
+                        ..._buildQuickColorDots(
+                          controller,
+                          l10n,
+                          enabled: false,
+                          onTap: (_) {},
+                        ),
                         Semantics(
                           button: true,
                           enabled: false,
@@ -2982,8 +2970,29 @@ class _PhysicalToolButton extends StatefulWidget {
   State<_PhysicalToolButton> createState() => _PhysicalToolButtonState();
 }
 
-class _PhysicalToolButtonState extends State<_PhysicalToolButton> {
+mixin _PointerKindTap<T extends StatefulWidget> on State<T> {
   PointerDeviceKind? _lastPointerKind;
+
+  void _rememberPointerKind(PointerDownEvent event) {
+    _lastPointerKind = event.kind;
+  }
+
+  VoidCallback? _pointerKindTap(
+    bool enabled,
+    ValueChanged<PointerDeviceKind?> onTap,
+  ) {
+    if (!enabled) return null;
+    return () {
+      final kind = _lastPointerKind;
+      _lastPointerKind = null;
+      unawaited(HapticFeedback.selectionClick());
+      onTap(kind);
+    };
+  }
+}
+
+class _PhysicalToolButtonState extends State<_PhysicalToolButton>
+    with _PointerKindTap<_PhysicalToolButton> {
 
   @override
   Widget build(BuildContext context) {
@@ -3002,21 +3011,14 @@ class _PhysicalToolButtonState extends State<_PhysicalToolButton> {
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
           child: Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (event) => _lastPointerKind = event.kind,
+            onPointerDown: _rememberPointerKind,
             child: Material(
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(18),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: widget.enabled
-                    ? () {
-                        final kind = _lastPointerKind;
-                        _lastPointerKind = null;
-                        unawaited(HapticFeedback.selectionClick());
-                        widget.onTap(kind);
-                      }
-                    : null,
+                onTap: _pointerKindTap(widget.enabled, widget.onTap),
                 child: AnimatedContainer(
                   duration: MeowoMotion.reduce(context)
                       ? Duration.zero
@@ -3090,8 +3092,8 @@ class _ToolButton extends StatefulWidget {
   State<_ToolButton> createState() => _ToolButtonState();
 }
 
-class _ToolButtonState extends State<_ToolButton> {
-  PointerDeviceKind? _lastPointerKind;
+class _ToolButtonState extends State<_ToolButton>
+    with _PointerKindTap<_ToolButton> {
 
   @override
   Widget build(BuildContext context) {
@@ -3115,21 +3117,14 @@ class _ToolButtonState extends State<_ToolButton> {
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (event) => _lastPointerKind = event.kind,
+            onPointerDown: _rememberPointerKind,
             child: Material(
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(18),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: widget.enabled
-                    ? () {
-                        final kind = _lastPointerKind;
-                        _lastPointerKind = null;
-                        unawaited(HapticFeedback.selectionClick());
-                        widget.onTap(kind);
-                      }
-                    : null,
+                onTap: _pointerKindTap(widget.enabled, widget.onTap),
                 child: AnimatedContainer(
                   duration: MeowoMotion.reduce(context)
                       ? Duration.zero
@@ -3171,6 +3166,24 @@ class _ToolButtonState extends State<_ToolButton> {
       ),
     );
   }
+}
+
+List<Widget> _buildQuickColorDots(
+  EditorController controller,
+  AppLocalizations l10n, {
+  required bool enabled,
+  required ValueChanged<Color> onTap,
+}) {
+  return [
+    for (final quickColor in _quickBrushColors(controller))
+      _QuickColorDot(
+        color: quickColor,
+        selected: quickColor.toARGB32() == controller.activeColor.toARGB32(),
+        enabled: enabled,
+        label: localizedColorName(l10n, quickColor),
+        onTap: () => onTap(quickColor),
+      ),
+  ];
 }
 
 List<Color> _quickBrushColors(EditorController controller) {
