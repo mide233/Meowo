@@ -309,6 +309,76 @@ class _NavRepaint extends ChangeNotifier {
 /// physics-spring sliding thumb indicator, direct horizontal drag-to-switch
 /// with velocity-coupled stretch, and haptic segment ticks — built with zero
 /// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
+/// Wide-layout sidebar shell shared by Library, To Do, and Memos: brand
+/// header, scrollable navigation body, and pinned settings entry.
+class MeowoWideSidebar extends StatelessWidget {
+  const MeowoWideSidebar({
+    super.key,
+    required this.navigation,
+    required this.onSettingsTap,
+    this.settingsPadding = const EdgeInsets.all(10),
+    this.settingsRadius = MeowoRadius.sm,
+  });
+
+  final Widget navigation;
+  final VoidCallback onSettingsTap;
+  final EdgeInsetsGeometry settingsPadding;
+  final double settingsRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: MeowoSurface.chromeColor(scheme),
+      child: Container(
+        width: 252,
+        decoration: BoxDecoration(
+          border: Border(
+            right: BorderSide(
+              color: MeowoSurface.dividerColor(scheme),
+              width: 0.8,
+            ),
+          ),
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 14, 12),
+              child: Row(
+                children: [
+                  const MeowoLogo(),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      context.l10n.appTitle,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: navigation),
+            const Divider(height: 1),
+            Padding(
+              padding: settingsPadding,
+              child: ListTile(
+                shape: MeowoSurface.superellipse(settingsRadius),
+                leading: const Icon(Icons.settings_outlined),
+                title: Text(context.l10n.settings),
+                dense: true,
+                onTap: onSettingsTap,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class MeowoFloatingNavBar extends StatefulWidget {
   const MeowoFloatingNavBar({
     super.key,

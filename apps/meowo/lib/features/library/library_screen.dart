@@ -313,7 +313,6 @@ class LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _wideLayout(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -332,57 +331,14 @@ class LibraryScreenState extends State<LibraryScreen> {
     }
     return Row(
       children: [
-        Material(
-          color: MeowoSurface.chromeColor(scheme),
-          child: Container(
-            width: 252,
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(
-                  color: MeowoSurface.dividerColor(scheme),
-                  width: 0.8,
-                ),
-              ),
-            ),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 20, 14, 12),
-                  child: Row(
-                    children: [
-                      const MeowoLogo(),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          context.l10n.appTitle,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: LibraryLocationList(
-                    workspace: workspace,
-                    onChanged: _clearSelection,
-                  ),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                  child: ListTile(
-                    shape: MeowoSurface.superellipse(12),
-                    leading: const Icon(Icons.settings_outlined),
-                    title: Text(context.l10n.settings),
-                    dense: true,
-                    onTap: _showSettings,
-                  ),
-                ),
-              ],
-            ),
+        MeowoWideSidebar(
+          navigation: LibraryLocationList(
+            workspace: workspace,
+            onChanged: _clearSelection,
           ),
+          onSettingsTap: _showSettings,
+          settingsPadding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+          settingsRadius: 12,
         ),
         Expanded(child: mainColumn),
       ],

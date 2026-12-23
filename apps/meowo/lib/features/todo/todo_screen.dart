@@ -935,54 +935,10 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildWideSidebar(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: MeowoSurface.chromeColor(scheme),
-      child: Container(
-        width: 252,
-        decoration: BoxDecoration(
-          border: Border(
-            right: BorderSide(
-              color: MeowoSurface.dividerColor(scheme),
-              width: 0.8,
-            ),
-          ),
-        ),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 20, 14, 12),
-              child: Row(
-                children: [
-                  const MeowoLogo(),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      context.l10n.appTitle,
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(child: _buildNavigationList(context)),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: ListTile(
-                shape: MeowoSurface.superellipse(MeowoRadius.sm),
-                leading: const Icon(Icons.settings_outlined),
-                title: Text(context.l10n.settings),
-                dense: true,
-                onTap: () => showMeowoSettingsDialog(context, widget.workspace),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return MeowoWideSidebar(
+      navigation: _buildNavigationList(context),
+      onSettingsTap: () =>
+          showMeowoSettingsDialog(context, widget.workspace),
     );
   }
 
