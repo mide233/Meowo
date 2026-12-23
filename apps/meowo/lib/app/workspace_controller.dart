@@ -2209,8 +2209,7 @@ class WorkspaceController extends ChangeNotifier {
   /// Synchronously flushes every registered background hook and every open tab.
   /// Used on `AppLifecycleState.paused` / `hidden` so abrupt process suspension
   /// cannot drop pending debounced edits.
-  bool flushAllTabsSync() {
-    if (_disposed) return true;
+  bool _flushBackgroundHooks() {
     var allSaved = true;
     for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
       try {
@@ -2219,6 +2218,12 @@ class WorkspaceController extends ChangeNotifier {
         allSaved = false;
       }
     }
+    return allSaved;
+  }
+
+  bool flushAllTabsSync() {
+    if (_disposed) return true;
+    var allSaved = _flushBackgroundHooks();
     final snapshot = List<EditorController>.of(_tabs);
     for (final tab in snapshot) {
       if (tab.isDisposed) continue;
@@ -2231,14 +2236,7 @@ class WorkspaceController extends ChangeNotifier {
   /// every tab even if an earlier tab fails so unrelated edits are never lost.
   Future<bool> flushAllTabs() async {
     if (_disposed) return true;
-    var allSaved = true;
-    for (final hook in List<VoidCallback>.of(_backgroundFlushHooks)) {
-      try {
-        hook();
-      } catch (_) {
-        allSaved = false;
-      }
-    }
+    var allSaved = _flushBackgroundHooks();
     final snapshot = List<EditorController>.of(_tabs);
     for (final tab in snapshot) {
       if (tab.isDisposed) continue;
