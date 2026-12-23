@@ -2727,21 +2727,11 @@ class EditorScreenState extends State<EditorScreen>
     }
   }
 
-  Future<void> _toggleNavPanel() async {
-    await _commitReaderScrollAnchor();
-    if (!mounted || controller.isDisposed) return;
-    if (_canDockNavPanel(context)) {
-      final currentlyOpen = _effectiveNavPanelOpen();
-      setState(() {
-        _navPanelUserToggled = true;
-        _navPanelOpen = !currentlyOpen;
-      });
-      return;
-    }
+  Future<void> _showNavSideSheet(DocumentNavTab initialTab) async {
     final selected = await showDocumentNavigationSideSheet(
       context,
       controller: controller,
-      initialTab: _navPanelTab,
+      initialTab: initialTab,
       onTabChanged: _rememberNavTab,
       onOpenMemo: (memoId) {
         Navigator.of(context, rootNavigator: true).maybePop();
@@ -2761,6 +2751,20 @@ class EditorScreenState extends State<EditorScreen>
     );
     if (selected == null || !mounted) return;
     await _navigateToPage(selected);
+  }
+
+  Future<void> _toggleNavPanel() async {
+    await _commitReaderScrollAnchor();
+    if (!mounted || controller.isDisposed) return;
+    if (_canDockNavPanel(context)) {
+      final currentlyOpen = _effectiveNavPanelOpen();
+      setState(() {
+        _navPanelUserToggled = true;
+        _navPanelOpen = !currentlyOpen;
+      });
+      return;
+    }
+    await _showNavSideSheet(_navPanelTab);
   }
 
   Future<void> _openOutline() async {
@@ -2784,29 +2788,7 @@ class EditorScreenState extends State<EditorScreen>
       return;
     }
     _rememberNavTab(DocumentNavTab.outline);
-    final selected = await showDocumentNavigationSideSheet(
-      context,
-      controller: controller,
-      initialTab: DocumentNavTab.outline,
-      onTabChanged: _rememberNavTab,
-      onOpenMemo: (memoId) {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
-      },
-      onOpenDocument: (docId) =>
-          unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onSynthesizeMindmap:
-          ({
-            required List<MindmapExcerptInput> excerpts,
-            required bool populatedChaptersOnly,
-          }) => _synthesizeBookMindmap(
-            excerpts: excerpts,
-            populatedChaptersOnly: populatedChaptersOnly,
-            popModal: true,
-          ),
-    );
-    if (selected == null || !mounted) return;
-    await _navigateToPage(selected);
+    await _showNavSideSheet(DocumentNavTab.outline);
   }
 
   bool _synthesizingMindmap = false;
@@ -3684,29 +3666,7 @@ class EditorScreenState extends State<EditorScreen>
       return;
     }
     _rememberNavTab(DocumentNavTab.pages);
-    final selected = await showDocumentNavigationSideSheet(
-      context,
-      controller: controller,
-      initialTab: DocumentNavTab.pages,
-      onTabChanged: _rememberNavTab,
-      onOpenMemo: (memoId) {
-        Navigator.of(context, rootNavigator: true).maybePop();
-        unawaited(widget.workspace.openSourceRef(SourceRef(memoId: memoId)));
-      },
-      onOpenDocument: (docId) =>
-          unawaited(_openBacklinkDocument(docId, popModal: true)),
-      onSynthesizeMindmap:
-          ({
-            required List<MindmapExcerptInput> excerpts,
-            required bool populatedChaptersOnly,
-          }) => _synthesizeBookMindmap(
-            excerpts: excerpts,
-            populatedChaptersOnly: populatedChaptersOnly,
-            popModal: true,
-          ),
-    );
-    if (selected == null || !mounted) return;
-    await _navigateToPage(selected);
+    await _showNavSideSheet(DocumentNavTab.pages);
   }
 
   Future<void> _addPage() async {
