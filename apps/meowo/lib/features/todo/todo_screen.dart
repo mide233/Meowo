@@ -339,6 +339,34 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     });
   }
 
+  void _handleListMenuAction(String value, TodoListModel list) {
+    if (value == 'rename') {
+      unawaited(_showCreateListDialog(existing: list));
+    } else if (value == 'delete') {
+      unawaited(_confirmDeleteList(list));
+    }
+  }
+
+  List<PopupMenuEntry<String>> _buildListMenuItems(AppLocalizations l10n) {
+    return [
+      PopupMenuItem(
+        value: 'rename',
+        child: MeowoMenuRow(
+          icon: Icons.drive_file_rename_outline,
+          label: l10n.todoRenameList,
+        ),
+      ),
+      PopupMenuItem(
+        value: 'delete',
+        child: MeowoMenuRow(
+          icon: Icons.delete_outline,
+          label: l10n.todoDeleteList,
+          destructive: true,
+        ),
+      ),
+    ];
+  }
+
   Future<void> _confirmDeleteList(TodoListModel list) async {
     final l10n = context.l10n;
     final choice = await showMeowoDialog<String>(
@@ -872,30 +900,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         ),
                         iconConstraints: MeowoControl.cardIconConstraints,
                         padding: EdgeInsets.zero,
-                        onSelected: (v) {
-                          if (v == 'rename') {
-                            unawaited(_showCreateListDialog(existing: list));
-                          } else if (v == 'delete') {
-                            unawaited(_confirmDeleteList(list));
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'rename',
-                            child: MeowoMenuRow(
-                              icon: Icons.drive_file_rename_outline,
-                              label: l10n.todoRenameList,
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: MeowoMenuRow(
-                              icon: Icons.delete_outline,
-                              label: l10n.todoDeleteList,
-                              destructive: true,
-                            ),
-                          ),
-                        ],
+                        onSelected: (v) => _handleListMenuAction(v, list),
+                        itemBuilder: (context) => _buildListMenuItems(l10n),
                       ),
               ),
         ],
@@ -2022,30 +2028,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                 tooltip: l10n.more,
                 icon: const Icon(Icons.more_horiz, size: MeowoIconSize.md),
                 iconConstraints: MeowoControl.toolbarIconConstraints,
-                onSelected: (v) {
-                  if (v == 'rename') {
-                    unawaited(_showCreateListDialog(existing: selectedList));
-                  } else if (v == 'delete') {
-                    unawaited(_confirmDeleteList(selectedList));
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: 'rename',
-                    child: MeowoMenuRow(
-                      icon: Icons.drive_file_rename_outline,
-                      label: l10n.todoRenameList,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: MeowoMenuRow(
-                      icon: Icons.delete_outline,
-                      label: l10n.todoDeleteList,
-                      destructive: true,
-                    ),
-                  ),
-                ],
+                onSelected: (v) =>
+                    _handleListMenuAction(v, selectedList),
+                itemBuilder: (context) => _buildListMenuItems(l10n),
               ),
             ],
           ],
@@ -2340,32 +2325,9 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                           Icons.more_vert,
                           size: MeowoIconSize.md,
                         ),
-                        onSelected: (v) {
-                          if (v == 'rename') {
-                            unawaited(
-                              _showCreateListDialog(existing: selectedList),
-                            );
-                          } else if (v == 'delete') {
-                            unawaited(_confirmDeleteList(selectedList));
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: 'rename',
-                            child: MeowoMenuRow(
-                              icon: Icons.drive_file_rename_outline,
-                              label: l10n.todoRenameList,
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: MeowoMenuRow(
-                              icon: Icons.delete_outline,
-                              label: l10n.todoDeleteList,
-                              destructive: true,
-                            ),
-                          ),
-                        ],
+                        onSelected: (v) =>
+                            _handleListMenuAction(v, selectedList),
+                        itemBuilder: (context) => _buildListMenuItems(l10n),
                       ),
                     ],
                   ],
