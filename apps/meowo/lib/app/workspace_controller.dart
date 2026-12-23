@@ -375,6 +375,19 @@ class WorkspaceController extends ChangeNotifier {
     return true;
   }
 
+  Future<void> _flushSecondaryBeforeReplace() async {
+    final prevSecondary = secondaryTab;
+    if (prevSecondary != null && !prevSecondary.isDisposed) {
+      final saved = await prevSecondary.flush();
+      if (!saved) {
+        throw MeowoException(
+          'save_failed',
+          'Unable to save the secondary document.',
+        );
+      }
+    }
+  }
+
   Future<void> openDocumentInSecondaryPane(String documentId) async {
     if (_disposed || activeTab == null) return;
     if (activeTab!.documentId == documentId) return;
@@ -386,16 +399,7 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (!_openingDocumentIds.add(documentId)) return;
     try {
-      final prevSecondary = secondaryTab;
-      if (prevSecondary != null && !prevSecondary.isDisposed) {
-        final saved = await prevSecondary.flush();
-        if (!saved) {
-          throw MeowoException(
-            'save_failed',
-            'Unable to save the secondary document.',
-          );
-        }
-      }
+      await _flushSecondaryBeforeReplace();
       if (_disposed || activeTab == null) return;
       final existing = _tabs
           .where((t) => !t.isDisposed && t.documentId == documentId)
@@ -425,13 +429,7 @@ class WorkspaceController extends ChangeNotifier {
     PageBackground background = PageBackground.blank,
   }) async {
     if (_disposed || readOnly || activeTab == null) return;
-    final prevSecondary = secondaryTab;
-    if (prevSecondary != null && !prevSecondary.isDisposed) {
-      final saved = await prevSecondary.flush();
-      if (!saved) {
-        throw MeowoException('save_failed', 'Unable to save the secondary document.');
-      }
-    }
+    await _flushSecondaryBeforeReplace();
     final opened = repository.createDocument(
       title: title,
       kind: kind,
