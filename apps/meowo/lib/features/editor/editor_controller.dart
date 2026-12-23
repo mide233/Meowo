@@ -1977,6 +1977,28 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
+  ({ui.Rect rect, ui.Offset point}) _textHitGeometry(
+    TextElement el,
+    ui.Offset pagePoint,
+  ) {
+    final outerRect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
+    final rect = cardTextContentRect(outerRect, el.cardTint);
+    var localPoint = pagePoint;
+    if (el.rotation.abs() > 1e-6) {
+      final c = outerRect.center;
+      final dx = pagePoint.dx - c.dx;
+      final dy = pagePoint.dy - c.dy;
+      final rad = -el.rotation * math.pi / 180.0;
+      final cos = math.cos(rad);
+      final sin = math.sin(rad);
+      localPoint = ui.Offset(
+        c.dx + dx * cos - dy * sin,
+        c.dy + dx * sin + dy * cos,
+      );
+    }
+    return (rect: rect, point: localPoint);
+  }
+
   /// Toggles a GFM task checkbox (`- [ ]` <-> `- [x]`) directly on the canvas
   /// when [pagePoint] lands on a checkbox inside a visible [TextElement] or the
   /// paged [PageBody]. Returns `true` when toggled (with full Undo/Redo).
@@ -1992,28 +2014,14 @@ class EditorController extends ChangeNotifier {
         final el = layer.elements[ei];
         if (hiddenIds.contains(el.id)) continue;
         if (el is! TextElement) continue;
-        final outerRect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
-        final rect = cardTextContentRect(outerRect, el.cardTint);
-        var localPoint = pagePoint;
-        if (el.rotation.abs() > 1e-6) {
-          final c = outerRect.center;
-          final dx = pagePoint.dx - c.dx;
-          final dy = pagePoint.dy - c.dy;
-          final rad = -el.rotation * math.pi / 180.0;
-          final cos = math.cos(rad);
-          final sin = math.sin(rad);
-          localPoint = ui.Offset(
-            c.dx + dx * cos - dy * sin,
-            c.dy + dx * sin + dy * cos,
-          );
-        }
+        final hit = _textHitGeometry(el, pagePoint);
         final hitIdx = hitTestMarkdownTaskCheckbox(
-          rect: rect,
+          rect: hit.rect,
           markdown: el.markdown,
           fontSize: el.fontSize,
           lineHeight: el.lineHeight,
           align: el.align,
-          point: localPoint,
+          point: hit.point,
         );
         if (hitIdx != null) {
           final nextMd = toggleMarkdownTaskAt(el.markdown, hitIdx);
@@ -2190,28 +2198,14 @@ class EditorController extends ChangeNotifier {
             !el.markdown.contains('[[')) {
           continue;
         }
-        final outerRect = ui.Rect.fromLTWH(el.x, el.y, el.w, el.h);
-        final rect = cardTextContentRect(outerRect, el.cardTint);
-        var localPoint = pagePoint;
-        if (el.rotation.abs() > 1e-6) {
-          final c = outerRect.center;
-          final dx = pagePoint.dx - c.dx;
-          final dy = pagePoint.dy - c.dy;
-          final rad = -el.rotation * math.pi / 180.0;
-          final cos = math.cos(rad);
-          final sin = math.sin(rad);
-          localPoint = ui.Offset(
-            c.dx + dx * cos - dy * sin,
-            c.dy + dx * sin + dy * cos,
-          );
-        }
+        final hit = _textHitGeometry(el, pagePoint);
         final target = hitTestMarkdownWikiLink(
-          rect: rect,
+          rect: hit.rect,
           markdown: el.markdown,
           fontSize: el.fontSize,
           lineHeight: el.lineHeight,
           align: el.align,
-          point: localPoint,
+          point: hit.point,
         );
         if (target != null) return target;
       }
