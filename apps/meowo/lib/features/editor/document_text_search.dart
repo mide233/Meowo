@@ -176,7 +176,7 @@ class _NoteSearchBarState extends State<NoteSearchBar> {
 
     return Material(
       key: const ValueKey('note-search-bar'),
-      color: MeowoSurface.floatingColor(scheme).withValues(alpha: 0.97),
+      color: MeowoSurface.floatingColor(scheme),
       elevation: 6,
       shadowColor: scheme.shadow.withValues(alpha: 0.22),
       shape: RoundedRectangleBorder(

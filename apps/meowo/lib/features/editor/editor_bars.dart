@@ -1721,7 +1721,12 @@ class EditorBottomBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final infinite = controller.kind == DocumentKind.infinite;
     final activeWidthText = '${controller.activeWidth.toStringAsFixed(1)} pt';
-    final wideDock = MediaQuery.sizeOf(context).width >= 760;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final paneWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final wideDock = paneWidth >= 760;
 
     Widget compactIcon({
       Key? key,
@@ -2702,12 +2707,35 @@ class EditorBottomBar extends StatelessWidget {
       );
     }
 
-    if (floatingOverlay && wideDock) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-          child: Center(child: buildSculpturalDock()),
+    if (floatingOverlay) {
+      if (wideDock) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: Center(child: buildSculpturalDock()),
+          ),
+        );
+      }
+      return Material(
+        color: scheme.surface,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Divider(height: 1),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 58),
+                child: MeowoHorizontalFade(
+                  fadeColor: scheme.surface,
+                  leadingWidth: 16,
+                  trailingWidth: 28,
+                  child: buildToolRow(),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -2724,7 +2752,7 @@ class EditorBottomBar extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 38),
               child: Builder(
                 builder: (context) {
-                  final narrowPageBar = MediaQuery.sizeOf(context).width < 520;
+                  final narrowPageBar = paneWidth < 520;
                   return Row(
                     children: [
                       const SizedBox(width: 4),
@@ -2882,6 +2910,8 @@ class EditorBottomBar extends StatelessWidget {
           ],
         ),
       ),
+    );
+      },
     );
   }
 }

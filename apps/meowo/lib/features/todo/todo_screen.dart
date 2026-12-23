@@ -2557,6 +2557,7 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
                         key: ValueKey('todo-detail-${selectedTask.id}'),
                         controller: todo,
                         taskId: selectedTask.id,
+                        docked: true,
                         onOpenSourceRef: (ref) =>
                             unawaited(_openSourceRef(ref)),
                         onClose: () => setState(() => _selectedTaskId = null),
@@ -2999,6 +3000,7 @@ class _TodoDetailPanel extends StatefulWidget {
     required this.onClose,
     this.onOpenSourceRef,
     this.scrollController,
+    this.docked = false,
   });
 
   final TodoController controller;
@@ -3006,6 +3008,7 @@ class _TodoDetailPanel extends StatefulWidget {
   final VoidCallback onClose;
   final ValueChanged<SourceRef>? onOpenSourceRef;
   final ScrollController? scrollController;
+  final bool docked;
 
   @override
   State<_TodoDetailPanel> createState() => _TodoDetailPanelState();
@@ -3125,13 +3128,25 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: MeowoSurface.cardColor(scheme),
+        color: widget.docked
+            ? MeowoSurface.cardColor(scheme)
+            : MeowoSurface.floatingTileColor(scheme),
         borderRadius: BorderRadius.circular(MeowoRadius.md),
         border: MeowoSurface.hairlineBorder(context),
       ),
       child: child,
     );
   }
+
+  Color? _modalChipBackground(ColorScheme scheme) => widget.docked
+      ? null
+      : (scheme.brightness == Brightness.dark
+            ? MeowoSurface.floatingColor(scheme)
+            : MeowoSurface.cardColor(scheme));
+
+  BorderSide? _modalChipSide(ColorScheme scheme) => widget.docked
+      ? null
+      : BorderSide(color: MeowoSurface.dividerColor(scheme), width: 0.8);
 
   @override
   Widget build(BuildContext context) {
@@ -3506,6 +3521,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                   runSpacing: 6,
                                   children: [
                                     ActionChip(
+                                      backgroundColor: _modalChipBackground(
+                                        scheme,
+                                      ),
+                                      side: _modalChipSide(scheme),
                                       label: Text(l10n.todoDueToday),
                                       onPressed: () => _runSafely(() {
                                         _cachedItem = widget.controller
@@ -3513,6 +3532,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                       }),
                                     ),
                                     ActionChip(
+                                      backgroundColor: _modalChipBackground(
+                                        scheme,
+                                      ),
+                                      side: _modalChipSide(scheme),
                                       label: Text(l10n.todoDueTomorrow),
                                       onPressed: () => _runSafely(() {
                                         _cachedItem = widget.controller
@@ -3520,6 +3543,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                       }),
                                     ),
                                     ActionChip(
+                                      backgroundColor: _modalChipBackground(
+                                        scheme,
+                                      ),
+                                      side: _modalChipSide(scheme),
                                       label: Text(l10n.todoDueNextWeek),
                                       onPressed: () => _runSafely(() {
                                         _cachedItem = widget.controller
@@ -3527,6 +3554,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                       }),
                                     ),
                                     ActionChip(
+                                      backgroundColor: _modalChipBackground(
+                                        scheme,
+                                      ),
+                                      side: _modalChipSide(scheme),
                                       label: Text(l10n.todoPickDate),
                                       onPressed: () => _pickDueDate(item),
                                     ),
@@ -3573,6 +3604,10 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                               children: [
                                 ChoiceChip(
                                   key: const ValueKey('todo-repeat-none'),
+                                  backgroundColor: _modalChipBackground(scheme),
+                                  side: item.recurrence == null
+                                      ? null
+                                      : _modalChipSide(scheme),
                                   label: Text(l10n.todoRepeatNone),
                                   selected: item.recurrence == null,
                                   onSelected: readOnly
@@ -3585,6 +3620,12 @@ class _TodoDetailPanelState extends State<_TodoDetailPanel> {
                                 for (final freq in TodoRecurrenceFreq.values)
                                   ChoiceChip(
                                     key: ValueKey('todo-repeat-${freq.wire}'),
+                                    backgroundColor: _modalChipBackground(
+                                      scheme,
+                                    ),
+                                    side: item.recurrence?.freq == freq
+                                        ? null
+                                        : _modalChipSide(scheme),
                                     label: Text(switch (freq) {
                                       TodoRecurrenceFreq.daily =>
                                         l10n.todoRepeatDaily,

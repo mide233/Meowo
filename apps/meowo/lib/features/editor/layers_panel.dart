@@ -1,10 +1,16 @@
 part of 'editor_panels.dart';
 
 class LayersPanel extends StatelessWidget {
-  const LayersPanel({super.key, required this.controller, this.onClose});
+  const LayersPanel({
+    super.key,
+    required this.controller,
+    this.onClose,
+    this.docked = false,
+  });
 
   final EditorController controller;
   final VoidCallback? onClose;
+  final bool docked;
 
   static bool _usesDefaultLayerName(PageLayer layer) {
     final trimmed = layer.name.trim();
@@ -40,11 +46,14 @@ class LayersPanel extends StatelessWidget {
         final ordered = layers.reversed.toList();
         final isRtl = Directionality.of(context) == TextDirection.rtl;
         return Material(
-          color: MeowoSurface.chromeColor(scheme),
+          color: docked
+              ? MeowoSurface.chromeColor(scheme)
+              : MeowoSurface.floatingColor(scheme),
+          surfaceTintColor: Colors.transparent,
           child: SafeArea(
             top: false,
-            left: isRtl,
-            right: !isRtl,
+            left: docked ? isRtl : false,
+            right: docked ? !isRtl : false,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -113,7 +122,9 @@ class LayersPanel extends StatelessWidget {
                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: ShapeDecoration(
                         color: active
-                            ? scheme.onSurface.withValues(alpha: 0.075)
+                            ? (docked
+                                  ? scheme.onSurface.withValues(alpha: 0.075)
+                                  : MeowoSurface.floatingTileColor(scheme))
                             : Colors.transparent,
                         shape: MeowoSurface.superellipse(14),
                       ),

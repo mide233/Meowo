@@ -2034,6 +2034,7 @@ class EditorScreenState extends State<EditorScreen>
                                             ).right),
                                   child: LayersPanel(
                                     controller: controller,
+                                    docked: true,
                                     onClose: () =>
                                         setState(() => _layersPanelOpen = false),
                                   ),
