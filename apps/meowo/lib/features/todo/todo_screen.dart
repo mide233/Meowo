@@ -407,43 +407,20 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
           final scheme = Theme.of(context).colorScheme;
           return Column(
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: MeowoControl.inspectorHeaderHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.todoLists,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
+              MeowoSheetHeader(
+                title: l10n.todoLists,
+                onClose: () => Navigator.of(sheetContext).pop(),
+                action: todo.readOnly
+                    ? null
+                    : TextButton.icon(
+                        key: const ValueKey('todo-sheet-new-list'),
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(_showCreateListDialog());
+                        },
+                        icon: const Icon(Icons.add, size: MeowoIconSize.sm),
+                        label: Text(l10n.todoNewList),
                       ),
-                      if (!todo.readOnly)
-                        TextButton.icon(
-                          key: const ValueKey('todo-sheet-new-list'),
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(_showCreateListDialog());
-                          },
-                          icon: const Icon(
-                            Icons.add,
-                            size: MeowoIconSize.sm,
-                          ),
-                          label: Text(l10n.todoNewList),
-                        ),
-                      IconButton(
-                        tooltip: l10n.close,
-                        constraints: MeowoControl.toolbarIconConstraints,
-                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                      ),
-                    ],
-                  ),
-                ),
               ),
               Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
               Expanded(

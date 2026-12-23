@@ -382,50 +382,30 @@ class LibraryScreenState extends State<LibraryScreen> {
           final scheme = Theme.of(context).colorScheme;
           return Column(
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: MeowoControl.inspectorHeaderHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.folders,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
+              MeowoSheetHeader(
+                title: l10n.folders,
+                onClose: () => Navigator.of(sheetContext).pop(),
+                action: workspace.readOnly
+                    ? null
+                    : TextButton.icon(
+                        key: const ValueKey('library-sheet-new-folder'),
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(
+                            LibraryLocationList._showFolderDialog(
+                              this.context,
+                              workspace,
+                              parentId: null,
+                              existing: null,
+                            ),
+                          );
+                        },
+                        icon: const Icon(
+                          Icons.create_new_folder_outlined,
+                          size: MeowoIconSize.sm,
                         ),
+                        label: Text(l10n.newFolder),
                       ),
-                      if (!workspace.readOnly)
-                        TextButton.icon(
-                          key: const ValueKey('library-sheet-new-folder'),
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(
-                              LibraryLocationList._showFolderDialog(
-                                this.context,
-                                workspace,
-                                parentId: null,
-                                existing: null,
-                              ),
-                            );
-                          },
-                          icon: const Icon(
-                            Icons.create_new_folder_outlined,
-                            size: MeowoIconSize.sm,
-                          ),
-                          label: Text(l10n.newFolder),
-                        ),
-                      IconButton(
-                        tooltip: l10n.close,
-                        constraints: MeowoControl.toolbarIconConstraints,
-                        icon: const Icon(Icons.close, size: MeowoIconSize.md),
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                      ),
-                    ],
-                  ),
-                ),
               ),
               Divider(height: 1, color: MeowoSurface.dividerColor(scheme)),
               Expanded(

@@ -311,6 +311,50 @@ class _NavRepaint extends ChangeNotifier {
 /// offscreen BackdropFilter FBOs for steady 60fps on every GPU.
 /// Wide-layout sidebar shell shared by Library, To Do, and Memos: brand
 /// header, scrollable navigation body, and pinned settings entry.
+class MeowoSheetHeader extends StatelessWidget {
+  const MeowoSheetHeader({
+    super.key,
+    required this.title,
+    required this.onClose,
+    this.action,
+  });
+
+  final String title;
+  final VoidCallback onClose;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: MeowoControl.inspectorHeaderHeight,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 8, 0),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+            ?action,
+            IconButton(
+              tooltip: context.l10n.close,
+              constraints: MeowoControl.toolbarIconConstraints,
+              icon: const Icon(Icons.close, size: MeowoIconSize.md),
+              onPressed: onClose,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class MeowoWideSidebar extends StatelessWidget {
   const MeowoWideSidebar({
     super.key,
