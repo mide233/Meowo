@@ -6,8 +6,45 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/models.dart';
 import '../../data/repository.dart';
 
+
+/// Ordered image asset ids referenced by [page]: the page background asset
+/// first, then visible image layers in paint order.
+List<String> collectPageImageIds(PageModel page) {
+  return <String>[
+    if (page.sourceAssetId != null) page.sourceAssetId!,
+    for (final layer in page.layers)
+      if (layer.visible)
+        for (final element in layer.elements)
+          if (element is ImageElement && element.assetId.isNotEmpty)
+            element.assetId,
+  ];
+}
+
+/// Resolves the cached images for [ids], omitting ids that are not loaded.
+Map<String, ui.Image> resolveCachedImages(
+  AssetImageCache cache,
+  Iterable<String> ids,
+) {
+  final images = <String, ui.Image>{};
+  for (final id in ids) {
+    final image = cache.peek(id);
+    if (image != null) images[id] = image;
+  }
+  return images;
+}
+
+/// Resolves all cached images referenced by [page].
+Map<String, ui.Image> resolvePageImages(
+  AssetImageCache cache,
+  PageModel page,
+) {
+  final ids = collectPageImageIds(page);
+  if (ids.isEmpty) return const {};
+  return resolveCachedImages(cache, ids);
+}
 const String _assetTempPrefix = 'meowo-assets-';
 
 /// Removes stale `meowo-assets-<docId>` extraction directories from

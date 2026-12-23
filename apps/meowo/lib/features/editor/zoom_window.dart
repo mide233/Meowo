@@ -11,6 +11,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import '../../ui/tokens.dart';
+import 'asset_cache.dart';
 import 'editor_controller.dart';
 import 'ink_geometry.dart';
 import 'ink_gestures.dart';
@@ -408,23 +409,8 @@ class _ZoomWindowPanelState extends State<ZoomWindowPanel> {
     _syncLiveInk();
   }
 
-  Map<String, ui.Image> _resolveImages(PageModel page) {
-    final images = <String, ui.Image>{};
-    if (page.sourceAssetId != null) {
-      final img = controller.assetCache.peek(page.sourceAssetId!);
-      if (img != null) images[page.sourceAssetId!] = img;
-    }
-    for (final layer in page.layers) {
-      if (!layer.visible) continue;
-      for (final element in layer.elements) {
-        if (element is ImageElement && element.assetId.isNotEmpty) {
-          final img = controller.assetCache.peek(element.assetId);
-          if (img != null) images[element.assetId] = img;
-        }
-      }
-    }
-    return images;
-  }
+  Map<String, ui.Image> _resolveImages(PageModel page) =>
+      resolvePageImages(controller.assetCache, page);
 
   @override
   Widget build(BuildContext context) {

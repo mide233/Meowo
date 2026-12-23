@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/models.dart';
 import 'book_raster.dart';
+import 'asset_cache.dart';
 import 'editor_controller.dart';
 import 'page_painter.dart';
 
@@ -531,23 +532,8 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     }
   }
 
-  Map<String, ui.Image> _resolveImages(PageModel page) {
-    final out = <String, ui.Image>{};
-    if (page.sourceAssetId != null) {
-      final img = controller.assetCache.peek(page.sourceAssetId!);
-      if (img != null) out[page.sourceAssetId!] = img;
-    }
-    for (final layer in page.layers) {
-      if (!layer.visible) continue;
-      for (final el in layer.elements) {
-        if (el is ImageElement && el.assetId.isNotEmpty) {
-          final img = controller.assetCache.peek(el.assetId);
-          if (img != null) out[el.assetId] = img;
-        }
-      }
-    }
-    return out;
-  }
+  Map<String, ui.Image> _resolveImages(PageModel page) =>
+      resolvePageImages(controller.assetCache, page);
 
   Widget _buildSpreadPage(
     BuildContext context,

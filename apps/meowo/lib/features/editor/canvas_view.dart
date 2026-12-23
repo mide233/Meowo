@@ -15,6 +15,7 @@ import '../../ui/surfaces.dart';
 import '../../ui/theme.dart';
 import 'book_raster.dart';
 import 'canvas_ruler.dart';
+import 'asset_cache.dart';
 import 'editor_controller.dart';
 import 'inline_text_editor.dart';
 import 'ink_geometry.dart';
@@ -1678,14 +1679,7 @@ class CanvasViewState extends State<CanvasView>
   List<String> _cachedImageIds(PageModel page) {
     if (!identical(_imageIdsPage, page)) {
       _imageIdsPage = page;
-      _imageIds = <String>[
-        if (page.sourceAssetId != null) page.sourceAssetId!,
-        for (final layer in page.layers)
-          if (layer.visible)
-            for (final element in layer.elements)
-              if (element is ImageElement && element.assetId.isNotEmpty)
-                element.assetId,
-      ];
+      _imageIds = collectPageImageIds(page);
     }
     return _imageIds;
   }
@@ -1693,12 +1687,7 @@ class CanvasViewState extends State<CanvasView>
   Map<String, ui.Image> _resolveImages(PageModel page) {
     final ids = _cachedImageIds(page);
     if (ids.isEmpty) return const {};
-    final images = <String, ui.Image>{};
-    for (final id in ids) {
-      final image = controller.assetCache.peek(id);
-      if (image != null) images[id] = image;
-    }
-    return images;
+    return resolveCachedImages(controller.assetCache, ids);
   }
 
   List<ReaderSearchHighlight> _searchHighlightsFor(PageModel page) {
