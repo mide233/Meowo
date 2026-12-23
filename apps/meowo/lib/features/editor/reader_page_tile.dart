@@ -1036,11 +1036,7 @@ class _ReaderTileSceneKey {
         !identical(rasterTile, other.rasterTile)) {
       return false;
     }
-    if (imageTokens.length != other.imageTokens.length) return false;
-    for (var i = 0; i < imageTokens.length; i++) {
-      if (imageTokens[i] != other.imageTokens[i]) return false;
-    }
-    return true;
+    return listEquals(imageTokens, other.imageTokens);
   }
 
   @override
