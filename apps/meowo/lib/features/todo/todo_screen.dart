@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/confirm_dialog.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/input_dialog.dart';
 import '../../ui/motion.dart';
@@ -287,17 +288,8 @@ class TodoScreenState extends State<TodoScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _guard(FutureOr<void> Function() action) async {
-    try {
-      await action();
-    } catch (error) {
-      if (!mounted) return;
-      final msg = describeError(context.l10n, error);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(msg)));
-    }
-  }
+  Future<void> _guard(FutureOr<void> Function() action) =>
+      guardWithErrorSnackBar(context, action);
 
   void _submitQuickAdd() {
     final text = _quickAdd.text.trim();

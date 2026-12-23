@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../l10n/error_text.dart';
 import '../l10n/l10n.dart';
 import 'motion.dart';
 
@@ -38,4 +41,20 @@ Future<void> showMessageDialog(BuildContext context, String message) {
       ],
     ),
   );
+}
+
+/// Runs an action and reports any failure through the default error SnackBar.
+Future<void> guardWithErrorSnackBar(
+  BuildContext context,
+  FutureOr<void> Function() action,
+) async {
+  try {
+    await action();
+  } catch (error) {
+    if (!context.mounted) return;
+    final msg = describeError(context.l10n, error);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
 }

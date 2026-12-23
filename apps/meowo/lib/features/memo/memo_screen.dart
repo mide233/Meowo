@@ -17,6 +17,7 @@ import '../../platform/export_target.dart';
 import '../../ui/anchored_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/confirm_dialog.dart';
+import '../../ui/error_feedback.dart';
 import '../../ui/home_chrome.dart';
 import '../../ui/motion.dart';
 import '../../ui/rich_markdown_view.dart';
@@ -237,17 +238,8 @@ class MemoScreenState extends State<MemoScreen> {
     }
   }
 
-  Future<void> _guard(FutureOr<void> Function() action) async {
-    try {
-      await action();
-    } catch (error) {
-      if (!mounted) return;
-      final msg = describeError(context.l10n, error);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(msg)));
-    }
-  }
+  Future<void> _guard(FutureOr<void> Function() action) =>
+      guardWithErrorSnackBar(context, action);
 
   Future<void> _pickAttachment({required bool imageOnly}) async {
     if (memoController.readOnly) return;
