@@ -215,14 +215,6 @@ int? _resolveOutlineDocPage(
   return sourcePage;
 }
 
-bool _isFiniteRect(Rect r) =>
-    r.left.isFinite &&
-    r.top.isFinite &&
-    r.right.isFinite &&
-    r.bottom.isFinite &&
-    r.width >= 0 &&
-    r.height >= 0;
-
 /// Synthesizes a structured, non-overlapping Book-to-Mindmap DAG on [boardPage]
 /// from [outline] and harvested [excerpts], with non-destructive incremental
 /// deduplication against any cards already on [boardPage].
@@ -415,7 +407,7 @@ MindmapSynthesisPlan synthesizeBookMindmapPlan({
     if (!layer.visible) continue;
     for (final el in layer.elements) {
       final bounds = connectorElementBounds(el);
-      if (_isFiniteRect(bounds)) {
+      if (isFiniteRect(bounds)) {
         occupiedRects.add(bounds);
         if (bounds.bottom > existingMaxY) existingMaxY = bounds.bottom;
         hasExistingContent = true;

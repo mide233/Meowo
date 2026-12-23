@@ -8,14 +8,6 @@ import 'study_board_logic.dart';
 bool _isConnectableCard(CanvasElement el) =>
     el is TextElement || el is ImageElement || el is AttachmentElement;
 
-bool _isFiniteRect(Rect r) =>
-    r.left.isFinite &&
-    r.top.isFinite &&
-    r.right.isFinite &&
-    r.bottom.isFinite &&
-    r.width >= 0 &&
-    r.height >= 0;
-
 /// Directed connector graph extracted from all visible layers of a [PageModel].
 ///
 /// Used for non-destructive Mindmap subtree folding (`-` / `+N`), branch
@@ -239,7 +231,7 @@ Offset computeNextChildCardOrigin(
     for (final el in layer.elements) {
       if (hiddenIds.contains(el.id) || !_isConnectableCard(el)) continue;
       final b = connectorElementBounds(el);
-      if (_isFiniteRect(b)) occupied.add(b);
+      if (isFiniteRect(b)) occupied.add(b);
     }
   }
 
@@ -252,7 +244,7 @@ Offset computeNextChildCardOrigin(
       final childEl = graph.cardsById[cid];
       if (childEl != null) {
         final cb = connectorElementBounds(childEl);
-        if (_isFiniteRect(cb) && cb.bottom > maxChildBottom) {
+        if (isFiniteRect(cb) && cb.bottom > maxChildBottom) {
           maxChildBottom = cb.bottom;
         }
       }
@@ -288,7 +280,7 @@ Offset computeNextSiblingCardOrigin(
     for (final el in layer.elements) {
       if (hiddenIds.contains(el.id) || !_isConnectableCard(el)) continue;
       final b = connectorElementBounds(el);
-      if (_isFiniteRect(b)) occupied.add(b);
+      if (isFiniteRect(b)) occupied.add(b);
     }
   }
   return _findClearVerticalSlot(
@@ -429,7 +421,7 @@ MindmapRelayoutResult computeMindmapTreeRelayout(
   var anchorX = double.infinity;
   var anchorY = double.infinity;
   for (final r in boundsById.values) {
-    if (_isFiniteRect(r)) {
+    if (isFiniteRect(r)) {
       if (r.left < anchorX) anchorX = r.left;
       if (r.top < anchorY) anchorY = r.top;
     }
