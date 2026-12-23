@@ -996,62 +996,32 @@ class ReaderPageTileState extends State<ReaderPageTile> {
   }
 }
 
-class _ReaderTileSceneKey {
+class _ReaderTileSceneKey extends PageSceneKey {
   _ReaderTileSceneKey({
-    required this.kind,
-    required this.paper,
-    required this.brushes,
-    required this.page,
-    required this.raster,
-    required this.rasterTile,
-    required this.imageTokens,
-    this.readingTheme = ReadingTheme.paper,
-    this.paperTone = PaperTone.paper,
+    required super.kind,
+    required super.paper,
+    required super.brushes,
+    required super.page,
+    required super.raster,
+    required super.rasterTile,
+    required super.imageTokens,
+    super.readingTheme = ReadingTheme.paper,
+    super.paperTone = PaperTone.paper,
     this.revealedTapeToken = '',
   });
 
-  final DocumentKind kind;
-  final PaperSpec paper;
-  final BrushSettings brushes;
-  final PageModel page;
-  final BookRasterPage? raster;
-  final BookRasterTile? rasterTile;
-  final List<String> imageTokens;
-  final ReadingTheme readingTheme;
-  final PaperTone paperTone;
   final String revealedTapeToken;
 
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _ReaderTileSceneKey) return false;
-    if (kind != other.kind ||
-        readingTheme != other.readingTheme ||
-        paperTone != other.paperTone ||
-        revealedTapeToken != other.revealedTapeToken ||
-        !identical(paper, other.paper) ||
-        !identical(brushes, other.brushes) ||
-        !identical(page, other.page) ||
-        !identical(raster, other.raster) ||
-        !identical(rasterTile, other.rasterTile)) {
-      return false;
-    }
-    return listEquals(imageTokens, other.imageTokens);
+    if (revealedTapeToken != other.revealedTapeToken) return false;
+    return baseEquals(other);
   }
 
   @override
-  int get hashCode => Object.hash(
-    kind,
-    identityHashCode(paper),
-    identityHashCode(brushes),
-    identityHashCode(page),
-    identityHashCode(raster),
-    identityHashCode(rasterTile),
-    Object.hashAll(imageTokens),
-    readingTheme,
-    paperTone,
-    revealedTapeToken,
-  );
+  int get hashCode => Object.hash(baseHash, revealedTapeToken);
 }
 
 class _TileLiveInk extends LiveInkState {}

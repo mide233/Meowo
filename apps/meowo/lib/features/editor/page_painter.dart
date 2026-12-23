@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/models.dart';
@@ -12,6 +12,55 @@ import 'ink_ribbon.dart';
 import 'markdown_text.dart';
 
 export 'markdown_text.dart' show plainTextFromMarkdown;
+
+/// Common scene identity fields shared by canvas tiles, reader pages and spreads.
+abstract class PageSceneKey {
+  PageSceneKey({
+    required this.kind,
+    required this.paper,
+    required this.brushes,
+    required this.page,
+    required this.raster,
+    required this.rasterTile,
+    required this.imageTokens,
+    required this.readingTheme,
+    required this.paperTone,
+  });
+
+  final DocumentKind kind;
+  final PaperSpec paper;
+  final BrushSettings brushes;
+  final PageModel page;
+  final BookRasterPage? raster;
+  final BookRasterTile? rasterTile;
+  final List<String> imageTokens;
+  final ReadingTheme readingTheme;
+  final PaperTone paperTone;
+
+  bool baseEquals(PageSceneKey other) {
+    return kind == other.kind &&
+        readingTheme == other.readingTheme &&
+        paperTone == other.paperTone &&
+        identical(paper, other.paper) &&
+        identical(brushes, other.brushes) &&
+        identical(page, other.page) &&
+        identical(raster, other.raster) &&
+        identical(rasterTile, other.rasterTile) &&
+        listEquals(imageTokens, other.imageTokens);
+  }
+
+  int get baseHash => Object.hash(
+    kind,
+    identityHashCode(paper),
+    identityHashCode(brushes),
+    identityHashCode(page),
+    identityHashCode(raster),
+    identityHashCode(rasterTile),
+    Object.hashAll(imageTokens),
+    readingTheme,
+    paperTone,
+  );
+}
 
 double _positiveModulo(double value, double modulus) {
   final result = value % modulus;

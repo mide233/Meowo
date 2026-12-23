@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -763,30 +762,21 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   }
 }
 
-class _SpreadSceneKey {
+class _SpreadSceneKey extends PageSceneKey {
   _SpreadSceneKey({
-    required this.kind,
-    required this.paper,
-    required this.brushes,
-    required this.page,
-    required this.raster,
-    required this.rasterTile,
-    required this.imageTokens,
-    required this.readingTheme,
-    required this.paperTone,
+    required super.kind,
+    required super.paper,
+    required super.brushes,
+    required super.page,
+    required super.raster,
+    required super.rasterTile,
+    required super.imageTokens,
+    required super.readingTheme,
+    required super.paperTone,
     required this.revealedSig,
     required this.revealedCount,
   });
 
-  final DocumentKind kind;
-  final PaperSpec paper;
-  final BrushSettings brushes;
-  final PageModel page;
-  final BookRasterPage? raster;
-  final BookRasterTile? rasterTile;
-  final List<String> imageTokens;
-  final ReadingTheme readingTheme;
-  final PaperTone paperTone;
   final int revealedSig;
   final int revealedCount;
 
@@ -794,35 +784,15 @@ class _SpreadSceneKey {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _SpreadSceneKey) return false;
-    if (kind != other.kind ||
-        readingTheme != other.readingTheme ||
-        paperTone != other.paperTone ||
-        revealedSig != other.revealedSig ||
-        revealedCount != other.revealedCount ||
-        !identical(paper, other.paper) ||
-        !identical(brushes, other.brushes) ||
-        !identical(page, other.page) ||
-        !identical(raster, other.raster) ||
-        !identical(rasterTile, other.rasterTile)) {
+    if (revealedSig != other.revealedSig ||
+        revealedCount != other.revealedCount) {
       return false;
     }
-    return listEquals(imageTokens, other.imageTokens);
+    return baseEquals(other);
   }
 
   @override
-  int get hashCode => Object.hash(
-    kind,
-    identityHashCode(paper),
-    identityHashCode(brushes),
-    identityHashCode(page),
-    identityHashCode(raster),
-    identityHashCode(rasterTile),
-    Object.hashAll(imageTokens),
-    readingTheme,
-    paperTone,
-    revealedSig,
-    revealedCount,
-  );
+  int get hashCode => Object.hash(baseHash, revealedSig, revealedCount);
 }
 
 class _SpreadPagePainter extends CustomPainter {

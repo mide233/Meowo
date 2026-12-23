@@ -5010,17 +5010,17 @@ class CanvasViewState extends State<CanvasView>
   }
 }
 
-class _StaticSceneKey {
+class _StaticSceneKey extends PageSceneKey {
   _StaticSceneKey({
-    required this.kind,
-    required this.paper,
-    required this.brushes,
-    required this.page,
-    required this.raster,
-    required this.rasterTile,
-    required this.imageTokens,
-    this.readingTheme = ReadingTheme.paper,
-    this.paperTone = PaperTone.paper,
+    required super.kind,
+    required super.paper,
+    required super.brushes,
+    required super.page,
+    required super.raster,
+    required super.rasterTile,
+    required super.imageTokens,
+    super.readingTheme = ReadingTheme.paper,
+    super.paperTone = PaperTone.paper,
     this.hiddenElementId,
     this.hiddenElementsVersion = 0,
     this.revealedTapeVersion = 0,
@@ -5030,15 +5030,6 @@ class _StaticSceneKey {
     this.pagedCullRect,
   });
 
-  final DocumentKind kind;
-  final PaperSpec paper;
-  final BrushSettings brushes;
-  final PageModel page;
-  final BookRasterPage? raster;
-  final BookRasterTile? rasterTile;
-  final List<String> imageTokens;
-  final ReadingTheme readingTheme;
-  final PaperTone paperTone;
   final String? hiddenElementId;
   final int hiddenElementsVersion;
   final int revealedTapeVersion;
@@ -5051,37 +5042,21 @@ class _StaticSceneKey {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     if (other is! _StaticSceneKey) return false;
-    if (kind != other.kind ||
-        readingTheme != other.readingTheme ||
-        paperTone != other.paperTone ||
-        hiddenElementId != other.hiddenElementId ||
+    if (hiddenElementId != other.hiddenElementId ||
         hiddenElementsVersion != other.hiddenElementsVersion ||
         revealedTapeVersion != other.revealedTapeVersion ||
         audioDimmedVersion != other.audioDimmedVersion ||
         infiniteHeaderTitle != other.infiniteHeaderTitle ||
         infiniteCullRect != other.infiniteCullRect ||
-        pagedCullRect != other.pagedCullRect ||
-        !identical(paper, other.paper) ||
-        !identical(brushes, other.brushes) ||
-        !identical(page, other.page) ||
-        !identical(raster, other.raster) ||
-        !identical(rasterTile, other.rasterTile)) {
+        pagedCullRect != other.pagedCullRect) {
       return false;
     }
-    return listEquals(imageTokens, other.imageTokens);
+    return baseEquals(other);
   }
 
   @override
   int get hashCode => Object.hash(
-    kind,
-    identityHashCode(paper),
-    identityHashCode(brushes),
-    identityHashCode(page),
-    identityHashCode(raster),
-    identityHashCode(rasterTile),
-    Object.hashAll(imageTokens),
-    readingTheme,
-    paperTone,
+    baseHash,
     hiddenElementId,
     hiddenElementsVersion,
     revealedTapeVersion,
