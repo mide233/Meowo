@@ -7781,6 +7781,46 @@ class EditorController extends ChangeNotifier {
     return true;
   }
 
+  void _applyPageInsertion({
+    required List<PageSummary> beforePages,
+    required int beforeIndex,
+    required PageModel beforePage,
+    required String? beforeActive,
+    required PageModel newPage,
+    required String? afterActive,
+    required int weight,
+  }) {
+    final insertIndex = beforeIndex + 1;
+    final afterList = List<PageSummary>.from(_pages)
+      ..insert(insertIndex, newPage.summary);
+    final afterPages = _reindex(afterList);
+    final forward = pageStructureBatch(
+      order: afterPages,
+      upsertPages: [newPage],
+    );
+    final backward = pageStructureBatch(
+      order: beforePages,
+      deletePages: [newPage.id],
+      deletePageLayers: {
+        newPage.id: [for (final layer in newPage.layers) layer.id],
+      },
+    );
+    _applyStructure(
+      beforePages: beforePages,
+      afterPages: afterPages,
+      beforeIndex: beforeIndex,
+      afterIndex: insertIndex,
+      beforePage: beforePage,
+      afterPage: newPage,
+      beforeActiveLayer: beforeActive,
+      afterActiveLayer: afterActive,
+      forwardBatch: forward,
+      backwardBatch: backward,
+      label: 'page',
+      weight: weight,
+    );
+  }
+
   bool addPageAfterCurrent({PageBackground? background}) {
     if (!_requireWritable()) return false;
     if (_page == null) return false;
@@ -7821,28 +7861,13 @@ class EditorController extends ChangeNotifier {
         ),
       ],
     );
-    final afterList = List<PageSummary>.from(_pages)..insert(insertIndex, newPage.summary);
-    final afterPages = _reindex(afterList);
-    final forward = pageStructureBatch(order: afterPages, upsertPages: [newPage]);
-    final backward = pageStructureBatch(
-      order: beforePages,
-      deletePages: [newPage.id],
-      deletePageLayers: {
-        newPage.id: [for (final layer in newPage.layers) layer.id],
-      },
-    );
-    _applyStructure(
+    _applyPageInsertion(
       beforePages: beforePages,
-      afterPages: afterPages,
       beforeIndex: beforeIndex,
-      afterIndex: insertIndex,
       beforePage: beforePage,
-      afterPage: newPage,
-      beforeActiveLayer: beforeActive,
-      afterActiveLayer: layerId,
-      forwardBatch: forward,
-      backwardBatch: backward,
-      label: 'page',
+      beforeActive: beforeActive,
+      newPage: newPage,
+      afterActive: layerId,
       weight: 4096,
     );
     return true;
@@ -7894,28 +7919,13 @@ class EditorController extends ChangeNotifier {
           ),
       ],
     );
-    final afterList = List<PageSummary>.from(_pages)..insert(insertIndex, newPage.summary);
-    final afterPages = _reindex(afterList);
-    final forward = pageStructureBatch(order: afterPages, upsertPages: [newPage]);
-    final backward = pageStructureBatch(
-      order: beforePages,
-      deletePages: [newPage.id],
-      deletePageLayers: {
-        newPage.id: [for (final layer in newPage.layers) layer.id],
-      },
-    );
-    _applyStructure(
+    _applyPageInsertion(
       beforePages: beforePages,
-      afterPages: afterPages,
       beforeIndex: beforeIndex,
-      afterIndex: insertIndex,
       beforePage: beforePage,
-      afterPage: newPage,
-      beforeActiveLayer: beforeActive,
-      afterActiveLayer: newPage.layers.isEmpty ? null : newPage.layers.first.id,
-      forwardBatch: forward,
-      backwardBatch: backward,
-      label: 'page',
+      beforeActive: beforeActive,
+      newPage: newPage,
+      afterActive: newPage.layers.isEmpty ? null : newPage.layers.first.id,
       weight: estimateDiffWeight(
         PageModel(
           id: page.id,
