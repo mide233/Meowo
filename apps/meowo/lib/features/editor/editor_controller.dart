@@ -7232,22 +7232,10 @@ class EditorController extends ChangeNotifier {
 
   Future<void> openAsset(String assetId, String name, {String mime = 'application/octet-stream'}) async {
     if (_disposed) return;
-    final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    final fileName =
-        safeName.isEmpty || safeName == '.' || safeName == '..'
-            ? 'asset'
-            : safeName;
-    final baseDir = Directory(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}meowo-open'
-      '${Platform.pathSeparator}$documentId',
-    );
-    await baseDir.create(recursive: true);
+    final fileName = openTempFileName(name);
+    final baseDir = await ensureOpenTempDocumentDirectory(documentId);
     if (_disposed) return;
-    final dir = Directory(
-      '${baseDir.path}${Platform.pathSeparator}${IdGenerator.next()}',
-    );
-    protectOpenTempPath(dir.path);
-    await dir.create(recursive: true);
+    final dir = await createOpenTempLeaf(baseDir);
     if (_disposed) return;
     final path = '${dir.path}${Platform.pathSeparator}$fileName';
     final extracted = await repository.extractAssetAsync(documentId, assetId, path);

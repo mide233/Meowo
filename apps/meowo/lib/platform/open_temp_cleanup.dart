@@ -1,8 +1,38 @@
 import 'dart:io';
 
+import '../core/ids.dart';
+
 /// Directory under the OS temp root used for extracted attachments opened
 /// through an external viewer.
 const String openTempDirectoryName = 'meowo-open';
+
+/// Sanitizes an asset file name for staging under the open-temp directory.
+String openTempFileName(String name) {
+  final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+  return safeName.isEmpty || safeName == '.' || safeName == '..'
+      ? 'asset'
+      : safeName;
+}
+
+/// Ensures the per-document staging directory exists and returns it.
+Future<Directory> ensureOpenTempDocumentDirectory(String documentId) async {
+  final baseDir = Directory(
+    '${Directory.systemTemp.path}${Platform.pathSeparator}$openTempDirectoryName'
+    '${Platform.pathSeparator}$documentId',
+  );
+  await baseDir.create(recursive: true);
+  return baseDir;
+}
+
+/// Creates and protects one leaf staging directory for an opened asset.
+Future<Directory> createOpenTempLeaf(Directory baseDir) async {
+  final dir = Directory(
+    '${baseDir.path}${Platform.pathSeparator}${IdGenerator.next()}',
+  );
+  protectOpenTempPath(dir.path);
+  await dir.create(recursive: true);
+  return dir;
+}
 
 /// Best-effort retention for temporary `meowo-open` leaves.
 const Duration openTempRetention = Duration(days: 7);

@@ -517,21 +517,9 @@ class MemoController extends ChangeNotifier {
     String documentId,
     MemoAssetRef asset,
   ) async {
-    final safeName = asset.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    final fileName =
-        safeName.isEmpty || safeName == '.' || safeName == '..'
-            ? 'asset'
-            : safeName;
-    final baseDir = Directory(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}meowo-open'
-      '${Platform.pathSeparator}$documentId',
-    );
-    await baseDir.create(recursive: true);
-    final dir = Directory(
-      '${baseDir.path}${Platform.pathSeparator}${IdGenerator.next()}',
-    );
-    protectOpenTempPath(dir.path);
-    await dir.create(recursive: true);
+    final fileName = openTempFileName(asset.name);
+    final baseDir = await ensureOpenTempDocumentDirectory(documentId);
+    final dir = await createOpenTempLeaf(baseDir);
     final path = '${dir.path}${Platform.pathSeparator}$fileName';
     final extracted = await repository.extractAssetAsync(
       documentId,
