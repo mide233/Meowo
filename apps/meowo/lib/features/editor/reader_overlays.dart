@@ -21,6 +21,26 @@ class ReaderSearchHighlight {
   int get hashCode => Object.hash(quad, active);
 }
 
+/// Collects search highlight quads for the page at [sourceIndex], marking
+/// the match at [activeMatchIndex] as active.
+List<ReaderSearchHighlight> collectSearchHighlights(
+  BookSearchResult? result, {
+  required int? sourceIndex,
+  required int activeMatchIndex,
+}) {
+  if (result == null || sourceIndex == null) return const [];
+  final highlights = <ReaderSearchHighlight>[];
+  for (var i = 0; i < result.matches.length; i++) {
+    final match = result.matches[i];
+    if (match.pageIndex != sourceIndex) continue;
+    final isActive = i == activeMatchIndex;
+    for (final quad in match.quads) {
+      highlights.add(ReaderSearchHighlight(quad: quad, active: isActive));
+    }
+  }
+  return highlights.isEmpty ? const [] : highlights;
+}
+
 Path readerQuadPath(TextQuad quad) {
   return Path()
     ..moveTo(quad.ul.dx, quad.ul.dy)

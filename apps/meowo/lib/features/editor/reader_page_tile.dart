@@ -305,22 +305,12 @@ class ReaderPageTileState extends State<ReaderPageTile> {
     return _staticPicture!;
   }
 
-  List<ReaderSearchHighlight> _searchHighlightsFor(PageModel page) {
-    final result = controller.bookSearchResult;
-    final sourceIndex = page.isNotePage ? null : page.sourceIndex;
-    if (result == null || sourceIndex == null) return const [];
-    final active = controller.activeSearchMatchIndex;
-    final highlights = <ReaderSearchHighlight>[];
-    for (var i = 0; i < result.matches.length; i++) {
-      final match = result.matches[i];
-      if (match.pageIndex != sourceIndex) continue;
-      final isActive = i == active;
-      for (final quad in match.quads) {
-        highlights.add(ReaderSearchHighlight(quad: quad, active: isActive));
-      }
-    }
-    return highlights.isEmpty ? const [] : highlights;
-  }
+  List<ReaderSearchHighlight> _searchHighlightsFor(PageModel page) =>
+      collectSearchHighlights(
+        controller.bookSearchResult,
+        sourceIndex: page.isNotePage ? null : page.sourceIndex,
+        activeMatchIndex: controller.activeSearchMatchIndex,
+      );
 
   DateTime? _lastBlankTapAt;
   Offset? _lastBlankTapGlobal;
