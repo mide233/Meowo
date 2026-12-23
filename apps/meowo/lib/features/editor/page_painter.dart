@@ -512,20 +512,6 @@ List<Offset> _normalizeStrokeCurve(List<Offset> curve) {
   return normalizePressureCurve(curve);
 }
 
-double _applyNormalizedPressureCurve(double pressure, List<Offset> points) {
-  final value = pressure.clamp(0.0, 1.0).toDouble();
-  for (var i = 1; i < points.length; i++) {
-    final a = points[i - 1];
-    final b = points[i];
-    if (value <= b.dx) {
-      final span = b.dx - a.dx;
-      if (span.abs() < 0.000001) return b.dy;
-      final t = (value - a.dx) / span;
-      return (a.dy + (b.dy - a.dy) * t).clamp(0.0, 1.0).toDouble();
-    }
-  }
-  return points.last.dy.clamp(0.0, 1.0).toDouble();
-}
 
 void _paintStrokeData(
   Canvas canvas, {
@@ -558,7 +544,7 @@ void _paintStrokeData(
 
   final normalizedCurve = _normalizeStrokeCurve(curve);
   double curvedPressureAt(int index) =>
-      _applyNormalizedPressureCurve(rawPressureAt(index), normalizedCurve);
+      applyNormalizedPressureCurve(rawPressureAt(index), normalizedCurve);
 
   // Dark-surface auto-ink (display-only, never mutates stored stroke color):
   // near-black ink adapts to warm ivory on Slate paper / Dark reading theme.
@@ -852,7 +838,7 @@ class IncrementalLiveStroke {
 
   double _curvedPressureAt(List<double> pressures, int index) {
     final raw = pressures.length > index ? pressures[index] : 1.0;
-    return _applyNormalizedPressureCurve(raw, _normalizedCurve);
+    return applyNormalizedPressureCurve(raw, _normalizedCurve);
   }
 
   void _initDashState(double dashWidth) {

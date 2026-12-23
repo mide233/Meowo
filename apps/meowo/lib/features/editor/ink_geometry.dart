@@ -246,8 +246,10 @@ List<Offset> normalizePressureCurve(List<Offset> input) {
   return points;
 }
 
-double applyPressureCurve(double pressure, List<Offset> curve) {
-  final points = normalizePressureCurve(curve);
+double applyPressureCurve(double pressure, List<Offset> curve) =>
+    applyNormalizedPressureCurve(pressure, normalizePressureCurve(curve));
+
+double applyNormalizedPressureCurve(double pressure, List<Offset> points) {
   final value = pressure.clamp(0.0, 1.0).toDouble();
   for (var i = 1; i < points.length; i++) {
     final a = points[i - 1];
