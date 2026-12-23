@@ -4062,18 +4062,8 @@ class EditorController extends ChangeNotifier {
     _scrollRasters.clear();
     _thumbnails.clear();
     assetCache.retain(const {});
-    _zoomTileGeneration++;
-    _zoomTileTimer?.cancel();
-    _zoomTileTimer = null;
-    _zoomTile?.dispose();
-    _zoomTile = null;
-    _scrollZoomTileGeneration++;
-    _scrollZoomTileTimer?.cancel();
-    _scrollZoomTileTimer = null;
-    for (final tile in _scrollZoomTiles.values) {
-      tile.dispose();
-    }
-    _scrollZoomTiles.clear();
+    _clearZoomTile();
+    _clearScrollZoomTiles();
   }
 
   /// Re-warms the active page's raster and asset representations if GPU caches

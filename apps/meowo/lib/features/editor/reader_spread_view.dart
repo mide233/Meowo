@@ -138,7 +138,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   }
 
   final List<ui.Picture> _retiredPictures = <ui.Picture>[];
-  final List<ui.Image> _retiredZoomImages = <ui.Image>[];
+  final List<BookRasterTile> _retiredZoomTiles = <BookRasterTile>[];
   bool _spreadDisposeScheduled = false;
 
   void _scheduleRetiredFlush() {
@@ -161,12 +161,12 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
   }
 
   void _retireZoomTile(BookRasterTile? tile, {bool immediate = false}) {
-    if (tile == null) return;
+    if (tile == null || tile.isDisposed) return;
     if (immediate) {
       tile.dispose();
       return;
     }
-    _retiredZoomImages.add(tile.image);
+    _retiredZoomTiles.add(tile);
     _scheduleRetiredFlush();
   }
 
@@ -175,10 +175,10 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
       p.dispose();
     }
     _retiredPictures.clear();
-    for (final img in _retiredZoomImages) {
-      img.dispose();
+    for (final tile in _retiredZoomTiles) {
+      tile.dispose();
     }
-    _retiredZoomImages.clear();
+    _retiredZoomTiles.clear();
   }
 
   @override
@@ -320,7 +320,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
         pageRect: Rect.fromLTWH(0, 0, summary.width, summary.height),
         scale: targetScale,
       );
-      _zoomTiles.remove(summary.id)?.dispose();
+      _retireZoomTile(_zoomTiles.remove(summary.id));
       _zoomTiles[summary.id] = tile;
       setState(() {});
     }
@@ -357,7 +357,7 @@ class ReaderSpreadViewState extends State<ReaderSpreadView> {
     if (cached != null && cached.key == key) {
       return cached.picture;
     }
-    cached?.picture.dispose();
+    _retirePicture(cached?.picture);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     paintPagedContent(

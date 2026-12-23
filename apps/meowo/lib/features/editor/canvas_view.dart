@@ -971,7 +971,7 @@ class CanvasViewState extends State<CanvasView>
     _resetHandGesture();
     _wheelPageAccumulator = 0;
     _trackpadScale = 1.0;
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     _staticPicture = null;
     _staticKey = null;
     _infiniteDeltaStrokes = const [];
@@ -983,7 +983,24 @@ class CanvasViewState extends State<CanvasView>
   String? get debugInfiniteHeaderTitle => _staticKey?.infiniteHeaderTitle;
 
   final List<ui.Image> _retiredBackingImages = <ui.Image>[];
+  final List<ui.Picture> _retiredStaticPictures = <ui.Picture>[];
   bool _backingDisposeScheduled = false;
+
+  void _retireStaticPicture(ui.Picture? picture, {bool immediate = false}) {
+    if (picture == null) return;
+    if (immediate) {
+      picture.dispose();
+      return;
+    }
+    _retiredStaticPictures.add(picture);
+    if (!_backingDisposeScheduled) {
+      _backingDisposeScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _backingDisposeScheduled = false;
+        _flushRetiredBackingImages();
+      });
+    }
+  }
 
   void _retireStaticBackingImage(ui.Image? image, {bool immediate = false}) {
     if (image == null) return;
@@ -1006,6 +1023,10 @@ class CanvasViewState extends State<CanvasView>
       img.dispose();
     }
     _retiredBackingImages.clear();
+    for (final pic in _retiredStaticPictures) {
+      pic.dispose();
+    }
+    _retiredStaticPictures.clear();
   }
 
   void _clearStaticBacking({bool immediate = false}) {
@@ -2463,7 +2484,7 @@ class CanvasViewState extends State<CanvasView>
       }
     }
     _infiniteDeltaStrokes = const [];
-    _staticPicture?.dispose();
+    _retireStaticPicture(_staticPicture);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     // paintPageLayers/paintPagedContent read the document kind, brushes and

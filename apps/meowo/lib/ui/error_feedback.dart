@@ -24,6 +24,7 @@ Future<void> showMessageDialog(BuildContext context, String message) {
   return showMeowoDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       content: Text(message),
       actions: [
         TextButton(

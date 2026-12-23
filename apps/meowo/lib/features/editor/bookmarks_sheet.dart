@@ -51,6 +51,7 @@ class _BookmarkLabelDialogState extends State<_BookmarkLabelDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       title: Text(l10n.bookmarkLabelTitle),
       content: SizedBox(
         width: 360,
