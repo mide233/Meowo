@@ -4,6 +4,7 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/controls.dart';
 import '../../ui/motion.dart';
+import '../../ui/theme.dart';
 
 /// Paper backgrounds natively rendered by `paintInfiniteBackdrop`.
 const List<PageBackground> kInfinitePageBackgrounds = <PageBackground>[
@@ -147,7 +148,7 @@ class _PageBackgroundDialogState extends State<_PageBackgroundDialog> {
                                       size: 16,
                                       color: tone.isDark
                                           ? Colors.white
-                                          : scheme.primary,
+                                          : AppColors.ink,
                                     )
                                   : null,
                             ),

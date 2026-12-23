@@ -16,9 +16,13 @@ Future<void> main() async {
   if (Platform.isAndroid) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
+  await _launchMeowo();
+}
+
+Future<void> _launchMeowo() async {
+  String? libraryPath;
   try {
     final override = Platform.environment['MEOWO_LIBRARY'];
-    final String libraryPath;
     if (override != null && override.trim().isNotEmpty) {
       libraryPath = override.trim();
     } else {
@@ -37,6 +41,13 @@ Future<void> main() async {
     runApp(MeowoApp(workspace: workspace));
     unawaited(workspace.bootstrapAsync());
   } catch (error, stack) {
-    runApp(StartupErrorApp(error: error, stack: stack));
+    runApp(
+      StartupErrorApp(
+        error: error,
+        stack: stack,
+        libraryPath: libraryPath,
+        onRetryStartup: _launchMeowo,
+      ),
+    );
   }
 }
