@@ -29,15 +29,7 @@ Uint8List encodeSaveBatchMpk1(String documentId, SaveBatch batch) {
     if (batch.upsertLayers.isNotEmpty)
       'upsertLayers': [
         for (final entry in batch.upsertLayers.entries)
-          {
-            'id': entry.value.layer.id,
-            'pageId': entry.value.pageId,
-            'index': entry.value.layer.index,
-            'name': entry.value.layer.name,
-            'visible': entry.value.layer.visible,
-            'locked': entry.value.layer.locked,
-            'opacity': entry.value.layer.opacity,
-          },
+          layerWriteToJson(entry.value),
       ],
     if (batch.deleteLayers.isNotEmpty)
       'deleteLayers': batch.deleteLayers.toList(),

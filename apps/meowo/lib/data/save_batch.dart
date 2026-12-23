@@ -6,6 +6,16 @@ class LayerWrite {
   final PageLayer layer;
 }
 
+Map<String, dynamic> layerWriteToJson(LayerWrite write) => {
+  'id': write.layer.id,
+  'pageId': write.pageId,
+  'index': write.layer.index,
+  'name': write.layer.name,
+  'visible': write.layer.visible,
+  'locked': write.layer.locked,
+  'opacity': write.layer.opacity,
+};
+
 class ElementWrite {
   const ElementWrite({required this.layerId, required this.index, required this.element});
   final String layerId;
@@ -226,16 +236,7 @@ class SaveBatch {
     if (pageOrder != null) 'pageOrder': pageOrder,
     if (upsertLayers.isNotEmpty)
       'upsertLayers': [
-        for (final entry in upsertLayers.entries)
-          {
-            'id': entry.value.layer.id,
-            'pageId': entry.value.pageId,
-            'index': entry.value.layer.index,
-            'name': entry.value.layer.name,
-            'visible': entry.value.layer.visible,
-            'locked': entry.value.layer.locked,
-            'opacity': entry.value.layer.opacity,
-          },
+        for (final entry in upsertLayers.entries) layerWriteToJson(entry.value),
       ],
     if (deleteLayers.isNotEmpty) 'deleteLayers': deleteLayers.toList(),
     if (layerOrder.isNotEmpty)
