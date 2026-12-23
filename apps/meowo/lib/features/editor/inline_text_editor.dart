@@ -419,6 +419,7 @@ class _InlineCanvasTextOverlayState extends State<InlineCanvasTextOverlay> {
                               cursorColor: scheme.primary,
                               decoration: const InputDecoration(
                                 isDense: true,
+                                filled: false,
                                 border: InputBorder.none,
                                 enabledBorder: InputBorder.none,
                                 focusedBorder: InputBorder.none,

@@ -365,7 +365,13 @@ class _BookmarksSheetState extends State<BookmarksSheet> {
                         FilledButton.icon(
                           key: const ValueKey('bookmarks-copy-markdown'),
                           onPressed: _copying ? null : _copyMarkdown,
-                          icon: const Icon(Icons.copy_all_outlined, size: 18),
+                          icon: MeowoIconSwap(
+                            child: Icon(
+                              _copied ? Icons.check : Icons.copy_all_outlined,
+                              key: ValueKey(_copied),
+                              size: 18,
+                            ),
+                          ),
                           label: Text(
                             _copied
                                 ? l10n.copied

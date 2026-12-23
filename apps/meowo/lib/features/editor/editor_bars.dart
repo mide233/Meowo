@@ -3859,7 +3859,7 @@ Future<void> showDocumentDetailsDialog(
 
   Widget detailRow(String label, String value, {bool tabular = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 3.5),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3890,6 +3890,8 @@ Future<void> showDocumentDetailsDialog(
     context: context,
     builder: (dialogContext) => AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      contentPadding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       title: MeowoDialogHeader(
         icon: isBook
             ? Icons.menu_book_outlined
@@ -4124,33 +4126,20 @@ class _VectorStampTraySheetState extends State<_VectorStampTraySheet> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    style: SegmentedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
+                  MeowoSegmentedControl<int>(
+                    value: _tab,
+                    onChanged: (next) => setState(() => _tab = next),
+                    height: MeowoControl.compactHeight,
                     segments: [
-                      ButtonSegment(
+                      MeowoSegment(
                         value: 0,
-                        label: Text(
-                          l10n.stampsBuiltIn,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        label: l10n.stampsBuiltIn,
                       ),
-                      ButtonSegment(
+                      MeowoSegment(
                         value: 1,
-                        label: Text(
-                          l10n.stampsCustom,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        label: l10n.stampsCustom,
                       ),
                     ],
-                    selected: {_tab},
-                    onSelectionChanged: (sel) {
-                      if (sel.isNotEmpty) setState(() => _tab = sel.first);
-                    },
                   ),
                   const SizedBox(height: 12),
                   Flexible(

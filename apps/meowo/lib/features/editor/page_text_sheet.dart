@@ -98,7 +98,13 @@ class _PageTextSheetState extends State<PageTextSheet> {
                         FilledButton.icon(
                           key: const ValueKey('page-text-copy'),
                           onPressed: _copyAll,
-                          icon: const Icon(Icons.copy_all_outlined, size: 18),
+                          icon: MeowoIconSwap(
+                            child: Icon(
+                              _copied ? Icons.check : Icons.copy_all_outlined,
+                              key: ValueKey(_copied),
+                              size: 18,
+                            ),
+                          ),
                           label: Text(_copied ? l10n.copied : l10n.copyAll),
                         ),
                       ],
